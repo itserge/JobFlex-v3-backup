@@ -1,0 +1,1000 @@
+/* ============================================================================
+   THE OPERATOR'S OWN SCREEN — /operator (component: ./operator-app.tsx)
+   ============================================================================
+
+   A CONVERSATION, in Blueprint (owner, 2026-12-06 — DESIGN.md "The Operator's own
+   screen"): empty paper and one button; then their words, the card of what is being
+   done, the answer. White sheets in ink frames, 2px corners, Inter, the one blue.
+   Nothing glows, nothing is rounded, nothing is dark.
+
+   PLAIN STYLESHEET, NOT A CSS MODULE — as the handheld pages: every selector starts
+   with the literal root `.jf-opx`, element prefix `opx-`.
+
+   Its own tokens, ALL defined in the first rule below from the app's own
+   (src/app/globals.css) — no rule after it names a colour, a radius or a shadow that
+   is not a token, so the look is changed in one place (qa/tests/logic/
+   assistant-board.check.ts holds that).
+
+   The colours of a request, and nothing else is coloured: working = the blue,
+   needs your OK = amber, done = green, didn't go = rose (also the person talking),
+   next in line = muted.
+
+   A phone-sized column at any width: full-bleed on a phone, a framed column on a
+   desk. Fluid from 320px. Motion stops under prefers-reduced-motion.
+   ========================================================================= */
+
+.jf-opx {
+  --opx-paper: var(--paper);
+  --opx-sheet: var(--paper-deep);
+  --opx-ink: var(--ink);
+  --opx-soft: var(--ink-soft);
+  --opx-muted: var(--ink-muted);
+  --opx-line: var(--ink-line);
+  --opx-hair: color-mix(in srgb, var(--ink) 34%, transparent);
+  --opx-shade: color-mix(in srgb, var(--ink) 35%, transparent);
+  --opx-on: var(--paper-deep);
+
+  --opx-accent: var(--accent);
+  --opx-accent-ink: var(--accent-ink);
+  --opx-accent-soft: var(--accent-soft);
+  --opx-info-soft: color-mix(in srgb, var(--accent) 8%, var(--paper-deep));
+  --opx-ok: var(--emerald);
+  --opx-ok-ink: color-mix(in srgb, var(--emerald) 76%, var(--ink));
+  --opx-ok-soft: color-mix(in srgb, var(--emerald) 12%, var(--paper-deep));
+  --opx-warn: var(--amber);
+  --opx-warn-ink: color-mix(in srgb, var(--amber) 70%, var(--ink));
+  --opx-warn-soft: color-mix(in srgb, var(--amber) 14%, var(--paper-deep));
+  --opx-bad: var(--rose);
+  --opx-bad-ink: color-mix(in srgb, var(--rose) 80%, var(--ink));
+  --opx-bad-soft: color-mix(in srgb, var(--rose) 10%, var(--paper-deep));
+
+  --opx-r: var(--r-sm);
+  --opx-lift: 4px 4px 0 var(--ink);
+  --opx-press: 2px 2px 0 var(--ink);
+  --opx-ease: var(--ease-out);
+  --opx-sans: var(--font-sans), system-ui, sans-serif;
+  --opx-mono: var(--font-mono);
+
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  background: var(--opx-paper);
+  color: var(--opx-ink);
+  font: 500 16px/1.5 var(--opx-sans);
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+.jf-opx *,
+.jf-opx *::before,
+.jf-opx *::after {
+  box-sizing: border-box;
+}
+.jf-opx p,
+.jf-opx h1,
+.jf-opx h2,
+.jf-opx h3,
+.jf-opx ol,
+.jf-opx dl,
+.jf-opx dd {
+  margin: 0;
+  padding: 0;
+}
+.jf-opx ol {
+  list-style: none;
+}
+.jf-opx button {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.jf-opx button:disabled {
+  cursor: default;
+}
+.jf-opx a {
+  color: inherit;
+  text-decoration: none;
+}
+.jf-opx svg {
+  display: block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.jf-opx svg.fill {
+  fill: currentColor;
+}
+.jf-opx ::selection {
+  background: var(--opx-accent-soft);
+  color: var(--opx-accent-ink);
+}
+.jf-opx :where(button, a, textarea, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--opx-accent);
+  outline-offset: 3px;
+}
+
+/* ── the phone ───────────────────────────────────────────────────────────── */
+.jf-opx .opx-phone {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--opx-paper);
+}
+@media (min-width: 560px) {
+  .jf-opx .opx-phone {
+    width: 440px;
+    height: min(100% - 48px, 900px);
+    border: 2px solid var(--opx-ink);
+  }
+}
+
+/* ── type ─────────────────────────────────────────────────────────────────── */
+.jf-opx .opx-ttl {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 18px;
+  line-height: 1.2;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.jf-opx .opx-note {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--opx-muted);
+}
+.jf-opx .opx-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 3px;
+  background: var(--opx-bad);
+  vertical-align: -0.15em;
+  animation: opx-blink 1s steps(2) infinite;
+}
+@keyframes opx-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* ── state: the mark on a step, the stamp on a card ────────────────────────── */
+.jf-opx .opx-mk {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--opx-ink);
+  background: var(--opx-sheet);
+  color: var(--opx-on);
+}
+.jf-opx .opx-mk svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: square;
+}
+.jf-opx .opx-mk.done {
+  background: var(--opx-ok);
+}
+.jf-opx .opx-mk.now {
+  background: var(--opx-accent);
+}
+.jf-opx .opx-mk.now::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: var(--opx-on);
+  animation: opx-blink 1.4s steps(2) infinite;
+}
+.jf-opx .opx-mk.todo {
+  border-color: var(--opx-hair);
+}
+.jf-opx .opx-stamp {
+  flex: none;
+  display: inline-block;
+  padding: 2px 6px;
+  border: 1.5px solid var(--opx-muted);
+  background: var(--opx-sheet);
+  color: var(--opx-muted);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 16px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.jf-opx .opx-stamp[data-tone="warn"] {
+  border-color: var(--opx-warn);
+  background: var(--opx-warn-soft);
+  color: var(--opx-warn-ink);
+}
+.jf-opx .opx-stamp[data-tone="ok"] {
+  border-color: var(--opx-ok);
+  background: var(--opx-ok-soft);
+  color: var(--opx-ok-ink);
+}
+.jf-opx .opx-stamp[data-tone="bad"] {
+  border-color: var(--opx-bad);
+  background: var(--opx-bad-soft);
+  color: var(--opx-bad-ink);
+}
+.jf-opx .opx-stamp[data-tone="info"] {
+  border-color: var(--opx-accent);
+  background: var(--opx-info-soft);
+  color: var(--opx-accent-ink);
+}
+
+/* ── controls ─────────────────────────────────────────────────────────────── */
+.jf-opx .opx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 1.5px solid var(--opx-ink);
+  border-radius: var(--opx-r);
+  background: var(--opx-sheet);
+  color: var(--opx-ink);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition:
+    background-color 0.14s var(--opx-ease),
+    transform 0.14s var(--opx-ease);
+}
+.jf-opx .opx-btn.pri {
+  background: var(--opx-accent);
+  color: var(--opx-on);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.jf-opx .opx-btn.sm {
+  min-height: 44px;
+  padding: 0 12px;
+}
+.jf-opx .opx-btn:disabled,
+.jf-opx .opx-btn.pri:disabled {
+  border-color: var(--opx-hair);
+  background: var(--opx-paper);
+  color: var(--opx-muted);
+}
+.jf-opx .opx-tbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 44px;
+  color: var(--opx-accent);
+  font-size: 15px;
+  line-height: 1.3;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.jf-opx .opx-tbtn svg {
+  width: 16px;
+  height: 16px;
+}
+.jf-opx .opx-ib {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1.5px solid var(--opx-ink);
+  border-radius: var(--opx-r);
+  background: var(--opx-sheet);
+  color: var(--opx-ink);
+  transition: background-color 0.14s var(--opx-ease);
+}
+.jf-opx .opx-ib.hair {
+  border-color: var(--opx-hair);
+}
+.jf-opx .opx-ib.plain {
+  border: 0;
+  background: none;
+  color: var(--opx-muted);
+}
+.jf-opx .opx-ib[aria-pressed="true"] {
+  background: var(--opx-ink);
+  color: var(--opx-on);
+}
+.jf-opx .opx-ib[data-tone="rec"] {
+  background: var(--opx-bad);
+  color: var(--opx-on);
+}
+.jf-opx .opx-ib:disabled {
+  border-color: var(--opx-hair);
+  color: var(--opx-hair);
+}
+.jf-opx .opx-btn:active:not(:disabled),
+.jf-opx .opx-ib:active:not(:disabled),
+.jf-opx .opx-set.tap:active {
+  background: var(--opx-accent-soft);
+}
+.jf-opx .opx-btn.pri:active:not(:disabled) {
+  background: var(--opx-accent-ink);
+}
+@media (hover: hover) {
+  .jf-opx .opx-btn:hover:not(:disabled),
+  .jf-opx .opx-ib:hover:not(:disabled),
+  .jf-opx .opx-set.tap:hover {
+    background: var(--opx-accent-soft);
+  }
+  .jf-opx .opx-btn.pri:hover:not(:disabled) {
+    background: var(--opx-accent-ink);
+  }
+  .jf-opx .opx-ib[aria-pressed="true"]:hover {
+    background: var(--opx-ink);
+  }
+  .jf-opx .opx-ib[data-tone="rec"]:hover {
+    background: var(--opx-bad);
+  }
+  .jf-opx .opx-ib.plain:hover:not(:disabled) {
+    background: none;
+    color: var(--opx-ink);
+  }
+  .jf-opx .opx-tbtn:hover {
+    color: var(--opx-accent-ink);
+  }
+}
+
+/* ── frames, facts, meters ────────────────────────────────────────────────── */
+.jf-opx .opx-frame {
+  border: 1.5px solid var(--opx-ink);
+  border-radius: var(--opx-r);
+  background: var(--opx-sheet);
+}
+.jf-opx .opx-g {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.jf-opx .opx-acts {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1fr;
+  gap: 8px;
+}
+.jf-opx .opx-acts.two {
+  grid-template-columns: 1fr 1fr;
+}
+.jf-opx .opx-facts {
+  padding: 0 14px;
+  border-top: 1px solid var(--opx-ink);
+}
+.jf-opx .opx-facts > div {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+  padding: 9px 0;
+}
+.jf-opx .opx-facts > div + div {
+  border-top: 1px solid var(--opx-line);
+}
+.jf-opx .opx-facts dt {
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--opx-muted);
+  overflow-wrap: anywhere;
+}
+.jf-opx .opx-facts dd {
+  font-size: 16px;
+  line-height: 1.4;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.jf-opx .opx-meter {
+  height: 8px;
+  margin-top: 8px;
+  overflow: hidden;
+  border: 1px solid var(--opx-ink);
+  background: var(--opx-sheet);
+}
+.jf-opx .opx-meter i {
+  display: block;
+  height: 100%;
+  background: var(--opx-accent);
+  transition: width 0.3s var(--opx-ease);
+}
+/* (a look-up has no measure of how far it is: the bar runs instead of filling) */
+.jf-opx .opx-meter.run i {
+  width: 38%;
+  animation: opx-run 1.3s var(--opx-ease) infinite;
+}
+@keyframes opx-run {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(265%);
+  }
+}
+.jf-opx .opx-pin {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.jf-opx .opx-pin-b {
+  position: relative;
+  display: flex;
+  gap: 6px;
+}
+.jf-opx .opx-pin-b input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  font-size: 16px;
+  outline: none;
+}
+.jf-opx .opx-pin-b i {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 52px;
+  border: 2px solid var(--opx-ink);
+  background: var(--opx-sheet);
+}
+.jf-opx .opx-pin-b i.on::after {
+  content: "";
+  width: 9px;
+  height: 9px;
+  background: var(--opx-ink);
+}
+.jf-opx .opx-pin-b:focus-within i.at {
+  border-color: var(--opx-accent);
+}
+.jf-opx .opx-pin-b:focus-within i.at::after {
+  content: "";
+  width: 2px;
+  height: 22px;
+  background: var(--opx-accent);
+  animation: opx-blink 1s steps(2) infinite;
+}
+.jf-opx .opx-pin-b:has(input:focus-visible) {
+  outline: 2px solid var(--opx-accent);
+  outline-offset: 3px;
+}
+
+/* ── the head ─────────────────────────────────────────────────────────────── */
+.jf-opx .opx-hd {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px;
+  border-bottom: 1.5px solid var(--opx-ink);
+}
+
+/* ── the conversation: from the bottom up, the newest by the button ─────────── */
+.jf-opx .opx-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  padding: 16px;
+}
+.jf-opx .opx-body::-webkit-scrollbar,
+.jf-opx .opx-bs::-webkit-scrollbar {
+  display: none;
+}
+.jf-opx .opx-thread {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  margin-top: auto;
+}
+.jf-opx .opx-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.jf-opx .opx-bub {
+  max-width: 88%;
+  padding: 10px 13px;
+  border: 1.5px solid var(--opx-ink);
+  border-radius: var(--opx-r);
+  background: var(--opx-sheet);
+  font-size: 16px;
+  line-height: 1.45;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.jf-opx .opx-bub.mine {
+  align-self: flex-end;
+}
+.jf-opx .opx-bub.hearing {
+  border-color: var(--opx-bad);
+  background: var(--opx-bad-soft);
+  animation: opx-in 0.2s var(--opx-ease) both;
+}
+.jf-opx .opx-bub.wait {
+  color: var(--opx-bad-ink);
+}
+.jf-opx .opx-bub.theirs {
+  align-self: flex-start;
+  border-color: var(--opx-accent);
+  background: var(--opx-info-soft);
+  animation: opx-in 0.24s var(--opx-ease) both;
+}
+.jf-opx .opx-bub.theirs.bad {
+  border-color: var(--opx-bad);
+  background: var(--opx-bad-soft);
+}
+.jf-opx .opx-after {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+}
+.jf-opx .opx-after .opx-btn {
+  margin: 2px 0;
+}
+.jf-opx .opx-yes {
+  display: grid;
+  gap: 12px;
+}
+@keyframes opx-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* the card: what the Operator is doing, over the words it says about it */
+.jf-opx .opx-job {
+  overflow: hidden;
+  border: 1.5px solid var(--opx-ink);
+  border-radius: var(--opx-r);
+  background: var(--opx-sheet);
+  animation: opx-in 0.24s var(--opx-ease) both;
+}
+.jf-opx .opx-job[data-runs] {
+  border-color: var(--opx-accent);
+}
+.jf-opx .opx-jh {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px 14px;
+}
+.jf-opx .opx-jk {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1.5px solid var(--opx-ink);
+  border-radius: var(--opx-r);
+  background: var(--opx-paper);
+  transition:
+    background-color 0.2s var(--opx-ease),
+    color 0.2s var(--opx-ease);
+}
+.jf-opx .opx-job[data-runs] .opx-jk {
+  border-color: var(--opx-accent);
+  background: var(--opx-accent);
+  color: var(--opx-on);
+}
+.jf-opx .opx-jt {
+  font-size: 16px;
+  line-height: 1.3;
+  font-weight: 750;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+.jf-opx .opx-jr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 6px;
+}
+.jf-opx .opx-js {
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--opx-soft);
+}
+.jf-opx .opx-jh > .opx-ib {
+  margin: 0 -10px 0 0;
+}
+.jf-opx .opx-job > .opx-meter {
+  height: 6px;
+  margin: 0;
+  border-width: 1px 0 0;
+  border-color: var(--opx-accent);
+}
+.jf-opx .opx-steps {
+  border-top: 1px solid var(--opx-ink);
+}
+.jf-opx .opx-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 14px;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.jf-opx .opx-steps .opx-mk {
+  margin-top: 2px;
+}
+.jf-opx .opx-steps li + li {
+  border-top: 1px solid var(--opx-line);
+}
+.jf-opx .opx-steps .now {
+  background: var(--opx-accent-soft);
+  color: var(--opx-accent-ink);
+  font-weight: 750;
+}
+.jf-opx .opx-steps .todo {
+  color: var(--opx-muted);
+}
+.jf-opx .opx-note.wf {
+  padding: 10px 14px;
+  border-top: 1px solid var(--opx-line);
+}
+
+/* Messages: everything asked, by day */
+.jf-opx .opx-thread[data-opx-thread="all"] {
+  gap: 20px;
+}
+.jf-opx .opx-past {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.jf-opx .opx-who {
+  align-self: flex-end;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--opx-muted);
+  font-variant-numeric: tabular-nums;
+}
+.jf-opx .opx-day {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--opx-muted);
+}
+.jf-opx .opx-day::before,
+.jf-opx .opx-day::after {
+  content: "";
+  flex: 1 1 0;
+  height: 1px;
+  background: var(--opx-line);
+}
+.jf-opx .opx-earlier {
+  align-self: center;
+}
+.jf-opx .opx-none {
+  padding: 24px 0;
+  text-align: center;
+  color: var(--opx-muted);
+}
+
+/* rows: the menu */
+.jf-opx .opx-set {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 14px;
+  transition: background-color 0.14s var(--opx-ease);
+}
+.jf-opx .opx-set + .opx-set {
+  border-top: 1px solid var(--opx-line);
+}
+.jf-opx .opx-st {
+  display: block;
+  font-size: 16px;
+  line-height: 1.35;
+  font-weight: 700;
+}
+.jf-opx .opx-ss {
+  display: block;
+  margin-top: 2px;
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 500;
+  color: var(--opx-muted);
+}
+.jf-opx .opx-set > svg {
+  width: 18px;
+  height: 18px;
+  color: var(--opx-muted);
+}
+.jf-opx .opx-sw {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 2px;
+}
+.jf-opx .opx-sw i {
+  position: relative;
+  width: 46px;
+  height: 26px;
+  border: 2px solid var(--opx-ink);
+  border-radius: var(--opx-r);
+  background: var(--opx-paper);
+  transition: background-color 0.16s var(--opx-ease);
+}
+.jf-opx .opx-sw i::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  background: var(--opx-ink);
+  transition:
+    transform 0.16s var(--opx-ease),
+    background-color 0.16s var(--opx-ease);
+}
+.jf-opx .opx-sw[aria-checked="true"] i {
+  background: var(--opx-accent);
+}
+.jf-opx .opx-sw[aria-checked="true"] i::after {
+  transform: translateX(20px);
+  background: var(--opx-on);
+}
+
+/* ── a word about talking, by the button: how it works, or what went wrong ──── */
+.jf-opx .opx-tell {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1.5px solid var(--opx-ink);
+  border-radius: var(--opx-r);
+  background: var(--opx-sheet);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  animation: opx-in 0.2s var(--opx-ease) both;
+}
+.jf-opx p.opx-tell {
+  margin: 0 16px 12px;
+  padding: 10px 12px;
+}
+.jf-opx .opx-tell[data-bad] {
+  border-color: var(--opx-bad);
+  background: var(--opx-bad-soft);
+  color: var(--opx-bad-ink);
+}
+.jf-opx .opx-tell .opx-ib {
+  margin: -8px -8px -8px 0;
+  color: inherit;
+}
+
+/* ── the deck: Type · the button · Messages ───────────────────────────────── */
+.jf-opx .opx-deck {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
+  gap: 18px;
+  padding: 16px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+  border-top: 1.5px solid var(--opx-ink);
+}
+.jf-opx .opx-hint,
+.jf-opx .opx-mid {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.jf-opx .opx-hint {
+  justify-self: center;
+  min-width: 72px;
+  margin-top: 22px;
+}
+.jf-opx .opx-hint[aria-pressed="true"] .opx-ib {
+  background: var(--opx-ink);
+  color: var(--opx-on);
+}
+.jf-opx .opx-hint:active .opx-ib:not([data-tone]) {
+  background: var(--opx-accent-soft);
+}
+.jf-opx .opx-mid {
+  gap: 14px;
+  min-width: 108px;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-align: center;
+}
+.jf-opx .opx-dial {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 88px;
+  height: 88px;
+  border: 1.5px solid var(--opx-ink);
+  border-radius: var(--opx-r);
+  background: var(--opx-accent);
+  color: var(--opx-on);
+  box-shadow: var(--opx-lift);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition:
+    transform 0.14s var(--opx-ease),
+    box-shadow 0.14s var(--opx-ease),
+    background-color 0.14s var(--opx-ease);
+}
+.jf-opx .opx-dial svg {
+  width: 38px;
+  height: 38px;
+}
+.jf-opx .opx-dial[aria-pressed="true"],
+.jf-opx .opx-dial:active {
+  background: var(--opx-bad);
+  transform: translate(2px, 2px);
+  box-shadow: var(--opx-press);
+}
+.jf-opx .opx-dial:disabled {
+  border-color: var(--opx-hair);
+  background: var(--opx-paper);
+  color: var(--opx-hair);
+  box-shadow: none;
+  transform: none;
+}
+
+/* ── sheets ───────────────────────────────────────────────────────────────── */
+.jf-opx .opx-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: var(--opx-shade);
+  animation: opx-fade 0.16s var(--opx-ease) both;
+}
+.jf-opx .opx-bs {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  max-height: 92%;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  border-top: 2px solid var(--opx-ink);
+  background: var(--opx-sheet);
+  animation: opx-rise 0.22s var(--opx-ease) both;
+}
+.jf-opx .opx-bs:focus {
+  outline: none;
+}
+.jf-opx .opx-bs::before {
+  content: "";
+  align-self: center;
+  flex: none;
+  width: 44px;
+  height: 3px;
+  margin-top: 10px;
+  background: var(--opx-hair);
+}
+@keyframes opx-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes opx-rise {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+.jf-opx .opx-bs-h {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px 12px;
+  border-bottom: 1px solid var(--opx-ink);
+}
+.jf-opx .opx-bs-h h2 {
+  font-size: 15px;
+  line-height: 1.3;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+.jf-opx .opx-bs-b {
+  display: grid;
+  gap: 14px;
+  padding: 16px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+}
+.jf-opx .opx-field {
+  display: grid;
+  gap: 6px;
+}
+.jf-opx .opx-field > span {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.jf-opx .opx-field textarea {
+  display: block;
+  width: 100%;
+  min-height: 96px;
+  margin: 0;
+  padding: 12px;
+  resize: none;
+  border: 1.5px solid var(--opx-ink);
+  border-radius: var(--opx-r);
+  background: var(--opx-sheet);
+  color: var(--opx-ink);
+  caret-color: var(--opx-accent);
+  font: 500 16px/1.45 var(--opx-sans);
+}
+.jf-opx .opx-field textarea::placeholder {
+  color: var(--opx-muted);
+  opacity: 1;
+}
+.jf-opx .opx-field textarea:focus {
+  outline: 2px solid var(--opx-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jf-opx *,
+  .jf-opx *::before,
+  .jf-opx *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .jf-opx .opx-meter.run i {
+    width: 100%;
+    opacity: 0.35;
+  }
+}

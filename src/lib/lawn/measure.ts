@@ -3,6 +3,7 @@
 // beds, the trees standing in the lawn to mow around, the edges by what the lawn meets (pavement edged hard, beds
 // edged soft, the house trimmed along its foundation, the lot line trimmed along a fence), slope from lidar, and how
 // far the numbers can be trusted. Areas come from pixel counts; lengths from the smoothed outlines. Pure.
+import type { ClearingRead } from "./clearing";
 import type { Grid, Pt } from "./geo";
 import { distanceTo, ftPerPx } from "./geo";
 import { CLS } from "./classify";
@@ -28,6 +29,15 @@ export type YardMeasures = {
   /** The maintained yard as one area (lawn, beds, pool, house and the paving beside them, gaps under 12 ft closed) —
    *  the outline on the map (2026-10-19). */
   yardSqft?: number;
+  /** Ground the contractor drew to be cleared — brush, small trees (2026-11-17); absent on yards measured before. */
+  clearSqft?: number;
+  /** What stands on that ground, read from the tree-height map (lib/lawn/clearing); absent with no map there. */
+  clearing?: ClearingRead;
+  /** Where gravel goes, the paving to pressure wash, and the roofs to wash or treat — each as drawn, seen from above
+   *  (a roof before its slope) (2026-11-20); absent on yards measured before. */
+  gravelSqft?: number;
+  washSqft?: number;
+  roofSqft?: number;
   /** Tree crowns over the lawn: the grass under them is mowed too, but can't be seen from the air. */
   canopyOverLawnSqft: number;
   hardSqft: number;

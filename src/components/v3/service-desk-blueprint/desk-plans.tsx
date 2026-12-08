@@ -57,7 +57,10 @@ export function PlansTab() {
               <b>You get reminded:</b> a heads-up before each visit, a daily digest, unsigned plans and late bills on the Today tab. The client hears two weeks before a visit.
             </li>
             <li>
-              <b>At the end it renews</b> on its own (or ends, if you turn auto-renew off). You hear 30 days ahead.
+              <b>At the end it renews</b> on its own (or ends, if you turn auto-renew off). You hear 30 days ahead — and so does the client, with the price and a button to turn renewal off.
+            </li>
+            <li>
+              <b>The client sees the terms in plain words</b> before signing: what they pay and the year&apos;s total, that it renews, that repairs and parts are not included, and how to cancel. They get a copy by email. On their plan page they can turn renewal off themselves or ask to cancel — a request to cancel lands here as a reminder for you.
             </li>
           </ol>
         </section>
@@ -302,6 +305,7 @@ function TemplateForm({ t, onDone }: { t?: ServiceDeskData["templates"][number];
       <label className={cx("fld", "wide")}>
         <span className={cx("lbl")}>What it includes, one per line</span>
         <textarea name="benefits" className={cx("ta")} defaultValue={t?.benefits.join("\n") ?? ""} />
+        <span className={cx("hint")} data-plan-hint>Keep it to visits, discounts and priority — and only what you can keep (&ldquo;24-hour response&rdquo; is a promise). A plan that promises free repairs or parts is a service contract, which many states license; a maintenance plan is not.</span>
       </label>
       <div className={cx("acts", "wide")}>
         <button className={cx("btn", "btn-primary", "btn--sm")} type="submit" disabled={!!busy}>

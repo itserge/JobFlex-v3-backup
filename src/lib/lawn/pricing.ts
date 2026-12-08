@@ -9,8 +9,21 @@
 // 1–2 $99–264) scaled by the JobFlex city index — matched by the LAWN's size, not the lot's (2026-10-19: a 6-acre wooded
 // lot with 4,000 sq ft of lawn is a quarter-acre mow), and the cleanups by the yard's own size and its own trees. Every
 // number a company can set is in LawnSettings; the defaults are the research's middle. Pure.
+//
+// GRAVEL, PRESSURE WASHING, ROOF WASHING AND ROOF TREATMENT (2026-11-20 — owner: "if something needs to be regraveled
+// or add gravel, like driveways or something else, that you can measure and this is where the gravel will be, and also
+// pressure washing driveways. And pressure washing the roofs. And roof treatment"). Gravel is priced like mulch — the
+// cubic yards the area takes at its depth (area × inches ÷ 324, a tenth over for the edges and settling), spread and
+// raked at 1.5 cu yd a person-hour, the stone at the company's cost a yard with its markup, one delivery; a new layer
+// (3 in and up) is compacted, which is the machine's fee. The three washes are priced the way that trade prices them —
+// by the square foot, at the company's own figure — because the market does: driveways and walks $0.30–0.55 a sq ft
+// (Angi / HomeAdvisor 2026; the rate eases on big areas, as HomeGuide notes), a roof $0.20–0.75 a sq ft washed (This
+// Old House 2026; soft wash on shingles), a moss-prevention treatment $100–250 a roof (HomeGuide, This Old House). A
+// roof is drawn from above, so its real surface is that area times its slope (a 4/12 roof 1.05, 6/12 1.12, 9/12
+// 1.25); a steep roof and a second or third story slow the work and are priced for it.
 import type { YardMeasures } from "./measure";
 import { climateFor, mowVisits, type StateClimate } from "./season";
+import { clearingWork, treeKind, type TreeCounts } from "./clearing";
 
 export type Mower = "21" | "36" | "48" | "52wb" | "61rider" | "72rider";
 export const MOWERS: Array<{ id: Mower; name: string; rate: [number, number, number] }> = [
@@ -57,6 +70,12 @@ export type LawnSettings = {
   haulFee: number;
   /** Aerator / dethatcher on the trailer: a charge a job for the machine. */
   equipmentFee: number;
+  /** Driveway gravel (crushed rock), the company's cost a cubic yard. */
+  gravelCostPerYd: number;
+  /** Pressure washing drives, walks and patios; washing a roof; a moss treatment on a roof — dollars a square foot. */
+  washPerSqft: number;
+  roofWashPerSqft: number;
+  roofTreatPerSqft: number;
 };
 
 export const DEFAULT_LAWN_SETTINGS: LawnSettings = {
@@ -72,7 +91,37 @@ export const DEFAULT_LAWN_SETTINGS: LawnSettings = {
   materialMarkupPct: 30,
   haulFee: 55,
   equipmentFee: 45,
+  gravelCostPerYd: 45,
+  washPerSqft: 0.4,
+  roofWashPerSqft: 0.38,
+  roofTreatPerSqft: 0.1,
 };
+
+/** GRAVEL: how deep it goes down. */
+export type GravelDepth = 2 | 3 | 4;
+export const GRAVEL_DEPTHS: GravelDepth[] = [2, 3, 4];
+/** Hand work: a wheelbarrow and a rake from the pile the truck leaves. */
+const GRAVEL_YD_PER_HR = 1.5;
+const GRAVEL_RAKE_SQFT_PER_HR = 2500;
+/** Cubic yards for an area at a depth, a tenth over, to the half yard. */
+export const gravelYards = (sqft: number, depthIn: number): number => (sqft > 0 ? Math.max(0.5, Math.ceil(((sqft * depthIn) / 324) * 1.1 * 2) / 2) : 0);
+/** Crushed rock weighs about 1.4 tons a cubic yard — what the quarry's ticket says. */
+export const gravelTons = (yd: number): number => Math.round(yd * 1.4 * 10) / 10;
+
+/** A ROOF: how steep it is (what the photo can't see), and how much grows on it. */
+export type RoofPitch = "low" | "medium" | "steep";
+export type RoofMoss = "light" | "heavy";
+export const ROOF_PITCH: Record<RoofPitch, { rise: string; /** Surface over the area seen from above. */ slope: number; /** Slower, roped work. */ work: number }> = {
+  low: { rise: "4/12", slope: 1.05, work: 1 },
+  medium: { rise: "6/12", slope: 1.12, work: 1 },
+  steep: { rise: "9/12 and up", slope: 1.25, work: 1.25 },
+};
+/** A roof's real surface from its outline seen from above. */
+export const roofSurface = (planSqft: number, pitch: RoofPitch): number => Math.round(planSqft * ROOF_PITCH[pitch].slope);
+/** A second story is a longer ladder and more hose; a third, more again. */
+const storyWork = (stories: number) => (stories >= 3 ? 1.25 : stories === 2 ? 1.1 : 1);
+/** A wash's price a square foot eases on a big area: full to 600 sq ft, a fifth less from 3,000 up. */
+const washEase = (sqft: number) => 1 - 0.2 * Math.min(1, Math.max(0, (sqft - 600) / 2400));
 
 export type Difficulty = "easy" | "moderate" | "difficult";
 
@@ -137,7 +186,13 @@ export type ServiceId =
   | "irrigationStart"
   | "irrigationBlowout"
   | "gutters"
-  | "snow";
+  | "snow"
+  | "clearing"
+  | "gravel"
+  | "pressureWash"
+  | "roofWash"
+  | "roofTreat";
+export const SERVICE_IDS: ServiceId[] = ["mow", "fert", "aerate", "overseed", "dethatch", "springCleanup", "fallCleanup", "mulch", "bedWeeding", "shrubs", "hedges", "irrigationStart", "irrigationBlowout", "gutters", "snow", "clearing", "gravel", "pressureWash", "roofWash", "roofTreat"];
 
 /** Units the proposal speaks. */
 export type LawnUnit = "visit" | "application" | "sqft" | "cu yd" | "ea" | "ln ft" | "lot" | "push";
@@ -157,8 +212,33 @@ export type PricedService = {
   hours: number;
   /** What the market charges for the same, when the research has a number. */
   market?: { low: number; high: number; basis: string };
+  /** The estimator's own price, when the contractor typed theirs over it (lib/lawn/job). */
+  suggested?: number;
   /** Maintenance (a service), install (an improvement) or materials — sales tax treats them apart in some states. */
   taxClass: "service" | "install";
+};
+
+/** One visit and one payment, or a regular service billed by the month (2026-11-17 — owner: "if it's just a one-time
+ *  job, they should understand this. Or if they want to offer the plan"). */
+export type JobType = "once" | "plan";
+export type PriceMap = Partial<Record<ServiceId, number>>;
+
+/** LAND CLEARING (2026-11-17 — owner: "add option for clearing the land. Either it's brushes, small trees, they can
+ *  take a look on the map and send the estimate, measure the area"). Priced like the rest, by the crew's time: a
+ *  brush mower through tall grass and weeds about 5,000 sq ft a person-hour, thick brush and blackberries cut and
+ *  raked about 1,500, brush with small trees (trunks under 6 in — chainsaw, limb, drag) about 600; a trailer load of
+ *  debris for every 6,000 sq ft of brush or 3,000 of small trees, three quarters of a person-hour to load each. The
+ *  market check is LawnLove's 2026 guide by the acre — brush removal $330–630, lightly wooded $580–2,100, heavily
+ *  wooded $3,300–5,600 — shown from a quarter acre up: a smaller patch is a crew's half day, not a slice of an acre. */
+/** "auto" (2026-11-17 — owner: "understand how heavy is it forested … how many trees … evaluate what needs to be
+ *  done"): as the tree-height map reads the ground (lib/lawn/clearing) — the trees counted by size, the brush and
+ *  the open ground measured, the work summed from them. With no map there, or a level picked by hand, the three
+ *  plain levels below. The contractor's own tree count, typed, is priced on top of either. */
+export type ClearLevel = "auto" | "grass" | "brush" | "trees";
+export const CLEARING: Record<Exclude<ClearLevel, "auto">, { sqftPerHr: number; loadSqft: number; market: [number, number]; word: string; basis: string }> = {
+  grass: { sqftPerHr: 5000, loadSqft: 0, market: [330, 630], word: "tall grass and weeds", basis: "LawnLove 2026, brush removal $330–630 an acre" },
+  brush: { sqftPerHr: 1500, loadSqft: 6000, market: [580, 2100], word: "thick brush and blackberries", basis: "LawnLove 2026, lightly wooded $580–2,100 an acre" },
+  trees: { sqftPerHr: 600, loadSqft: 3000, market: [2100, 5600], word: "brush with small trees (trunks under 6 in)", basis: "LawnLove 2026, $2,100–5,600 an acre, between lightly and heavily wooded" },
 };
 
 export type ServiceOptions = {
@@ -173,9 +253,19 @@ export type ServiceOptions = {
   stories: number;
   /** Snow: pushes a season (a contract) — 0 for none. */
   snowPushes: number;
+  /** One visit, or a regular service. */
+  jobType: JobType;
+  /** The contractor's own prices, typed over the estimator's — kept apart for a one-time job and for a plan. */
+  prices: Record<JobType, PriceMap>;
+  /** What stands on the ground to clear, and whether the debris is hauled off. */
+  clearing: { level: ClearLevel; haul: boolean; /** Grind the stumps out (else cut low). */ stumps: boolean; /** The contractor's own count, over the photo's; null = as read. */ trees: TreeCounts | null };
+  /** Gravel: a top-up (2 in), a fresh layer (3 in) or a new drive (4 in). */
+  gravelDepthIn: GravelDepth;
+  /** The roof: its slope, and how much moss is on it. */
+  roof: { pitch: RoofPitch; moss: RoofMoss };
 };
 
-export const DEFAULT_OPTIONS: ServiceOptions = { frequency: "weekly", fertRounds: 5, mulchDepthIn: 2, shrubs: { small: 0, medium: 0, large: 0 }, hedgeFaceSqft: 0, irrigationZones: 0, stories: 1, snowPushes: 0 };
+export const DEFAULT_OPTIONS: ServiceOptions = { frequency: "weekly", fertRounds: 5, mulchDepthIn: 2, shrubs: { small: 0, medium: 0, large: 0 }, hedgeFaceSqft: 0, irrigationZones: 0, stories: 1, snowPushes: 0, jobType: "plan", prices: { once: {}, plan: {} }, clearing: { level: "auto", haul: true, stumps: false, trees: null }, gravelDepthIn: 2, roof: { pitch: "medium", moss: "light" } };
 
 export type PricingContext = {
   measures: YardMeasures;
@@ -381,6 +471,150 @@ export function priceYard(ctx: PricingContext): LawnQuote {
     const per = Math.max(45 * lf, round5((35 + area * 0.03) * lf));
     push({ id: "snow", name: "Snow clearing", desc: `Driveway and walks (about ${area.toLocaleString("en-US")} sq ft) cleared after each snowfall of 2" or more; salt billed apart`, unitPrice: per, unit: "push", qty: o.snowPushes, labor: 0.85, hours: area / 3000 + 0.2, market: { low: money(45 * lf), high: money(160 * lf), basis: "LawnStarter 2025, per visit" }, taxClass: "service" });
   }
+  // Land clearing: the ground drawn to clear, by what stands on it. A one-time job, never a plan's visit.
+  const clearSqft = m.clearSqft ?? 0;
+  if (clearSqft > 0) {
+    const acres = clearSqft / 43560;
+    const sq = clearSqft.toLocaleString("en-US");
+    const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+    // As the height map reads it (when it is asked and there is one); the contractor's own count over either.
+    const read = o.clearing.level === "auto" ? (m.clearing ?? null) : null;
+    const level = o.clearing.level === "auto" ? "brush" : o.clearing.level;
+    const counts = o.clearing.trees ?? read?.trees ?? null;
+    if (read || counts) {
+      // The ground: the read's own shares, held to the area as drawn; or the level picked, over all of it.
+      const f = read && read.sqft > 0 ? clearSqft / read.sqft : 1;
+      const ground = read ? { openSqft: read.openSqft * f, brushSqft: read.brushSqft * f, canopySqft: read.canopySqft * f } : level === "grass" ? { openSqft: clearSqft, brushSqft: 0, canopySqft: 0 } : { openSqft: 0, brushSqft: clearSqft, canopySqft: 0 };
+      const trees = counts ?? { small: 0, medium: 0, large: 0 };
+      const work = clearingWork(ground, trees, o.clearing);
+      const n = trees.small + trees.medium + trees.large;
+      const hours = work.hours + stopHrs;
+      const price = Math.max(s.minimumStop * 2, round5(hours * rate + work.machines * s.equipmentFee + work.loads * s.haulFee + work.stumpDollars * lf));
+      const parts = [trees.small ? `${trees.small} small under 25 ft` : "", trees.medium ? `${trees.medium} medium 25–60 ft` : "", trees.large ? `${trees.large} large over 60 ft` : ""].filter(Boolean);
+      const kind = read ? treeKind(read.needles) : null;
+      const wooded = read ? { open: "open ground", light: "lightly wooded", moderate: "moderately wooded", heavy: "heavily wooded" }[read.density] : "";
+      const range = read ? ({ open: [330, 630], light: [580, 2100], moderate: [2100, 3300], heavy: [3300, 5600] } as const)[read.density] : CLEARING[level].market;
+      push({
+        id: "clearing",
+        name: "Land clearing",
+        desc: [
+          `Clear ${sq} sq ft${read ? ` — ${wooded}, ${Math.round(read.cover * 100)}% under trees` : ` of ${CLEARING[level].word}`}`,
+          n ? `about ${plural(n, "tree")} (${parts.join(", ")}${kind ? `; ${kind === "needles" ? "mostly evergreen" : kind === "leaves" ? "mostly leafy" : "evergreen and leafy mixed"}` : ""}) felled, limbed and bucked` : "",
+          ground.brushSqft + ground.canopySqft > 0 ? `${Math.round(ground.brushSqft + ground.canopySqft).toLocaleString("en-US")} sq ft of brush and undergrowth cut` : "the grass and weeds mown down",
+          work.loads ? `debris loaded and hauled away (about ${plural(work.loads, "trailer load")})` : "debris chipped or piled on site",
+          work.stumps ? `${plural(work.stumps, "stump")} ground out` : n ? "stumps cut low, not ground out" : "",
+          read?.nearBuilding ? `${plural(read.nearBuilding, "tree")} within reach of a building taken down in sections` : "",
+          trees.large ? `the large ${trees.large === 1 ? "tree" : "trees"} felled by a tree crew` : "",
+        ]
+          .filter(Boolean)
+          .join("; "),
+        unitPrice: price,
+        unit: "lot",
+        qty: 1,
+        labor: 0.8,
+        hours: Math.round(hours * 100) / 100,
+        ...(clearSqft >= 10890 ? { market: { low: money(acres * range[0] * lf), high: money(acres * range[1] * lf), basis: read ? `LawnLove 2026, ${wooded} land $${range[0].toLocaleString("en-US")}–${range[1].toLocaleString("en-US")} an acre` : CLEARING[level].basis } } : {}),
+        taxClass: "service",
+      });
+    } else {
+      const c = CLEARING[level];
+      const loads = o.clearing.haul && c.loadSqft ? Math.ceil(clearSqft / c.loadSqft) : 0;
+      const hours = clearSqft / c.sqftPerHr + loads * 0.75 + stopHrs;
+      const price = Math.max(s.minimumStop * 2, round5(hours * rate + (level === "grass" ? 0 : s.equipmentFee) + loads * s.haulFee));
+      push({
+        id: "clearing",
+        name: "Land clearing",
+        desc: `Clear ${sq} sq ft of ${c.word}: cut to the ground, ${loads ? `loaded and hauled away (${plural(loads, "trailer load")})` : level === "grass" ? "mulched where it falls" : "piled on site"}; stumps cut low, not ground out`,
+        unitPrice: price,
+        unit: "lot",
+        qty: 1,
+        labor: 0.8,
+        hours: Math.round(hours * 100) / 100,
+        ...(clearSqft >= 10890 ? { market: { low: money(acres * c.market[0] * lf), high: money(acres * c.market[1] * lf), basis: c.basis } } : {}),
+        taxClass: "service",
+      });
+    }
+  }
+  // The washes' and the roof's per-square-foot figures: the company's own as set, else the default at this city's index.
+  const own = (dollars: number) => (ctx.ownRate ? dollars : dollars * lf);
+  const sqw = (n: number) => Math.round(n).toLocaleString("en-US");
+  // Gravel: the cubic yards the area takes at its depth, spread and raked; a new layer compacted.
+  const gravelSqft = m.gravelSqft ?? 0;
+  if (gravelSqft > 0) {
+    const depth = o.gravelDepthIn;
+    const yd = gravelYards(gravelSqft, depth);
+    const compact = depth >= 3;
+    const hours = yd / GRAVEL_YD_PER_HR + gravelSqft / GRAVEL_RAKE_SQFT_PER_HR + stopHrs;
+    const price = Math.max(s.minimumStop * 3, round5(hours * rate + yd * s.gravelCostPerYd * mk + s.deliveryFee + (compact ? s.equipmentFee : 0)));
+    // The market's $1–3 a square foot is a new 4-inch drive; a thinner layer in proportion.
+    const k = depth / 4;
+    push({
+      id: "gravel",
+      name: depth === 2 ? "Gravel top-up, 2 in" : `Gravel, ${depth} in deep`,
+      desc: `${yd} cu yd (about ${gravelTons(yd)} tons) of crushed rock over ${sqw(gravelSqft)} sq ft, ${depth} in deep — delivered, spread and raked to grade${compact ? ", then compacted" : ""}; ${depth === 2 ? "a top-up over the gravel that is there" : "weeds and soft spots dealt with first"}`,
+      unitPrice: price,
+      unit: "lot",
+      qty: 1,
+      labor: Math.min(0.9, Math.max(0.1, Math.round(((hours * rate) / price) * 100) / 100)),
+      hours: Math.round(hours * 100) / 100,
+      market: { low: money(gravelSqft * 1 * k * lf), high: money(gravelSqft * 3 * k * lf), basis: `Angi / LawnStarter 2026, a gravel drive $1–3 a sq ft installed at 4 in${depth === 4 ? "" : `; ${depth} in in proportion`}` },
+      taxClass: "install",
+    });
+  }
+  // Pressure washing: the paving drawn — a surface cleaner on the flat, the wand along the edges, rinsed down.
+  const washSqft = m.washSqft ?? 0;
+  if (washSqft > 0) {
+    const hours = washSqft / 1000 + 0.5 + stopHrs / s.crewSize;
+    push({
+      id: "pressureWash",
+      name: "Pressure washing",
+      desc: `${sqw(washSqft)} sq ft of driveway, walks and paving pressure washed — a surface cleaner on the flat, the edges and joints by wand, rinsed down; plants and doors kept clear of the spray`,
+      unitPrice: round5(Math.max(s.minimumStop * 2.5, washSqft * own(s.washPerSqft) * washEase(washSqft))),
+      unit: "lot",
+      qty: 1,
+      labor: 0.85,
+      hours: Math.round(hours * 100) / 100,
+      market: { low: money(washSqft * 0.3 * lf), high: money(washSqft * 0.55 * lf), basis: "Angi / HomeAdvisor 2026, a driveway $0.30–0.55 a sq ft" },
+      taxClass: "service",
+    });
+  }
+  // The roof: washed, and treated against moss. Drawn from above; the slope makes it bigger, the stories and the
+  // slope make it slower.
+  const roofPlan = m.roofSqft ?? 0;
+  if (roofPlan > 0) {
+    const pitch = ROOF_PITCH[o.roof.pitch];
+    const roof = roofSurface(roofPlan, o.roof.pitch);
+    const work = pitch.work * storyWork(o.stories);
+    const heavy = o.roof.moss === "heavy";
+    const how = `${o.stories}-story, ${pitch.rise} slope`;
+    const washH = (roof / (heavy ? 350 : 500)) * work + 1;
+    push({
+      id: "roofWash",
+      name: "Roof washing",
+      desc: `${sqw(roof)} sq ft of roof (${how}) washed — ${heavy ? "the heavy moss brushed and washed off" : "moss, algae and dirt washed off"} at a pressure the roofing takes (soft wash on shingles), the wash-off rinsed from the walls, gutters and walks`,
+      unitPrice: Math.max(s.minimumStop * 5, round5(roof * own(s.roofWashPerSqft) * (heavy ? 1.4 : 1) * work * washEase(roof))),
+      unit: "lot",
+      qty: 1,
+      labor: 0.85,
+      hours: Math.round(washH * 100) / 100,
+      market: { low: money(roof * 0.2 * lf), high: money(roof * 0.75 * lf), basis: "This Old House 2026, roof cleaning $0.20–0.75 a sq ft" },
+      taxClass: "service",
+    });
+    const treatH = (roof / 2000) * work + 0.5;
+    const size = Math.max(1, roof / 2000);
+    push({
+      id: "roofTreat",
+      name: "Roof moss treatment",
+      desc: `A moss and algae treatment applied over ${sqw(roof)} sq ft of roof (${how}) — it works with the rain over the following weeks and keeps new growth off; the plants below rinsed`,
+      unitPrice: Math.max(s.minimumStop * 3, round5(roof * own(s.roofTreatPerSqft) * work)),
+      unit: "lot",
+      qty: 1,
+      labor: 0.6,
+      hours: Math.round(treatH * 100) / 100,
+      market: { low: money(100 * size * lf), high: money(250 * size * lf), basis: `HomeGuide / This Old House, a moss-prevention treatment $100–250 a roof${size > 1 ? ", scaled to this roof" : ""}` },
+      taxClass: "service",
+    });
+  }
   return { mower, difficulty: diff, climate, visits, services: out, rate };
 }
 
@@ -407,6 +641,11 @@ export function cleanLawnSettings(raw: unknown): LawnSettings {
     materialMarkupPct: clampNum(o.materialMarkupPct, 0, 300, d.materialMarkupPct),
     haulFee: clampNum(o.haulFee, 0, 1000, d.haulFee),
     equipmentFee: clampNum(o.equipmentFee, 0, 1000, d.equipmentFee),
+    // Rates saved before 2026-11-20 carry none of these: the defaults.
+    gravelCostPerYd: clampNum(o.gravelCostPerYd, 0, 500, d.gravelCostPerYd),
+    washPerSqft: clampNum(o.washPerSqft, 0.01, 10, d.washPerSqft),
+    roofWashPerSqft: clampNum(o.roofWashPerSqft, 0.01, 10, d.roofWashPerSqft),
+    roofTreatPerSqft: clampNum(o.roofTreatPerSqft, 0.01, 10, d.roofTreatPerSqft),
   };
 }
 
@@ -423,5 +662,29 @@ export function cleanOptions(raw: unknown): ServiceOptions {
     irrigationZones: Math.round(clampNum(o.irrigationZones, 0, 60, 0)),
     stories: Math.round(clampNum(o.stories, 1, 4, d.stories)),
     snowPushes: Math.round(clampNum(o.snowPushes, 0, 60, 0)),
+    jobType: o.jobType === "once" ? "once" : "plan",
+    prices: { once: cleanPrices((o.prices as Record<string, unknown> | undefined)?.once), plan: cleanPrices((o.prices as Record<string, unknown> | undefined)?.plan) },
+    clearing: (() => {
+      const c = (o.clearing && typeof o.clearing === "object" ? o.clearing : {}) as Record<string, unknown>;
+      const t = (c.trees && typeof c.trees === "object" ? c.trees : null) as Record<string, unknown> | null;
+      const n = (v: unknown) => Math.round(clampNum(v, 0, 5000, 0));
+      return { level: c.level === "grass" || c.level === "trees" || c.level === "brush" ? c.level : "auto", haul: c.haul !== false, stumps: c.stumps === true, trees: t ? { small: n(t.small), medium: n(t.medium), large: n(t.large) } : null };
+    })(),
+    gravelDepthIn: o.gravelDepthIn === 3 ? 3 : o.gravelDepthIn === 4 ? 4 : 2,
+    roof: (() => {
+      const r = (o.roof && typeof o.roof === "object" ? o.roof : {}) as Record<string, unknown>;
+      return { pitch: r.pitch === "low" || r.pitch === "steep" ? r.pitch : "medium", moss: r.moss === "heavy" ? "heavy" : "light" };
+    })(),
   };
+}
+
+/** The contractor's own prices off the wire: known services only, a price a job could carry. */
+function cleanPrices(raw: unknown): PriceMap {
+  const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const out: PriceMap = {};
+  for (const id of SERVICE_IDS) {
+    const n = typeof o[id] === "number" ? (o[id] as number) : NaN;
+    if (Number.isFinite(n) && n >= 0 && n <= 1_000_000) out[id] = Math.round(n * 100) / 100;
+  }
+  return out;
 }

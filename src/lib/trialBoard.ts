@@ -16,10 +16,10 @@ export const CALENDAR_DAYS = 14;
 export const RECENT_DAYS = 7;
 
 /** How the trial began: a card taken at signup, no card (the card-less signup), a comp, or no trial at all. */
-export type TrialKind = "card" | "nocard" | "comp" | "none";
+export type TrialKind = "card" | "nocard" | "comp" | "admin" | "none";
 export type TrialPhase = "trial" | "paying" | "failed" | "left" | "free" | "unknown";
 /** How a paying account came to pay. */
-export type PaidHow = "card-at-signup" | "card-added" | "card-after-end" | "paid-at-signup" | "paid-early";
+export type PaidHow = "card-at-signup" | "card-added" | "card-after-end" | "paid-at-signup" | "paid-early" | "paid-after-failing";
 
 export interface TrialWork {
   proposals: number;
@@ -56,12 +56,19 @@ export interface BoardAccount {
   canceledAt: number | null;
   /** The subscription row's last change — when a plan paid before its trial was up, the nearest record of when. */
   subUpdatedAt: number | null;
+  /** An admin trial running now (lib/adminTrial — a grant flagged `trial`): its end. Counted apart, never as a trial. */
+  adminTrialEndsAt?: number | null;
   /** The card-less trial's record (lib/trialState), when the account started one. */
   cardless: { startedAt: number | null; endsAt: number | null; cardAt: number | null; endedAt: number | null; restartedAt: number | null; test: boolean } | null;
   monthlyCents: number | null;
   chance: number | null;
   tierLabel: string | null;
   work: TrialWork;
+  /** The first charge after the trial failed (PaymentFailure, isTrialEnd — lib/paymentFailures): when the first try
+   *  failed, how many tries failed, and when it was paid in the end (null while it is not). 2026-11-29: a payer whose
+   *  first charge failed was dated by the trial's end, days before the money came — and one whose trial date had been
+   *  erased read "Paid at signup, no trial", dated by its sign-up. */
+  firstCharge?: { failedAt: number; tries: number; paidAt: number | null } | null;
 }
 
 export interface BoardRow extends BoardAccount {
@@ -111,13 +118,14 @@ const phaseOf = (status: string): TrialPhase => {
 export function classify(a: BoardAccount, now: number): BoardRow {
   const status = (a.status || "").trim().toUpperCase();
   const c = a.cardless;
+  // A failed first charge after a trial proves there was a trial, whatever the row's date says.
   const kind: TrialKind =
-    a.provider.toUpperCase() === "MANUAL" ? "comp" : c ? "nocard" : a.hasStripeSub && (a.trialEndsAt !== null || status === "TRIALING") ? "card" : "none";
+    a.provider.toUpperCase() === "MANUAL" ? (a.adminTrialEndsAt ? "admin" : "comp") : c ? "nocard" : a.hasStripeSub && (a.trialEndsAt !== null || status === "TRIALING" || !!a.firstCharge) ? "card" : "none";
   let phase = phaseOf(status);
   // The daily sweep ended a card-less trial before the subscription row caught up.
   if (kind === "nocard" && c?.endedAt && !c.restartedAt && phase === "trial") phase = "left";
   const isTrial = kind === "card" || kind === "nocard";
-  const trialEnd = isTrial ? a.trialEndsAt ?? c?.endsAt ?? null : null;
+  const trialEnd = isTrial ? a.trialEndsAt ?? c?.endsAt ?? a.firstCharge?.failedAt ?? null : null;
   const trialStart = isTrial ? c?.startedAt ?? a.createdAt : null;
   const trialDays = trialStart !== null && trialEnd !== null ? Math.max(1, Math.round((trialEnd - trialStart) / DAY_MS)) : null;
   const dayOfTrial =
@@ -129,7 +137,11 @@ export function classify(a: BoardAccount, now: number): BoardRow {
   let paidFrom: number | null = null;
   let paidHow: PaidHow | null = null;
   if (phase === "paying") {
-    if (kind === "nocard" && c?.restartedAt) {
+    if (isTrial && a.firstCharge?.paidAt) {
+      // Paying since the day the money came, not the trial's end it failed on.
+      paidFrom = a.firstCharge.paidAt;
+      paidHow = "paid-after-failing";
+    } else if (kind === "nocard" && c?.restartedAt) {
       paidFrom = c.restartedAt;
       paidHow = "card-after-end";
     } else if (isTrial && trialEnd !== null && trialEnd <= now) {
@@ -229,6 +241,9 @@ export interface TrialBoard {
   left: string[];
   /** Test-mode trials, left out of every count. */
   tests: number;
+  /** ADMIN TRIALS WITHOUT A CARD (lib/adminTrial, 2026-11-20) — a line of their own, in no trial count, no payer list
+   *  and no conversion rate: an admin's gift is not a signup's trial. The soonest end first. */
+  adminTrials: { total: number; orgIds: string[] };
   headline: string;
 }
 
@@ -316,7 +331,7 @@ export function buildTrialBoard(accounts: readonly BoardAccount[], now: number):
   const decided = { day: tally(within(DAY_MS)), week: tally(decidedRows.filter((r) => (r.decidedAt as number) >= since)) };
 
   const startedPaying = counted
-    .filter((r) => r.phase === "paying" && r.kind !== "comp")
+    .filter((r) => r.phase === "paying" && r.kind !== "comp" && r.kind !== "admin")
     .sort((a, b) => (b.paidFrom ?? 0) - (a.paidFrom ?? 0))
     .map((r) => r.orgId);
   const reach = now - CALENDAR_DAYS * DAY_MS;
@@ -337,6 +352,10 @@ export function buildTrialBoard(accounts: readonly BoardAccount[], now: number):
     startedPaying,
     left,
     tests: rows.filter((r) => r.test).length,
+    adminTrials: (() => {
+      const admin = rows.filter((r) => r.kind === "admin").sort((a, b) => (a.adminTrialEndsAt ?? 0) - (b.adminTrialEndsAt ?? 0));
+      return { total: admin.length, orgIds: admin.map((r) => r.orgId) };
+    })(),
   };
   return { ...board, headline: boardHeadline(board) };
 }
@@ -406,6 +425,7 @@ export const PAID_HOW_LABEL: Record<PaidHow, string> = {
   "card-after-end": "No card at signup — paid after the trial ended",
   "paid-at-signup": "Paid at signup, no trial",
   "paid-early": "Paid before the trial was up",
+  "paid-after-failing": "Card failed when the trial ended — paid later",
 };
 
 /** Why a trial ended without paying, in words. */

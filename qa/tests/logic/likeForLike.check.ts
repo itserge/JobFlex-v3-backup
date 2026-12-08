@@ -2,7 +2,7 @@
 // roof the aerial data calls "Tile" must start as tile, the shingle default
 // stays for an unknown material, and the underlayment follows the family.
 //   npx tsx qa/tests/logic/likeForLike.check.ts
-import { BUILTIN_LISTS, familyOfMaterial, likeForLikeSystem } from "../../../src/lib/roofPackage/catalog";
+import { BUILTIN_LISTS, familyOfMaterial, likeForLikeSystem, systemIdForMaterial } from "../../../src/lib/roofPackage/catalog";
 import { defaultSpec, underlaymentForFamily, type RoofFacts } from "../../../src/lib/roofPackage/takeoff";
 
 const facts = (m: string | null): RoofFacts => ({
@@ -33,6 +33,19 @@ const noTile = { systems: BUILTIN_LISTS.systems.filter((s) => s.family !== "tile
 check("catalog without tile falls back to the shingle default", defaultSpec(facts("Tile"), noTile).systemId === "architectural" && likeForLikeSystem("tile", noTile) === null);
 const clayFirst = { systems: [BUILTIN_LISTS.systems.find((s) => s.id === "clay_tile")!, ...BUILTIN_LISTS.systems.filter((s) => s.id !== "clay_tile" && s.id !== "concrete_tile")], underlayments: BUILTIN_LISTS.underlayments };
 check("catalog with only clay tile starts as clay", defaultSpec(facts("Tile"), clayFirst).systemId === "clay_tile");
+// 2026-11-27 (owner: "if its tile roof then suggest tile material … make it smart"): like for like down to the very
+// material — a clay roof stays clay, stone-coated steel stays stone-coated; a word that names only the family keeps
+// the family's usual one.
+const opens = (w: string) => defaultSpec(facts(w), BUILTIN_LISTS).systemId;
+const exact: Array<[string, string]> = [
+  ["Clay tile", "clay_tile"], ["Terracotta barrel tile", "clay_tile"], ["Spanish tile", "clay_tile"], ["Concrete tile", "concrete_tile"], ["Concrete barrel tile", "concrete_tile"],
+  ["Tile", "concrete_tile"], ["roof_material_tile", "concrete_tile"], ["Stone-coated steel", "stone_coated_steel"], ["Standing-seam metal", "standing_seam"], ["Metal panel", "metal_panel"],
+  ["Corrugated metal", "metal_panel"], ["Metal shingle", "metal_shingle"], ["Metal", "standing_seam"], ["Wood shake", "cedar_shake"], ["Wood shingle", "cedar_shingle"],
+  ["Asphalt shingle", "architectural"], ["Slate", "slate"],
+];
+for (const [w, id] of exact) check(`"${w}" opens on ${id}`, opens(w) === id, opens(w));
+check("the word's system only inside its family: a catalog without clay tile opens a clay roof on concrete tile", defaultSpec(facts("Clay tile"), { systems: BUILTIN_LISTS.systems.filter((s) => s.id !== "clay_tile"), underlayments: BUILTIN_LISTS.underlayments }).systemId === "concrete_tile");
+check("…and the estimate cards' own call (no word) is as before", likeForLikeSystem("tile", BUILTIN_LISTS)?.id === "concrete_tile" && systemIdForMaterial("Tile") === null && systemIdForMaterial(null) === null);
 check("underlayment for slate is high-temp", underlaymentForFamily("slate", BUILTIN_LISTS)?.id === "synthetic_premium");
 check("underlayment for asphalt is synthetic", underlaymentForFamily("asphalt", BUILTIN_LISTS)?.id === "synthetic");
 

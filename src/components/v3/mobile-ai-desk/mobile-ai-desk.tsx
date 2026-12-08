@@ -72,12 +72,14 @@ import {
 import { deskStripWords, type Call } from "@/components/v3/phone-blueprint/phone-data";
 import { DESK_COPY as C } from "@/components/v3/settings-blueprint/settings-data";
 import type { DeskFaq } from "@/lib/aiDesk/profile";
-import { deskOverview, SETUP_TABS, type DeskTab, type TabState } from "@/components/v3/ai-desk/desk-overview";
+import { deskOverview, deskTasks, SETUP_TABS, type DeskTab, type TabState } from "@/components/v3/ai-desk/desk-overview";
 import { DeskNumbers } from "@/components/v3/ai-desk/desk-numbers";
+import { useDeskNumber } from "@/components/v3/ai-desk/use-desk-number";
 import { DeskBrief } from "@/components/v3/ai-desk/desk-brief";
 import { DeskBooking } from "@/components/v3/ai-desk/desk-booking";
 import { DeskVoiceAndTest } from "@/components/v3/ai-desk/desk-voice";
 import { DeskMinutes } from "@/components/v3/ai-desk/desk-minutes";
+import { CompanyClockNotice, useClockAsk } from "@/components/v3/company-clock/company-clock-notice";
 import desk$ from "@/components/v3/ai-desk/ai-desk.module.css";
 import "./mobile-ai-desk.css";
 
@@ -136,6 +138,12 @@ const LOG = {
   recording: "Recording",
   recordingOff: "Recording unavailable",
   theDesk: "The AI desk",
+  theDeskResult: "The AI desk · result",
+  resWhy: "Why",
+  resNext: "Next step",
+  resWho: "Who",
+  resBy: "By when",
+  deskOnLine: (dur: string) => `The desk was on the line ${dur}.`,
   deskFailed: (err: string | null) => `The desk couldn't take this call${err ? `: ${err}` : ""} — the caller was asked to leave a message.`,
   deskDid: (label: string, dur: string) => `The desk ${label} and was on the line ${dur}.`,
   openVisit: (when: string) => `Open the visit · ${when}`,
@@ -276,13 +284,18 @@ export function MobileAiDesk({ entries, stats, webhookUrl, twilioConfigured, des
     }, 60);
   };
   const onNumber = () => router.push("/dashboard/texting#texting-own-number");
+  // "Get your number": one click, no form (owner, 2026-11-22) — the way to Texting stays for changing one.
+  const numberAsk = useDeskNumber();
 
   /* ── the desk's state (DeskSteps' own wiring) ── */
   const number = registration?.number ?? desk?.assigned?.number ?? null;
   const [written, setWritten] = useState(desk?.steps.profile ?? false);
   const [samples, setSamples] = useState<DeskFaq[]>([]);
   const [toCheck, setToCheck] = useState(desk?.profile ? desk.review.length : 0);
-  const o = desk ? deskOverview(desk, number, toCheck, written) : null;
+  const clockAsk = useClockAsk(desk?.clock);
+  const o = desk ? deskOverview(desk, number, toCheck, written, clockAsk) : null;
+  // The lights (2026-11-26): what the desk can do on a call right now, each with why not.
+  const tasks = desk ? deskTasks(desk, number, clockAsk) : [];
   const phone = desk?.businessPhone ?? "";
   const b = desk?.minutes.balance ?? null;
   const minutesLeft = b ? Math.max(0, Math.floor(b.remainingSeconds / 60)) : 0;
@@ -483,6 +496,8 @@ export function MobileAiDesk({ entries, stats, webhookUrl, twilioConfigured, des
         <div className="mad-content" hidden={view !== null && desk !== null}>
           <h1 className="mad-title">{C.title}</h1>
 
+          {desk ? <CompanyClockNotice clock={desk.clock} canManage={desk.canManage} where="desk" /> : null}
+
           {status ? (
             <section className="mad-state" data-tone={status.tone} aria-label={C.overviewLabel} data-desk-live>
               <div className="mad-state-line" role="status">
@@ -514,9 +529,16 @@ export function MobileAiDesk({ entries, stats, webhookUrl, twilioConfigured, des
                   {C.fwdBannerBtn}
                 </button>
               ) : desk && !number && desk.assistantOnPlan ? (
-                <button type="button" className="mad-btn mad-btn--primary mad-btn--wide" onClick={onNumber} data-desk-get-number>
-                  {C.getNumber}
-                </button>
+                <>
+                  <button type="button" className="mad-btn mad-btn--primary mad-btn--wide" onClick={numberAsk.get} disabled={numberAsk.busy} data-desk-get-number>
+                    {numberAsk.busy ? C.gettingNumber : C.getNumber}
+                  </button>
+                  {numberAsk.error ? (
+                    <p className={`${desk$.note} ${desk$.noteErr}`} role="alert" data-desk-number-error>
+                      {numberAsk.error}
+                    </p>
+                  ) : null}
+                </>
               ) : null}
             </section>
           ) : null}
@@ -691,6 +713,26 @@ export function MobileAiDesk({ entries, stats, webhookUrl, twilioConfigured, des
                   <ChevronRight size={20} strokeWidth={2.4} aria-hidden className="mad-step-go" />
                 </button>
                 {nextAction}
+                {/* THE LIGHTS (2026-11-26, the desk audit's "readiness per task"): ready, not now or off — said in
+                    words on the stamp — with the reason under each. */}
+                {tasks.length ? (
+                  <section className="mad-tasks" aria-label={C.tasksTitle} data-desk-tasks>
+                    <b className="mad-label">{C.tasksTitle}</b>
+                    <ul className="mad-task-list">
+                      {tasks.map((t) => (
+                        <li key={t.key} className="mad-task" data-task={t.key} data-light={t.light}>
+                          <span className="mad-chip" data-tone={t.light === "ok" ? "done" : t.light === "warn" ? "check" : "todo"} data-task-light>
+                            {t.light === "ok" ? "Ready" : t.light === "warn" ? "Not now" : "Off"}
+                          </span>
+                          <span className="mad-task-text">
+                            <b>{t.label}</b>
+                            <span>{t.words}</span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : null}
               </>
             ) : (
               <p className="mad-empty">{deskSettings ? C.managersOnly : LOG.deskSettingsFail}</p>
@@ -726,7 +768,7 @@ export function MobileAiDesk({ entries, stats, webhookUrl, twilioConfigured, des
                   <div className={desk$.desk} data-nest="">
                     <div className="mad-stepcard">
                       <div className={desk$.panelBody}>
-                        {k === "numbers" ? <DeskNumbers desk={desk} registration={registration} onNumber={onNumber} /> : null}
+                        {k === "numbers" ? <DeskNumbers desk={desk} registration={registration} onNumber={onNumber} ask={numberAsk} /> : null}
                         {k === "business" ? (
                           <DeskBrief
                             desk={desk}
@@ -846,8 +888,41 @@ export function MobileAiDesk({ entries, stats, webhookUrl, twilioConfigured, des
 
               {detail.desk ? (
                 <div className="mad-sec" data-sheet-desk>
-                  <div className="mad-label">{LOG.theDesk}</div>
-                  <p className="mad-text">{detail.desk.word === "failed" ? LOG.deskFailed(detail.desk.error) : LOG.deskDid(detail.desk.label, fmtDur(detail.desk.seconds))}</p>
+                  <div className="mad-label">{detail.desk.result ? LOG.theDeskResult : LOG.theDesk}</div>
+                  {/* THE RESULT CARD (2026-11-25, lib/aiDesk/callResult): the result, why, the next step, who, by when —
+                      and whether that step is still open. A row with nothing to say is not drawn. */}
+                  {detail.desk.result ? (
+                    <div className="mad-res" data-call-result={detail.desk.result.kind} data-result-state={detail.desk.result.state}>
+                      <div className="mad-res-head">
+                        <b className="mad-res-title">{detail.desk.result.title}</b>
+                        {detail.desk.result.stateWords ? (
+                          <span className="mad-tag mad-res-state" data-state={detail.desk.result.state}>
+                            {detail.desk.result.stateWords}
+                          </span>
+                        ) : null}
+                      </div>
+                      <dl className="mad-res-rows">
+                        {(
+                          [
+                            ["why", LOG.resWhy, detail.desk.result.why],
+                            ["next", LOG.resNext, detail.desk.result.next],
+                            ["who", LOG.resWho, detail.desk.result.who],
+                            ["by", LOG.resBy, detail.desk.result.by],
+                          ] as const
+                        ).map(([key, label, value]) =>
+                          value ? (
+                            <div className="mad-res-row" key={key} data-result-row={key}>
+                              <dt>{label}</dt>
+                              <dd>{value}</dd>
+                            </div>
+                          ) : null,
+                        )}
+                      </dl>
+                      {detail.desk.word === "failed" ? null : <p className="mad-text">{LOG.deskOnLine(fmtDur(detail.desk.seconds))}</p>}
+                    </div>
+                  ) : (
+                    <p className="mad-text">{detail.desk.word === "failed" ? LOG.deskFailed(detail.desk.error) : LOG.deskDid(detail.desk.label, fmtDur(detail.desk.seconds))}</p>
+                  )}
                   {detail.desk.appointment ? (
                     <a
                       className="mad-btn mad-btn--wide"

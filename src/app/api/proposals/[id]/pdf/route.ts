@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { clientSplit, splitCaption } from "@/lib/pricing/markup";
 import { renderToStream } from "@react-pdf/renderer";
 import { db } from "@/lib/db";
-import { requireProposalStaff } from "@/lib/orgContext";
+import { requireProposalStaff, UnauthorizedError, NoOrgError } from "@/lib/orgContext";
 import { ProposalPdfDocument, money, type ProposalPdfData } from "@/lib/pdf/ProposalPdf";
 import { pdfLogoSrc } from "@/lib/orgLogoServer";
 import { satellitePhotoPng } from "@/lib/staticMapPhoto";
@@ -17,7 +17,17 @@ export async function GET(
 ) {
   const { id } = await ctx.params;
   // Sales reps / estimators can only render PDFs for proposals they own.
-  const { organizationId, proposalScope } = await requireProposalStaff();
+  // Signed out (an expired session) or a field worker: a plain 401, not a 500 with an error in the log.
+  let staff: Awaited<ReturnType<typeof requireProposalStaff>>;
+  try {
+    staff = await requireProposalStaff();
+  } catch (err) {
+    if (err instanceof UnauthorizedError || err instanceof NoOrgError) {
+      return NextResponse.json({ error: "Sign in to open this proposal." }, { status: 401 });
+    }
+    throw err;
+  }
+  const { organizationId, proposalScope } = staff;
   const proposal = await db.proposal.findFirst({
     where: { id, organizationId, ...proposalScope },
     include: {
@@ -111,7 +121,7 @@ export async function GET(
   };
 
   const stream = await renderToStream(
-    createElement(ProposalPdfDocument, { data }) as any,
+    createElement(ProposalPdfDocument, { data }) as unknown as Parameters<typeof renderToStream>[0],
   );
   const filename = `${proposal.title.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.pdf`;
 

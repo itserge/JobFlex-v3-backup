@@ -25,9 +25,11 @@ import { db } from "@/lib/db";
 import { requireSalesOrManager } from "@/lib/orgContext";
 import { sendOrgEmail } from "@/lib/email/orgSend";
 import { isTwilioEnabled } from "@/lib/sdk/twilio";
-import { PLAN_ENDED_TEXT_MESSAGE, sendText } from "@/lib/sms/send";
+import { PLAN_ENDED_TEXT_MESSAGE, sendText, TEXTING_NOT_ON_PLAN_MESSAGE } from "@/lib/sms/send";
+import { smsAllowanceFailure, type PlanLimitFailure } from "@/lib/planLimits";
 import { parseGmailSettings } from "@/lib/settings";
 import { enforceTrialCap } from "@/lib/trialMeter";
+import { pauseForPerson } from "@/lib/smartbook/engine";
 
 export type ClientChannel = "email" | "sms";
 
@@ -96,7 +98,7 @@ export async function messageClient(input: {
   channel: ClientChannel;
   subject?: string;
   body: string;
-}): Promise<{ channel: ClientChannel; to: string; delivered: boolean }> {
+}): Promise<{ channel: ClientChannel; to: string; delivered: boolean } | PlanLimitFailure> {
   const { organizationId, user } = await requireSalesOrManager();
 
   const body = input.body.trim();
@@ -125,17 +127,22 @@ export async function messageClient(input: {
     });
     if (!org) throw new Error("Organization not found");
     const subject = (input.subject ?? "").trim() || `A message from ${org.name ?? "your contractor"}`;
-    await sendOrgEmail(org, { to, subject, html: textToHtml(body) });
+    await sendOrgEmail(org, { mailClass: "transactional", to, subject, html: textToHtml(body), clientId: client.id, organizationId });
+    // THE INBOX (Smart CRM part 2): the words go on the client's thread — the mail log keeps only the subject.
+    const { recordOutbound } = await import("@/lib/inbox/server");
+    await recordOutbound(organizationId, { id: client.id, name: client.name, email: client.email, phone: client.phone }, { channel: "EMAIL", subject, body, toAddr: to, userId: user.id }).catch(() => null);
   } else {
     if (!client.phone) throw new Error(`${client.name} has no phone number on file`);
-    if (!await isTwilioEnabled()) throw new Error("Texting needs a Twilio number — set one up on the Phone page");
+    if (!await isTwilioEnabled()) throw new Error("Texting is not switched on yet — see the Texting page");
     // The card-less trial sends no texts (lib/trialMeter): the refusal
     // redirects to the trial page, which says so and adds the card.
     await enforceTrialCap(organizationId, "smsOutbound");
     to = client.phone;
     // From the company's own registered number, to a client who said yes (lib/sms/send, 2026-10-02).
     const res = await sendText({ organizationId, to, body, kind: "client-message" });
-    if (!res.ok) throw new Error(res.reason === "opted-out" ? `${client.name} replied STOP — they get no texts` : res.reason === "invalid-number" ? `${client.name}'s phone is not a US or Canadian mobile` : res.reason === "duplicate" ? "That text just went to them" : res.reason === "plan-ended" ? PLAN_ENDED_TEXT_MESSAGE : "The text could not be sent. Try again.");
+    // The month's texts are used: returned, not thrown, so the plan dialog opens in production too.
+    if (!res.ok && res.reason === "allowance") return smsAllowanceFailure();
+    if (!res.ok) throw new Error(res.reason === "opted-out" ? `${client.name} replied STOP — they get no texts` : res.reason === "invalid-number" ? `${client.name}'s phone is not a US or Canadian mobile` : res.reason === "duplicate" ? "That text just went to them" : res.reason === "plan-ended" ? PLAN_ENDED_TEXT_MESSAGE : res.reason === "not-on-plan" ? TEXTING_NOT_ON_PLAN_MESSAGE : "The text could not be sent. Try again.");
     if (res.status === "SKIPPED" && res.why === "no-number") throw new Error("Texts go out from your company's own texting number — get one in Settings → Texting");
     if (res.status === "SKIPPED" && res.why === "no-consent") throw new Error(`${client.name} hasn't agreed to texts yet — clients agree when they book online`);
     delivered = res.status === "SENT" || res.status === "HELD";
@@ -156,6 +163,15 @@ export async function messageClient(input: {
           : `Texted ${to} — ${firstLine(body)}`,
     },
   });
+
+  // THE PROMISE TRACKER (Smart CRM part 4): "I'll send the revised quote Friday" is written down, after the response.
+  if (delivered) {
+    const { catchPromisesLater } = await import("@/lib/promises/server");
+    catchPromisesLater({ organizationId, clientId: client.id, userId: user.id, body, channel: input.channel === "email" ? "EMAIL" : "SMS" });
+  }
+
+  // A person wrote to them: SmartBook steps back on that conversation (it would otherwise answer their reply).
+  await pauseForPerson(organizationId, input.channel === "sms" ? { phone: to } : { email: to }, { actorId: user.id, who: user.name?.trim() || user.email || "Someone on your team" }).catch(() => null);
 
   return { channel: input.channel, to, delivered };
 }

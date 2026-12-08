@@ -87,9 +87,10 @@
    The html/body rules are document scaffolding and stay with the shell.
    ============================================================ */
 .bp :global(.content *:not(:where([data-mnav], [data-mnav] *, [data-nest], [data-nest] *))) { margin: 0; padding: 0; box-sizing: border-box; }
-.bp :global(.content button) { font-family: inherit; border: none; background: none; cursor: pointer; color: inherit; }
-.bp :global(.content a) { text-decoration: none; color: inherit; }
-.bp :global(.content ul), .bp :global(.content ol) { list-style: none; }
+/* A nested component (`data-nest`: SmartBook's Requests card, 2026-10-31) keeps its own buttons, links and lists. */
+.bp :global(.content button:not(:where([data-nest] *))) { font-family: inherit; border: none; background: none; cursor: pointer; color: inherit; }
+.bp :global(.content a:not(:where([data-nest] *))) { text-decoration: none; color: inherit; }
+.bp :global(.content ul:not(:where([data-nest] *))), .bp :global(.content ol:not(:where([data-nest] *))) { list-style: none; }
 .bp :global(.content input), .bp :global(.content select) { font-family: inherit; }
 .bp :global(.content svg.ic) { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; shape-rendering: geometricPrecision; }
 
@@ -2583,3 +2584,139 @@
 .bp :global(.content .sf-note) { margin: 0 0 14px; font-size: 12.5px; line-height: 1.45; color: var(--ink-soft); }
 .bp :global(.content .sf-check) { display: flex; align-items: center; gap: 9px; cursor: pointer; }
 .bp :global(.content .sf-check input) { width: 16px; height: 16px; accent-color: #0f766e; }
+
+/* VISIT CARDS, SQUARED (owner, 2026-10-28: "the schedules slightly bump out of the grid … make the online badge or
+   any badges square, and the text inside contrasting"). The 7px corners pulled each card's frame off the grid's
+   square cells, so the column rule showed round its corners and the card read as standing proud of the grid. A
+   visit keeps its channel colour all the way round, now with square corners like every other block; the channel tag
+   is a square stamp; the title is full ink and the time line ink-soft rather than muted. */
+.bp :global(.content .evc--appointment) { border-radius: 0; }
+.bp :global(.content .evc-via) { border-radius: 0; height: 14px; padding: 0 5px; font-weight: 800; }
+.bp :global(.content .evc--appointment .evc-txt) { color: var(--ink); font-weight: 800; }
+.bp :global(.content .wg-ev.evc--appointment .wg-ev-time),
+.bp :global(.content .evc--appointment .evc-time) { color: var(--ink-soft); font-weight: 700; }
+.bp :global(.content .evc--apt-off .evc-txt) { color: var(--ink-soft); }
+/* The visit's sheet: the channel tag sits ABOVE "By the customer, on your booking page", not inline with it. */
+.bp :global(.content .sf-via > span:last-child) { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.bp :global(.content .sf-via .evc-via) { margin: 0; height: 18px; padding: 0 7px; font-size: 9.5px; }
+
+/* ============================================================
+   LANES + PROJECTS (owner, 2026-11-04) — above the grid: what it shows (All ·
+   Projects · Appointments · Installs, the SmartSpace lanes) and a chip per
+   project on the calendar in the project's colour (globals.css --proj-*).
+   The colour is a swatch beside the name, never the text: past three projects
+   the name is what tells them apart.
+   ============================================================ */
+.bp :global(.content .cal-lanes) { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: -4px 0 14px; }
+.bp :global(.content .cal-lanes:empty) { display: none; }
+.bp :global(.content .cal-lane-sw) {
+  display: inline-flex; height: 34px;
+  border: 1.5px solid var(--ink); border-radius: var(--radius);
+  background: #fff; overflow: hidden;
+}
+.bp :global(.content .cal-lane-sw .vsw-btn) {
+  display: inline-flex; align-items: center; height: 100%; padding: 0 14px;
+  border-right: 1.5px solid var(--ink);
+  font-size: 11.5px; font-weight: 800; letter-spacing: 0.02em; color: var(--ink); background: #fff;
+  transition: background 0.12s, color 0.12s;
+}
+.bp :global(.content .cal-lane-sw .vsw-btn:last-child) { border-right: none; }
+.bp :global(.content .cal-lane-sw .vsw-btn:hover) { background: var(--paper-deep); }
+.bp :global(.content .cal-lane-sw .vsw-btn.active) { background: var(--ink); color: var(--paper); }
+
+.bp :global(.content [data-tone="0"]) { --proj: var(--proj-0); }
+.bp :global(.content [data-tone="1"]) { --proj: var(--proj-1); }
+.bp :global(.content [data-tone="2"]) { --proj: var(--proj-2); }
+.bp :global(.content [data-tone="3"]) { --proj: var(--proj-3); }
+.bp :global(.content [data-tone="4"]) { --proj: var(--proj-4); }
+.bp :global(.content [data-tone="5"]) { --proj: var(--proj-5); }
+
+.bp :global(.content .cal-projs) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.bp :global(.content .cal-proj), .bp :global(.content .cal-proj-all) {
+  display: inline-flex; align-items: center; gap: 7px; height: 32px; max-width: 260px; padding: 0 11px;
+  border: 1.5px solid var(--ink); border-radius: var(--radius); background: #fff;
+  font-size: 12px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: background 0.12s, color 0.12s;
+}
+.bp :global(.content .cal-proj i) { flex: 0 0 auto; width: 11px; height: 11px; border: 1px solid var(--ink); background: var(--proj); }
+.bp :global(.content .cal-proj:hover) { background: var(--paper-deep); }
+.bp :global(.content .cal-proj.on) { background: var(--ink); color: var(--paper); box-shadow: 2px 2px 0 var(--proj); }
+.bp :global(.content .cal-proj.on i) { border-color: var(--paper); }
+.bp :global(.content .cal-proj-all) { border-style: dashed; color: var(--muted); font-weight: 600; }
+.bp :global(.content .cal-proj-all:hover) { color: var(--ink); }
+
+/* A project's job on the grid: a light wash of its colour, and the name in its tag. */
+.bp :global(.content .evc.evc--proj) { background: color-mix(in srgb, var(--proj) 11%, #fff); }
+.bp :global(.content .evc-proj) {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; vertical-align: 1px;
+  margin-right: 5px; font-family: var(--font-sans); font-size: 9.5px; font-weight: 800; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.bp :global(.content .evc-proj i) { flex: 0 0 auto; width: 7px; height: 7px; border: 1px solid var(--ink); background: var(--proj); }
+
+/* The pop-out link wears the toolbar's ghost button. */
+.bp :global(.content .cal-popout) { text-decoration: none; }
+
+/* The calendar in its own window: a slim head where the page head was. */
+.bp :global(.content .cal-window-head) {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1.5px solid var(--ink);
+}
+.bp :global(.content .cal-window-mark) { font-size: 15px; font-weight: 600; color: var(--muted); }
+.bp :global(.content .cal-window-mark b) { font-weight: 900; color: var(--ink); text-transform: uppercase; letter-spacing: 0.02em; }
+.bp :global(.content .cal-window-note) { margin-right: auto; font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); }
+.bp :global(.content .cal-window-head .btn) { text-decoration: none; }
+
+/* ── CALENDAR PART 1 (2026-11-09): the numbers row, the crew bar, the "To place" list, money on job chips ── */
+.bp :global(.content .cal-stats) { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0 0 14px; }
+.bp :global(.content .cal-stats:empty) { display: none; }
+.bp :global(.content .cal-stat) { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 12px; border: var(--border); border-radius: var(--radius); background: #fff; box-shadow: 3px 3px 0 var(--shadow); text-align: left; cursor: pointer; transition: transform 0.1s var(--ease), border-color 0.12s; }
+.bp :global(.content .cal-stat:hover) { transform: translate(-1px, -1px); }
+.bp :global(.content .cal-stat b) { font-size: 22px; font-weight: 900; line-height: 1; letter-spacing: -0.02em; color: var(--ink); }
+.bp :global(.content .cal-stat span) { font-family: var(--font-mono); font-size: 9.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.bp :global(.content .cal-stat[data-tone="blue"] b) { color: var(--blueprint); }
+.bp :global(.content .cal-stat[data-tone="amber"] b) { color: var(--warning); }
+.bp :global(.content .cal-stat[data-tone="red"] b) { color: var(--danger); }
+.bp :global(.content .cal-stat.on) { background: var(--ink); }
+.bp :global(.content .cal-stat.on b), .bp :global(.content .cal-stat.on span) { color: #fff; }
+
+.bp :global(.content .cal-crew) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -4px 0 14px; }
+.bp :global(.content .cal-crew:empty) { display: none; }
+.bp :global(.content .cal-crew-l) { margin-right: 4px; font-family: var(--font-mono); font-size: 9.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+.bp :global(.content .cal-who) { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px 4px 4px; border: 1.5px solid var(--hair-soft); border-radius: 999px; background: #fff; font-size: 12px; font-weight: 600; color: var(--ink); cursor: pointer; transition: border-color 0.12s; }
+.bp :global(.content .cal-who:hover) { border-color: var(--ink); }
+.bp :global(.content .cal-who .cav) { width: 20px; height: 20px; font-size: 9px; }
+.bp :global(.content .cal-who small) { font-family: var(--font-mono); font-size: 9px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-light); }
+.bp :global(.content .cal-who i) { min-width: 16px; padding: 0 4px; border-radius: 999px; background: var(--paper-deep); font-style: normal; font-family: var(--font-mono); font-size: 10px; font-weight: 700; text-align: center; }
+.bp :global(.content .cal-who.on) { border-color: var(--ink); background: var(--ink); color: #fff; }
+.bp :global(.content .cal-who.on small) { color: rgba(255, 255, 255, 0.7); }
+.bp :global(.content .cal-who.on i) { background: rgba(255, 255, 255, 0.18); }
+.bp :global(.content .cal-who.all) { padding: 4px 10px; border-style: dashed; }
+
+.bp :global(.content .tray-sec) { display: flex; justify-content: space-between; margin: 4px 2px 0; font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+.bp :global(.content .tray-sec span) { color: var(--ink); }
+.bp :global(.content .tray-top) { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+.bp :global(.content .tray-open) { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin: -3px -3px 0 0; border: 1.5px solid var(--hair-soft); border-radius: var(--radius); background: #fff; color: var(--blueprint); cursor: pointer; }
+.bp :global(.content .tray-open:hover) { border-color: var(--blueprint); }
+.bp :global(.content .tray-open .ic) { width: 14px; height: 14px; }
+.bp :global(.content .tray-card--visit) { border-left: 3px solid var(--blueprint); }
+/* Repairs (2026-11-09): come-backs sit first in To place, edged in amber; their chips carry the wrench and a dashed edge. */
+.bp :global(.content .tray-card--repair) { border-left: 3px solid var(--amber, #b88420); }
+.bp :global(.content .tray-sec--repair) { color: var(--amber, #b88420); }
+.bp :global(.content .evc.evc--repair) { border-style: dashed; }
+.bp :global(.content .tray-group) { display: flex; flex-direction: column; gap: 6px; padding: 7px; border: 1.5px dashed var(--hair-soft); border-radius: var(--radius); }
+.bp :global(.content .tray-gh) { font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink); }
+.bp :global(.content .tray-gf) { font-size: 10.5px; color: var(--muted); }
+.bp :global(.content .tray-slots) { display: none; }
+.bp :global(.content .tray-slots.open) { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; padding-top: 8px; border-top: 1.5px solid var(--hair-soft); cursor: default; }
+.bp :global(.content .tray-slots-h) { font-family: var(--font-mono); font-size: 9px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+/* What a pick does, before it is made (audit brief 05, 2026-11-30), and the card an accepted proposal's "Book a time" opened. */
+.bp :global(.content .tray-slots-note) { font-size: 11px; line-height: 1.35; color: var(--muted); }
+.bp :global(.content .tray-card.tray-card--asked) { border-color: var(--blueprint); box-shadow: 0 0 0 2px var(--accent-soft); }
+.bp :global(.content .tray-slot) { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border: 1.5px solid var(--ink); border-radius: var(--radius); background: #fff; font-size: 11.5px; text-align: left; cursor: pointer; }
+.bp :global(.content .tray-slot:hover) { background: var(--ink); color: #fff; }
+.bp :global(.content .tray-slot span) { color: var(--muted); }
+.bp :global(.content .tray-slot:hover span) { color: rgba(255, 255, 255, 0.75); }
+
+.bp :global(.content .evc-day) { font-weight: 800; color: var(--ink); }
+.bp :global(.content .evc-cash) { display: block; margin-top: 1px; font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; color: var(--success-dark); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

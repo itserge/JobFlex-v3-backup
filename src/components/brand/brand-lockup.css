@@ -1,0 +1,52 @@
+/* The JobFlex lockup (BrandLockup.tsx): the mark sized from the text beside it.
+   A placement sets only --lk-name / --lk-sub / --lk-lines (and --lk-one: 1
+   where its second line moves beside the first or is hidden), on the lockup or
+   any parent.
+
+   The numbers are Inter's, which every lockup sets (measured in Chrome from
+   the bundled variable font, any weight): a line at line-height 1 has its
+   baseline 0.864 em under the line's top, and its capitals are 0.727 em tall,
+   so the cap top is 0.137 em under the line's top. With the lines at
+   line-height 1:
+     two lines: cap top of line 1 → baseline of line 2
+       = name × (1 − 0.137) + lines + sub × 0.864, starting at the cap top
+     one line: 1.3 × cap = 0.945 × name, centred on the line (its centre is
+       the cap's: 0.5 em), so it starts 0.5 − 0.4725 = 0.0275 em down
+   --lk-one (0 or 1) picks between the two, so a placement can switch the rule
+   in a media query without new markup (it then sets align-items: flex-start
+   on the lockup too).
+
+   Two lines are aligned on the browser's own last baseline (align-items:
+   last baseline: the mark has no text, so its bottom edge is its baseline),
+   so the mark ends exactly where CONTRACTOR OS sits however the browser
+   rounds that line; its height from the formula puts its top at the cap top.
+
+   The mark's box has the glyph's own proportion (1.136 : 1, lib/brand/mark
+   MARK_RATIO), so the glyph fills it exactly. The mark rule has two classes:
+   it beats BrandMark's :where() box and the dashboard shell's (0,1,0) margin
+   reset whichever file loads first. Everything else is :where(), so a
+   placement's class beats it in any order. */
+:where(.jf-lockup) {
+  --lk-h: calc(
+    (1 - var(--lk-one, 0)) * (0.863 * var(--lk-name, 16px) + 0.864 * var(--lk-sub, 0px) + var(--lk-lines, 0px))
+    + var(--lk-one, 0) * 0.945 * var(--lk-name, 16px)
+  );
+  display: flex;
+  align-items: last baseline;
+  gap: calc(var(--lk-h) / 3);
+  min-width: 0;
+}
+:where(.jf-lockup--one) { --lk-one: 1; align-items: flex-start; }
+.jf-lockup > .jf-lockup-mark {
+  width: calc(var(--lk-h) * 1.136);
+  height: var(--lk-h);
+  margin-top: calc(var(--lk-one, 0) * 0.0275 * var(--lk-name, 16px));
+}
+:where(.jf-lockup-txt) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lk-lines, 0px);
+  min-width: 0;
+}
+:where(.jf-lockup-name) { display: block; font-size: var(--lk-name, 16px); line-height: 1; }
+:where(.jf-lockup-sub) { display: block; font-size: var(--lk-sub, 0px); line-height: 1; }

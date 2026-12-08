@@ -19,6 +19,12 @@
 // the whole page to them — their counts, their trail and the screens they
 // opened — and "Working right now" lists everyone in the app this minute,
 // refreshed every half minute, one click from their trail.
+//
+// 2026-11-23 (owner: "add the complimentary accounts to see what they do … and
+// show how they buy something … and become a paying user — important to know
+// that it is from a free account"): the Complimentary accounts' own section
+// (./comp-section), a tag on their people and rows, their steps in the trail
+// ("Complimentary" filter), and ?who=comp to narrow the page to them.
 
 import type { Route } from "next";
 import Link from "next/link";
@@ -26,6 +32,12 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { refreshWorkingNow } from "@/actions/adminActivity";
 import type { WorkingNowRow } from "@/lib/adminActivityRead";
+import type { ActivityInsights } from "@/lib/activityInsights";
+import { InsightsPanel } from "./insights-panel";
+import { CompSection } from "./comp-section";
+import type { CompActivity } from "@/lib/compPlan/activityRead";
+import { COMP_TAG_WORDS, isCompTrailKind, type CompTag } from "@/lib/compPlan/journey";
+import { trailGroup, trailVerb } from "@/lib/adminActivityTrail";
 import { longDate, money, relative, shortDate } from "@/lib/format";
 import { TEAM_TZ } from "@/lib/adminTasks/teamShared";
 import { Chip, Empty, Ic, KpiStrip, Sheet, type Tone, cx, useMdl, useReveal } from "@/components/v3/admin-influencers/admin-ui";
@@ -52,9 +64,14 @@ export interface ActivityUserRow {
   sentValue: number;
   accepted: number;
   acceptedValue: number;
-  /** Estimates made: roof measurements, HVAC sizings. */
-  roof: number;
-  hvac: number;
+  /** Of the accepted, the ones JobFlex never sent: the client signed on a link the member shared themselves. */
+  acceptedUnsent: number;
+  /** Estimates made, every estimator: roof measurements and HVAC sizings (their tables), and a deck, a fence, a
+   *  lawn, a kitchen, a Smart Proposal priced (the trail — lib/adminActivityTrail). And the same by estimator. */
+  estimates: number;
+  estimateSplit: string;
+  /** A member of a Complimentary company: still free, or bought a plan from it (null: neither). */
+  comp?: CompTag | null;
 }
 
 export interface ActivityEventDTO {
@@ -65,9 +82,14 @@ export interface ActivityEventDTO {
   actorId: string | null;
   actorName: string;
   orgName: string;
+  /** The row's company is a Complimentary one: still free, or bought a plan from it. */
+  comp?: CompTag | null;
   proposalId: string | null;
   leadId: string | null;
   clientId: string | null;
+  /** The row stands for this many more like it, done in one go back to `since` (lib/adminActivityTrail foldBursts). */
+  more?: number;
+  since?: string | null;
 }
 
 export interface ProposalPeek {
@@ -108,9 +130,10 @@ const RANGE_LABEL: Record<ActivityRange, string> = { "7": "7 days", "30": "30 da
 /* ── what a row of the trail says ── */
 
 function describe(e: ActivityEventDTO): { verb: string; tone: Tone } {
+  // What an estimator's row, a change order's draft and the drawings' own rows are: one rule, shared with the counts.
+  const known = trailVerb(e);
+  if (known) return known;
   switch (e.kind) {
-    case "CREATED":
-      return e.proposalId ? { verb: "Created a proposal", tone: "bp" } : e.leadId ? { verb: "Added a lead", tone: "bp" } : { verb: "Created", tone: "bp" };
     case "SENT":
       return { verb: e.proposalId ? "Sent a proposal" : "Sent", tone: "ok" };
     case "EDITED":
@@ -160,28 +183,40 @@ function describe(e: ActivityEventDTO): { verb: string; tone: Tone } {
       return { verb: "Plan changed by support", tone: "bp" };
     case "USAGE_RESET":
       return { verb: "Usage reset by support", tone: "bp" };
+    // A Complimentary company's steps (lib/compPlan/journey compSteps) — every purchase said to be from the free account.
+    case "COMP_CLAIMED":
+      return { verb: "Signed up free", tone: "bp" };
+    case "COMP_BOUGHT":
+      return { verb: "Bought a paid plan", tone: "ok" };
+    case "COMP_PAYING":
+      return { verb: "Started paying", tone: "ok" };
+    case "COMP_ENDED":
+      return { verb: "Paid plan ended", tone: "bad" };
+    case "COMP_ROOF":
+      return { verb: "Bought a roof report", tone: "ok" };
     default: {
-      const words = e.kind.toLowerCase().replace(/_/g, " ");
+      const words = e.kind.toLowerCase().replace(/[_.]/g, " ");
       return { verb: words.charAt(0).toUpperCase() + words.slice(1), tone: "mute" };
     }
   }
 }
 
-type Group = "ALL" | "PROPOSALS" | "ESTIMATES" | "PEOPLE" | "SCREENS" | "OTHER";
+type Group = "ALL" | "PROPOSALS" | "ESTIMATES" | "PEOPLE" | "SCREENS" | "COMP" | "OTHER";
 const GROUPS: { key: Group; label: string }[] = [
   { key: "ALL", label: "All" },
   { key: "PROPOSALS", label: "Proposals" },
   { key: "ESTIMATES", label: "Estimates" },
   { key: "PEOPLE", label: "Leads & clients" },
   { key: "SCREENS", label: "Screens" },
+  { key: "COMP", label: "Complimentary" },
   { key: "OTHER", label: "Other" },
 ];
+/** Groups drawn only when the trail has a row of theirs. */
+const SOMETIMES: readonly Group[] = ["SCREENS", "COMP"];
 function groupOf(e: ActivityEventDTO): Exclude<Group, "ALL"> {
-  if (e.kind === "SCREEN") return "SCREENS";
-  if (e.kind === "ESTIMATE_ROOF" || e.kind === "ESTIMATE_HVAC") return "ESTIMATES";
-  if (e.proposalId) return "PROPOSALS";
-  if (e.leadId || e.clientId) return "PEOPLE";
-  return "OTHER";
+  if (isCompTrailKind(e.kind)) return "COMP";
+  // An estimator's row is an estimate, also when it carries the proposal it made (lib/adminActivityTrail).
+  return trailGroup(e);
 }
 
 type Sort = "busiest" | "created" | "sent" | "won" | "recent";
@@ -209,11 +244,12 @@ const PAGE = 60;
 
 type PeekHandle = { open: (p: ProposalPeek, trail: ActivityEventDTO[]) => void };
 
-/** The page's address for a range and a search. */
-function hrefFor(range: ActivityRange, q: string): Route {
+/** The page's address for a range and a search (or the Complimentary accounts only). */
+function hrefFor(range: ActivityRange, q: string, comp = false): Route {
   const sp = new URLSearchParams();
   if (range !== "30") sp.set("range", range);
   if (q.trim()) sp.set("q", q.trim());
+  else if (comp) sp.set("who", "comp");
   const qs = sp.toString();
   return (qs ? `/admin/activity?${qs}` : "/admin/activity") as Route;
 }
@@ -229,6 +265,9 @@ export function AdminActivityContent({
   q,
   found,
   working: workingAtLoad,
+  insights,
+  comp,
+  compOnly,
 }: {
   range: ActivityRange;
   users: ActivityUserRow[];
@@ -240,6 +279,12 @@ export function AdminActivityContent({
   found: number | null;
   /** Everyone in the app in the last ten minutes, as the page loaded; refreshed here every half minute. */
   working: WorkingNowRow[];
+  /** The analyst's reading of the range (2026-10-28); null under a search or when the read failed. */
+  insights: ActivityInsights | null;
+  /** The Complimentary accounts (2026-11-23); null under a search or when the read failed. */
+  comp: CompActivity | null;
+  /** The page narrowed to the Complimentary accounts' people (?who=comp): how many; null otherwise. */
+  compOnly: number | null;
   /** The server's clock at render. "4m ago" is drawn from it, so the server's
    *  HTML and the hydrating page agree (QA F-7f3279fd); this browser's clock
    *  takes over after mount. */
@@ -273,14 +318,14 @@ export function AdminActivityContent({
     const id = window.setInterval(() => void tick(), REFRESH_MS);
     return () => window.clearInterval(id);
   }, []);
-  const lookAt = useCallback(
-    (w: WorkingNowRow) => {
-      const term = w.email ?? w.name;
+  const lookFor = useCallback(
+    (term: string) => {
       setDraft(term);
       startSearch(() => router.push(hrefFor(range, term), { scroll: false }));
     },
     [range, router],
   );
+  const lookAt = (w: WorkingNowRow) => lookFor(w.email ?? w.name);
   // Days on the team's clock, never the machine's: the server runs on UTC.
   const when = { now: clock, timeZone: TEAM_TZ };
   const rootRef = useRef<HTMLDivElement>(null);
@@ -299,7 +344,7 @@ export function AdminActivityContent({
   const shown = unfolded.key === filterKey ? unfolded.n : PAGE;
 
   const userRows = useMemo(() => {
-    const score = (r: ActivityUserRow) => r.created + r.sent + r.roof + r.hvac;
+    const score = (r: ActivityUserRow) => r.created + r.sent + r.estimates;
     const by: Record<Sort, (a: ActivityUserRow, b: ActivityUserRow) => number> = {
       busiest: (a, b) => score(b) - score(a) || b.actions - a.actions,
       created: (a, b) => b.created - a.created || score(b) - score(a),
@@ -313,7 +358,7 @@ export function AdminActivityContent({
 
   const groupCounts = useMemo(() => {
     const base = userId ? feed.filter((e) => e.actorId === userId) : feed;
-    const c: Record<Group, number> = { ALL: base.length, PROPOSALS: 0, ESTIMATES: 0, PEOPLE: 0, SCREENS: 0, OTHER: 0 };
+    const c: Record<Group, number> = { ALL: base.length, PROPOSALS: 0, ESTIMATES: 0, PEOPLE: 0, SCREENS: 0, COMP: 0, OTHER: 0 };
     for (const e of base) c[groupOf(e)] += 1;
     return c;
   }, [feed, userId]);
@@ -360,7 +405,7 @@ export function AdminActivityContent({
         <div className="page-actions">
           <nav className={styles.range} aria-label="Range">
             {(Object.keys(RANGE_LABEL) as ActivityRange[]).map((r) => (
-              <Link key={r} href={hrefFor(r, q)} className={cx(styles.rangeBtn, r === range && styles.rangeOn)} aria-current={r === range ? "page" : undefined}>
+              <Link key={r} href={hrefFor(r, q, compOnly !== null)} className={cx(styles.rangeBtn, r === range && styles.rangeOn)} aria-current={r === range ? "page" : undefined}>
                 {RANGE_LABEL[r]}
               </Link>
             ))}
@@ -409,6 +454,11 @@ export function AdminActivityContent({
           <Link href={hrefFor(range, "")} onClick={() => setDraft("")}>
             Show everyone
           </Link>
+        </p>
+      ) : compOnly !== null ? (
+        <p className={styles.findNote} data-activity-comp-only>
+          Complimentary accounts only — the counts, the people and the trail below are their {compOnly === 1 ? "1 member's" : `${compOnly} members'`}, with every screen they opened
+          {range === "all" ? "" : ` in the last ${RANGE_LABEL[range].toLowerCase()}`}. <Link href={hrefFor(range, "")}>Show everyone</Link>
         </p>
       ) : null}
 
@@ -472,6 +522,19 @@ export function AdminActivityContent({
         )}
       </section>
 
+      {/* ── the Complimentary accounts (2026-11-23) ── */}
+      {!q ? (
+        <CompSection
+          comp={comp}
+          rangeWords={range === "all" ? "all time" : `the last ${RANGE_LABEL[range].toLowerCase()}`}
+          now={clock}
+          onlyHref={hrefFor(range, "", true)}
+          everyoneHref={hrefFor(range, "")}
+          compOnly={compOnly !== null}
+          onLook={lookFor}
+        />
+      ) : null}
+
       <KpiStrip
         cols={6}
         cells={[
@@ -485,14 +548,17 @@ export function AdminActivityContent({
         ]}
       />
 
+      {/* ── what members do: the analyst (2026-10-28) ── */}
+      {insights && !q && <InsightsPanel insights={insights} rangeWords={range === "all" ? "All time" : `Last ${RANGE_LABEL[range]}`} zoneWords="Pacific time" />}
+
       {/* ── by user ── */}
       <section className="card rv">
         <div className={cx("card-head", ui.cardHead)}>
           <div className="card-titles">
             <div className="card-title">By user</div>
             <div className="card-sub">
-              Proposals created and sent by the member, what their proposals won, the estimates they ran, and when they were last seen — over the last{" "}
-              {RANGE_LABEL[range].toLowerCase()}. Pick a row to narrow the trail below to that member.
+              Each member&apos;s own proposals — made, sent, accepted — counted off the proposals themselves, whichever tool made them; the estimates they ran in every
+              estimator; and when they were last seen (&ldquo;not sent first&rdquo;: the client accepted on a link the member shared themselves) — {range === "all" ? "over all time" : `over the last ${RANGE_LABEL[range].toLowerCase()}`}. Pick a row to narrow the trail below to that member.
             </div>
           </div>
           <div className={ui.filters} role="group" aria-label="Sort members">
@@ -518,12 +584,13 @@ export function AdminActivityContent({
               <span />
             </div>
             {userRows.map((u) => (
-              <div key={u.id} className={cx(ui.tr, styles.userCols, userId === u.id && styles.userRowOn)} role="row">
+              <div key={u.id} className={cx(ui.tr, styles.userCols, userId === u.id && styles.userRowOn)} role="row" data-user-row={u.id}>
                 <div className={ui.tdWide}>
                   <div className={ui.tdName} title={u.email ?? undefined}>
                     {u.name}
                   </div>
                   <div className={ui.tdSub} title={u.email ?? undefined}>
+                    {u.comp ? <CompBadge tag={u.comp} /> : null}
                     {[u.orgName, u.role ? u.role.toLowerCase() : null, u.email && u.email !== u.name ? u.email : null].filter(Boolean).join(" · ") || "—"}
                   </div>
                 </div>
@@ -541,11 +608,16 @@ export function AdminActivityContent({
                   <span className={ui.tdLbl}>Accepted</span>
                   {u.accepted}
                   {u.acceptedValue ? <span className={styles.won}>{money(u.acceptedValue)}</span> : null}
+                  {u.acceptedUnsent ? (
+                    <span className={cx(styles.split, styles.splitWrap)} data-accepted-unsent title="The client signed on a link the member shared themselves: JobFlex never sent this proposal, so it is not in Sent.">
+                      {u.acceptedUnsent === u.accepted ? "not sent first" : `${u.acceptedUnsent} not sent first`}
+                    </span>
+                  ) : null}
                 </div>
-                <div className={cx(ui.tdNum, !(u.roof + u.hvac) && ui.tdNumMute)}>
+                <div className={cx(ui.tdNum, !u.estimates && ui.tdNumMute)}>
                   <span className={ui.tdLbl}>Estimates</span>
-                  {u.roof + u.hvac}
-                  {u.roof + u.hvac ? <span className={styles.split}>{[u.roof ? `${u.roof} roof` : null, u.hvac ? `${u.hvac} hvac` : null].filter(Boolean).join(" · ")}</span> : null}
+                  {u.estimates}
+                  {u.estimateSplit ? <span className={cx(styles.split, styles.splitWrap)}>{u.estimateSplit}</span> : null}
                 </div>
                 <div>
                   <span className={ui.tdLbl}>Last seen</span>
@@ -570,7 +642,8 @@ export function AdminActivityContent({
           <div className="card-titles">
             <div className="card-title">Activity</div>
             <div className="card-sub">
-              Every recorded action, newest first{totals.feedTruncated ? " — the most recent few hundred; the counts above cover the whole range" : ""}. A proposal on a row opens here.
+              Every recorded action, newest first{totals.feedTruncated ? " — the most recent ones; the counts above cover the whole range" : ""}. The same thing done many times in one go is one row
+              that says how many. A proposal on a row opens here.
             </div>
           </div>
           <div className={ui.filters} role="group" aria-label="Filter activity">
@@ -582,7 +655,7 @@ export function AdminActivityContent({
                 </button>
               </span>
             ) : null}
-            {GROUPS.filter((g) => g.key !== "SCREENS" || groupCounts.SCREENS > 0).map((g) => (
+            {GROUPS.filter((g) => !SOMETIMES.includes(g.key) || groupCounts[g.key] > 0).map((g) => (
               <button key={g.key} type="button" className={cx(ui.filter, group === g.key && ui.filterOn)} aria-pressed={group === g.key} onClick={() => setGroup(g.key)}>
                 {g.label}
                 <i>{groupCounts[g.key]}</i>
@@ -610,7 +683,7 @@ export function AdminActivityContent({
                 const d = describe(e);
                 const p = e.proposalId ? proposals[e.proposalId] : undefined;
                 return (
-                  <div key={e.id} className={cx(ui.tr, styles.feedCols)} role="row">
+                  <div key={e.id} className={cx(ui.tr, styles.feedCols)} role="row" data-trail-kind={e.kind} data-trail-group={groupOf(e)}>
                     <div>
                       <span className={styles.when} title={longDate(e.at, when)}>
                         {relative(e.at, when)}
@@ -621,6 +694,7 @@ export function AdminActivityContent({
                       <span className={ui.tdLbl}>Member</span>
                       <div className={ui.tdName}>{e.actorName}</div>
                       <div className={ui.tdSub} title={e.orgName}>
+                        {e.comp ? <CompBadge tag={e.comp} /> : null}
                         {e.orgName}
                       </div>
                     </div>
@@ -630,6 +704,11 @@ export function AdminActivityContent({
                     </div>
                     <div className={ui.tdWide}>
                       <div className={styles.detail}>{e.summary}</div>
+                      {e.more ? (
+                        <span className={styles.detailRef} data-trail-more={e.more}>
+                          and {e.more.toLocaleString("en-US")} more like it in the same go{e.since ? ` · from ${relative(e.since, when)}` : ""}
+                        </span>
+                      ) : null}
                       {p ? (
                         <span className={styles.detailRef}>
                           {p.title}
@@ -662,6 +741,15 @@ export function AdminActivityContent({
 
       <ProposalSheet handleRef={peekRef} />
     </div>
+  );
+}
+
+/** A Complimentary company's person or row: still free, or bought a plan from the free account. */
+function CompBadge({ tag }: { tag: CompTag }) {
+  return (
+    <span className={cx(styles.compTag, tag === "from-comp" && styles.compTagBought)} data-comp-tag={tag}>
+      {COMP_TAG_WORDS[tag]}
+    </span>
   );
 }
 

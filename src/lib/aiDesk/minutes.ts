@@ -9,10 +9,13 @@
 //                        month when the desk is out
 //   tellOwner            the three emails (out of minutes, pack added by auto top-up, its card refused)
 import { db } from "@/lib/db";
+import { publicOrigin } from "@/lib/publicUrl";
 import { checkPlanLimit } from "@/lib/limitsEngine";
 import { getOrgPlanById } from "@/lib/orgPlan";
 import { readAccessSubscription } from "@/lib/subscriptionAccess";
 import { isPageLocked } from "@/lib/customPageAccess";
+import { companyHasPlatformAdmin } from "@/lib/platformAdminSeat";
+import { toolsDeskMinutes } from "@/lib/toolPlans/allowances";
 import { sendEmail } from "@/lib/sdk/resend";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { DESK_MINUTES_CUSTOM_WITH_PHONE, DESK_MINUTES_DEFAULT, DESK_PACK, deskBalance, dollars, EMPTY_PACKS, parseDeskPacks, TOP_UP_AT_SECONDS, unsettledPackSeconds, type DeskBalance, type DeskPackRecord, type DeskPacks, type DeskPackVia } from "./shared";
@@ -20,10 +23,26 @@ import { patchDeskUse, readDeskUse } from "./usage";
 
 const packsKey = (organizationId: string) => `deskpacks:${organizationId}`;
 
-/** The plan's limit when the plan row sets one (0 counts); else the tier's default. */
+/**
+ * The minutes a month the company's desk has before packs. A company a JobFlex admin works in
+ * (lib/platformAdminSeat) never has fewer than the top tier's: the admin's own session reads the top tier inside
+ * (lib/orgPlan), and a call — which has no session — must find the same minutes, not the Free plan's none
+ * (owner, 2026-11-22: his own Free company's desk told every caller it could not take the call).
+ */
 export async function includedDeskMinutes(organizationId: string): Promise<number> {
+  const plan = await planDeskMinutes(organizationId);
+  if (plan < DESK_MINUTES_DEFAULT.ENTERPRISE && (await companyHasPlatformAdmin(organizationId))) return DESK_MINUTES_DEFAULT.ENTERPRISE;
+  return plan;
+}
+
+/** The plan's limit when the plan row sets one (0 counts); else the tier's default. */
+async function planDeskMinutes(organizationId: string): Promise<number> {
   const status = await checkPlanLimit(organizationId, "deskMinutes", 0, { actorId: null }).catch(() => null);
   if (status && !status.exempt && status.limit !== null && Number.isFinite(status.limit) && status.limit >= 0) return status.limit;
+  // The new plans (Base + Tools): Advanced/Complete include the desk, a smaller size that adds it gets fewer, none
+  // without it (lib/toolPlans/allowances). Null for a Classic shop.
+  const tools = await toolsDeskMinutes(organizationId).catch(() => null);
+  if (tools !== null) return tools;
   const [plan, sub] = await Promise.all([getOrgPlanById(organizationId).catch(() => "FREE" as const), readAccessSubscription(organizationId).catch(() => null)]);
   if ((sub?.plan ?? "").toUpperCase() === "CUSTOM") return (await isPageLocked(organizationId, "phone").catch(() => true)) ? 0 : DESK_MINUTES_CUSTOM_WITH_PHONE;
   return DESK_MINUTES_DEFAULT[plan] ?? 0;
@@ -96,7 +115,7 @@ export async function settleDeskUse(organizationId: string): Promise<DeskBalance
   }
 }
 
-const appUrl = () => (process.env.NEXT_PUBLIC_APP_URL ?? "https://www.jobflex.app").replace(/\/+$/, "");
+const appUrl = () => publicOrigin();
 
 /** The owner's address: the first OWNER member, else the billing email. */
 export async function ownerOf(organizationId: string): Promise<{ userId: string | null; email: string | null; name: string }> {
@@ -137,7 +156,7 @@ export async function tellOwner(organizationId: string, notice: OwnerNotice, det
     if (!owner.email) return;
     const text = `${l.lines.join("\n\n")}\n\n— JobFlex`;
     const html = `<div style="font-family:Inter,Arial,sans-serif;font-size:15px;line-height:1.55;color:#0a0a0a">${l.lines.map((x) => `<p>${x.replace(link, `<a href="${link}">${link}</a>`)}</p>`).join("")}<p>— JobFlex</p></div>`;
-    await sendEmail({ to: owner.email, subject: l.subject, html, text }).catch(() => null);
+    await sendEmail({ mailClass: "transactional", to: owner.email, subject: l.subject, html, text }).catch(() => null);
   } catch {
     /* a notice never breaks a call */
   }

@@ -198,6 +198,13 @@ function VisitRow({ v, focused }: { v: DeskVisitView; focused: boolean }) {
             Report
           </Link>
         )}
+        {/* Its week on the Calendar with this visit's sheet open (audit brief 05, CAL-003, 2026-11-30) — the top's
+            Calendar link opened this month, five Next clicks and a search away from a spring tune-up. */}
+        {v.appointmentId && (
+          <Link className={cx("btn", "btn-ghost", "btn--xs")} href={`/dashboard/calendar?date=${encodeURIComponent(v.day)}&view=week&ev=apt:${encodeURIComponent(v.appointmentId)}` as Route} data-visit-calendar>
+            Show on Calendar
+          </Link>
+        )}
         {v.status === "SCHEDULED" && (
           <>
             <button type="button" className={cx("btn", "btn-ghost", "btn--xs")} disabled={!!busy} onClick={() => act(k("done"), () => completePlanVisit(v.id), "Visit marked done.")} data-visit-done>

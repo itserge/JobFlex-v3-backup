@@ -111,6 +111,11 @@ export default async function CostCityPage({ params }: { params: Promise<Params>
           <a className={s.jump} href="#calculator">
             Price your own job ↓
           </a>
+          {/* The live price for YOUR address (2026-10-27; in the homeowner portal since 2026-10-28): the roof reads itself
+              from the sky; the others start at the portal's box. */}
+          <a className={s.jump} href={trade.slug === "roof-replacement" ? `/homeowner/price/roof?city=${encodeURIComponent(city.city)}&state=${encodeURIComponent(city.state)}` : "/homeowner"} data-seo-cta="price">
+            See the price for your address →
+          </a>
         </section>
         <div className={s.lede}>
           {p.lede.map((t) => (
@@ -217,7 +222,7 @@ export default async function CostCityPage({ params }: { params: Promise<Params>
 
       <div className={s.twoCol}>
         <LinkList title={`Other home projects in ${city.city}`} links={p.otherWorks} />
-        {p.sameState.length ? <LinkList title={`${trade.lower.charAt(0).toUpperCase() + trade.lower.slice(1)} cost in ${city.stateName}`} links={p.sameState} /> : null}
+        {p.sameState.length ? <LinkList title={`${trade.lower.charAt(0).toUpperCase() + trade.lower.slice(1)} cost near ${city.city}`} links={p.sameState} /> : null}
       </div>
 
       <section className={s.card} aria-labelledby="method-h">

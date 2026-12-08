@@ -15,7 +15,6 @@ import { REFERRAL_DISCOUNT_PCT } from "@/lib/referralDiscount";
 //     the validated code rides along with the pending signup and is bound to
 //     the organization when that organization is created. One discount system,
 //     one binding path.
-import { getPlanCatalog } from "@/lib/planCatalogServer";
 import type { PlanLimits } from "@/lib/planLimits";
 import { signupTrialOffer } from "@/lib/trialOfferServer";
 import { readPendingSignup } from "@/actions/signupCheckout";
@@ -24,6 +23,10 @@ import { isStripeEnabled } from "@/lib/sdk/stripe";
 import { autoPlanOffer, type AutoPlanAsk } from "@/lib/signupAutoPlanServer";
 import { parseSpotlightTool } from "@/lib/planSpotlight";
 import type { AutoPlanOffer } from "@/lib/signupAutoPlan";
+import { readToolCatalog } from "@/lib/toolPlans/prices";
+import { getPublicPlans } from "@/lib/toolPlans/publicPlans";
+import { isToolsCatalog, mainToolFor, parseToolPicks, toolsPlanFromAsk } from "@/lib/toolPlans/cards";
+import type { Catalog, ToolId, ToolPlanId } from "@/lib/toolPlans/shared";
 
 export interface SignupPlan {
   slug: string;
@@ -33,7 +36,7 @@ export interface SignupPlan {
   yearlyPriceCents: number | null;
   trialDays: number;
   features: string[];
-  /** The plan's caps (lib/planLimits) — the uses the cards print before each row (lib/planRowUsage). */
+  /** The plan's caps (lib/planLimits). The cards print no cap before a row (owner, 2026-11-04) — the tool alone. */
   limits: PlanLimits;
   highlight: boolean;
 }
@@ -44,6 +47,8 @@ export interface SignupPromo {
   displayName: string;
   /** Percent off for the customer, when the promo carries one. */
   percentOff: number | null;
+  /** Paid months the percent lasts (lib/promoDiscount; null = 1). A referral is one month. */
+  discountMonths: number | null;
   kind: "promo" | "ref";
 }
 
@@ -64,10 +69,44 @@ export async function signupPlans(token?: string, ask: AutoPlanAsk = {}): Promis
    *  card page for, or null for the plan cards — never the page's own copy from when it was drawn, nor anything a
    *  draft or intent kept from an earlier visit. */
   autoPlan: AutoPlanOffer | null;
+  /** THE NEW PLANS (the Plans switch on, Base + Tools part 4; the builder 2026-11-12): the sign-up's plan builder —
+   *  the prices in force (Admin → Plans), the tools it opens ticked (the pick the page sent, else the ad's tool; the
+   *  first is the main tool) and the size (the one asked for, else Professional). `plans` are then the four sizes at
+   *  their own prices. Null: the Classic plan cards, exactly as before. */
+  tools: { catalog: Catalog; main: ToolId | null; picks: ToolId[]; plan: ToolPlanId } | null;
 }> {
-  const catalog = await getPlanCatalog();
   const pending = token ? await readPendingSignup(token) : null;
   const trialDays = (pending?.trialOffer ?? await signupTrialOffer()).days;
+  // The new plans' pick: what the page's builder holds (tool ids, comma-separated — "" when the visitor ticked none),
+  // else the ad's tool the sign-up kept. Read only while the Plans switch is on (lib/toolPlans/publicPlans).
+  const kept = mainToolFor({ tool: pending?.landingTool ?? null });
+  const picks = typeof ask?.mainTool === "string" ? parseToolPicks(ask.mainTool) : kept ? [kept] : [];
+  const main = picks[0] ?? null;
+  // The public cards' one read: the Classic catalog (switch off), or the new plans priced with the main tool.
+  const catalog = await getPublicPlans({ tool: main, trialDays });
+  if (isToolsCatalog(catalog)) {
+    const cat = await readToolCatalog();
+    const asked = typeof ask?.asked === "string" ? ask.asked.slice(0, 60) : null;
+    return {
+      plans: catalog.map((p) => ({
+        slug: p.slug,
+        name: p.name,
+        description: p.description,
+        priceCents: p.priceCents,
+        yearlyPriceCents: p.yearlyPriceCents,
+        trialDays,
+        features: p.features,
+        limits: p.limits,
+        highlight: p.highlight,
+      })),
+      promo: null,
+      checkoutReady: isStripeEnabled(),
+      customTrialDays: trialDays,
+      firstChargeAt: Date.now() + trialDays * 24 * 60 * 60 * 1000,
+      autoPlan: await autoPlanOffer({ asked, mainTool: main }),
+      tools: { catalog: cat, main, picks, plan: toolsPlanFromAsk(asked) },
+    };
+  }
   // Whatever the visitor arrived with is carried in the client's attribution
   // pill and applied at account creation; there is no organization to read a
   // stamp from at this point in the flow.
@@ -102,6 +141,7 @@ export async function signupPlans(token?: string, ask: AutoPlanAsk = {}): Promis
       },
       catalog,
     ),
+    tools: null,
   };
 }
 
@@ -131,6 +171,7 @@ export async function applySignupPromo(
       // applies the same number as a coupon, so the price the step shows is
       // the price Stripe charges.
       percentOff: hit.kind === "promo" ? hit.percentOff : REFERRAL_DISCOUNT_PCT,
+      discountMonths: hit.kind === "promo" ? hit.discountMonths : null,
       kind: hit.kind,
     },
   };

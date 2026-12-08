@@ -36,7 +36,7 @@ export function statusLabel(status: string): string {
 }
 
 export function StatusChip({ status }: { status: string }) {
-  return <span className={statusChipClass(status)}>{statusLabel(status)}</span>;
+  return <span className={statusChipClass(status)} title={statusLabel(status)}>{statusLabel(status)}</span>;
 }
 
 const DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });

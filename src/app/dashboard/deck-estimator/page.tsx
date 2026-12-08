@@ -19,8 +19,10 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
-import { deckStudioAccess } from "@/lib/deck/access";
+import { readFilingContext } from "@/lib/filingContext";
+import { canSeePhotoDeckReader, canUsePhotoToDeck, deckStudioAccess } from "@/lib/deck/access";
 import { editionFacts } from "@/lib/editionAccess";
+import { customPageGate } from "@/components/v3/upgrade-gate/custom-page-gate";
 import { hasEdition, type EditionLevel } from "@/lib/editions";
 import { readAccessSubscription } from "@/lib/subscriptionAccess";
 import type { AddonInterval } from "@/lib/deckAddon";
@@ -43,17 +45,27 @@ export const metadata: Metadata = {
 };
 
 export default async function DeckEstimatorPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  // On the new plans Deck Studio is a tool: a shop without it sees the tool's card (lib/customPlan). A Classic shop is
+  // never gated here — its preview / trial / add-on rules below are lib/editions'.
+  const gate = await customPageGate("deck-estimator");
+  if (gate) return gate;
   let organizationId: string;
   let level: EditionLevel = "none";
   let viaEdition = false;
   let trialEndsAt: string | null = null;
   let addonInterval: AddonInterval = "MONTH";
+  // AI Photo to Deck (lib/deck/photoDeck): an admin's while it is tried.
+  let photoToDeck = false;
+  // …and which AI read a deck's photo is said to a platform admin only (owner 2026-11-21: "Don't show it to users").
+  let photoReader = false;
   try {
     const ctx = await requireOrg();
     organizationId = ctx.organizationId;
     if (isLimitedRole(ctx.role)) redirect("/dashboard?error=forbidden");
     // Full, a preview (no trial, add-on, grant or admin: designs, saves nothing — owner-locked 2026-10-20), or closed.
     level = await deckStudioAccess(ctx.user, ctx.organizationId);
+    photoToDeck = level === "full" && (await canUsePhotoToDeck(ctx.user, ctx.organizationId));
+    photoReader = await canSeePhotoDeckReader(ctx.user, ctx.organizationId);
     const [facts, sub] = await Promise.all([editionFacts(ctx.organizationId, ctx.user.id).catch(() => null), readAccessSubscription(ctx.organizationId).catch(() => null)]);
     // Held by the account itself, not by an admin's own access: no admin notice.
     viaEdition = !!facts && hasEdition({ ...facts, fullAccess: false }, "deck");
@@ -75,12 +87,18 @@ export default async function DeckEstimatorPage({ searchParams }: { searchParams
   // Opened from a client's record (`?client=`): the client's address is in the field. Read from this org only.
   let initialAddress: string | undefined;
   let clientId: string | undefined;
+  let clientContact: { name: string; phone: string | null; email: string | null } | null = null;
   const asked = one(params.client);
-  if (asked) {
-    const client = await db.client.findFirst({ where: { id: asked, organizationId, deletedAt: null }, select: { id: true, address: true, city: true, state: true, zip: true } });
+  // The client the page is for: `?client=`, else the one a lead's hand-off filed (lib/filingContext) — Send to
+  // client starts with their name, phone and email (owner, 2026-10-28).
+  const filed = asked ? null : await readFilingContext(organizationId).catch(() => null);
+  const wantId = asked ?? filed?.clientId ?? null;
+  if (wantId) {
+    const client = await db.client.findFirst({ where: { id: wantId, organizationId, deletedAt: null }, select: { id: true, name: true, email: true, phone: true, address: true, city: true, state: true, zip: true } });
     if (client) {
       clientId = client.id;
-      if (client.address) initialAddress = [client.address, client.city, [client.state, client.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+      clientContact = { name: client.name, phone: client.phone ?? null, email: client.email ?? null };
+      if (asked && client.address) initialAddress = [client.address, client.city, [client.state, client.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
     }
   }
   const [book, org] = await Promise.all([readDeckRateBook(organizationId), db.organization.findUnique({ where: { id: organizationId }, select: { address: true } })]);
@@ -100,5 +118,7 @@ export default async function DeckEstimatorPage({ searchParams }: { searchParams
   }
   // Keyed by what was opened: a client-side push to another draft or proposal (the studio's own Open links) mounts a
   // fresh studio on it, as the old studio's full page loads did.
-  return <DeckV1Studio key={opened ? `${opened.from}:${opened.draftId ?? proposalId}` : `new:${clientId ?? ""}`} initialBook={book} homeState={homeState} initialAddress={opened?.address ?? initialAddress} clientId={clientId} adminPreview={level === "full" && !viaEdition} opened={opened} preview={level === "preview"} trialEndsAt={trialEndsAt} addonInterval={addonInterval} />;
+  // THE NEW LOOK (owner, 2026-11-26: "new design for deck studio … only for admin"): platform admins only — the same
+  // rule as photoReader (lib/fullAccess); everyone else keeps the studio as it is.
+  return <DeckV1Studio key={opened ? `${opened.from}:${opened.draftId ?? proposalId}` : `new:${clientId ?? ""}`} initialBook={book} homeState={homeState} initialAddress={opened?.address ?? initialAddress} clientId={clientId} clientContact={clientContact} adminPreview={level === "full" && !viaEdition} opened={opened} preview={level === "preview"} trialEndsAt={trialEndsAt} addonInterval={addonInterval} photoToDeck={photoToDeck} photoReader={photoReader} newLook={photoReader} />;
 }

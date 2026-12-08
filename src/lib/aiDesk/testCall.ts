@@ -18,16 +18,31 @@ export const DESK_TOOLS = [
   },
   {
     type: "function",
-    name: "book_visit",
-    description: "Book one of the open times for the caller. Only after the caller chose a time from open_times and gave their name and phone number.",
+    name: "check_time",
+    description: "Check the very day or time a caller asks for — \"Can you do Thursday at 2?\", \"Anything Friday morning?\". Call it whenever the caller names their own day or time, before you say whether it is open. Returns whether it is open (with its id for book_visit), or the nearest open times.",
     parameters: {
       type: "object",
       properties: {
-        time_id: { type: "string", description: "The id of the chosen time from open_times" },
+        day: { type: "string", description: "The day as the caller said it: a weekday (\"thursday\", \"next monday\"), \"today\", \"tomorrow\", or a date (\"november 26\")" },
+        time: { type: "string", description: "The time they asked for, when they named one: \"2 pm\", \"9:30 am\"" },
+        part: { type: "string", enum: ["morning", "afternoon", "evening"], description: "When they named only a part of the day" },
+        service: { type: "string", description: "What the visit is for, in the caller's words (estimate, repair, leak…)" },
+      },
+      required: ["day"],
+    },
+  },
+  {
+    type: "function",
+    name: "book_visit",
+    description: "Book one of the open times for the caller. Only after the caller chose a time from open_times or check_time and gave their name and phone number.",
+    parameters: {
+      type: "object",
+      properties: {
+        time_id: { type: "string", description: "The id of the chosen time from open_times or check_time" },
         name: { type: "string" },
         phone: { type: "string", description: "The caller's phone number; the number they are calling from if they say so" },
         address: { type: "string", description: "The job address, if given" },
-        notes: { type: "string", description: "Everything you learned for the team, as short labelled lines: Job, Details, Timeline, Budget, Decision, Email, Heard about us, Access — only the ones you learned" },
+        notes: { type: "string", description: "Everything you learned for the team, as short labelled lines: Job, Details, Timeline, Budget, Decision, Email, Heard about us, Access — only the ones you learned. Add a line \"Texts: yes\" or \"Texts: no\" when you asked whether the confirmation may be texted" },
       },
       required: ["time_id", "name", "phone"],
     },
@@ -36,7 +51,7 @@ export const DESK_TOOLS = [
     type: "function",
     name: "take_message",
     description: "Take a message for the company: who called, their number, what it is about. Use when you cannot help or the caller asks for a call back.",
-    parameters: { type: "object", properties: { name: { type: "string" }, phone: { type: "string" }, about: { type: "string", description: "What it is about, then everything you learned as short labelled lines: Job, Details, Timeline, Budget, Decision, Email, Heard about us, Access" } }, required: ["name", "phone", "about"] },
+    parameters: { type: "object", properties: { name: { type: "string" }, phone: { type: "string" }, about: { type: "string", description: "What it is about, then everything you learned as short labelled lines: Job, Details, Address, Timeline, Budget, Decision, Email, Heard about us, Access" } }, required: ["name", "phone", "about"] },
   },
   {
     type: "function",
@@ -52,7 +67,7 @@ export const DESK_TOOLS = [
   },
 ] as const;
 
-export const TEST_TOOL_NAMES = ["open_times", "book_visit", "take_message", "transfer_call", "end_call"] as const;
+export const TEST_TOOL_NAMES = ["open_times", "check_time", "book_visit", "take_message", "transfer_call", "end_call"] as const;
 export type TestToolName = (typeof TEST_TOOL_NAMES)[number];
 
 /** Added to the desk's instructions for a test call. */
@@ -67,20 +82,40 @@ export const DEFAULT_VOICE_MODEL = "gpt-realtime-mini";
 
 export type RealtimeApi = "ga" | "beta";
 
-/** How the test listens — the phone desk's stricter, more patient detector (voice/call.mjs TURN, 2026-10-14: "it
- *  interrupts real fast, so sensitive"), with the laptop's far-field noise reduction. The browser's WebRTC cuts its own
- *  playback on an interruption, so here the server still interrupts and answers by itself. */
+/** How the test listened until 2026-11-21, and still does when the API will not take the new way (`classic`): the
+ *  phone desk's stricter, more patient pause rule (voice/call.mjs TURN, 2026-10-14: "it interrupts real fast, so
+ *  sensitive"), with the laptop's far-field noise reduction. The browser's WebRTC cuts its own playback on an
+ *  interruption, so here the server still interrupts and answers by itself. */
 export const TEST_TURN = { type: "server_vad", threshold: 0.7, prefix_padding_ms: 300, silence_duration_ms: 800 } as const;
 
-/** The session the ephemeral key is minted for — GA shape, or the beta shape when REALTIME_API=beta (as voice/call.mjs). */
-export function testSession(input: { instructions: string; voice: string; model: string; api: RealtimeApi }): Record<string, unknown> {
+/** How the test listens: as the phone desk does — a caller's turn ends when the thought does, and how long an
+ *  unfinished one is waited for is the company's choice (lib/aiDesk/shared DESK_LISTEN → `eagerness`). */
+export function testTurn(eagerness: "low" | "medium" | "high" | null): Record<string, unknown> {
+  return eagerness ? { type: "semantic_vad", eagerness } : { ...TEST_TURN };
+}
+
+/** The model that writes the caller's words down in a test, told what the phone desk's is told (voice/call.mjs
+ *  transcription): one language we know the code of → written in it; several → a line naming them. `null` = left to
+ *  guess, as every test ran until 2026-11-22 (and the way a refused session is asked for again). */
+export function testTranscription(transcribe: { languages: string[]; prompt: string } | null | undefined): Record<string, unknown> {
+  const codes = (transcribe?.languages ?? []).filter((c) => /^[a-z]{2}$/.test(c));
+  if (codes.length === 1) return { model: "gpt-4o-mini-transcribe", language: codes[0] };
+  const prompt = (transcribe?.prompt ?? "").trim().slice(0, 200);
+  return prompt ? { model: "gpt-4o-mini-transcribe", prompt } : { model: "gpt-4o-mini-transcribe" };
+}
+
+/** The session the ephemeral key is minted for — GA shape, or the beta shape when REALTIME_API=beta (as voice/call.mjs).
+ *  `eagerness` null = the pause rule (the beta shape always: it never learned the other). */
+export function testSession(input: { instructions: string; voice: string; model: string; api: RealtimeApi; eagerness?: "low" | "medium" | "high" | null; transcribe?: { languages: string[]; prompt: string } | null }): Record<string, unknown> {
+  const turn = testTurn(input.api === "beta" ? null : (input.eagerness ?? null));
+  const transcription = testTranscription(input.transcribe);
   if (input.api === "beta") {
     return {
       model: input.model,
       modalities: ["audio", "text"],
       instructions: input.instructions,
       voice: input.voice,
-      input_audio_transcription: { model: "gpt-4o-mini-transcribe" },
+      input_audio_transcription: transcription,
       input_audio_noise_reduction: { type: "far_field" },
       turn_detection: TEST_TURN,
       tools: DESK_TOOLS,
@@ -93,7 +128,7 @@ export function testSession(input: { instructions: string; voice: string; model:
     instructions: input.instructions,
     output_modalities: ["audio"],
     audio: {
-      input: { transcription: { model: "gpt-4o-mini-transcribe" }, noise_reduction: { type: "far_field" }, turn_detection: TEST_TURN },
+      input: { transcription, noise_reduction: { type: "far_field" }, turn_detection: turn },
       output: { voice: input.voice },
     },
     tools: DESK_TOOLS,
@@ -150,8 +185,19 @@ export function readRealtimeEvent(raw: unknown): TestEvent {
   return null;
 }
 
-/** The first client event on the channel: the desk speaks first, as on a real call. */
-export const GREET_FIRST = { type: "response.create", response: { instructions: "Start the call by saying your GREETING exactly as written in your instructions — every word of it, including that this is a virtual assistant and the call is recorded — then wait for the caller." } } as const;
+/** The first client event on the channel: the desk speaks first, as on a real call — the greeting's own words and
+ *  nothing more (the same order the voice server gives, voice/call.mjs greetingOrder). */
+export function greetFirst(greeting: string): { type: "response.create"; response: { instructions: string } } {
+  const words = (greeting || "").replace(/\s+/g, " ").trim().slice(0, 500).replace(/"/g, "'");
+  return {
+    type: "response.create",
+    response: {
+      instructions: words
+        ? `The call has just connected. Say exactly these words, in a warm, natural voice, and nothing before or after them — then stop and listen: "${words}"`
+        : "Start the call by saying your GREETING exactly as written in your instructions — those words and nothing more — then wait for the caller.",
+    },
+  };
+}
 
 /** A tool's result back to the model, then the model's next turn. */
 export const toolOutputEvents = (callId: string, output: unknown): Array<Record<string, unknown>> => [

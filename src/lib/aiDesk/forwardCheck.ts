@@ -62,7 +62,9 @@ export function isForwardedCustomerCall(call: { to: string; forwardedFrom?: stri
   return !!call.forwardedFrom && samePhone(call.forwardedFrom, phone) && samePhone(call.to, desk);
 }
 
-const say = (text: string) => `<Say voice="alice">${text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</Say>`;
+/** The spoken lines' voice — the one every <Say> uses (lib/sdk/twilioVoice SAY_VOICE; written here so this file stays browser-safe). */
+const SAY = 'language="en-US" voice="Polly.Joanna-Neural"';
+const say = (text: string) => `<Say ${SAY}>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</Say>`;
 
 /** What the desk's number answers when the test call arrives back: it worked, and nothing more. */
 export function testArrivedTwiml(): string {

@@ -1383,6 +1383,15 @@
 .bp :global(.content .fn-drop) { margin-top: 6px; display: flex; align-items: center; gap: 7px; font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; color: var(--muted); }
 .bp :global(.content .fn-drop b) { color: var(--ink); }
 .bp :global(.content .fn-drop.bad b) { color: var(--danger); }
+/* AI desk calls (2026-11-26): the pipeline's rows and tracks, a bar per result as a share of the calls answered —
+   booked in the success tone, "wanted a visit — not booked" in the warning tone, the rest in the blueprint blue;
+   the total in mono at the head's right, and one mono line of notes under the bars. No new colours. */
+.bp :global(.content .dk-fill) { display: block; height: 100%; width: 0; background: rgba(24, 84, 160, 0.6); transition: width 640ms var(--ease-out); }
+.bp :global(.content .dk-fill.ok) { background: var(--success); }
+.bp :global(.content .dk-fill.warn) { background: var(--warning); }
+.bp :global(.content .rp-desk-total) { font-family: var(--font-mono); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.bp :global(.content .rp-desk-notes) { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 12px 18px 14px; border-top: 1.5px solid var(--hair-soft); font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--muted); }
+.bp :global(.content .rp-desk-none) { padding: 10px 0; font-size: 13px; color: var(--muted); }
 
 .bp :global(.content .conv-body) { padding: 6px 18px 16px; }
 .bp :global(.content .conv-row) { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 0; border-bottom: 1.5px solid var(--hair-soft); }

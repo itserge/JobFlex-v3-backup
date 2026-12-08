@@ -58,6 +58,13 @@ export function instDollars(p: { total: number }, it: Installment): number {
 }
 
 export type ProposalRow = {
+  /** THE ROW, PART 4 (2026-11-10): the sales commission on this sold deal — its percent and what the rep has earned
+   *  of the whole (earned as collected, before tax). The office and the rep themself; null when none. */
+  sale?: { pct: number; earned: number; full: number } | null;
+  /** "Call Nelly first · (425) 555-0101" — the crew calls the rep before starting; null when not set. */
+  callFirst?: string | null;
+  /** A sold job the office cancelled: when (plate) and why. Its status reads DECLINED. */
+  canceled?: { at: string; reason: string | null } | null;
   /** Proposal.id — the cuid every server action and the editor route take. */
   id: string;
   /** Proposal.publicId — /portal/q/<publicId> is the client-facing page. */
@@ -69,6 +76,9 @@ export type ProposalRow = {
   /** The project the proposal is filed under (2026-09-18), or null. */
   projectId?: string | null;
   projectName?: string | null;
+  /** The sold job still waiting for a day — the Calendar's "Ready to book" card (audit brief 05, 2026-11-30):
+   *  Schedule opens THAT card with its first open times, not the whole calendar. Null when there is none. */
+  placeJobId?: string | null;
   clientEmail: string | null;
   city: string;
   status: string;
@@ -129,6 +139,8 @@ export type ProposalRow = {
   /** What kind of job and which tool made it (2026-10-17, lib/proposalKind): "Deck · Deck Studio",
    *  "Kitchen remodel · Smart Proposal". The list marks every row and filters by `kind.family`. */
   kind?: ProposalKind;
+  /** Wisetack financing (lib/financing): the client's loan in one line, and whether the office may send the link. */
+  fin?: { line: string | null; canSend: boolean } | null;
 };
 
 export type ClientDesignState = {

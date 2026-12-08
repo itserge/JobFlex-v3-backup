@@ -65,6 +65,8 @@ const NAV_NOUN: Partial<Record<LimitKey, string>> = {
   reviewRequests: "review requests",
   estimatorUses: "estimator runs",
   hvacEstimates: "HVAC estimates",
+  roofMeasurements: "roof measurements",
+  manualJReports: "Manual J reports",
 };
 
 export async function getNavLimitCounters(
@@ -75,8 +77,8 @@ export async function getNavLimitCounters(
 
 /**
  * The counters plus whether the caps apply to the current user here at all
- * (a platform admin in their own organization): the sidebar then draws
- * "Unlimited · platform admin" and no pill.
+ * (a platform admin in their own organization): the account plates then say
+ * "Owner · Platform admin" (the role, then Platform admin) and draw no pill.
  */
 export async function getNavLimitState(
   organizationId: string,

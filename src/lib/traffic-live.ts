@@ -30,7 +30,12 @@ import { TRAFFIC_EVENTS as E, pageLabel, type StaleNote } from "./traffic-contra
 // Who counts and what is "from an ad": one rule for the whole page (2026-10-01).
 import { BROWSER_TYPE_SQL, HOST_SQL, TRAFFIC_SINCE, UA_SQL, carriesAdTag, isCountedEvent, sinceSql, trafficDayStartMs, visitorRuleSql } from "./traffic-visitor";
 import { resolveLandingVariant, VARIANT_TRADE } from "@/components/v3/landing-e/landing-variants";
-import { durationWords, reasonWords, screenName, sideOf, type SignupSide } from "./signup-watch-shared";
+import { browserErrorWords, durationWords, problemOf, reasonWords, screenName, type SignupSide } from "./signup-watch-shared";
+import { detectInAppBrowser } from "./inAppBrowser";
+import { toolPlanBySlug } from "@/lib/toolPlans/shared";
+import { COMP_LANDING_PATH } from "@/lib/compPlan/shared";
+import { isOfferPath } from "@/lib/ads/attributionRules";
+import type { SignupTool } from "@/lib/toolPlans/numbers";
 
 export const LIVE_WINDOW_MINUTES = 30;
 export const LIVE_ACTIVE_MINUTES = 5;
@@ -256,6 +261,13 @@ export interface LiveVisitor {
   /** The trade the ad sent them to — the landing's `?industry=` ("Roofing",
    *  "HVAC"…), or the trade the account signed up with; "" when unknown. */
   trade: string;
+  /** The landing word the visit's link carried — `?tool=` else `?industry=` / `?trade=`, lower case — and Meta's
+   *  campaign id (`jf_c`), for telling a product's visitors apart (2026-11-17, lib/ads/liveScope). "" when none. */
+  landingWord?: string;
+  adCampaignId?: string;
+  /** The visit opened the Complimentary giveaway's page (lib/compPlan/shared COMP_LANDING_PATH) — the giveaway's live
+   *  view keeps it (2026-11-23, lib/ads/liveScope). */
+  offer?: boolean;
   /** A signed-in member's organization and user ids, from their events. */
   orgId: string;
   userId: string;
@@ -338,8 +350,9 @@ export interface LiveReport {
   headline: string;
   /** The ad platforms first (always), then any other platform with a visitor. */
   platforms: LivePlatform[];
-  /** The day's organizations from the database, and how many came from ads. */
-  today: { signups: number; fromAds: number };
+  /** The day's organizations from the database, and how many came from ads — and how many of them took the
+   *  Complimentary plan (All traffic counts every sign-up together, owner 2026-11-23). */
+  today: { signups: number; fromAds: number; complimentary?: number };
   /** Fresh organizations no live visitor could be tied to (their visit was
    *  before the window, or the browser blocked analytics). */
   otherSignups: Array<{ orgName: string; ownerEmail: string; at: string; source: string; planLabel: string }>;
@@ -351,13 +364,20 @@ export interface LiveReport {
    *  {{ad.id}} as numbers), keyed by the id as it arrives. Filled in by the
    *  admin's server action. */
   adNames?: Record<string, string>;
-  /** PostHog did not answer: this is the last report it did answer for
-   *  (lib/traffic-server) — or, with a scope, a fresh one but for that part. */
+  /** PostHog did not answer: the window (visitors, counts, map) is its last
+   *  answer, as of `since` (lib/posthog-cache) — "as of" under "On the site now". */
   stale?: StaleNote;
+  /** The same for the totals ("Visitors today", "Visitors since …"), which
+   *  are their own query and may be old while the window is fresh. */
+  totalsStale?: StaleNote;
   /** Where a visit's session replay opens: this + the session id (2026-10-14). */
   replayBase?: string | null;
-  /** Spent on ads today (lib/adSpendToday, 2026-10-15) — filled in by the admin's server action. */
+  /** Spent on ads today (lib/adSpendToday, 2026-10-15) — filled in by the admin's server action. All traffic: every
+   *  connected ad account; a product's page: its own campaigns (lib/ads/spendToday, 2026-11-23). */
   adSpend?: AdSpendToday | null;
+  /** The product this report was read for (its sign-ups and its spend only — actions/trafficDashboard, 2026-11-23);
+   *  absent on All traffic. The visitors are still everyone's: the page narrows them (lib/ads/liveScope). */
+  scopeKey?: string;
 }
 
 /** The SyncState key a name for an ad or campaign id is kept under. */
@@ -377,6 +397,23 @@ export function landingTradeOf(urls: readonly string[]): string {
     } catch { /* a malformed URL names no trade */ }
   }
   return "";
+}
+
+/** The first landing word (`?tool=`, else `?industry=` / `?trade=`) and Meta campaign id (`jf_c`) the visit's
+ *  pages carried — raw, lower case — for the product live views (lib/ads/liveScope). */
+export function landingAdOf(urls: readonly string[]): { word: string; cid: string } {
+  let word = "";
+  let cid = "";
+  for (const u of urls) {
+    if (!u || !u.includes("?")) continue;
+    try {
+      const q = new URL(u, "https://www.jobflex.app").searchParams;
+      if (!word) word = (q.get("tool") || q.get("industry") || q.get("trade") || "").trim().toLowerCase().slice(0, 40);
+      if (!cid) { const c = (q.get("jf_c") ?? "").trim(); if (/^\d{3,30}$/.test(c)) cid = c; }
+      if (word && cid) break;
+    } catch { /* a malformed URL names nothing */ }
+  }
+  return { word, cid };
 }
 
 /** Every ad and campaign tag the report shows — what the server looks names up for. */
@@ -595,6 +632,14 @@ export function formWatchOf(visit: readonly LiveEvent[], now = Date.now()): Live
       screenAt = e.at;
     }
   }
+  // "done" is the account made only beside the server's own completed event (2026-10-28). Without it, after the
+  // checkout opened, the "done" the browser said was the hand-off to Stripe's card page (events before the fix); from
+  // any other screen it was a close on that screen (the done screen that flashed by before the plan step).
+  const madeAccount = visit.some((e) => eventStage(e) === "signed-up");
+  const toCard = visit.some((e) => e.event === E.opened);
+  const trueScreen = (s: string) => (s === "done" && !madeAccount && toCard ? "checkout" : s);
+  // The app whose webview the visit was in, for the browser's own failures: "Browser error (Facebook in-app), not ours".
+  const inApp = detectInAppBrowser(visit.find((e) => e.ua)?.ua);
   const boxes = new Map<string, { field: string; secs: number; filled: boolean; valid: boolean; edits: number; visits: number }>();
   let inBox: LiveFormWatch["inBox"] = null;
   const problems: LiveFormWatch["problems"] = [];
@@ -617,8 +662,9 @@ export function formWatchOf(visit: readonly LiveEvent[], now = Date.now()): Live
       boxes.set(e.field, b);
       if (inBox && inBox.field === e.field) inBox = null;
     } else if (e.event === E.signupProblem && e.reason) {
-      const side = sideOf(e.side, e.reason);
-      problems.unshift({ at: iso, reason: e.reason, words: reasonWords(e.reason), side, message: e.message || "", screen: e.screen || screen, field: e.field || "" });
+      const { reason, side } = problemOf(e.reason, e.side, e.message);
+      const words = reason === "browser_error" ? browserErrorWords(inApp) : reasonWords(reason);
+      problems.unshift({ at: iso, reason, words, side, message: e.message || "", screen: e.screen || screen, field: e.field || "" });
     } else if (e.event === E.signupAway) {
       away = { since: iso };
     } else if (e.event === E.signupBack) {
@@ -627,7 +673,10 @@ export function formWatchOf(visit: readonly LiveEvent[], now = Date.now()): Live
     } else if (e.event === E.signupLeave) {
       // Closing a tab hides it first: an away a moment before the leave IS the close; a longer one is part of the story.
       const awaySecs = away ? Math.round((e.at - Date.parse(away.since)) / 1000) : 0;
-      left = { at: iso, kind: e.kind || "closed", screen: screenName(e.screen || screen), field: e.field || "", screenSecs: Math.round((Number(e.ms) || 0) / 1000), pageSecs: Math.round((Number(e.pageMs) || 0) / 1000), lastProblem: e.lastProblem || "", ...(awaySecs >= 3 ? { awaySecs } : {}) };
+      const from = e.screen || screen;
+      let kind = e.kind || "closed";
+      if (kind === "done") kind = from !== "done" ? "closed" : madeAccount ? "done" : toCard ? "checkout" : "done";
+      left = { at: iso, kind, screen: screenName(trueScreen(from)), field: e.field || "", screenSecs: Math.round((Number(e.ms) || 0) / 1000), pageSecs: Math.round((Number(e.pageMs) || 0) / 1000), lastProblem: e.lastProblem || "", ...(awaySecs >= 3 ? { awaySecs } : {}) };
       away = null;
       inBox = null;
     }
@@ -636,16 +685,18 @@ export function formWatchOf(visit: readonly LiveEvent[], now = Date.now()): Live
   const leftAt = left ? Date.parse(left.at) : 0;
   const closing = (e: LiveEvent) => e.event === E.signupAway && e.at - leftAt <= 1000;
   if (left && away && Date.parse(away.since) - leftAt <= 1000) away = null;
-  // A later move after a leave (a back button, a reload) means they did not leave after all.
+  // A later move after a leave (a back button, a reload) means they did not leave after all. The server's own events
+  // (the checkout opened, the account made) are not the visitor moving: they may land seconds after the leave.
   const last = visit[visit.length - 1];
-  if (left && last && last.at > leftAt && last.event !== E.signupLeave && !closing(last)) left = null;
+  const lastMove = [...visit].reverse().find((e) => e.event !== E.opened && e.event !== E.completed) ?? last;
+  if (left && lastMove && lastMove.at > leftAt && lastMove.event !== E.signupLeave && !closing(lastMove)) left = null;
   // Gone for good, and why: a failure of ours outranks the rest; then the form's last refusal; else their choice.
   const stopped = !!left && left.kind === "closed";
   // An outside script's failure is shown, never the verdict.
   const counted = problems.filter((p) => p.side !== "outside");
   const verdict: LiveFormWatch["verdict"] = !stopped && !away ? null : counted.some((p) => p.side === "ours") ? "ours" : counted.length ? "theirs" : stopped ? "choice" : null;
   return {
-    screen: screenName(screen || "account"),
+    screen: screenName(trueScreen(screen || "account")),
     screenSecs: Math.max(0, Math.round(((last?.at ?? now) - screenAt) / 1000)),
     inBox,
     boxes: [...boxes.values()].map((b) => ({ ...b, secs: Math.round(b.secs) })),
@@ -667,7 +718,8 @@ export function formSentence(f: LiveFormWatch, active: boolean, now = Date.now()
     return `Left at ${where} after ${durationWords(f.left.screenSecs * 1000)}${f.left.field ? `, in the ${f.left.field} box` : ""}${why}.`;
   }
   if (f.left && f.left.kind === "google") return "Went to Google to sign up with it.";
-  if (f.left && f.left.kind === "checkout") return "Went to the checkout to start the plan.";
+  if (f.left && f.left.kind === "checkout") return "Went to Stripe's card page — not signed up until the card goes through (this line says Signed up when it does).";
+  if (f.left && f.left.kind === "done") return "Finished the form — the account was made.";
   if (f.away) {
     const mins = durationWords(now - Date.parse(f.away.since));
     return f.screen === "Email code"
@@ -724,7 +776,7 @@ export function visitSummary(v: {
     if (v.lockedOut) return join("Locked out — asked for a password reset.", v.active ? "Still on it." : "Gave up for now.", "Worth a look if it repeats.");
     return join("An existing customer signing back in.", v.active ? "" : "Left before reaching the app.");
   }
-  if (v.stage === "checkout") return join("At checkout, choosing a plan.", pressed);
+  if (v.stage === "checkout") return join("At checkout — not signed up yet; the account is made only once the plan starts.", pressed);
   if (v.stage === "registering") {
     const where = v.step > 0 ? (v.twoStep ? (v.step >= 3 ? "reached the plan step (2 of 2)" : "on the account step (1 of 2)") : `reached step ${v.step}`) : "opened the form";
     return join(`Filling in the sign-up form — ${where}.`, v.active ? "" : "Stopped there.", pressed);
@@ -751,8 +803,10 @@ export function signupPlanLabel(sub: { plan: string; subStatus: string; trialEnd
   const plan = (sub.plan || "").trim();
   const status = (sub.subStatus || "").trim().toUpperCase();
   if (!status && !plan) return "no subscription row yet";
+  // A new plan is named by its size ("Basic"), never by the stored slug "TOOLS-BASIC" (owner, 2026-11-12); the tools
+  // picked are said beside it (SignupRecord.tools).
   const pretty = plan && plan.toUpperCase() !== "FREE"
-    ? plan.charAt(0).toUpperCase() + plan.slice(1).toLowerCase()
+    ? (toolPlanBySlug(plan)?.name ?? plan.charAt(0).toUpperCase() + plan.slice(1).toLowerCase())
     : "";
   switch (status) {
     case "TRIALING": {
@@ -770,7 +824,8 @@ export function signupPlanLabel(sub: { plan: string; subStatus: string; trialEnd
     case "UNPAID": return `${pretty || "Paid plan"} · unpaid, closed`;
     case "CANCELED": return `${pretty || "Paid plan"} · canceled`;
     case "EXPIRED": return `${pretty || "Paid plan"} · expired`;
-    case "FREE": return "Free plan";
+    // The complimentary plan (lib/compPlan, 2026-11-19): the row its sign-up starts with is FREE — named for the plan.
+    case "FREE": return plan.toUpperCase() === "COMPLIMENTARY" ? "Complimentary plan · no card" : "Free plan";
     default: return pretty ? `${pretty} · ${status.toLowerCase().replace(/_/g, " ")}` : status ? status.toLowerCase().replace(/_/g, " ") : "no subscription row yet";
   }
 }
@@ -784,7 +839,9 @@ export function signupPlanLabel(sub: { plan: string; subStatus: string; trialEnd
  *  the landing's tags on it and a Subscription beside it. This is a reading
  *  of those rows over a span the owner picks, so the record lasts as long as
  *  the accounts do. */
-export type SignupState = "trial" | "paying" | "lapsed" | "free" | "unknown";
+/** "admin-trial": an admin gave the account a trial without a card (lib/adminTrial) — not a signup's trial, not a payer;
+ *  counted apart (getSignupLedger sets it, never signupState). */
+export type SignupState = "trial" | "paying" | "lapsed" | "free" | "unknown" | "admin-trial";
 
 export interface SignupRecord {
   orgId: string;
@@ -802,6 +859,9 @@ export interface SignupRecord {
   industry: string;
   /** What the account is now, from its Subscription row. */
   planLabel: string;
+  /** A sign-up on the new plans (Base + Tools): the tools it picked, each with what it is now (lib/toolPlans/numbers
+   *  signupTools) — [] when it picked none. Absent on a Classic plan and on ledgers read before 2026-11-12. */
+  tools?: SignupTool[];
   state: SignupState;
   /** What the account is worth per month (2026-10-05): a trial's plan price,
    *  its chance of paying and the two multiplied; a paying account's price.
@@ -812,7 +872,7 @@ export interface SignupRecord {
 }
 
 /** The coarse state a subscription is in, for the colour and the counts. */
-export function signupState(subStatus: string): SignupState {
+export function signupState(subStatus: string): Exclude<SignupState, "admin-trial"> {
   switch ((subStatus || "").trim().toUpperCase()) {
     case "TRIALING": return "trial";
     case "ACTIVE": return "paying";
@@ -827,13 +887,16 @@ export function signupState(subStatus: string): SignupState {
 export interface SignupLedger {
   days: number;
   records: SignupRecord[];
-  summary: { total: number; fromAds: number; trial: number; paying: number; lapsed: number; free: number; unknown: number };
+  summary: { total: number; fromAds: number; trial: number; paying: number; lapsed: number; free: number; unknown: number; adminTrial?: number };
   /** True when the span held more accounts than the page asked for. */
   truncated: boolean;
   /** What the span's trials are likely to bring per month (lib/trialProjection); null when it could not be read. */
   projection?: TrialProjection | null;
   /** Accounts of the span an admin took out of the statistics (lib/statsHidden) — listed apart, counted nowhere. */
   hidden?: SignupRecord[];
+  /** The span's companies on the complimentary plan that have bought nothing (lib/compPlan/stats; owner, 2026-11-19:
+   *  "separate totally") — how many, and the newest by name. In no count; one joins `records` the day it buys a plan. */
+  complimentary?: { total: number; newest: Array<{ orgId: string; orgName: string; ownerEmail: string; createdAt: string }> };
 }
 
 /** The counts under the ledger — what the span actually produced. */
@@ -842,7 +905,7 @@ export function signupLedgerSummary(records: SignupRecord[]): SignupLedger["summ
   return {
     total: records.length,
     fromAds: records.filter((r) => r.fromAd).length,
-    trial: n("trial"), paying: n("paying"), lapsed: n("lapsed"), free: n("free"), unknown: n("unknown"),
+    trial: n("trial"), paying: n("paying"), lapsed: n("lapsed"), free: n("free"), unknown: n("unknown"), adminTrial: n("admin-trial"),
   };
 }
 
@@ -1064,6 +1127,8 @@ export function shapeLive(events: LiveEvent[], signups: FreshSignup[], now = Dat
       clicks,
       lockedOut,
       trade: landingTradeOf(visit.map((e) => e.url)) || signupTrade,
+      ...(() => { const la = landingAdOf(visit.map((e) => e.url)); return { landingWord: la.word, adCampaignId: la.cid }; })(),
+      ...(visit.some((e) => isOfferPath(pathOf(e))) ? { offer: true } : {}),
       orgId: [...list].reverse().find((e) => e.orgId)?.orgId ?? "",
       userId: [...list].reverse().find((e) => e.userId)?.userId ?? "",
       summary,
@@ -1107,7 +1172,7 @@ export function shapeLive(events: LiveEvent[], signups: FreshSignup[], now = Dat
     dayAgeMinutes: 0,
     headline: "",
     platforms: platformCards(visitors, todays),
-    today: { signups: todays.length, fromAds: todays.filter((s) => signupSource(s).fromAd).length },
+    today: { signups: todays.length, fromAds: todays.filter((s) => signupSource(s).fromAd).length, complimentary: todays.filter((s) => (s.plan ?? "").trim().toUpperCase() === "COMPLIMENTARY").length },
     otherSignups,
     converted: [],
   };
@@ -1129,7 +1194,7 @@ export function prospectsOf(visitors: LiveVisitor[], converted: LiveVisitor[], n
     const c = recent.get(v.id);
     if (c) {
       recent.delete(v.id);
-      out.push({ ...v, stage: "signed-up", signedUpAt: v.signedUpAt ?? c.signedUpAt, signup: v.signup ?? c.signup, trade: v.trade || c.trade, campaign: v.campaign || c.campaign, content: v.content || c.content });
+      out.push({ ...v, stage: "signed-up", signedUpAt: v.signedUpAt ?? c.signedUpAt, signup: v.signup ?? c.signup, trade: v.trade || c.trade, campaign: v.campaign || c.campaign, content: v.content || c.content, landingWord: v.landingWord || c.landingWord, adCampaignId: v.adCampaignId || c.adCampaignId, ...(v.offer || c.offer ? { offer: true } : {}) });
       continue;
     }
     if (v.stage === "member" || v.stage === "signing-in") continue;
@@ -1192,24 +1257,29 @@ export function platformCards(visitors: LiveVisitor[], signups: FreshSignup[]): 
 /** The events the live view reads, as a HogQL list. */
 const liveEventsSql = () => ["'$pageview'", ...[E.step, E.attempt, E.opened, E.completed, E.landingView, E.ctaClick, ...WATCH_EVENTS].map((e) => `'${e}'`)].join(", ");
 
-/** The one HogQL query behind the panel: the window's events, one row each. */
-export function buildLiveQuery(windowMinutes = LIVE_WINDOW_MINUTES): string {
-  return `${liveSelectSql()}
-    WHERE timestamp > now() - INTERVAL ${Math.max(5, Math.min(120, Math.round(windowMinutes)))} MINUTE AND event IN (${liveEventsSql()})
-    ORDER BY timestamp DESC LIMIT 4000`;
-}
-
-/** The last day's events of everyone who completed a signup in it, for the
- *  prospects map (which keeps a convert for CONVERTED_HOURS): the same
- *  columns, so the same parser and shaping read them. The subquery is on
+/** The one HogQL query behind the panel, one row per event: the window's
+ *  events, and the last day's events of everyone who completed a signup in it,
+ *  for the prospects map (which keeps a convert for CONVERTED_HOURS). Two
+ *  queries until 2026-11-02, folded into one so "Live now" costs one PostHog
+ *  query a minute; convertedOf takes the converts back out. The subquery is on
  *  distinct_id — the server-side completion event and the browser's own
  *  pageviews share it. */
-export function buildConvertedQuery(hours = CONVERTED_HOURS): string {
+export function buildLiveQuery(windowMinutes = LIVE_WINDOW_MINUTES, hours = CONVERTED_HOURS): string {
   const h = Math.max(1, Math.min(72, Math.round(hours)));
   return `${liveSelectSql()}
     WHERE timestamp > now() - INTERVAL ${h} HOUR AND event IN (${liveEventsSql()})
-      AND distinct_id IN (SELECT distinct_id FROM events WHERE event = '${E.completed}' AND timestamp > now() - INTERVAL ${h} HOUR)
-    ORDER BY timestamp DESC LIMIT 3000`;
+      AND (timestamp > now() - INTERVAL ${Math.max(5, Math.min(120, Math.round(windowMinutes)))} MINUTE
+        OR distinct_id IN (SELECT distinct_id FROM events WHERE event = '${E.completed}' AND timestamp > now() - INTERVAL ${h} HOUR))
+    ORDER BY timestamp DESC LIMIT 7000`;
+}
+
+/** The converts among the live rows: every event of a distinct id that
+ *  completed a signup — the second half of buildLiveQuery's WHERE (the
+ *  completion is one of the events it reads). shapeLive keeps the window's
+ *  half by time on its own. */
+export function convertedOf(events: LiveEvent[]): LiveEvent[] {
+  const done = new Set(events.filter((e) => e.event === E.completed && e.distinctId).map((e) => e.distinctId));
+  return done.size ? events.filter((e) => done.has(e.distinctId)) : [];
 }
 
 // ── The map over a longer span (2026-10-03) ───────────────────────────────
@@ -1249,6 +1319,8 @@ export interface MapHistory {
   fetchedAt: string;
   /** PostHog did not answer: the span as it last read. */
   stale?: StaleNote;
+  /** The product whose sign-ups the visitors were tied to (as LiveReport.scopeKey). */
+  scopeKey?: string;
 }
 
 /** One HogQL query, one row per person over the span. Only functions the
@@ -1418,7 +1490,10 @@ export function buildLiveTotalsQuery(timezone: string, fullHistory = false): str
  *  out, scanned from the live map's start. "From an ad" is the page's rule
  *  (lib/traffic-visitor carriesAdTag): utm_source or fbclid on the link. The
  *  first-ad day comes back as '1970-01-01' when there is none; the reader
- *  treats that as unknown. */
+ *  treats that as unknown.
+ *  The complimentary plan's landing page is not counted (owner, 2026-11-19: "do not count complimentary accounts …
+ *  into the investors link. It should be separate totally" — lib/compPlan/stats): a visit to the giveaway's page is
+ *  not a visitor here, as its sign-ups are not sign-ups. */
 export function buildInvestorVisitorsQuery(timezone: string, sinceDate: string): string {
   const tz = tzLiteral(timezone);
   const prop = (name: string) => `ifNull(toString(properties.${name}), '')`;
@@ -1436,7 +1511,7 @@ export function buildInvestorVisitorsQuery(timezone: string, sinceDate: string):
     FROM events
     WHERE event = '$pageview' AND timestamp <= now() AND ${sinceSql(false)}
   )
-  WHERE pathname != '/admin' AND NOT startsWith(pathname, '/admin/')`;
+  WHERE pathname != '/admin' AND NOT startsWith(pathname, '/admin/') AND NOT startsWith(pathname, '${COMP_LANDING_PATH}')`;
 }
 
 /** The totals row → both readings. A missing or unreadable cell counts zero,

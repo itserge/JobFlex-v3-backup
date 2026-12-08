@@ -1,7 +1,8 @@
 "use client";
 // STEP 1 · YOUR NUMBERS (2026-10-14): the desk's number, the business phone customers
 // already call, how the two meet (give out the desk's number, or forward the business
-// phone at the carrier — all calls, or only the missed ones), and who picks up.
+// phone at the carrier — all calls, or only the missed ones), who picks up, and when
+// the desk answers (2026-11-22, desk-answer-hours: any time, or only the hours picked).
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Phone } from "lucide-react";
@@ -11,6 +12,8 @@ import type { ForwardCheck, ForwardStatus } from "@/lib/aiDesk/forwardCheck";
 import { callsGo, forwardingCodes, type DeskForwarding, type DeskMode } from "@/lib/aiDesk/shared";
 import type { SmsRegistrationView } from "@/lib/sms/registrationShared";
 import { DESK_COPY as C, type DeskSettingsData } from "@/components/v3/settings-blueprint/settings-data";
+import { useDeskNumber, type DeskNumberAsk } from "./use-desk-number";
+import { DeskAnswerHoursSection } from "./desk-answer-hours";
 import s from "./ai-desk.module.css";
 
 const TEXTING_NUMBER = "/dashboard/texting#texting-own-number";
@@ -221,8 +224,10 @@ function ForwardCodes({ number, kind, phone }: { number: string; kind: "all" | "
   );
 }
 
-export function DeskNumbers({ desk, registration, onNumber }: { desk: DeskSettingsData; registration: SmsRegistrationView | null; onNumber?: () => void }) {
+export function DeskNumbers({ desk, registration, onNumber, ask }: { desk: DeskSettingsData; registration: SmsRegistrationView | null; onNumber?: () => void; /** "Get your number", one click (the steps' own, so one answer shows for both buttons). */ ask?: DeskNumberAsk }) {
   const router = useRouter();
+  const ownAsk = useDeskNumber();
+  const numberAsk = ask ?? ownAsk;
   const [mode, setMode] = useState<DeskMode>(desk.mode);
   const [forwarding, setForwarding] = useState<DeskForwarding>(desk.forwarding);
   const [phone, setPhone] = useState(desk.businessPhone ?? "");
@@ -352,17 +357,18 @@ export function DeskNumbers({ desk, registration, onNumber }: { desk: DeskSettin
               <Phone size={17} strokeWidth={2.2} aria-hidden />
               {C.noNumber}
             </span>
-            {onNumber ? (
-              <button type="button" className={`${s.btn} ${s.btnPrimary}`} onClick={onNumber} data-desk-get-number>
-                {C.getNumber}
-              </button>
-            ) : (
-              <a className={`${s.btn} ${s.btnPrimary}`} href={TEXTING_NUMBER} data-desk-get-number>
-                {C.getNumber}
-              </a>
-            )}
+            {/* One click, no form (owner, 2026-11-22): calls need no approval, so the number answers within a minute. */}
+            <button type="button" className={`${s.btn} ${s.btnPrimary}`} onClick={numberAsk.get} disabled={numberAsk.busy} data-desk-get-number>
+              {numberAsk.busy ? C.gettingNumber : C.getNumber}
+            </button>
           </div>
         )}
+        {!number ? <p className={s.note} data-desk-number-how>{C.numberOneClick}</p> : null}
+        {numberAsk.error ? (
+          <p className={`${s.note} ${s.noteErr}`} role="alert" data-desk-number-error>
+            {numberAsk.error}
+          </p>
+        ) : null}
         {!desk.assistantOnPlan ? <p className={s.banner}>{C.notOnPlan}</p> : null}
       </div>
 
@@ -379,7 +385,7 @@ export function DeskNumbers({ desk, registration, onNumber }: { desk: DeskSettin
       </div>
 
       {/* how customers reach the desk */}
-      <div className={s.sec} role="radiogroup" aria-label={C.forwardTitle}>
+      <div className={s.sec} role="radiogroup" aria-label={C.forwardTitle} data-tour="ai-desk:forwarding">
         <div className={s.h}>{C.forwardTitle}</div>
         {!number ? <p className={s.note}>{C.forwardNeedsNumber}</p> : null}
         <div className={s.radios}>
@@ -432,6 +438,9 @@ export function DeskNumbers({ desk, registration, onNumber }: { desk: DeskSettin
           </button>
         </div>
       </div>
+
+      {/* when the desk answers: any time, or only the hours picked */}
+      <DeskAnswerHoursSection desk={desk} businessPhone={savedPhone} forwarding={forwarding} />
 
       {note ? (
         <p className={`${s.note} ${s.noteOk}`} role="status">

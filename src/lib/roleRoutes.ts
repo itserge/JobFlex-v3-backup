@@ -45,10 +45,12 @@ export interface RoleRouteGate {
 // widget), so every role must be able to open its own and write in it. The
 // page lists only the viewer's own tickets — never a colleague's.
 const SUPPORT = "/dashboard/support";
+// AND ONE MORE, owner 2026-11-11: "/dashboard/tutorials" for all three — the how-to videos, nothing of the company's.
+const TUTORIALS = "/dashboard/tutorials";
 export const ROLE_ROUTE_GATES: Record<string, RoleRouteGate> = {
   // Field workers: read-only jobs + own schedule + messages.
   INSTALLER: {
-    allowed: ["/dashboard/jobs", "/dashboard/calendar", "/dashboard/messages", SUPPORT],
+    allowed: ["/dashboard/jobs", "/dashboard/calendar", "/dashboard/messages", SUPPORT, TUTORIALS],
     home: "/dashboard/jobs",
   },
   // Sales reps: the pipeline slice.
@@ -63,10 +65,16 @@ export const ROLE_ROUTE_GATES: Record<string, RoleRouteGate> = {
       // /dashboard/proposals/create.
       "/dashboard/manual-blueprint",
       "/dashboard/crm",
+      // The Smart CRM's own pages (2026-11-08), opened from the CRM tabs a rep already holds: the client Inbox
+      // (the conversations side of /dashboard/messages) and the Pipeline (the leads board's successor). Both
+      // scope to the rep — their own proposals, their own or unclaimed leads — and the source report stays the office's.
+      "/dashboard/inbox",
+      "/dashboard/pipeline",
       "/dashboard/calendar",
       "/dashboard/phone",
       "/dashboard/messages",
       SUPPORT,
+      TUTORIALS,
     ],
     home: "/dashboard/leads",
   },
@@ -78,6 +86,9 @@ export const ROLE_ROUTE_GATES: Record<string, RoleRouteGate> = {
       // /dashboard/proposals/create.
       "/dashboard/manual-blueprint",
       "/dashboard/projects",
+      // The subcontractors plan, part 1 (2026-11-08): the directory and the quotes across projects go with Projects.
+      "/dashboard/subcontractors",
+      "/dashboard/quotes",
       "/dashboard/advanced-ai",
       // The blueprint estimator: Smart Proposal's plan set as its own tool (2026-10-13).
       "/dashboard/blueprint-estimator",
@@ -93,6 +104,7 @@ export const ROLE_ROUTE_GATES: Record<string, RoleRouteGate> = {
       "/dashboard/deck-estimator",
       "/dashboard/messages",
       SUPPORT,
+      TUTORIALS,
     ],
     home: "/dashboard/proposals",
   },

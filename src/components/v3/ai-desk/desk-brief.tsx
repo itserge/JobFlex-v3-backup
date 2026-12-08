@@ -15,9 +15,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { composeDeskProfile, presetDeskProfile, saveDeskProfile } from "@/actions/aiDesk";
+import { applyDeskWebsite, composeDeskProfile, discardDeskWebsite, presetDeskProfile, previewDeskFromWebsite, saveDeskProfile, setDeskName } from "@/actions/aiDesk";
+import type { WebsitePreview } from "@/lib/aiDesk/website";
 import { DictateButton } from "@/components/estimator/DictateButton";
-import { briefCoverage, MAX_FAQS, PROFILE_SECTIONS, profileFromFacts, type DeskFaq, type DeskProfile } from "@/lib/aiDesk/profile";
+import { briefCoverage, greetingAdvice, greetingChoices, MAX_FAQS, PROFILE_SECTIONS, profileFromFacts, renameProfile, spokenName, type DeskFaq, type DeskProfile } from "@/lib/aiDesk/profile";
+import { nameLooksUnfinished } from "@/lib/aiDesk/shared";
 // The light half of the presets — the trades' texts stay on the server (lib/aiDesk/tradeCore).
 import { BUSINESS_SUGGESTIONS, faqKey, matchBusinessLabels as matchBusiness, type DeskFix, type DeskReviewItem } from "@/lib/aiDesk/tradeCore";
 import { DESK_COPY as C, type DeskSettingsData } from "@/components/v3/settings-blueprint/settings-data";
@@ -67,7 +69,139 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
   const briefRef = useRef<HTMLTextAreaElement>(null);
   const [confirmReplace, setConfirmReplace] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const [busy, setBusy] = useState<null | "preset" | "compose" | "save">(null);
+  // The description as last saved: typed but unsaved counts as a change too (2026-11-11 — it used to be lost).
+  const [briefSaved, setBriefSaved] = useState(desk.brief);
+  const unsaved = dirty || brief.trim() !== briefSaved.trim();
+  // "Looks right to all" asks once before it clears every highlighted part.
+  const [allAsk, setAllAsk] = useState(false);
+  const [busy, setBusy] = useState<null | "preset" | "compose" | "save" | "name" | "preview" | "apply" | "hello">(null);
+  // QUICK SETUP (2026-11-22): the name callers hear, and the whole desk from the website in one press.
+  const [name, setName] = useState(desk.facts.name);
+  const [savedName, setSavedName] = useState(desk.facts.name);
+  // What calls answer as now — the kind of business the saved setup was made for.
+  const [savedBusiness, setSavedBusiness] = useState(desk.savedBusiness);
+  const [quickNote, setQuickNote] = useState<{ ok: boolean; words: string } | null>(null);
+  // ONE WEBSITE PATH (2026-11-26, the desk audit: "one company-knowledge path with preview + Apply"): the address
+  // (the company's own to start with), and the preview the last read came back with — what the desk would say,
+  // against what it says now. Nothing is on a call until Apply; the draft itself waits on the server.
+  const [site, setSite] = useState(desk.facts.website ?? "");
+  const [webPreview, setWebPreview] = useState<{ preview: WebsitePreview; text: string } | null>(null);
+  const previewSite = async () => {
+    setBusy("preview");
+    setQuickNote(null);
+    setNote("");
+    setErr("");
+    try {
+      const r = await previewDeskFromWebsite(site);
+      if (!r.ok) {
+        setQuickNote({ ok: false, words: r.error });
+        return;
+      }
+      setWebPreview({ preview: r.preview, text: r.text });
+    } catch {
+      setQuickNote({ ok: false, words: "Couldn't reach JobFlex. Try again." });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const discardSite = () => {
+    setWebPreview(null);
+    setQuickNote({ ok: true, words: C.webDiscarded });
+    void discardDeskWebsite().catch(() => null);
+  };
+  // The site's description alone, under whatever is already in the box — the owner's own words are never replaced.
+  const siteToBox = () => {
+    const text = webPreview?.text ?? "";
+    if (!text) return;
+    setBrief((b) => (b.trim() ? `${b.trim()}\n\n${text}` : text).slice(0, 4000));
+    setWebPreview(null);
+    setQuickNote({ ok: true, words: C.webInBox });
+    void discardDeskWebsite().catch(() => null);
+    window.setTimeout(() => briefRef.current?.focus(), 40);
+  };
+  const saveName = async () => {
+    setBusy("name");
+    setQuickNote(null);
+    try {
+      const r = await setDeskName(name);
+      if (!r.ok) {
+        setQuickNote({ ok: false, words: r.error });
+        return;
+      }
+      setName(r.name);
+      setSavedName(r.name);
+      if (r.profile) setProfile((p) => ({ ...p, greeting: r.profile!.greeting, about: r.profile!.about }));
+      setQuickNote({ ok: r.helloFollows, words: r.note ?? "Saved." });
+      router.refresh();
+    } catch {
+      setQuickNote({ ok: false, words: "Couldn't reach JobFlex. Try again." });
+    } finally {
+      setBusy(null);
+    }
+  };
+  // A hello that does not say the name callers hear (an old one typed by hand, for another name): the standard one,
+  // saved in one press. Everything else on the page is saved as it stands, as Save would.
+  const saveStandardHello = async (text: string) => {
+    setBusy("hello");
+    setQuickNote(null);
+    try {
+      // …and the line about the company, where it opens with the name the old hello carried.
+      const next = { ...renameProfile(profile, savedName, savedName, { anyName: true }), greeting: text };
+      const r = await saveDeskProfile(next, review.filter((x) => x.key !== "greeting").map((x) => x.key), brief);
+      if (!r.ok) {
+        setQuickNote({ ok: false, words: r.error });
+        return;
+      }
+      setProfile(next);
+      setQuestions(r.questions);
+      setReview(r.review);
+      setWritten(true);
+      setDirty(false);
+      setBriefSaved(brief);
+      setQuickNote({ ok: true, words: `Saved. Callers now hear: \u201c${text}\u201d` });
+      router.refresh();
+    } catch {
+      setQuickNote({ ok: false, words: "Couldn't save. Try again." });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const applySite = async () => {
+    setBusy("apply");
+    setQuickNote(null);
+    setNote("");
+    setErr("");
+    try {
+      const r = await applyDeskWebsite();
+      if (!r.ok) {
+        // The draft is gone (two hours, or applied from another tab): the preview on screen is of nothing.
+        setWebPreview(null);
+        setQuickNote({ ok: false, words: r.error });
+        return;
+      }
+      setWebPreview(null);
+      setProfile(r.profile);
+      setQuestions(r.questions);
+      setReview(r.review);
+      setBusiness(r.business);
+      setSavedBusiness(r.business);
+      setBrief(r.brief);
+      setBriefSaved(r.brief);
+      setName(r.name);
+      setSavedName(r.name);
+      setWritten(true);
+      setDirty(false);
+      setShowDetails(true);
+      setSamples(r.samples);
+      setQuickNote({ ok: true, words: r.note ?? "Applied." });
+      onWritten?.(r.samples);
+      router.refresh();
+    } catch {
+      setQuickNote({ ok: false, words: "Couldn't reach JobFlex. Try again." });
+    } finally {
+      setBusy(null);
+    }
+  };
   // The part on screen, lit in the tab's own menu: the last part whose top has passed under the menu.
   const [here, setHere] = useState<JumpId>("desk-kind");
   useEffect(() => {
@@ -87,6 +221,33 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
   }, []);
   const [note, setNote] = useState("");
   const [err, setErr] = useState("");
+
+  // Leaving with changes not saved asks first (2026-11-11): the tab closing or reloading (the browser's own question),
+  // and a link inside the app (the sidebar, the top bar) — those change pages without the browser noticing.
+  useEffect(() => {
+    if (!unsaved) return;
+    const onUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
+      const to = new URL(a.href, window.location.href);
+      if (to.origin !== window.location.origin || (to.pathname === window.location.pathname && to.search === window.location.search)) return;
+      if (!window.confirm(C.leaveUnsaved)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener("beforeunload", onUnload);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      window.removeEventListener("beforeunload", onUnload);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [unsaved]);
 
   const setReview = (next: DeskReviewItem[]) => {
     setReviewState(next);
@@ -127,6 +288,7 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
         setQuestions(r.questions);
         setReview(r.review);
         setBusiness(r.business);
+        setSavedBusiness(r.business);
         setWritten(true);
         setDirty(false);
         setShowDetails(true);
@@ -146,8 +308,10 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
     setNote("");
     setErr("");
     try {
-      const r = await composeDeskProfile(brief);
+      // The kind of business on the screen goes with it: a desk preset for another business starts over from this one.
+      const r = await composeDeskProfile(brief, business);
       if (r.ok) {
+        if (r.business) setSavedBusiness(r.business);
         setProfile(r.profile);
         setQuestions(r.questions);
         setReview(r.review);
@@ -155,6 +319,7 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
         setDirty(false);
         if (r.review.length) setShowDetails(true);
         setNote(r.note ?? "Written.");
+        setBriefSaved(brief);
         setSamples(r.samples);
         onWritten?.(r.samples);
         router.refresh();
@@ -171,12 +336,14 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
     setNote("");
     setErr("");
     try {
-      const r = await saveDeskProfile(profile, review.map((x) => x.key));
+      const r = await saveDeskProfile(profile, review.map((x) => x.key), brief);
       if (r.ok) {
         setQuestions(r.questions);
         setReview(r.review);
         setWritten(true);
         setDirty(false);
+        setBriefSaved(brief);
+        setAllAsk(false);
         setNote(r.note ?? "Saved.");
         router.refresh();
       } else setErr(r.error);
@@ -212,7 +379,21 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
     setBusiness(now ? `${now}, ${word}` : word);
   };
 
-  const facts = [desk.facts.name, desk.facts.city ?? "", desk.facts.hoursWords, ...desk.facts.services.slice(0, 3), desk.facts.phone ?? ""].filter(Boolean);
+  const facts = [savedName, desk.facts.city ?? "", desk.facts.hoursWords, ...desk.facts.services.slice(0, 3), desk.facts.phone ?? ""].filter(Boolean);
+  // The ready hellos for this company, and what the one in the box may be missing.
+  const hellos = useMemo(() => greetingChoices(savedName), [savedName]);
+  // What is on the screen and not on the calls: another kind of business than the one saved, a description not written up.
+  const kindOf = (t: string) => {
+    const m = matchBusiness(t);
+    return [...m.packs.map((p) => p.key), ...m.unknown.map((u) => u.toLowerCase())].sort().join("|");
+  };
+  const otherKind = written && !!savedBusiness && business.trim().length >= 2 && kindOf(business) !== kindOf(savedBusiness);
+  const briefNotLive = written && !!brief.trim() && brief.trim() !== briefSaved.trim();
+  // The hello on the calls does not say the name callers hear.
+  const said = spokenName(savedName).replace(/\.+$/, "").toLowerCase();
+  const helloOff = written && !nameLooksUnfinished(savedName) && !profile.greeting.toLowerCase().includes(said);
+  const savedWhen = desk.profileUpdatedAt ? new Date(desk.profileUpdatedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";
+  const helloAdvice = greetingAdvice(profile.greeting);
   const disabled = !desk.canManage;
 
   return (
@@ -236,8 +417,123 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
           </button>
         ))}
       </nav>
+      {/* 0 · quick setup: the name callers hear, and the whole desk from the website in one press (2026-11-22) */}
+      <div className={`${s.sec} ${s.card} ${s.quick}`} data-desk-quick>
+        <div className={s.quickHead}>
+          <span className={s.h}>{C.quickTitle}</span>
+          <span className={s.quickLive} data-desk-on-calls={written ? "1" : "0"}>
+            {written ? C.liveNow(savedBusiness || business, savedWhen) : C.liveNone}
+          </span>
+        </div>
+        <p className={s.note}>{C.quickSub}</p>
+        <div className={s.quickRow}>
+          <label className={s.quickLabel} htmlFor="desk-name">
+            {C.nameLabel}
+          </label>
+          <span className={s.siteLine}>
+            <input
+              id="desk-name"
+              className={s.in}
+              value={name}
+              placeholder={C.namePlaceholder}
+              maxLength={60}
+              autoComplete="organization"
+              disabled={disabled || busy !== null}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && name.trim() && name.trim() !== savedName && busy === null) void saveName();
+              }}
+            />
+            <button type="button" className={s.btn} disabled={disabled || busy !== null || !name.trim() || name.trim() === savedName} onClick={() => void saveName()} data-desk-name-save>
+              {busy === "name" ? C.nameSaving : C.nameSave}
+            </button>
+          </span>
+          <span className={`${s.note} ${nameLooksUnfinished(savedName) ? s.noteErr : ""}`} data-desk-name-note>
+            {nameLooksUnfinished(savedName) ? C.nameShort(desk.accountName || savedName) : C.nameHears(profile.greeting)}
+          </span>
+          {helloOff ? (
+            <span className={`${s.note} ${s.notLive} ${s.helloFix}`} role="status" data-desk-hello-off>
+              <span>{C.helloOff(spokenName(savedName))}</span>
+              <button type="button" className={s.btn} disabled={disabled || busy !== null} onClick={() => void saveStandardHello(hellos[0].text)} data-desk-hello-fix>
+                {busy === "hello" ? C.helloFixing : C.helloFix}
+              </button>
+            </span>
+          ) : null}
+        </div>
+        <div className={s.quickRow}>
+          <label className={s.quickLabel} htmlFor="desk-quick-site">
+            {C.setupSiteLabel}
+          </label>
+          <span className={s.siteLine}>
+            <input
+              id="desk-quick-site"
+              className={s.in}
+              value={site}
+              placeholder={C.sitePlaceholder}
+              inputMode="url"
+              autoComplete="url"
+              disabled={disabled || busy !== null}
+              onChange={(e) => setSite(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && site.trim() && busy === null && desk.aiConfigured) void previewSite();
+              }}
+            />
+            <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={disabled || busy !== null || !desk.aiConfigured || !site.trim()} onClick={() => void previewSite()} data-desk-site-read>
+              {busy === "preview" ? C.setupSiteBusy : C.setupSite}
+            </button>
+          </span>
+          <span className={s.note}>{desk.aiConfigured ? C.setupSiteSub : C.aiOff}</span>
+        </div>
+        {/* THE PREVIEW (2026-11-26): what the desk would say from the site, a row each against what it says now.
+            Nothing is on a call until Apply — the stamp says so. Three ways on: apply it, take only the description
+            into the box, or drop it. */}
+        {webPreview ? (
+          <div className={s.web} role="region" aria-label={C.webTitle(webPreview.preview.site, webPreview.preview.pages)} data-desk-web-preview>
+            <div className={s.webHead}>
+              <b className={s.webTitle}>{C.webTitle(webPreview.preview.site, webPreview.preview.pages)}</b>
+              <span className={s.chip} data-tone="check" data-desk-web-stamp>
+                {C.webNotLive}
+              </span>
+            </div>
+            <p className={s.note}>{C.webSub}</p>
+            <dl className={s.webRows}>
+              {webPreview.preview.rows.map((r) => (
+                <div key={r.key} className={s.webRow} data-web-row={r.key} data-changed={r.changed ? "1" : "0"}>
+                  <dt>{r.label}</dt>
+                  <dd className={s.webNext}>{r.next}</dd>
+                  <dd className={s.webNow}>
+                    <span className={s.webNowLbl}>{C.webColNow}</span>
+                    {r.changed ? r.now || C.webNowNone : C.webSame}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <p className={s.note} data-desk-web-check>
+              {webPreview.preview.replaces ? `${C.webReplaces} ` : ""}
+              {C.webToCheck(webPreview.preview.toCheck)}
+            </p>
+            <span className={s.acts}>
+              <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={disabled || busy !== null} onClick={() => void applySite()} data-desk-web-apply>
+                {busy === "apply" ? C.webApplying : C.webApply}
+              </button>
+              <button type="button" className={s.btn} disabled={disabled || busy !== null} onClick={siteToBox} data-desk-web-box>
+                {C.webBoxOnly}
+              </button>
+              <button type="button" className={s.btn} disabled={busy !== null} onClick={discardSite} data-desk-web-discard>
+                {C.webDiscard}
+              </button>
+            </span>
+          </div>
+        ) : null}
+        {quickNote ? (
+          <p className={`${s.note} ${quickNote.ok ? s.quickOk : s.noteErr}`} role="status" data-desk-quick-note>
+            {quickNote.words}
+          </p>
+        ) : null}
+      </div>
+
       {/* 1 · what kind of business */}
-      <div className={`${s.sec} ${s.card}`} id="desk-kind" data-desk-business>
+      <div className={`${s.sec} ${s.card}`} id="desk-kind" data-desk-business data-tour="ai-desk:kind">
         <label className={s.h} htmlFor="desk-business">
           {C.kindTitle}
         </label>
@@ -263,6 +559,11 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
         <p className={s.kindHint} data-desk-business-hint>
           {C.kindHint}
         </p>
+        {otherKind ? (
+          <p className={`${s.note} ${s.notLive}`} role="status" data-desk-not-live="kind">
+            {C.notLiveKind(savedBusiness)}
+          </p>
+        ) : null}
         {business.trim() ? (
           <div className={s.facts} aria-label={C.kindMatched} data-desk-matched>
             {matched.packs.map((p) => (
@@ -310,7 +611,7 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
       </div>
 
       {/* 2 · the business, in their own words → the professional write-up the desk answers from */}
-      <div className={`${s.sec} ${s.card} ${s.describe}`} id="desk-describe" data-desk-describe>
+      <div className={`${s.sec} ${s.card} ${s.describe}`} id="desk-describe" data-desk-describe data-tour="ai-desk:describe">
         <label className={s.h} htmlFor="desk-brief">
           {C.describeTitle}
         </label>
@@ -324,6 +625,29 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
             </span>
           ))}
         </div>
+        {/* a website already says most of it: ONE place reads it (2026-11-26) — Quick setup, with its preview. Here
+            only the way there. */}
+        <div className={s.site} data-desk-site>
+          <span className={s.siteHead}>{C.siteTitle}</span>
+          <span className={s.note} data-desk-site-note>
+            {C.siteSub}
+          </span>
+          <span className={s.siteLine}>
+            <button
+              type="button"
+              className={s.btn}
+              disabled={disabled}
+              onClick={() => {
+                const el = document.getElementById("desk-quick-site");
+                el?.scrollIntoView({ block: "center" });
+                window.setTimeout(() => el?.focus({ preventScroll: true }), 60);
+              }}
+              data-desk-site-go
+            >
+              {C.siteGo}
+            </button>
+          </span>
+        </div>
         <textarea ref={briefRef} id="desk-brief" className={`${s.area} ${s.briefArea}`} value={brief} placeholder={C.briefPlaceholder} disabled={disabled} onChange={(e) => setBrief(e.target.value)} data-desk-brief />
         <DictateButton id="deskBriefDictate" label={C.speak} value={brief} onChange={setBrief} wrapClassName={s.dictate} buttonClassName={s.btn} onClassName={s.dictateOn} noteClassName={s.dictateNote} iconClassName={s.ic} />
         <div className={s.acts}>
@@ -332,6 +656,11 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
           </button>
           {!desk.aiConfigured ? <span className={`${s.note} ${s.noteErr}`}>{C.aiOff}</span> : null}
         </div>
+        {briefNotLive ? (
+          <p className={`${s.note} ${s.notLive}`} role="status" data-desk-not-live="brief">
+            {C.notLiveBrief}
+          </p>
+        ) : null}
 
         <div className={`${s.sec} ${marks.get("knowledge") ? s.secCheck : ""}`} id="desk-know" data-section="knowledge" data-check={marks.get("knowledge") ? "1" : "0"}>
           <div className={s.secHead}>
@@ -352,14 +681,6 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
             />
           ) : null}
           <textarea id="desk-knowledge" className={`${s.area} ${s.knowArea}`} value={profile.knowledge} placeholder={C.knowEmpty} disabled={disabled} onChange={(e) => set("knowledge", e.target.value)} data-desk-knowledge />
-          {dirty ? (
-            <div className={s.saveBar}>
-              <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={busy !== null || disabled} onClick={() => void save()} data-desk-save-knowledge>
-                {busy === "save" ? C.saving : C.save}
-              </button>
-              <span className={s.note}>{C.unsaved}</span>
-            </div>
-          ) : null}
         </div>
 
         {samples.length ? (
@@ -384,9 +705,38 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
           <span>
             <b>{C.toCheck(review.length)}</b> {C.toCheckSub}
           </span>
-          <button type="button" className={s.btn} onClick={nextToCheck} data-desk-next-check>
-            {C.nextToCheck}
-          </button>
+          <span className={s.acts}>
+            <button type="button" className={s.btn} onClick={nextToCheck} data-desk-next-check>
+              {C.nextToCheck}
+            </button>
+            {!disabled && !allAsk ? (
+              <button type="button" className={s.btn} onClick={() => setAllAsk(true)} data-desk-all-right>
+                {C.allRight}
+              </button>
+            ) : null}
+          </span>
+          {allAsk ? (
+            <span className={s.confirm} role="alertdialog" aria-label={C.allRight} data-desk-all-right-confirm>
+              <span>{C.allRightSure(review.length)}</span>
+              <span className={s.acts}>
+                <button
+                  type="button"
+                  className={`${s.btn} ${s.btnPrimary}`}
+                  onClick={() => {
+                    setReview([]);
+                    setDirty(true);
+                    setAllAsk(false);
+                  }}
+                  data-desk-all-right-yes
+                >
+                  {C.allRightYes(review.length)}
+                </button>
+                <button type="button" className={s.btn} onClick={() => setAllAsk(false)}>
+                  {C.cancel}
+                </button>
+              </span>
+            </span>
+          ) : null}
         </div>
       ) : null}
 
@@ -515,21 +865,50 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
                 ) : sec.kind === "list" ? (
                   <textarea id={`desk-${sec.key}`} className={s.area} style={{ minHeight: 76 }} value={asLines(profile[sec.key] as string[])} disabled={disabled} onChange={(e) => set(sec.key, fromLines(e.target.value) as never)} />
                 ) : sec.kind === "long" ? (
-                  <textarea id={`desk-${sec.key}`} className={s.area} style={{ minHeight: 76 }} value={profile[sec.key] as string} disabled={disabled} onChange={(e) => set(sec.key, e.target.value as never)} />
+                  <textarea id={`desk-${sec.key}`} className={s.area} style={{ minHeight: sec.key === "greeting" ? 56 : 76 }} value={profile[sec.key] as string} disabled={disabled} onChange={(e) => set(sec.key, e.target.value as never)} />
                 ) : (
                   <input id={`desk-${sec.key}`} className={s.in} value={profile[sec.key] as string} disabled={disabled} onChange={(e) => set(sec.key, e.target.value as never)} />
                 )}
+                {/* THE HELLO (2026-11-21): three ready greetings one click away, and a plain word when the one in the box
+                    leaves out that the line is recorded, or runs long. */}
+                {sec.key === "greeting" ? (
+                  <div className={s.hello} data-desk-hello>
+                    <div className={s.helloHead}>{C.helloTitle}</div>
+                    {hellos.map((h) => {
+                      const on = profile.greeting.trim() === h.text;
+                      return (
+                        <div key={h.key} className={s.helloRow} data-hello={h.key} data-on={on ? "1" : "0"}>
+                          <span className={s.helloTxt}>
+                            <b>{h.text}</b>
+                            <small>{h.note}</small>
+                          </span>
+                          <button type="button" className={s.fix} disabled={disabled || on} onClick={() => set("greeting", h.text)} data-hello-use={h.key}>
+                            {on ? C.helloInUse : C.helloUse}
+                          </button>
+                        </div>
+                      );
+                    })}
+                    {helloAdvice ? (
+                      <p className={`${s.note} ${s.helloWarn}`} role="note" data-hello-advice>
+                        {helloAdvice}
+                      </p>
+                    ) : null}
+                    <p className={s.note}>{C.helloLaw}</p>
+                  </div>
+                ) : null}
               </div>
             );
           })}
         </div>
-        <div className={s.saveBar}>
-          <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={busy !== null || disabled || (!dirty && written)} onClick={() => void save()} data-desk-save>
-            {busy === "save" ? C.saving : review.length ? C.save : written ? C.saveChecked : C.save}
-          </button>
-          {dirty ? <span className={s.note}>{C.unsaved}</span> : null}
-          {review.length ? <span className={s.note}>{C.toCheck(review.length)}</span> : null}
-        </div>
+      </div>
+
+      {/* one save for the whole step: it stays on screen while anything here is unsaved (2026-11-11) */}
+      <div className={s.saveBar} data-sticky={unsaved ? "1" : "0"} data-desk-savebar>
+        <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={busy !== null || disabled || (!unsaved && written)} onClick={() => void save()} data-desk-save>
+          {busy === "save" ? C.saving : review.length ? C.save : written ? C.saveChecked : C.save}
+        </button>
+        {unsaved ? <span className={s.note}>{C.unsaved}</span> : null}
+        {review.length ? <span className={s.note}>{C.toCheck(review.length)}</span> : null}
       </div>
 
     </div>

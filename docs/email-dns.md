@@ -8,9 +8,10 @@
 
 - Прод: Gmail SMTP, `smtp.gmail.com:587`, вход как **`app@jobflex.app`** (`SMTP_USER`).
   Это ящик Google Workspace: MX домена — `smtp.google.com`.
-- `EMAIL_FROM` в Vercel указывает на адрес `…@resend.dev`, но `lib/sdk/smtp.ts`
-  (`alignFrom`) подменяет From на адрес из `SMTP_USER`, если домены разные. Поэтому
-  в заголовке From письма стоит `JobFlex <app@jobflex.app>`.
+- С 2026-11-22 адрес отправителя — одна переменная `NO_REPLY_EMAIL`
+  (`lib/email/senders.ts`; пусто — `app@jobflex.app`). На проде: `no-reply@jobflex.app`,
+  алиас «Send mail as» ящика `app@`. `EMAIL_FROM` / `FROM_EMAIL` больше не читаются.
+  Ответ на автоматическое письмо идёт на `support@jobflex.app` (Reply-To).
 - **Письма уходят с jobflex.app, а не с gmail.com.** Поэтому DMARC для jobflex.app
   на них распространяется, и всё, что написано ниже, на них влияет.
   Перепроверить в Vercel → Settings → Environment Variables: `SMTP_USER` должен

@@ -35,13 +35,14 @@
 
 import { Fragment, type ReactNode } from "react";
 import dynamic from "next/dynamic";
-import { getPlanCatalog } from "@/lib/planCatalogServer";
 import { landingSectionOrder } from "@/lib/landing-sections";
 import { CrewGuide } from "./crew-guide";
 import { CtaFooter } from "./cta-footer";
 import { LandingFaq } from "./landing-faq";
 import { groupContentFor } from "./landing-groups";
 import { LandingPricing } from "./landing-pricing";
+import { RoofReportBand, RoofReportTopBar } from "@/components/v3/roof-report-shop/report-only";
+import { readReportPacks } from "@/lib/roofReportShop/prices";
 import { CtaTracker } from "./cta-tracker";
 import { SectionTracker } from "./section-tracker";
 import { LandingTiming } from "./landing-timing";
@@ -52,7 +53,12 @@ import { Hero } from "./hero";
 import { Intro } from "./intro";
 import { firstPersonCta } from "./cta-copy";
 import { LandingVariantEffects } from "./landing-variant-effects";
-import { spotlightFor, type SpotlightTool } from "@/lib/planSpotlight";
+import { parseSpotlightTool, spotlightFor, spotlightNarrows, type SpotlightTool } from "@/lib/planSpotlight";
+import { adToolFor, type AdTool } from "@/lib/planSpotlight";
+import { getPublicPlans } from "@/lib/toolPlans/publicPlans";
+import { readToolCatalog } from "@/lib/toolPlans/prices";
+import { toolsPlansOn } from "@/lib/toolPlans/server";
+import { mainToolFor } from "@/lib/toolPlans/cards";
 
 /* CRO stage 1 (2026-09-09): everything under the intro is code-split. The
    sections still render on the server (the HTML is byte-for-byte what it
@@ -100,6 +106,9 @@ export interface LandingEProps {
   variant?: LandingVariantKey;
   /** The tool the ad link said it sold (`?tool=`, lib/planSpotlight). */
   tool?: SpotlightTool;
+  /** The same `?tool=` read for the new plans (lib/planSpotlight parseAdTool): any ad's key, used only while the
+   *  Plans switch is on (lib/toolPlans/server) — the plan cards are priced with its tool. */
+  adTool?: AdTool;
   /** True when the variant came from the URL rather than the memory cookie. */
   explicitVariant?: boolean;
   /** utm_* the visit arrived with — carried into the register links. */
@@ -112,11 +121,26 @@ export interface LandingEProps {
   /** The ad's opening line for the headline: a key of the trade's own table
    *  (LANDING_HOOKS), resolved by the entry point. Absent: the trade's hero. */
   hook?: string;
+  /** The 30-day SPOTLIGHT_COOKIE (lib/planSpotlight): an earlier ad visit's tool, for the plan cards only. */
+  rememberedTool?: string;
+  /** The ad visit's session cookie (SPOTLIGHT_VISIT_COOKIE): the other trades stay hidden while it lives. */
+  visitTool?: string;
 }
 
-export async function LandingE({ variant, explicitVariant = false, utm = {}, fbclid, hook, tool }: LandingEProps) {
-  // What the plan cards mark for this visitor: the ad's tool, else the trade's own estimator (lib/planSpotlight).
-  const spotlight = spotlightFor({ tool, industry: variant });
+export async function LandingE({ variant, explicitVariant = false, utm = {}, fbclid, hook, tool, adTool, rememberedTool, visitTool }: LandingEProps) {
+  // What the plan cards mark for this visitor: the ad's tool, else the trade's own estimator — from this URL, else
+  // the 30-day memory of an earlier ad visit (lib/planSpotlight). The hero reads the URL only.
+  const spotlightUrl = spotlightFor({ tool, industry: variant });
+  const spotlight = spotlightUrl ?? parseSpotlightTool(rememberedTool) ?? null;
+  // The other trade estimators hide only during the ad visit: this URL, or the visit's session cookie (owner, 2026-11-07).
+  const narrow = spotlightNarrows(spotlight, spotlightUrl, visitTool);
+  /* THE NEW PLANS (Base + Tools, part 4 — owner, 2026-11-10): with the Plans switch on, the plan cards are Basic,
+     Professional, Advanced and Complete priced with the ad's tool — this URL's `?tool=` (any ad's key) or trade, else
+     the 30-day memory — and every link carries that key on. Off: nothing below reads it; the page is today's. */
+  const toolsOn = await toolsPlansOn();
+  const mainTool = toolsOn ? mainToolFor({ tool: adTool, industry: variant, cookie: rememberedTool }) : null;
+  const adToolUrl = toolsOn ? adToolFor({ tool: adTool, industry: variant }) : null;
+  const linkTool = toolsOn ? (adTool ?? tool) : tool;
   // The trade's hero — with the ad's two lines in place of its own when the
   // link carried a `?hook=` the trade knows.
   const base = withHook(variantContent(variant), hookContent(variant, hook));
@@ -133,15 +157,18 @@ export async function LandingE({ variant, explicitVariant = false, utm = {}, fbc
   const requiresCard = (await signupTrialMode()) === "card";
   const offer = await signupTrialOffer();
   // Every register link carries the trade, the visit's utm_* and the fbclid.
-  const registerPlain = signupHref(REGISTER, { industry: variant, utm, fbclid, tool });
+  const registerPlain = signupHref(REGISTER, { industry: variant, utm, fbclid, tool: linkTool });
   // THE DECK DOOR (2026-10-11, lib/editions): the decking landing is the Deck Studio's; its sign-up carries the edition.
   const register = variant === "decking" && !deckSoon ? `${registerPlain}${registerPlain.includes("?") ? "&" : "?"}edition=deck` : registerPlain;
   // …and so does the nav's Pricing link, for /pricing to hand on (pricing-visit.tsx).
-  const pricing = signupHref(PRICING, { industry: variant, utm, fbclid, tool });
+  const pricing = signupHref(PRICING, { industry: variant, utm, fbclid, tool: linkTool });
   // The price anchor shows the Subscription page's own catalogue (CRO stage
   // 2); a catalogue read that fails leaves the section out rather than the
   // page down.
-  const plans = await getPlanCatalog().catch(() => []);
+  // The switch off: the Classic catalog, exactly as before (lib/toolPlans/publicPlans).
+  const plans = await getPublicPlans({ tool: mainTool }).catch(() => []);
+  // The new plans' builder draws from the sizes and tools at the prices in force (owner, 2026-11-12).
+  const toolsCatalog = toolsOn ? await readToolCatalog().catch(() => null) : null;
   // The trade group's data for the sections under the hero (CRO stage 3):
   // undefined for the default page and the interior trades, which keep the
   // sections' own built-in kitchen.
@@ -183,6 +210,10 @@ export async function LandingE({ variant, explicitVariant = false, utm = {}, fbc
   // null. The comparison is on the second screen in the usual order and is
   // rendered as it always was; a landing that moves it down the page gives
   // it a content-visibility box like every other section under the fold.
+  // THE INSTANT ROOF REPORT, sold on its own (/roof-report): its packs at the prices in force (Admin → Instant roof
+  // reports), read once for the bar at the top, the strip under the estimators, the plate under the plans and the
+  // builder's line. A read that fails leaves all four out rather than the page down.
+  const reportPacks = await readReportPacks().then((p) => (p.length ? p : null), () => null);
   const order = landingSectionOrder(variant);
   const compareBelow = order.indexOf("compare") > 1;
   const blocks: Record<string, ReactNode> = {
@@ -190,7 +221,14 @@ export async function LandingE({ variant, explicitVariant = false, utm = {}, fbc
     hero: <Hero variant={v} variantKey={variant} registerHref={register} cta={top} trialCta={low} priceLine={heroLine} hook={v.film ? hook : undefined} />,
     compare: compareBelow ? <div className="lp-cv lp-cv--compare"><Intro /></div> : <Intro />,
     // The Deck Studio's landing shows its own three shots where the other landings show the estimators (owner, 2026-10-11).
-    showcase: variant === "decking" ? <div className="lp-cv lp-cv--showcase"><DeckShots registerHref={register} cta={top} /></div> : <div className="lp-cv lp-cv--showcase"><EstimatorsShowcase slides={variant && isVariantReady(variant) ? v.showcaseSlides : undefined} ownSlide={variant && isVariantReady(variant) ? v.showcaseSlide : undefined} scenario={smart} registerHref={register} cta={top} /></div>,
+    // "Only need the roof report?" under the estimators (owner, 2026-11-19: "make it live on a landing page"): on the
+    // general landing and the roofers'. Outside the showcase's box, so the section tracker's "Estimators" is as it was.
+    showcase: (
+      <>
+        {variant === "decking" ? <div className="lp-cv lp-cv--showcase"><DeckShots registerHref={register} cta={top} /></div> : <div className="lp-cv lp-cv--showcase"><EstimatorsShowcase slides={variant && isVariantReady(variant) ? v.showcaseSlides : undefined} ownSlide={variant && isVariantReady(variant) ? v.showcaseSlide : undefined} scenario={smart} registerHref={register} cta={top} /></div>}
+        {reportPacks && (!variant || variant === "roofing") ? <RoofReportBand packs={reportPacks} /> : null}
+      </>
+    ),
     hvac: variant === "hvac" ? <div className="lp-cv lp-cv--hvac"><HvacServiceSection registerHref={register} cta={top} /></div> : null,
     // The Deck Studio's film plays in the hero now (demo-media "deck", 2026-10-19), so no landing renders
     // its own section (deck-demo-video.tsx, kept to bring back); the key stays in lib/landing-sections.
@@ -211,7 +249,7 @@ export async function LandingE({ variant, explicitVariant = false, utm = {}, fbc
     integrations: <div className="lp-cv lp-cv--integrations"><Integrations registerHref={register} /></div>,
     stats: <div className="lp-cv lp-cv--stats"><StatsSection rows={g?.stats} /></div>,
     built: <div className="lp-cv lp-cv--built"><BuiltSection jobs={g?.jobs} phoneJobs={g?.phoneJobs} /></div>,
-    pricing: <div className="lp-cv lp-cv--pricing"><LandingPricing plans={plans} registerHref={register} cta={low} customOffered={customPlanOffered()} spotlight={spotlight} /></div>,
+    pricing: <div className="lp-cv lp-cv--pricing"><LandingPricing plans={plans} registerHref={register} cta={low} customOffered={customPlanOffered()} spotlight={spotlight} narrow={narrow} fromUrl={spotlightUrl} mainTool={mainTool} toolsCatalog={toolsCatalog} reportPacks={reportPacks} /></div>,
     faq: <div className="lp-cv lp-cv--faq"><LandingFaq variant={variant} registerHref={register} cta={faqCta} requiresCard={requiresCard} /></div>,
     final: <CtaFooter registerHref={register} cta={low} />,
   };
@@ -220,7 +258,12 @@ export async function LandingE({ variant, explicitVariant = false, utm = {}, fbc
     <div className="jf-lp min-h-full bg-white">
       {/* The page's clock, first in the HTML (lib/pageClock): LandingTiming measures only the load it ran in, in visible time. */}
       <script dangerouslySetInnerHTML={{ __html: pageClockScript("landing") }} />
-      <Nav registerHref={register} pricingHref={pricing} cta={low} />
+      {/* "Instant roof report" at the very top of the MAIN landing (owner, 2026-11-20: "at the main landing page …
+          show somewhere on top instant roof report … so they can see that they can do the instant roof report"): one
+          line above the bar, and the same words as a link in the bar on a desk. A trade's ad landing keeps its first
+          screen for what its ad promised. */}
+      {reportPacks && !variant ? <RoofReportTopBar packs={reportPacks} /> : null}
+      <Nav registerHref={register} pricingHref={pricing} cta={low} roofReport={!!reportPacks && !variant} />
       <main>
         {order.map((key) => (blocks[key] ? <Fragment key={key}>{blocks[key]}</Fragment> : null))}
       </main>
@@ -234,7 +277,7 @@ export async function LandingE({ variant, explicitVariant = false, utm = {}, fbc
       <SectionTracker industry={variant} />
       {/* When the first screen really showed on this visitor's phone (2026-10-04). */}
       <LandingTiming industry={variant} />
-      <LandingVariantEffects industry={variant} remember={explicitVariant} utm={utm} hook={hook} tool={tool ?? null} />
+      <LandingVariantEffects industry={variant} remember={explicitVariant} utm={utm} hook={hook} tool={toolsOn ? adToolUrl : spotlightUrl} />
       {/* Google One Tap (pass A): only when NEXT_PUBLIC_GOOGLE_CLIENT_ID is set;
           loads after the page is idle, so it never competes with the hero. */}
       <GoogleOneTap />

@@ -1,8 +1,9 @@
 "use client";
 
 // Subscription overview shares the live loader and plan actions with the
-// dedicated mobile composition (cancelling lives only in Settings → Billing —
-// owner, 2026-10-17). Secondary details use native disclosures.
+// dedicated mobile composition. Cancelling lives here, in the page head beside
+// Upgrade plan (owner, 2026-11-09 — components/billing/CancelFlow, the one place
+// an owner cancels). Secondary details use native disclosures.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -14,13 +15,19 @@ import { initSubscriptionContent } from "./subscription-behavior";
 import { SubscriptionSprite } from "./subscription-sprite";
 // Type-only: erased at compile, so the loader's server imports never reach
 // this client bundle.
+import { comeBackWords, CompPlanCard, CompUpgradeBuilder } from "@/components/v3/comp-plan/comp-plan";
 import { BillingRecovery } from "../payment-ribbon/billing-recovery";
 import type { SubscriptionViewProps } from "@/app/(dashboard)/dashboard/subscription/subscription-load";
 import { FreeSwitchNotice } from "@/components/billing/FreeSwitch";
+import { CancelFlow } from "@/components/billing/CancelFlow";
 import { useUpdateCard } from "@/components/v3/payment-ribbon/payment-ribbon";
 import { nextChargeLines, usd } from "@/app/(dashboard)/dashboard/subscription/next-charge-lines";
 import styles from "./subscription.module.css";
 import { DeckAddonCard } from "@/components/v3/deck-addon/deck-addon";
+import { LawnAddonCard } from "@/components/v3/lawn-addon/lawn-addon";
+import { WebAddonCard } from "@/components/v3/web-estimator/web-addon-card";
+import { ToolsSubscriptionSection } from "@/components/v3/tools-plan/tools-plan";
+import { Price, PricedText } from "@/components/price/price";
 
 const UPGRADE = "/dashboard/upgrade" as Route;
 /** Usage rows in view before "View all usage". */
@@ -130,7 +137,7 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
   const freeSwitch = props.freeSwitch ?? null;
   const freePlan = props.freePlan ?? null;
   const statusLabel = comp
-    ? "Complimentary"
+    ? comp.trial ? "Free trial" : "Complimentary"
     : freePlan
       ? "Free"
       : ended
@@ -196,12 +203,49 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
           <h1 className={cx("page-title")}>Subscription</h1>
         </div>
         <div className={cx("page-actions")}>
-          <Link className={cx("btn", "btn-primary")} href={UPGRADE}>
-            <svg className={cx("ic")}>
-              <use href="#i-arrow" />
-            </svg>
-            Upgrade plan
-          </Link>
+          {/* The new plans (part 3b) upgrade on this page, in the tools section below; Classic on its plan cards. */}
+          {props.tools ? (
+            <a className={cx("btn", "btn-primary")} href="#tools">
+              <svg className={cx("ic")}>
+                <use href="#i-arrow" />
+              </svg>
+              Upgrade your plan
+            </a>
+          ) : props.compPlan ? (
+            /* The complimentary plan (lib/compPlan): the paid plans are on this page, below. */
+            <a className={cx("btn", "btn-primary")} href="#plans" data-comp-upgrade-jump="">
+              <svg className={cx("ic")}>
+                <use href="#i-arrow" />
+              </svg>
+              See paid plans
+            </a>
+          ) : props.comeBack?.catalog ? (
+            /* A plan that ended (lib/comeBack): the plans to come back on are on this page, below. */
+            <a className={cx("btn", "btn-primary")} href="#plans" data-come-back-jump="">
+              <svg className={cx("ic")}>
+                <use href="#i-arrow" />
+              </svg>
+              Pick a plan
+            </a>
+          ) : (
+            <Link className={cx("btn", "btn-primary")} href={UPGRADE}>
+              <svg className={cx("ic")}>
+                <use href="#i-arrow" />
+              </svg>
+              Upgrade plan
+            </Link>
+          )}
+          {/* THE WAY OUT (owner, 2026-11-09): the secondary outline beside
+              Upgrade plan (lib/cancelOfferServer says when there is one).
+              Once booked, the date stands in its place; on Free or a grant,
+              nothing. */}
+          {props.cancel ? (
+            <CancelFlow offer={props.cancel} className={cx("btn", "btn-line")} />
+          ) : freeSwitch && !comp ? (
+            <span className={cx("head-note")} data-cancels-on="">
+              {freeSwitch.at ? <>Cancels on <b>{longDate(freeSwitch.at)}</b></> : "Cancels at the end of the cycle"}
+            </span>
+          ) : null}
         </div>
       </div>
 
@@ -223,12 +267,21 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
                 "—"
               ) : (
                 <>
-                  {"$" + Math.round(props.priceCents / 100)}
+                  {/* A new plan's bill is its own lines' sum, cents and all ($118.99); Classic rounds as it did. */}
+                  {props.tools ? <Price cents={props.priceCents} /> : "$" + Math.round(props.priceCents / 100)}
                   <i>{props.interval === "YEAR" ? "/ yr" : "/ mo"}</i>
                 </>
               )}
             </span>
           </div>
+          {/* Billed plan and access basis together (audit brief 08, MONEY-002, 2026-11-30): a platform admin read
+              "Free · ended" here and "Unlimited · platform admin" only far below, in Usage. */}
+          {props.usageExempt ? (
+            <div className={cx("sub-hero-access")} data-access-basis>
+              This is the plan the company is billed for. Your own access is unlimited because you are a JobFlex platform
+              admin — it does not come from this plan.
+            </div>
+          ) : null}
         </div>
         <div className={cx("sub-hero-r")}>
           <div className={cx("sub-stamp-zone")}>
@@ -243,7 +296,7 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
                  because nothing is billed (owner, 2026-09-22). */
               <>
                 <div>
-                  <span>Complimentary until</span>
+                  <span>{comp.trial ? "Free trial until" : "Complimentary until"}</span>
                   <b>{comp.endsAt ? longDate(comp.endsAt) : "No end date"}</b>
                 </div>
                 <div>
@@ -310,18 +363,45 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
         </div>
       </section>
 
-      {/* THE DECK STUDIO ADD-ON (owner, 2026-10-19): on the plan with Remove, or the way to add it — reads its own state. */}
-      <div className={cx(RV)}>
-        <DeckAddonCard />
-      </div>
+      {/* THE COMPLIMENTARY PLAN (owner, 2026-11-19 — lib/compPlan): what it holds, until when, and what a paid plan
+          adds; no add-on cards — an add-on rides a paid plan. */}
+      {props.compPlan ? (
+        <div className={cx(RV)}>
+          <CompPlanCard view={props.compPlan} />
+        </div>
+      ) : props.tools ? (
+        <div className={cx(RV)}>
+          <ToolsSubscriptionSection model={props.tools} comeBack={Boolean(props.comeBack?.catalog)} />
+        </div>
+      ) : props.comeBack?.catalog ? null : (
+        /* THE DECK STUDIO ADD-ON (owner, 2026-10-19): on the plan with Remove, or the way to add it — reads its own state. */
+        <div className={cx(RV)}>
+          <DeckAddonCard />
+          {/* YARD AND LAWN WORKS (owner, 2026-11-20): a Classic shop adds it to the plan it has, $55 — reads its own state. */}
+          <LawnAddonCard />
+          <WebAddonCard />
+        </div>
+      )}
 
       {/* THE SWITCH TO FREE, BOOKED (owner, 2026-10-13): the date and the
-          way back. Cancelling itself lives in Settings → Billing. */}
+          way back. Cancelling itself is the page head's second button. */}
       {freeSwitch && !comp ? (
         <FreeSwitchNotice className={cx(RV)} planName={props.planName} at={freeSwitch.at} canKeep />
       ) : null}
 
-      {/* PLANS — the upgrade page's cards, embedded */}
+      {/* PLANS — the upgrade page's cards, embedded (Classic only). A complimentary company with the new plans on
+          sale builds its plan here instead (components/v3/comp-plan). */}
+      {props.compPlan?.model === "tools" && props.compPlan.catalog ? (
+        <div className={cx(RV)}>
+          <CompUpgradeBuilder catalog={props.compPlan.catalog} trialDays={props.compPlan.trialDays} />
+        </div>
+      ) : props.comeBack?.catalog ? (
+        /* A PLAN THAT ENDED (owner, 2026-11-20 — lib/comeBack): the company comes back on the new plans — their
+           builder stands where the Classic cards were (and under a new-plan shop's own section). */
+        <div className={cx(RV)}>
+          <CompUpgradeBuilder catalog={props.comeBack.catalog} trialDays={props.comeBack.trialDays} words={comeBackWords(props.comeBack)} />
+        </div>
+      ) : props.tools ? null : (
       <section className={cx("plans-embed", RV)} id="plans">
         <UpgradeContent
           embedded
@@ -340,6 +420,7 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
           cancelled={false}
         />
       </section>
+      )}
 
       {/* USAGE + BILLING */}
       <div className={cx("row-ub", RV)}>
@@ -408,16 +489,26 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
               </div>
               <div className={cx("bill-next-r")}>
                 {nextCharge.amountDueCents < nextCharge.subtotalCents ? (
-                  <s className={cx("bill-next-was")}>{usd(nextCharge.subtotalCents)}</s>
+                  <s className={cx("bill-next-was")}>
+                    <Price cents={nextCharge.subtotalCents} format={usd} />
+                  </s>
                 ) : null}
-                <span className={cx("bill-next-amt")}>{usd(nextCharge.amountDueCents)}</span>
+                <span className={cx("bill-next-amt")}>
+                  <Price cents={nextCharge.amountDueCents} format={usd} />
+                </span>
               </div>
               {nextChargeItems.length ? (
                 <ul className={cx("bill-lines")}>
                   {nextChargeItems.map((l) => (
                     <li key={l.label} className={cx(l.tone === "note" && "bill-line-note")}>
-                      <span>{l.label}</span>
-                      {l.amount ? <b className={cx("bill-line-amt")}>{l.amount}</b> : null}
+                      <span>
+                        <PricedText text={l.label} />
+                      </span>
+                      {l.amount ? (
+                        <b className={cx("bill-line-amt")}>
+                          <PricedText text={l.amount} />
+                        </b>
+                      ) : null}
                     </li>
                   ))}
                 </ul>
@@ -451,7 +542,9 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
                         {v.status ?? "—"}
                       </span>
                     </span>
-                    <span className={cx("inv-amt")}>{"$" + ((v.status === "open" ? v.amountDueCents : v.amountPaidCents) / 100).toFixed(2)}</span>
+                    <span className={cx("inv-amt")}>
+                      <Price cents={v.status === "open" ? v.amountDueCents : v.amountPaidCents} format={usd} />
+                    </span>
                   </div>
                 ))}
               </div>

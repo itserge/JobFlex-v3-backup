@@ -50,12 +50,16 @@ export type CalEvent = {
    *  what "Open job" navigates to; a jobless event (appointment, blocked time,
    *  or the optional-job path in createJobEvent) has none. */
   jobId?: string | null;
+  /** JobEvent only: the project its job belongs to (2026-11-04) — the lanes, the project chips and the row's tag. */
+  projectId?: string | null;
   kind: CalKind;
   title: string;
   start: Date;
   end: Date;
   status: string;
   workers: string[];
+  /** Whose it is when no worker is on it — see the desktop CalEvent (2026-11-11). */
+  forName?: string;
   client?: string;
   phone?: string;
   addr?: string;
@@ -82,7 +86,7 @@ export type CalEvent = {
   /** Appointment only — how the visit was booked (lib/calendar/visitVia):
    *  the AI desk on a call, the customer online, a service plan, or the team.
    *  The card wears it as a tag; the sheet says it in words. */
-  via?: "ai-desk" | "online" | "plan" | "team";
+  via?: "ai-desk" | "online" | "plan" | "team" | "smartbook";
   /** "By the AI desk, on a phone call · Oct 16". */
   booked?: string;
   /** What the visit is for: the booked service, the plan visit, the lead's project. */
@@ -154,8 +158,14 @@ export type CalendarBook = {
   links: LinkOption[];
   createKinds: CalKind[];
   canManage: boolean;
+  /** SmartBook's Requests card (see the desktop seed). */
+  canSmartBook?: boolean;
   /** The AI desk's reserved hours (see the desktop seed). */
   desk?: { mode: "open-hours" | "reserved"; timeZone: string; me: string; people: Array<{ userId: string; name: string }> };
+  /** The projects whose jobs are on the calendar, with their colour slot (see the desktop seed). */
+  projects?: Array<{ id: string; name: string; tone: number }>;
+  /** The company's clock against this phone's (see the desktop seed; lib/companyClock). */
+  clock?: import("@/lib/companyClock").CompanyClockView;
 };
 
 /** The book last installed — the identity guard, so a re-render is a no-op. */
@@ -406,7 +416,7 @@ export function workerName(id: string): string {
 export function crewLabel(e: CalEvent): string {
   if (e.kind === "blocked" && e.orgWide) return "Everyone";
   if (e.kind === "blocked" && (e.selfOnly || !e.workers.length)) return "Just me";
-  if (!e.workers.length) return "Unassigned";
+  if (!e.workers.length) return e.forName ?? "Unassigned";
   const first = workerName(e.workers[0]);
   return e.workers.length > 1 ? `${first} +${e.workers.length - 1}` : first;
 }

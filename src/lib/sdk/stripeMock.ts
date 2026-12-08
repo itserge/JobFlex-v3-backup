@@ -11,7 +11,14 @@
 //
 // WHAT IT KNOWS. The subset the subscription paths use — subscriptions
 // retrieve / update / cancel / list, invoices list / createPreview, customers,
-// prices, accounts. Anything else throws loudly ("not implemented"), which is
+// prices (retrieve / list / create) and products.create — the prices lib/stripePriceCache mints —, customers.create
+// and subscriptions.create (the card-less trial), a subscription-mode Checkout session that a harness completes with
+// completeMockCheckout (the sign-up's return); accounts; and the refunds and disputes lists the investor page reads
+// (lib/investorPayments), from rows a harness writes; the charges and invoice
+// payments lists Admin → Revenue reads (empty unless a harness writes them). A sub paid by card (lib/subPay,
+// 2026-11-20): accounts.create makes a connected Express account, accountLinks.create its onboarding link (finished by
+// completeMockOnboarding), and a payment-mode Checkout session keeps its transfer (paid by payMockCheckout).
+// The lists page as the real client's do: awaited, one page; `for await`, every row. Anything else throws loudly ("not implemented"), which is
 // the point: a path that reaches Stripe unexpectedly fails the rehearsal
 // instead of quietly doing nothing.
 //
@@ -81,6 +88,33 @@ export interface MockCheckoutSession {
   cancel_url: string;
   livemode: false;
   created: number;
+  /** mode=subscription (the sign-up): what the session would subscribe to, kept for completeMockCheckout. */
+  status?: "open" | "complete" | "expired";
+  subscription?: string | null;
+  mock_line_items?: Array<{ price: string; quantity: number }>;
+  mock_subscription_data?: { trial_period_days?: number; metadata?: Meta } | null;
+  /** mode=payment with payment_intent_data (a sub paid by card, lib/subPay): where the money goes, kept for payMockCheckout. */
+  mock_payment_intent_data?: { transfer_data?: { destination?: string; amount?: number }; metadata?: Meta; description?: string } | null;
+}
+
+/** A connected (Express) account a harness walks through Stripe's onboarding (lib/subPay: a sub's card deposits). */
+export interface MockConnectAccount {
+  id: string;
+  object: "account";
+  type: string;
+  email: string | null;
+  country: string;
+  metadata: Meta;
+  details_submitted: boolean;
+  payouts_enabled: boolean;
+  charges_enabled: boolean;
+  capabilities: { transfers?: "active" | "inactive" | "pending" };
+  requirements: { currently_due: string[]; past_due: string[]; disabled_reason: string | null };
+  /** The bank account the sub gave Stripe, as the platform sees it (its name and last four). */
+  external_accounts?: { object: "list"; data: Array<{ object: "bank_account"; bank_name: string; last4: string }> };
+  /** The last onboarding link's return address, for completeMockOnboarding. */
+  mock_return_url?: string | null;
+  created: number;
 }
 
 export interface MockItem {
@@ -132,6 +166,17 @@ export interface MockInvoice {
   description?: string;
 }
 
+/** A refund or a dispute as the investor page reads it: the payment it names, how much, and where it stands. */
+export interface MockMoneyBack {
+  id: string;
+  amount: number;
+  /** Refund: succeeded | pending | failed | canceled. Dispute: needs_response | under_review | won | lost … */
+  status: string;
+  charge: string | null;
+  payment_intent: string | null;
+  created: number;
+}
+
 export interface MockCall {
   at: number;
   method: string;
@@ -149,6 +194,14 @@ export interface MockStore {
   calls: MockCall[];
   paymentIntents: Record<string, MockPaymentIntent>;
   checkouts: Record<string, MockCheckoutSession>;
+  /** Products minted by lib/stripePriceCache (the sign-up's and the new plans' prices). */
+  products?: Record<string, { id: string; name: string; metadata: Meta }>;
+  refunds?: MockMoneyBack[];
+  disputes?: MockMoneyBack[];
+  charges?: Array<{ id: string; created: number } & Record<string, unknown>>;
+  invoicePayments?: Array<{ id: string; created: number } & Record<string, unknown>>;
+  /** Connected accounts made by accounts.create (the subs' card deposits). */
+  connectAccounts?: Record<string, MockConnectAccount>;
 }
 
 export class MockStripeError extends Error {
@@ -283,7 +336,8 @@ function expandCustomer(store: MockStore, sub: MockSubscription, expand: string[
   const wants = (expand ?? []).some((e) => e === "customer" || e === "data.customer");
   if (!wants) return { ...sub };
   const c = store.customers[sub.customer];
-  return { ...sub, customer: c ? { ...c, object: "customer" } : sub.customer };
+  // A real customer always carries its invoice settings (Admin → Revenue reads the default method there).
+  return { ...sub, customer: c ? { invoice_settings: { default_payment_method: null }, ...c, object: "customer" } : sub.customer };
 }
 
 type Params = Record<string, unknown>;
@@ -312,12 +366,118 @@ function addedLineCents(store: MockStore, sub: MockSubscription, price: MockPric
   return Math.round(((price.unit_amount ?? 0) * quantity * remaining) / total);
 }
 
+/** A subscription on these lines, trialing for `trialDays` (none: active), written into the store. */
+function mockSubscriptionFrom(store: MockStore, customer: string, items: Array<{ price: string; quantity: number }>, trialDays: number, metadata: Meta): MockSubscription {
+  const now = nowOf(store);
+  const id = `sub_mock_${Object.keys(store.subscriptions).length + 1}_${Date.now().toString(36)}`;
+  const data: MockItem[] = items.map((it, i) => {
+    const price = store.prices[it.price];
+    if (!price) throw new MockStripeError(`No such price: '${it.price}'`);
+    return { id: `si_mock_${Object.keys(store.subscriptions).length + 1}_${i + 1}`, price, quantity: it.quantity };
+  });
+  const trialEnd = trialDays > 0 ? now + trialDays * 86400 : null;
+  const periodEnd = trialEnd ?? now + (data[0] ? periodSeconds(data[0].price) : INTERVAL_SECONDS.month);
+  const sub: MockSubscription = {
+    id,
+    customer,
+    status: trialEnd ? "trialing" : "active",
+    created: now,
+    currency: "usd",
+    current_period_start: now,
+    current_period_end: periodEnd,
+    trial_start: trialEnd ? now : null,
+    trial_end: trialEnd,
+    cancel_at_period_end: false,
+    canceled_at: null,
+    ended_at: null,
+    metadata,
+    items: { data },
+    discount: null,
+    default_payment_method: null,
+    pause_collection: null,
+  };
+  store.subscriptions[id] = sub;
+  return sub;
+}
+
+/**
+ * WHAT A PERSON FINISHING STRIPE'S CARD PAGE DOES, for a harness: the subscription-mode session is completed — a
+ * customer for its email, a subscription on its lines (trialing for its trial days, with its subscription metadata) —
+ * and the URL Stripe would send the browser back to is returned.
+ */
+export function completeMockCheckout(file: string, sessionId: string): { successUrl: string; subscriptionId: string; customerId: string } {
+  const store = readMockStore(file);
+  const c = store.checkouts[sessionId];
+  if (!c || c.mode !== "subscription") throw new MockStripeError(`No subscription checkout.session: '${sessionId}'`);
+  const customerId = c.customer ?? `cus_mock_${Object.keys(store.customers).length + 1}_${Date.now().toString(36)}`;
+  if (!store.customers[customerId]) store.customers[customerId] = { id: customerId, email: c.customer_details?.email ?? null, metadata: {} };
+  const sub = mockSubscriptionFrom(store, customerId, c.mock_line_items ?? [], c.mock_subscription_data?.trial_period_days ?? 0, c.mock_subscription_data?.metadata ?? {});
+  c.status = "complete";
+  c.customer = customerId;
+  c.subscription = sub.id;
+  c.amount_total = 0;
+  store.calls.push({ at: nowOf(store), method: "harness.completeCheckout", args: [sessionId] });
+  writeMockStore(file, store);
+  return { successUrl: c.success_url.replace("{CHECKOUT_SESSION_ID}", sessionId), subscriptionId: sub.id, customerId };
+}
+
+/**
+ * WHAT A SUB FINISHING STRIPE'S ONBOARDING DOES, for a harness: the account can take transfers and be paid out, nothing
+ * is due — and the address Stripe sends the browser back to (the last link's return_url) is returned.
+ */
+export function completeMockOnboarding(file: string, accountId: string): { returnUrl: string | null } {
+  const store = readMockStore(file);
+  const a = store.connectAccounts?.[accountId];
+  if (!a) throw new MockStripeError(`No such account: '${accountId}'`);
+  a.details_submitted = true;
+  a.payouts_enabled = true;
+  a.capabilities = { ...a.capabilities, transfers: "active" };
+  a.requirements = { currently_due: [], past_due: [], disabled_reason: null };
+  a.external_accounts = { object: "list", data: [{ object: "bank_account", bank_name: "STRIPE TEST BANK", last4: "6789" }] };
+  store.calls.push({ at: nowOf(store), method: "harness.completeOnboarding", args: [accountId] });
+  writeMockStore(file, store);
+  return { returnUrl: a.mock_return_url ?? null };
+}
+
+/**
+ * WHAT A PERSON PAYING ON STRIPE'S CARD PAGE DOES, for a harness (mode=payment): the session paid and complete, its
+ * PaymentIntent succeeded with the session's metadata and transfer — and the URL Stripe would send the browser back to.
+ */
+export function payMockCheckout(file: string, sessionId: string): { successUrl: string; paymentIntentId: string } {
+  const store = readMockStore(file);
+  const c = store.checkouts[sessionId];
+  if (!c || c.mode !== "payment") throw new MockStripeError(`No payment checkout.session: '${sessionId}'`);
+  const id = c.payment_intent ?? `pi_mock_${Object.keys(store.paymentIntents).length + 1}_${Date.now().toString(36)}`;
+  store.paymentIntents[id] = { id, object: "payment_intent", status: "succeeded", amount: c.amount_total, amount_received: c.amount_total, currency: c.currency, customer: c.customer, description: c.mock_payment_intent_data?.description ?? null, metadata: { ...(c.mock_payment_intent_data?.metadata ?? {}) }, created: nowOf(store) };
+  c.payment_status = "paid";
+  c.status = "complete";
+  c.payment_intent = id;
+  store.calls.push({ at: nowOf(store), method: "harness.payCheckout", args: [sessionId] });
+  writeMockStore(file, store);
+  return { successUrl: c.success_url.replace("{CHECKOUT_SESSION_ID}", sessionId), paymentIntentId: id };
+}
+
 /** Build the client. Every call reads the file, acts, and writes it back. */
 export function mockStripeClient(file: string): Stripe {
   const load = () => readMockStore(file);
   const save = (s: MockStore) => writeMockStore(file, s);
 
   const subscriptions = {
+    /** The card-less trial's subscription: its lines, trialing for trial_period_days (idempotent per key). */
+    async create(params: Params, opts?: Params) {
+      const s = load();
+      record(s, "subscriptions.create", [params, opts]);
+      const key = opts?.idempotencyKey as string | undefined;
+      const prior = key ? Object.values(s.subscriptions).find((x) => x.metadata?.__idem === key) : undefined;
+      if (prior) {
+        save(s);
+        return { ...prior, object: "subscription" };
+      }
+      const items = ((params.items as Array<{ price: string; quantity?: number }> | undefined) ?? []).map((it) => ({ price: it.price, quantity: it.quantity ?? 1 }));
+      const sub = mockSubscriptionFrom(s, String(params.customer ?? ""), items, Number(params.trial_period_days ?? 0), { ...((params.metadata as Meta | undefined) ?? {}), ...(key ? { __idem: key } : {}) });
+      save(s);
+      return { ...sub, object: "subscription" };
+    },
     async retrieve(id: string, params?: Params) {
       const s = load();
       record(s, "subscriptions.retrieve", [id, params]);
@@ -553,6 +713,21 @@ export function mockStripeClient(file: string): Stripe {
       const pm = c.card ? (expand.includes("invoice_settings.default_payment_method") ? { id: c.card.id, object: "payment_method", type: "card", card: { brand: c.card.brand, last4: c.card.last4 } } : c.card.id) : null;
       return { ...c, object: "customer", invoice_settings: { default_payment_method: pm } };
     },
+    /** The card-less trial's customer (idempotent per key, as Stripe's). */
+    async create(params: Params, opts?: Params) {
+      const s = load();
+      record(s, "customers.create", [params, opts]);
+      const key = opts?.idempotencyKey as string | undefined;
+      const prior = key ? Object.values(s.customers).find((c) => c.metadata?.__idem === key) : undefined;
+      if (prior) {
+        save(s);
+        return { ...prior, object: "customer" };
+      }
+      const id = `cus_mock_${Object.keys(s.customers).length + 1}_${Date.now().toString(36)}`;
+      s.customers[id] = { id, email: (params.email as string | undefined) ?? null, name: (params.name as string | undefined) ?? null, metadata: { ...((params.metadata as Meta | undefined) ?? {}), ...(key ? { __idem: key } : {}) } };
+      save(s);
+      return { ...s.customers[id], object: "customer" };
+    },
   };
 
   /** A charge to the card on file, confirmed at once: succeeded, or the card's refusal. */
@@ -642,17 +817,40 @@ export function mockStripeClient(file: string): Stripe {
           cancel_url: String(params.cancel_url ?? ""),
           livemode: false,
           created: s.clock ?? Math.floor(Date.now() / 1000),
+          ...(params.payment_intent_data ? { mock_payment_intent_data: params.payment_intent_data as MockCheckoutSession["mock_payment_intent_data"], status: "open" as const } : {}),
+          ...(params.mode === "subscription"
+            ? {
+                status: "open" as const,
+                subscription: null,
+                mock_line_items: ((params.line_items as Array<{ price?: string; quantity?: number }> | undefined) ?? []).filter((it) => it.price).map((it) => ({ price: String(it.price), quantity: it.quantity ?? 1 })),
+                mock_subscription_data: (params.subscription_data as MockCheckoutSession["mock_subscription_data"]) ?? null,
+              }
+            : {}),
         };
         s.checkouts[id] = session;
         save(s);
         return session;
       },
-      async retrieve(id: string) {
+      async retrieve(id: string, params?: Params) {
         const s = load();
-        record(s, "checkout.sessions.retrieve", [id]);
+        record(s, "checkout.sessions.retrieve", [id, params]);
         save(s);
         const c = s.checkouts[id];
         if (!c) throw new MockStripeError(`No such checkout.session: '${id}'`);
+        // `expand: ["subscription"]`, as the sign-up's return asks: the subscription itself, as Stripe gives it.
+        const wants = ((params?.expand as string[] | undefined) ?? []).includes("subscription");
+        const sub = wants && c.subscription ? s.subscriptions[c.subscription] : undefined;
+        return sub ? { ...c, subscription: { ...sub, object: "subscription", items: { object: "list", has_more: false, data: sub.items.data } } } : c;
+      },
+      /** An open session closed (a newer card payment replaced it); a complete one cannot be. */
+      async expire(id: string) {
+        const s = load();
+        record(s, "checkout.sessions.expire", [id]);
+        const c = s.checkouts[id];
+        if (!c) throw new MockStripeError(`No such checkout.session: '${id}'`);
+        if (c.status === "complete") throw new MockStripeError(`Only open sessions can be expired: '${id}'`, "checkout_session_not_open", 400);
+        c.status = "expired";
+        save(s);
         return c;
       },
     },
@@ -673,18 +871,158 @@ export function mockStripeClient(file: string): Stripe {
       save(s);
       return { object: "list", data: Object.values(s.prices), has_more: false, url: "/v1/prices" };
     },
-  };
-
-  const accounts = {
-    async retrieve() {
+    /** lib/stripePriceCache: a recurring price under a product, its kind in metadata.jfKind. */
+    async create(params: Params) {
       const s = load();
-      record(s, "accounts.retrieve", []);
+      record(s, "prices.create", [params]);
+      const recurring = params.recurring as { interval?: "month" | "year" } | undefined;
+      const price: MockPrice = {
+        id: `price_mock_${Object.keys(s.prices).length + 1}_${Date.now().toString(36)}`,
+        unit_amount: Number(params.unit_amount ?? 0),
+        currency: String(params.currency ?? "usd"),
+        recurring: recurring?.interval ? { interval: recurring.interval, interval_count: 1 } : null,
+        metadata: (params.metadata as Meta | undefined) ?? {},
+        product: params.product as string | undefined,
+        active: true,
+      };
+      s.prices[price.id] = price;
       save(s);
-      return { object: "account", id: "acct_mock", default_currency: s.account?.default_currency ?? "usd" };
+      return { ...price, object: "price" };
     },
   };
 
-  const implemented: Record<string, unknown> = { subscriptions, invoices, customers, prices, accounts, paymentIntents, checkout };
+  const products = {
+    async create(params: Params) {
+      const s = load();
+      record(s, "products.create", [params]);
+      s.products ??= {};
+      const id = `prod_mock_${Object.keys(s.products).length + 1}_${Date.now().toString(36)}`;
+      s.products[id] = { id, name: String(params.name ?? ""), metadata: (params.metadata as Meta | undefined) ?? {} };
+      save(s);
+      return { ...s.products[id], object: "product" };
+    },
+  };
+
+  const accounts = {
+    /** No id: the platform's own account (its currency). An id: a connected account accounts.create made. */
+    async retrieve(id?: string) {
+      const s = load();
+      record(s, "accounts.retrieve", id ? [id] : []);
+      save(s);
+      if (id && id !== "acct_mock") {
+        const a = s.connectAccounts?.[id];
+        if (!a) throw new MockStripeError(`No such account: '${id}'`);
+        return a;
+      }
+      return { object: "account", id: "acct_mock", default_currency: s.account?.default_currency ?? "usd" };
+    },
+    /** A connected Express account (a sub's card deposits): nothing submitted, transfers not yet active. */
+    async create(params: Params, opts?: Params) {
+      const s = load();
+      record(s, "accounts.create", [params, opts]);
+      s.connectAccounts ??= {};
+      const key = opts?.idempotencyKey as string | undefined;
+      const prior = key ? Object.values(s.connectAccounts).find((a) => a.metadata.__idem === key) : undefined;
+      if (prior) {
+        save(s);
+        return prior;
+      }
+      const id = `acct_mock_sub_${Object.keys(s.connectAccounts).length + 1}_${Date.now().toString(36)}`;
+      const a: MockConnectAccount = {
+        id,
+        object: "account",
+        type: String((params.type as string | undefined) ?? "express"),
+        email: (params.email as string | undefined) ?? null,
+        country: String((params.country as string | undefined) ?? "US"),
+        metadata: { ...((params.metadata as Meta | undefined) ?? {}), ...(key ? { __idem: key } : {}) },
+        details_submitted: false,
+        payouts_enabled: false,
+        charges_enabled: false,
+        capabilities: { transfers: "inactive" },
+        requirements: { currently_due: ["external_account", "tos_acceptance.date", "business_type"], past_due: [], disabled_reason: "requirements.past_due" },
+        mock_return_url: null,
+        created: nowOf(s),
+      };
+      s.connectAccounts[id] = a;
+      save(s);
+      return a;
+    },
+    /** The Express dashboard's one-time link (a set-up sub's payouts and bank details). */
+    async createLoginLink(id: string) {
+      const s = load();
+      record(s, "accounts.createLoginLink", [id]);
+      save(s);
+      if (!s.connectAccounts?.[id]) throw new MockStripeError(`No such account: '${id}'`);
+      return { object: "login_link", url: `https://connect.stripe.mock/express/${id}`, created: nowOf(s) };
+    },
+  };
+
+  /** The onboarding link: Stripe's hosted page in real life; here an address a harness answers (completeMockOnboarding). */
+  const accountLinks = {
+    async create(params: Params) {
+      const s = load();
+      record(s, "accountLinks.create", [params]);
+      const account = String(params.account ?? "");
+      const a = s.connectAccounts?.[account];
+      if (!a) throw new MockStripeError(`No such account: '${account}'`);
+      a.mock_return_url = (params.return_url as string | undefined) ?? null;
+      save(s);
+      return { object: "account_link", url: `https://connect.stripe.mock/setup/${account}`, created: nowOf(s), expires_at: nowOf(s) + 300 };
+    },
+  };
+
+  // The refunds and disputes a harness wrote, newest first, as Stripe lists them.
+  const moneyBack = (what: "refunds" | "disputes") => ({
+    async list(params?: Params) {
+      const s = load();
+      record(s, `${what}.list`, [params]);
+      save(s);
+      let rows = (s[what] ?? []).slice();
+      const created = params?.created as { gte?: number } | undefined;
+      if (typeof created?.gte === "number") rows = rows.filter((r) => r.created >= created.gte!);
+      rows.sort((a, b) => b.created - a.created);
+      const after = params?.starting_after as string | undefined;
+      if (after) rows = rows.slice(rows.findIndex((r) => r.id === after) + 1);
+      const limit = Number(params?.limit ?? 10);
+      return { object: "list", data: rows.slice(0, limit).map((r) => ({ ...r, object: what === "refunds" ? "refund" : "dispute" })), has_more: rows.length > limit, url: `/v1/${what}` };
+    },
+  });
+  const refunds = moneyBack("refunds");
+  const disputes = moneyBack("disputes");
+  // Admin → Revenue's charges and invoice payments, as a harness wrote them (none by default), newest first.
+  const written = (what: "charges" | "invoicePayments", object: string) => ({
+    async list(params?: Params) {
+      const s = load();
+      record(s, `${what}.list`, [params]);
+      save(s);
+      let rows = (s[what] ?? []).slice().sort((a, b) => b.created - a.created);
+      const after = params?.starting_after as string | undefined;
+      if (after) rows = rows.slice(rows.findIndex((r) => r.id === after) + 1);
+      const limit = Number(params?.limit ?? 10);
+      return { object: "list", data: rows.slice(0, limit).map((r) => ({ ...r, object })), has_more: rows.length > limit, url: `/v1/${what === "charges" ? "charges" : "invoice_payments"}` };
+    },
+  });
+  const charges = written("charges", "charge");
+  const invoicePayments = written("invoicePayments", "invoice_payment");
+
+  // Awaited, a list is one page; iterated with `for await`, every row, page after page — as the real client's.
+  type Page = { data: Array<{ id: string }>; has_more: boolean };
+  const paged = <P extends Page>(list: (params?: Params) => Promise<P>) => (params?: Params) => {
+    const first = list(params);
+    return Object.assign(first, {
+      async *[Symbol.asyncIterator]() {
+        let page: Page = await first;
+        for (;;) {
+          yield* page.data;
+          if (!page.has_more || !page.data.length) return;
+          page = await list({ ...params, starting_after: page.data[page.data.length - 1].id });
+        }
+      },
+    });
+  };
+  for (const r of [subscriptions, invoices, refunds, disputes, charges, invoicePayments] as Array<{ list: (params?: Params) => Promise<Page> }>) r.list = paged(r.list);
+
+  const implemented: Record<string, unknown> = { subscriptions, invoices, customers, prices, products, accounts, accountLinks, paymentIntents, checkout, refunds, disputes, charges, invoicePayments };
 
   const guard = (path: string, target: unknown): unknown =>
     new Proxy(target as object, {

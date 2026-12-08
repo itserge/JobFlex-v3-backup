@@ -37,7 +37,6 @@
 // the sidebar's locks and quota pills redraw.
 
 import { FreeSwitchNotice } from "@/components/billing/FreeSwitch";
-import { rowUsage } from "@/lib/planRowUsage";
 import { PlanConfetti } from "@/components/billing/PlanConfetti";
 import { DEV_EVENT, type DevUpgradeEvent } from "@/lib/devSimulation";
 import { ConfirmPlanChange } from "@/components/billing/ConfirmPlanChange";
@@ -65,6 +64,7 @@ import { DeckAddonPickBox } from "@/components/v3/deck-addon/deck-addon-pick";
 import { getDeckAddonPick } from "@/actions/deckAddon";
 import type { DeckAddonPick } from "@/lib/deckAddon";
 import "./mobile-upgrade.css";
+import { Price } from "@/components/price/price";
 
 /** How long the sheets take to leave. Must match the transition in the CSS. */
 const SHEET_EXIT_MS = 220;
@@ -105,7 +105,7 @@ export type MobileUpgradeProps = {
   /** Rendered inside the subscription page: no shell, no head, no return-leg
    *  banners — the cards as a swipe carousel plus their sheets. */
   embedded?: boolean;
-  /** The subscription page opens compact cards; upgrade keeps full lists. */
+  /** The subscription page's quieter cards (no description line on Build your plan, no note under the rail); every list is open. */
   compactFeatures?: boolean;
   /** TEMP (2026-09-19): the DEV ONLY block, handed in by the page behind the
    *  server gate; undefined everywhere else. */
@@ -636,7 +636,7 @@ export function MobileUpgradeContent({
           <PlanDealSlot term={interval} monthlyCents={p.priceCents} yearlyCents={p.yearlyPriceCents} />
         </div>
 
-        <PlanFeatures compact={compactFeatures} name={p.name}>
+        <PlanFeatures>
         <ul className="mu-feats" data-plan-feats>
           {featureRows.map((f) => {
             const on = has?.has(f.toLowerCase()) ?? false;
@@ -644,8 +644,6 @@ export function MobileUpgradeContent({
               <li key={f} className={`mu-f${on ? "" : " is-no"}`}>
                 <Tick on={on} />
                 <span>
-                  {/* The uses before the thing (lib/planRowUsage, owner 2026-10-21): the plan's cap, in blue. */}
-                  {on && rowUsage(f, p.limits) ? <b className="mu-use">{rowUsage(f, p.limits)!.words}</b> : null}
                   {f}
                 </span>
               </li>
@@ -748,8 +746,8 @@ export function MobileUpgradeContent({
                       You&rsquo;ll move to <b>{confirm.plan.name}</b> at{" "}
                       <b>
                         {termFor(confirm.plan.slug) === "YEAR"
-                          ? `${dealDollars(confirm.plan.yearlyPriceCents ?? 0)}/yr`
-                          : `${dealDollars(confirm.plan.priceCents)}/mo`}
+                          ? <><Price cents={confirm.plan.yearlyPriceCents ?? 0} format={dealDollars} />/yr</>
+                          : <><Price cents={confirm.plan.priceCents} format={dealDollars} />/mo</>}
                       </b>{" "}
                       right away. Nothing is charged
                       today; pages and limits that plan does not include close as soon as you
@@ -760,8 +758,8 @@ export function MobileUpgradeContent({
                       You&rsquo;ll be taken to Stripe to pay{" "}
                       <b>
                         {termFor(confirm.plan.slug) === "YEAR"
-                          ? `${dealDollars(confirm.plan.yearlyPriceCents ?? 0)}/yr`
-                          : `${dealDollars(confirm.plan.priceCents)}/mo`}
+                          ? <><Price cents={confirm.plan.yearlyPriceCents ?? 0} format={dealDollars} />/yr</>
+                          : <><Price cents={confirm.plan.priceCents} format={dealDollars} />/mo</>}
                       </b>{" "}
                       for <b>{confirm.plan.name}</b>. Your current plan is replaced the moment the
                       payment goes through.
@@ -951,7 +949,7 @@ export function MobileUpgradeContent({
                 </div>
                 <div className="mu-list-foot">
                   <span className="mu-total">
-                    <b>{dealDollars(onCustom ? nextOwnCents : pickedTermCents)}</b>
+                    <b><Price cents={onCustom ? nextOwnCents : pickedTermCents} format={dealDollars} /></b>
                     <i>
                       {onCustom
                         ? adds.length > 0
@@ -975,7 +973,7 @@ export function MobileUpgradeContent({
                       }}
                     >
                       {adds.length > 0
-                        ? `Review · ${dealDollars(nextOwnCents)}${ownTerm === "YEAR" ? "/yr" : "/mo"}`
+                        ? <>Review · <Price cents={nextOwnCents} format={dealDollars} />{ownTerm === "YEAR" ? "/yr" : "/mo"}</>
                         : removes.length > 0
                           ? `Remove ${removes.length} page${removes.length === 1 ? "" : "s"}`
                           : "No changes"}
@@ -990,7 +988,7 @@ export function MobileUpgradeContent({
                         setConfirm({ kind: "custom", pages: picked });
                       }}
                     >
-                      {`Switch to Custom · ${dealDollars(pickedTermCents)}${termPer}`}
+                      <>Switch to Custom · <Price cents={pickedTermCents} format={dealDollars} />{termPer}</>
                     </button>
                   )}
                 </div>
@@ -1055,7 +1053,7 @@ export function MobileUpgradeContent({
 
             {/* ON THE PLAN: only the pages it holds, nothing when none
                 (owner, 2026-09-04). OFF it: the add-on list, ticked as picked. */}
-            <PlanFeatures compact={compactFeatures} name="Build your plan">
+            <PlanFeatures>
             <ul className="mu-feats" data-plan-feats>
               {onCustom
                 ? CUSTOM_PAGES.filter((pg) => owned.includes(pg.id)).map((pg) => (
@@ -1233,16 +1231,7 @@ export function MobileUpgradeContent({
   );
 }
 
-function PlanFeatures({ compact, name, children }: { compact: boolean; name: string; children: React.ReactNode }) {
-  if (!compact) return children;
-  return (
-    <details className="mu-feature-details">
-      <summary aria-label={`View features for ${name}`}>
-        <span className="mu-features-closed">View features</span>
-        <span className="mu-features-open">Hide features</span>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-      </summary>
-      {children}
-    </details>
-  );
+/** A card's feature list (owner, 2026-11-09): open on every surface — the subscription page's "View features" fold is gone. */
+function PlanFeatures({ children }: { children: React.ReactNode }) {
+  return children;
 }

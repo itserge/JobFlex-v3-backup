@@ -8,17 +8,22 @@ import { db } from "@/lib/db";
 import { sendOrgEmail } from "@/lib/email/orgSend";
 import { renderEmail } from "@/lib/email/renderEmail";
 import type { EmailDoc } from "@/lib/email/doc";
+import { companyOptOut, withOptOut, type OptOutFooter } from "@/lib/email/optOutFooter";
+import { companyOptedOut } from "@/lib/winback/optout";
 import { appBaseUrl } from "@/lib/appUrl";
+import { sendToMembersByPref } from "@/lib/notificationPrefs";
+import { buildBookedOnline } from "@/lib/email/build/operator";
 import { afterResponse } from "@/lib/server-events";
 import { textAppointmentBooked, textAppointmentCancelled, textAppointmentMoved as textVisitMoved, visitFacts } from "@/lib/sms/schedule";
 import { parseTradeTypes } from "@/lib/tradeTypes";
 import { toE164 } from "@/lib/phone";
+import { markLeadContacted } from "@/lib/leads/contacted";
 import { aptSourceKey, bookingNoteHead, type AptSource } from "@/lib/calendar/visitVia";
 import { deskHoursKey, parseDeskHours, reservedSlots, type DeskDaySlots, type DeskHours } from "@/lib/deskHours";
 import { availableSlots, bookingScope, parseBookingSettings, slotLabel, type BookingService, type BookingSettings, type Busy, type DaySlots } from "@/lib/booking";
 
-const ORG_SELECT = { id: true, name: true, slug: true, timezone: true, logoUrl: true, phone: true, billingEmail: true, gmailSettingsJson: true, gmailTokensJson: true, tradeTypesJson: true, bookingSettingsJson: true } as const;
-type OrgRow = { id: string; name: string | null; slug: string; timezone: string; logoUrl: string | null; phone: string | null; billingEmail: string | null; gmailSettingsJson: string | null; gmailTokensJson: string | null; tradeTypesJson: string | null; bookingSettingsJson: string | null };
+const ORG_SELECT = { id: true, name: true, address: true, slug: true, timezone: true, logoUrl: true, phone: true, billingEmail: true, gmailSettingsJson: true, gmailTokensJson: true, tradeTypesJson: true, bookingSettingsJson: true } as const;
+type OrgRow = { id: string; name: string | null; address?: string | null; slug: string; timezone: string; logoUrl: string | null; phone: string | null; billingEmail: string | null; gmailSettingsJson: string | null; gmailTokensJson: string | null; tradeTypesJson: string | null; bookingSettingsJson: string | null };
 const DAY = 86400000;
 
 export function settingsOf(org: { tradeTypesJson: string | null; bookingSettingsJson: string | null }): BookingSettings {
@@ -51,7 +56,7 @@ async function clientByEmail(organizationId: string, email: string): Promise<{ i
 }
 
 /** A client the shop knows by this number (the AI desk's caller has a number, rarely an email). */
-async function clientByPhone(organizationId: string, phone: string): Promise<{ id: string; name: string } | null> {
+export async function clientByPhone(organizationId: string, phone: string): Promise<{ id: string; name: string } | null> {
   const e164 = toE164(phone);
   if (!e164) return null;
   const same = await db.client.findMany({ where: { organizationId, deletedAt: null, phone: { contains: e164.slice(-4) } }, select: { id: true, name: true, phone: true }, take: 25 });
@@ -59,8 +64,9 @@ async function clientByPhone(organizationId: string, phone: string): Promise<{ i
   return hit ? { id: hit.id, name: hit.name } : null;
 }
 
-/** An open lead with this number — the caller who left a message yesterday and calls back to book. */
-async function openLeadByPhone(organizationId: string, phone: string): Promise<{ id: string } | null> {
+/** An open lead with this number — the caller who left a message yesterday and calls back to book (or to leave
+ *  another message: lib/aiDesk/liveCall takeMessage, 2026-11-25). */
+export async function openLeadByPhone(organizationId: string, phone: string): Promise<{ id: string } | null> {
   const e164 = toE164(phone);
   if (!e164) return null;
   const same = await db.lead.findMany({ where: { organizationId, status: { notIn: ["WON", "LOST", "ARCHIVED"] }, phone: { contains: e164.slice(-4) } }, orderBy: { createdAt: "desc" }, select: { id: true, phone: true }, take: 25 });
@@ -131,13 +137,23 @@ export async function deskAvailabilityFor(org: OrgRow, service: BookingService, 
   return { mode: "reserved", days };
 }
 
-async function emailCustomer(org: OrgRow, to: string | null | undefined, doc: Omit<EmailDoc, "lockup" | "footer">): Promise<boolean> {
+/** One letter to the customer. `optOut` (SmartBook's repeat letters, 2026-11-11): nothing to someone who asked this company
+ *  for no more emails, and the Unsubscribe link, the one-click headers and the postal address on the ones that go
+ *  (lib/email/optOutFooter). A booking's own confirmation, move and cancel are about the visit they booked. */
+export async function emailCustomer(org: OrgRow, to: string | null | undefined, doc: Omit<EmailDoc, "lockup" | "footer">, opts: { optOut?: boolean } = {}): Promise<boolean> {
   if (!to) return false;
   try {
     const name = org.name ?? "Your contractor";
-    const { subject, html } = renderEmail({ ...doc, lockup: { kind: "org", name, logoUrl: org.logoUrl }, footer: { name, contact: org.phone ?? org.billingEmail ?? undefined } });
-    const r = await sendOrgEmail(org, { to, subject, html });
-    return !!r && (r as { ok?: boolean }).ok !== false;
+    let foot: OptOutFooter | null = null;
+    if (opts.optOut) {
+      if (await companyOptedOut(org.id, to)) return false;
+      foot = companyOptOut(await appBaseUrl(), org, to);
+    }
+    const full: EmailDoc = { ...doc, lockup: { kind: "org", name, logoUrl: org.logoUrl, orgId: org.id }, footer: { name, contact: org.phone ?? org.billingEmail ?? undefined } };
+    const { subject, html } = renderEmail(foot ? withOptOut(full, foot) : full);
+    // SmartBook's repeat letters are marketing (a listed address gets none); the booking's own are about the visit.
+    const r = await sendOrgEmail(org, { mailClass: opts.optOut ? "marketing" : "transactional", to, subject, html, ...(foot ? { headers: foot.headers } : {}) });
+    return !!r && !r.blocked && (r as { ok?: boolean }).ok !== false;
   } catch (err) {
     console.warn(`[booking] email not sent: ${err instanceof Error ? err.message : String(err)}`);
     return false;
@@ -153,10 +169,14 @@ export interface NewBooking {
   address?: string | null;
   notes?: string | null;
   answers: Array<{ key: string; label: string; value: string }>;
-  /** Who booked: the customer on the booking page (default) or the AI desk on a call. */
-  channel?: "online" | "ai-desk";
+  /** Who booked: the customer on the booking page (default), the AI desk on a call, or SmartBook with a new lead. */
+  channel?: "online" | "ai-desk" | "smartbook";
   /** The desk's call, kept with the visit so the calendar can point back to it. */
   callSid?: string | null;
+  /** SmartBook: the lead the visit is for (it already exists — no client match, no new lead). */
+  leadId?: string | null;
+  /** SmartBook: the company said yes to this exact time, so it is booked even outside the open slots. */
+  confirmed?: boolean;
 }
 
 export interface BookingReceipt {
@@ -184,11 +204,16 @@ export async function createBooking(org: OrgRow, input: NewBooking, now = new Da
   if (!service) return { ok: false, error: "That service is no longer offered online." };
   const startsAt = new Date(input.startsAtISO);
   if (!Number.isFinite(startsAt.getTime())) return { ok: false, error: "Pick a time." };
-  const channel = input.channel === "ai-desk" ? "ai-desk" : "online";
+  const channel = input.channel === "ai-desk" || input.channel === "smartbook" ? input.channel : "online";
   const desk = channel === "ai-desk";
-  // The desk books from its own hours (open hours, or only what was reserved); the booking page from the open hours.
-  const days: DeskDaySlots[] = desk ? (await deskAvailabilityFor(org, service, now)).days : (await availabilityFor(org, service, now)).map((d) => ({ ...d, slots: d.slots.map((x) => ({ ...x, userId: null, windowId: "" })) }));
-  const slot = days.flatMap((d) => d.slots).find((s) => s.startsAt.getTime() === startsAt.getTime());
+  const smart = channel === "smartbook";
+  // SmartBook books onto the lead it is talking with (lib/smartbook, 2026-10-31).
+  const ownLead = smart && input.leadId ? await db.lead.findFirst({ where: { id: input.leadId, organizationId: org.id }, select: { id: true } }) : null;
+  if (smart && !ownLead) return { ok: false, error: "That lead is no longer on file." };
+  // The desk and SmartBook book from the desk's hours (open hours, or only what was reserved); the booking page from
+  // the open hours. A time the company confirmed by name is booked as it stands.
+  const days: DeskDaySlots[] = smart && input.confirmed ? [] : desk || smart ? (await deskAvailabilityFor(org, service, now)).days : (await availabilityFor(org, service, now)).map((d) => ({ ...d, slots: d.slots.map((x) => ({ ...x, userId: null, windowId: "" })) }));
+  const slot = smart && input.confirmed ? { startsAt, endsAt: new Date(startsAt.getTime() + service.minutes * 60000), userId: null, windowId: "" } : days.flatMap((d) => d.slots).find((s) => s.startsAt.getTime() === startsAt.getTime());
   if (!slot) return { ok: false, error: "That time was just taken — please pick another." };
   // A person's reserved hours: the visit is theirs — on their calendar (assigned, or made in their name when they have
   // no crew profile), and in the text the office gets.
@@ -198,7 +223,7 @@ export async function createBooking(org: OrgRow, input: NewBooking, now = new Da
   const phone = input.phone?.trim() || null;
   // A caller is matched by their number (the desk rarely has an email); a web
   // booking only by email — a number typed into a form proves nothing.
-  const client = (email ? await clientByEmail(org.id, email) : null) ?? (desk && phone ? await clientByPhone(org.id, phone) : null);
+  const client = smart ? null : (email ? await clientByEmail(org.id, email) : null) ?? (desk && phone ? await clientByPhone(org.id, phone) : null);
   const knownLead = !client && desk && phone ? await openLeadByPhone(org.id, phone) : null;
   const memberPlan = client ? await db.servicePlan.findFirst({ where: { organizationId: org.id, clientId: client.id, status: "ACTIVE" }, select: { name: true } }) : null;
   const member = !!memberPlan;
@@ -207,8 +232,9 @@ export async function createBooking(org: OrgRow, input: NewBooking, now = new Da
   const priceText = member && service.memberPriceText ? service.memberPriceText : service.priceText;
   let manageToken = "";
   let bookedAppointmentId: string | null = null;
+  let bookedLeadId: string | null = null;
   await db.$transaction(async (tx) => {
-    let leadId: string | null = knownLead?.id ?? null;
+    let leadId: string | null = knownLead?.id ?? ownLead?.id ?? null;
     // A caller with an open lead: what the desk learned on this call joins what the lead already says.
     if (knownLead) {
       const cur = await tx.lead.findUnique({ where: { id: knownLead.id }, select: { scope: true, description: true, email: true } });
@@ -244,19 +270,50 @@ export async function createBooking(org: OrgRow, input: NewBooking, now = new Da
     });
     manageToken = booking.manageToken;
     bookedAppointmentId = appt.id;
+    bookedLeadId = leadId;
     // How it was booked, beside the appointment (no schema change) — the
     // calendar reads it to tag the visit (lib/calendar/visitVia).
     const marker: AptSource = { channel, callSid: desk ? input.callSid?.trim().slice(0, 64) || null : null, at: now.toISOString() };
     await tx.syncState.upsert({ where: { key: aptSourceKey(appt.id) }, create: { key: aptSourceKey(appt.id), cursor: JSON.stringify(marker) }, update: { cursor: JSON.stringify(marker) } });
     const tail = member ? " · member" : knownLead ? " · lead on file" : leadId ? " · new lead" : "";
-    const summary = desk ? `The AI desk booked ${input.name} for ${service.label.toLowerCase()} on a call — ${when}${tail}` : `${input.name} booked ${service.label.toLowerCase()} — ${when}${tail}`;
+    const summary = desk ? `The AI desk booked ${input.name} for ${service.label.toLowerCase()} on a call — ${when}${tail}` : smart ? `SmartBook booked ${input.name} for ${service.label.toLowerCase()} — ${when}` : `${input.name} booked ${service.label.toLowerCase()} — ${when}${tail}`;
     await tx.activityEvent.create({ data: { organizationId: org.id, kind: "BOOKING_NEW", clientId: client?.id ?? null, leadId, summary, meta: JSON.stringify({ href: "/dashboard/booking", appointmentId: appt.id, channel }) } });
   });
+  // The desk talked with them and booked the visit: the lead is reached (2026-11-25). It used to stay NEW with no
+  // contact on it, so an hour later CRM Today listed a caller with a visit on the calendar under "not called back —
+  // nobody has reached them yet". (SmartBook marks its own; a booking from the page is nobody's conversation.)
+  if (desk && bookedLeadId) await markLeadContacted(org.id, bookedLeadId, { status: true }).catch(() => null);
   // The office hears about it by text (2026-09-29): "Booked: … · online."
   // A desk booking says so: "Booked: … · by the AI desk."
   if (bookedAppointmentId) {
     const id = bookedAppointmentId;
-    afterResponse(() => textAppointmentBooked(id, null, desk ? "the AI desk" : "online"));
+    afterResponse(() => textAppointmentBooked(id, null, desk ? "the AI desk" : smart ? "SmartBook" : "online"));
+  }
+  // And by email (owner, 2026-10-28): a booking from the page mails every office member who keeps "Booked online"
+  // on — the Blueprint office mail (email/build/operator → buildBookedOnline), after the response like the text.
+  if (bookedAppointmentId && !desk) {
+    const href = smart && ownLead ? `${await appBaseUrl()}/dashboard/leads/${ownLead.id}` : `${await appBaseUrl()}/dashboard/booking`;
+    afterResponse(() =>
+      sendToMembersByPref(
+        org.id,
+        "booking-online",
+        buildBookedOnline({
+          org: { id: org.id, name: org.name ?? "Your company", logoUrl: org.logoUrl, phone: org.phone },
+          name: input.name,
+          service: service.label,
+          when,
+          price: priceText,
+          phone,
+          email,
+          address: input.address?.trim() || null,
+          answers: input.answers,
+          notes: input.notes?.trim() || null,
+          who: member ? "member" : client ? "client" : "lead",
+          href,
+          ...(smart ? { via: "smartbook" as const } : {}),
+        }),
+      ).then(() => undefined),
+    );
   }
   const manageHref = `${await appBaseUrl()}/book/manage/${manageToken}`;
   // A desk booking was read back on the call. Its email was heard, not typed — a misheard address would send the
@@ -278,14 +335,15 @@ export async function bookingByToken(token: string) {
   return db.booking.findUnique({ where: { manageToken: token }, include: { organization: { select: ORG_SELECT }, appointment: { select: { id: true, status: true } } } });
 }
 
-export async function rescheduleBooking(token: string, startsAtISO: string, now = new Date()): Promise<{ ok: boolean; error?: string; when?: string }> {
+/** `checked`: SmartBook moved it to a time it found open in the desk's hours (or the company confirmed) — no second look. */
+export async function rescheduleBooking(token: string, startsAtISO: string, now = new Date(), opts: { checked?: boolean } = {}): Promise<{ ok: boolean; error?: string; when?: string }> {
   const b = await bookingByToken(token);
   if (!b || b.status === "CANCELED") return { ok: false, error: "This visit can no longer be changed." };
   const settings = settingsOf(b.organization);
   const service = settings.services.find((s) => s.key === b.serviceKey) ?? { key: b.serviceKey, label: b.serviceLabel, kind: "other" as const, minutes: b.minutes, priceText: "", trade: "" };
   const startsAt = new Date(startsAtISO);
-  const days = await availabilityFor(b.organization, service, now);
-  const slot = days.flatMap((d) => d.slots).find((s) => s.startsAt.getTime() === startsAt.getTime());
+  const days = opts.checked ? [] : await availabilityFor(b.organization, service, now);
+  const slot = opts.checked && Number.isFinite(startsAt.getTime()) ? { startsAt, endsAt: new Date(startsAt.getTime() + b.minutes * 60000) } : days.flatMap((d) => d.slots).find((s) => s.startsAt.getTime() === startsAt.getTime());
   if (!slot) return { ok: false, error: "That time is not open — pick another." };
   const tz = b.organization.timezone || "America/New_York";
   const when = slotLabel(slot, tz, settings.arrivalWindow);

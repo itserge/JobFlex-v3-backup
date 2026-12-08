@@ -16,7 +16,7 @@
 
 import { ROLE_ROUTE_GATES, isPathAllowed } from "@/lib/roleRoutes";
 import { navAllowed, type Workspace } from "@/lib/editions";
-import { isCustomBlockedPath } from "@/lib/customPlan";
+import { TOOLS_MARK, isCustomBlockedPath } from "@/lib/customPlan";
 import { isHiddenHref } from "@/lib/earlyAccess";
 
 export type NavItem = {
@@ -45,9 +45,13 @@ export type NavItem = {
   /** AN ADMIN PREVIEW (2026-10-18): drawn only for an account the layout names in `view.tools` — fail-closed, so a
    *  nav drawn without that list (a handheld twin, a failed read) never shows it. */
   preview?: boolean;
+  /** DRAWN IN THE TOP BAR, NOT THE DESK SIDEBAR (2026-11-11, Tutorials): the desktop sidebar skips the row because
+   *  the top bar carries it as its own button (blueprint-shell/topbar). The phone drawer, whose bar has no room for
+   *  another button, and the ⌘K palette still list it, and the route gates read it as any other row. */
+  topbar?: boolean;
 };
 /** The tool colours (globals.css `--tool-*`, mapped by `[data-tone]`). One per tool. */
-export type ToolTone = "violet" | "blue" | "spruce" | "berry" | "teal" | "cedar" | "navy" | "olive";
+export type ToolTone = "violet" | "blue" | "spruce" | "berry" | "teal" | "cedar" | "navy" | "olive" | "gold" | "walnut" | "lawn";
 /** `short`: the name the desk sidebar's tool row prints when the full one would
  *  not fit beside its "Soon" tag and subpage button (2026-10-16: "Deck"; none since 2026-10-22). */
 export type NavTool = { tone: ToolTone; short?: string };
@@ -63,11 +67,34 @@ export const NAV_SECTIONS: NavSection[] = [
     label: "Work",
     items: [
       { label: "Overview", icon: "i-grid", href: "/dashboard" },
+      // Business Advisor (owner, 2026-11-23 — an internal test): drawn only where the layout lists it, which is for the
+      // testers named in Admin → Business Advisor while its switch is on (lib/advisor/access). Nobody else has the row.
+      { label: "Business Advisor", icon: "i-bulb", href: "/dashboard/advisor", preview: true },
       { label: "Proposals", icon: "i-file", href: "/dashboard/proposals" },
       { label: "Clients", icon: "i-users", href: "/dashboard/clients" },
       { label: "Leads", icon: "i-target", href: "/dashboard/leads" },
-      { label: "Projects", icon: "i-folder", href: "/dashboard/projects" },
       { label: "CRM", icon: "i-crm", href: "/dashboard/crm" },
+      // The CRM's Inbox (Smart CRM part 2, 2026-11-08): every client conversation in one place.
+      { label: "Inbox", icon: "i-msg", href: "/dashboard/inbox" },
+      // The CRM's Pipeline (Smart CRM part 3, 2026-11-08): every deal from new lead to won.
+      { label: "Pipeline", icon: "i-board", href: "/dashboard/pipeline" },
+    ],
+  },
+  {
+    // REMODELING (owner, 2026-11-04: "get the projects in our sidebar presented and highlighted, so contractors
+    // understand it's for remodelers — a separate system where you run a big project with lots of estimates").
+    // Projects leaves Work for a section of its own. CONSTRUCTION since 2026-11-09: Projects opens three workspaces —
+    // New Home Builder, Remodeler, Job Projects (lib/projectSpaces) — so the section is named for all three.
+    // AN ORDINARY ROW since owner, 2026-12-03: the plain line folder like every other row — no `tool`, so no gold
+    // square and no bay of its own, on the desk and in both drawers; the section spaces like Work and Delivery.
+    // (`--tool-project` and the "gold" tone stay defined, unused.)
+    label: "Construction",
+    items: [
+      { label: "Projects", icon: "i-folder", href: "/dashboard/projects" },
+      // The subcontractors plan, part 1 (2026-11-08): the company's directory of subs and every quote across its
+      // projects, beside Projects — the pages a project's Subcontractors section opens out onto.
+      { label: "Subcontractors", icon: "i-users", href: "/dashboard/subcontractors" },
+      { label: "Quotes", icon: "i-file", href: "/dashboard/quotes" },
     ],
   },
   {
@@ -97,9 +124,16 @@ export const NAV_SECTIONS: NavSection[] = [
         preview: true,
         children: [{ label: "Design inventory", icon: "i-folder", href: "/dashboard/design-studio/inventory" }],
       },
+      // Wood Studio (owner, 2026-11-20: "build it for admin only to test"): furniture, cutting boards and boxes designed
+      // in 3D for the shop's own machines and wood, cut-listed, planned and priced — drawn only where the layout lists it
+      // (lib/wood/access), like the Design Studio.
+      { label: "Wood Studio", icon: "i-wood", href: "/dashboard/wood-studio", tool: { tone: "walnut" }, preview: true },
       // The lawn & landscape estimator (2026-10-18): the address → the yard measured from the USDA aerial photo, every
-      // service priced by the crew's time — admin preview, drawn only for the accounts lib/lawn/access opens.
-      { label: "Lawn estimator", icon: "i-leaf", href: "/dashboard/lawn-estimator", tool: { tone: "spruce" }, preview: true },
+      // service priced by the crew's time — on sale since 2026-11-20 (a tool of the new plans); drawn only for the accounts lib/lawn/access opens (`preview` = "only where the layout lists it").
+      // Named "Yard and Lawn Works" since 2026-11-20 (owner: "let's rename lawn estimator for Yard and Lawn Works" — it
+      // prices gravel, pressure washing and roofs now, not only lawns). The address stays /dashboard/lawn-estimator.
+      // Its own green since owner, 2026-12-03 (`--tool-lawn`, tone "lawn") — it wore Fence's spruce.
+      { label: "Yard and Lawn Works", icon: "i-leaf", href: "/dashboard/lawn-estimator", tool: { tone: "lawn" }, preview: true },
       // Each estimator folds its own inventory under it (owner, 2026-10-10:
       // "a roofer doesn't have to see the other inventories"). The three
       // shared one page with a trade switch from 2026-09-29; before that they
@@ -203,7 +237,15 @@ export const NAV_SECTIONS: NavSection[] = [
       { label: "Subscription", icon: "i-card", href: "/dashboard/subscription" },
     ],
   },
-
+  {
+    // TUTORIALS (owner, 2026-11-11: "add tutorials in a sidebar on the bottom"): the videos that walk through each
+    // tool, for every role and every workspace. The page puts the viewer's own tools first (components/v3/tutorials).
+    // Moved to the top bar the same day (owner: "move tutorial button … on the tab … different color, to attract, to
+    // watch"): a "Watch tutorials" button, since owner, 2026-12-03 a neutral white plate right beside the search.
+    // `topbar` keeps the row out of the desk sidebar only — the phone drawer and the palette still list it.
+    label: "Learn",
+    items: [{ label: "Tutorials", icon: "i-learn", href: "/dashboard/tutorials", topbar: true }],
+  },
 ];
 
 /**
@@ -214,6 +256,9 @@ export const NAV_SECTIONS: NavSection[] = [
  */
 const SURFACE_ALIASES: Record<string, string> = {
   "/mobile-v2": "/dashboard",
+  "/mobile-project-subs-v1": "/dashboard/projects",
+  "/mobile-subcontractors-v1": "/dashboard/subcontractors",
+  "/mobile-quotes-v1": "/dashboard/quotes",
   "/mobile-proposals-v2": "/dashboard/proposals",
   "/mobile-clients-v2": "/dashboard/clients",
   "/mobile-leads-v2": "/dashboard/leads",
@@ -281,6 +326,7 @@ const ROLE_NAV: Record<string, RoleNavPlan> = {
       label: "Your work",
       hrefs: ["/dashboard/jobs", "/dashboard/calendar", "/dashboard/messages"],
     },
+    { label: "Learn", hrefs: ["/dashboard/tutorials"] },
   ],
   // Sales reps: the pipeline slice.
   SALES: [
@@ -288,19 +334,23 @@ const ROLE_NAV: Record<string, RoleNavPlan> = {
       label: "Pipeline",
       hrefs: [
         "/dashboard/leads",
+        "/dashboard/pipeline",
         "/dashboard/clients",
         "/dashboard/proposals",
         "/dashboard/crm",
+        "/dashboard/inbox",
       ],
     },
     {
       label: "Day to day",
       hrefs: ["/dashboard/calendar", "/dashboard/messages", "/dashboard/phone"],
     },
+    { label: "Learn", hrefs: ["/dashboard/tutorials"] },
   ],
   // Estimators: proposals plus the estimating engines.
   ESTIMATOR: [
-    { label: "Estimating", hrefs: ["/dashboard/proposals", "/dashboard/projects"] },
+    { label: "Estimating", hrefs: ["/dashboard/proposals"] },
+    { label: "Construction", hrefs: ["/dashboard/projects", "/dashboard/subcontractors", "/dashboard/quotes"] },
     {
       label: "Automation",
       // Roof and Fence are listed because the production sidebar lists them for
@@ -320,6 +370,7 @@ const ROLE_NAV: Record<string, RoleNavPlan> = {
         "/dashboard/messages",
       ],
     },
+    { label: "Learn", hrefs: ["/dashboard/tutorials"] },
   ],
 };
 
@@ -334,6 +385,12 @@ for (const section of NAV_SECTIONS) {
   for (const item of section.items) {
     if (item.href !== "#") ITEM_BY_HREF[item.href] = item;
   }
+}
+
+/** The master map's row for an address — its icon and tool tone. The New estimate picker draws each estimator's
+ *  card from its sidebar row (owner, 2026-12-03), so the two cannot drift apart. */
+export function navItemByHref(href: string): NavItem | undefined {
+  return ITEM_BY_HREF[href];
 }
 
 /**
@@ -431,10 +488,15 @@ function navSectionsBase(
   // custom-plan lock only MARKS it — the page exists, the plan just does not
   // include it yet, and a dimmed padlocked row that opens the upgrade offer
   // sells the add-on where a missing row sells nothing.
+  // THE NEW PLANS DROP IT (owner, 2026-11-10: "no locks"): a shop on Base + Tools (TOOLS_MARK in the list) sees only
+  // what it can open; what it can add lives behind "Upgrade your plan" at the bottom of the menu.
+  const drop = navDropsBlocked(locked);
+  const blocked = (href: string) => !!locked && isCustomBlockedPath(locked, href.split("?")[0]);
+  const keep = (item: NavItem | null): item is NavItem => item !== null && !(drop && blocked(item.href));
   const mark = (item: NavItem): NavItem => {
-    const marked = locked && isCustomBlockedPath(locked, item.href.split("?")[0]) ? { ...item, locked: true } : item;
+    const marked = blocked(item.href) ? { ...item, locked: true } : item;
     // The rows folded under it follow the same rules.
-    return marked.children ? { ...marked, children: marked.children.filter((c) => canOpen(role, c.href, locked)).map((c) => (locked && isCustomBlockedPath(locked, c.href.split("?")[0]) ? { ...c, locked: true } : c)) } : marked;
+    return marked.children ? { ...marked, children: marked.children.filter((c) => canOpen(role, c.href, locked)).map((c) => (blocked(c.href) ? { ...c, locked: true } : c)) } : marked;
   };
 
   const plan = role ? ROLE_NAV[role] : undefined;
@@ -450,7 +512,7 @@ function navSectionsBase(
             if (!item) return null;
             return mark(labels[href] ? { ...item, label: labels[href] } : item);
           })
-          .filter((item): item is NavItem => item !== null),
+          .filter(keep),
       }))
       .filter((group) => group.items.length > 0);
   }
@@ -460,9 +522,24 @@ function navSectionsBase(
   if (role === "OWNER" && !locked?.length) return NAV_SECTIONS;
   return NAV_SECTIONS.map((section) => ({
     label: section.label,
-    items: section.items.filter((item) => canOpen(role, item.href)).map(mark),
+    items: section.items.filter((item) => canOpen(role, item.href)).map(mark).filter(keep),
   })).filter((section) => section.items.length > 0);
 }
+
+/** The blocked list is a new-plan shop's (lib/customPlan TOOLS_MARK): the menu leaves the blocked rows out instead
+ *  of drawing them locked, and the "Upgrade your plan" button is drawn at its foot for the owner. */
+export function navDropsBlocked(locked: readonly string[] | null | undefined): boolean {
+  return !!locked?.includes(TOOLS_MARK);
+}
+
+/** The menu's "Upgrade your plan" button (owner, 2026-11-10): a new-plan shop's owner only — the one person who
+ *  changes the plan (the Subscription page is owner-only, OWNER_ONLY_HREFS). */
+export function showsUpgradePlan(role: string | null | undefined, locked: readonly string[] | null | undefined): boolean {
+  return role === "OWNER" && navDropsBlocked(locked);
+}
+
+/** Where "Upgrade your plan" goes: the Subscription page, which lists what the shop can add. */
+export const UPGRADE_PLAN_HREF = "/dashboard/subscription";
 
 /** Surfaces deliberately left out of the nav (reached from the Help window, the letters'
  *  "Open conversation", Settings' Help Center) — no row is lit on them. */

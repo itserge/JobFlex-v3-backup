@@ -254,7 +254,9 @@ check("a work day left open from Oct 11", K("team.open-days")?.count === 1 && /d
 console.log("   the sheet");
 check("groups in order, each with its count", T.groups.map((g) => g.key).join(",") === "money,sales,schedule,clients,team" && T.groups[0].count === 5 && T.groups[0].done === 1);
 check("danger before warn before info inside a group", T.checks.filter((c) => c.group === "money").map((c) => c.tone).join(",") === "danger,warn,warn,info,ok");
-check("the score and the line: 26 checks, one ticked, five on fire", T.score.total === 26 && T.score.done === 1 && /25 things to check · 5 can't wait/.test(T.line));
+// 27 since "contacted, no visit booked" joined Sales (2026-10-31); this line still said 26 until the audit brief 02
+// pass (2026-11-29) found the check out of step with the sheet.
+check("the score and the line: 27 checks, one ticked, five on fire", T.score.total === 27 && T.score.done === 1 && /26 things to check · 5 can't wait/.test(T.line));
 check("never more than five rows on a check; the rest counted", T.checks.every((c) => c.items.length <= 5 && c.more >= 0));
 
 console.log("── other readers");
@@ -288,8 +290,11 @@ check("being read: the one opened an hour ago", O.now.reading.length === 1 && O.
 check("crew out: Pat only", O.now.crewOut === 1);
 
 console.log("   funnel, cash, week");
-check("funnel: 4 leads in · 1 contacted · 6 sent (quiet sits on the 30-day line) · 4 won · 2 paid (the late deposit 19 days ago, won-old today)", O.funnel.steps.map((s) => s.count).join(",") === "4,1,6,4,2");
-check("funnel values: sent 15+7+6+1+3+11 = 43,000 · won 12+8+5+9 = 34,000 (won-old was 45 days ago) · paid 3,600 + 17,500 + 2,500 = 23,600", O.funnel.steps[2].value === 43000 && O.funnel.steps[3].value === 34000 && O.funnel.steps[4].value === 23600);
+// The funnel has six steps since "Visit booked" joined it (2026-10-31): leads · contacted · visit booked · sent · won ·
+// paid. No visit is booked on a lead in this fixture, so that step reads 0. Steps are found by key, not by position.
+const step = (k: string) => O.funnel.steps.find((s) => s.key === k);
+check("funnel: 4 leads in · 1 contacted · 0 with a visit booked · 6 sent (quiet sits on the 30-day line) · 4 won · 2 paid (the late deposit 19 days ago, won-old today)", O.funnel.steps.map((s) => s.count).join(",") === "4,1,0,6,4,2" && O.funnel.steps.map((s) => s.key).join(",") === "leads,contacted,visited,sent,won,paid");
+check("funnel values: sent 15+7+6+1+3+11 = 43,000 · won 12+8+5+9 = 34,000 (won-old was 45 days ago) · paid 3,600 + 17,500 + 2,500 = 23,600", step("sent")?.value === 43000 && step("won")?.value === 34000 && step("paid")?.value === 23600);
 check("cash: overdue 8,400 · this week 4,000 · in 5 weeks 4,000 · no date 14,000 · total 30,400", O.cash.overdue === 8400 && O.cash.buckets.find((b) => b.key === "w0")?.amount === 4000 && O.cash.buckets.find((b) => b.key === "w4")?.amount === 4000 && O.cash.undated === 14000 && near(O.cash.total, 30400));
 check("week strip: today 3 visits (the finished one counts, the canceled one not) + 1 job, tomorrow 1 + 1, Friday 1 visit, Sunday 1 job; today first", O.week.days.length === 7 && O.week.days[0].today && O.week.days[0].visits === 3 && O.week.days[0].jobs === 1 && O.week.days[1].visits === 1 && O.week.days[1].jobs === 1 && O.week.days[3].visits === 1 && O.week.days[3].label === "Fri" && O.week.days[5].jobs === 1 && O.week.days[0].label === "Tue");
 check("week totals: 5 visits + 3 job days booked", O.week.booked === 8);
@@ -305,7 +310,7 @@ console.log("── ticks");
   const t = buildToday({ ...full, done: ["money.overdue", "sales.call-back", "nope.never"] });
   check("ticked keys read as done; unknown keys are ignored", t.score.done === 2 && t.checks.find((c) => c.key === "money.overdue")?.done === true);
   const all = buildToday({ ...full, done: T.checks.map((c) => c.key) });
-  check("all ticked → desk is clear", /All 26 checked\. Desk is clear/.test(all.line) && all.score.open === 0);
+  check("all ticked → desk is clear", /All 27 checked\. Desk is clear/.test(all.line) && all.score.open === 0);
 }
 
 console.log(bad ? `\n${bad} FAILED` : "\nall good");

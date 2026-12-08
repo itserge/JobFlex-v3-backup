@@ -1380,6 +1380,8 @@
 .bp :global(.content .fld-err) { display: none; font-family: var(--font-mono); font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--danger); }
 .bp :global(.content .fld.is-err .pinput) { border-color: var(--danger); box-shadow: 2px 2px 0 rgba(168, 50, 50, 0.22); }
 .bp :global(.content .fld.is-err .fld-err) { display: block; }
+.bp :global(.content .fld-hint) { font-size: 11.5px; line-height: 1.45; color: var(--muted); }
+.bp :global(.content .mdl-row.is-hidden) { display: none; }
 
 /* dialog-level failure (the create action refused) — a boxed danger note above
    the first field, in the same shape the Workers dialogs use */
@@ -1398,6 +1400,14 @@
 /* segmented status picker — the page's own filter-chip vocabulary, so the
    status a project starts in is picked from the same shapes it is filtered by */
 .bp :global(.content .fseg) { display: flex; flex-wrap: wrap; gap: 6px; }
+/* a new build's start questions (2026-11-07, part 4): two columns of small segments, each with its question over it */
+.bp :global(.content .fseg-grid) { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px 16px; margin-top: 6px; }
+.bp :global(.content .fseg-q) { display: grid; gap: 4px; min-width: 0; }
+.bp :global(.content .fseg-q-ask) { font-size: 11.5px; line-height: 1.3; color: var(--muted); }
+.bp :global(.content .fseg--sm .fseg-btn) { min-height: 30px; padding: 0 9px; font-size: 10px; }
+/* The kind's pictogram on its segment and the one-line hint under it (New project, 2026-11-07). */
+.bp :global(.content .fseg-ico) { width: 16px; height: 16px; flex-shrink: 0; }
+.bp :global(.content .fld-hint) { display: block; margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--muted); }
 .bp :global(.content .fseg-btn) {
   display: inline-flex; align-items: center; gap: 7px;
   min-height: 32px; padding: 0 11px;
@@ -1477,9 +1487,30 @@
 .bp :global(.content .pj-flags) { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
 .bp :global(.content .pj-flag) { display: inline-block; max-width: 100%; padding: 2px 6px; border: 1px solid; border-radius: var(--radius); font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bp :global(.content .pj-flag--over) { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+.bp :global(.content .pj-flag--loss) { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
 .bp :global(.content .pj-flag--warn) { border-color: var(--warning); color: var(--warning-dark); background: var(--warning-soft); }
 .bp :global(.content .pj-flag--waiting) { border-color: var(--sky); color: var(--blueprint); background: rgba(74, 158, 255, 0.13); }
 .bp :global(.content .pj-flag--unbudgeted) { border-color: var(--hair); color: var(--muted); }
+/* the stages' flags (2026-11-05): a late stage reads as an overrun does; no stages / an AI draft to keep are quiet */
+.bp :global(.content .pj-flag--late) { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+.bp :global(.content .pj-flag--nostages) { border-color: var(--hair); color: var(--muted); }
+.bp :global(.content .pj-flag--drafted) { border-color: var(--sky); color: var(--blueprint); background: rgba(74, 158, 255, 0.13); }
+.bp :global(.content .pj-flag--order-by) { border-color: var(--warning); color: var(--warning-dark); background: var(--warning-soft); }
+/* contractors' quotes (2026-11-07): overdue reads as a warning, a quote or an invoice in as something to open */
+.bp :global(.content .pj-flag--quote-overdue) { border-color: var(--warning); color: var(--warning-dark); background: var(--warning-soft); }
+.bp :global(.content .pj-flag--quote-in), .bp :global(.content .pj-flag--invoice-in) { border-color: var(--blueprint); color: var(--blueprint); background: var(--blueprint-tint, transparent); }
+.bp :global(.content .pj-flag--late-delivery) { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+/* selections (2026-11-07): a choice past its day reads as a late order does; one due in the next days as a warning;
+   the New build chip (part 1) is quiet blueprint */
+.bp :global(.content .pj-flag--selection-late) { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+.bp :global(.content .pj-flag--selection-due) { border-color: var(--warning); color: var(--warning-dark); background: var(--warning-soft); }
+.bp :global(.content .pj-flag--kind) { border-color: var(--sky); color: var(--blueprint); background: rgba(74, 158, 255, 0.13); }
+.bp :global(.content .pj-flag--problem) { border-color: var(--danger); color: #fff; background: var(--danger); }
+/* the timeline's and the finish line's flags (2026-11-06): an inspection due reads as a warning; punch items open
+   and the finish line's next step are quiet */
+.bp :global(.content .pj-flag--inspection) { border-color: var(--warning); color: var(--warning-dark); background: var(--warning-soft); }
+.bp :global(.content .pj-flag--punch) { border-color: var(--hair); color: var(--muted); }
+.bp :global(.content .pj-flag--finish) { border-color: var(--sky); color: var(--blueprint); background: rgba(74, 158, 255, 0.13); }
 
 /* budget and jobs cells: a figure, a word, and a track under both */
 .bp :global(.content .pj-budget), .bp :global(.content .pj-jobs) { min-width: 150px; }

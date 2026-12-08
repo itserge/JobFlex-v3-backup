@@ -4,6 +4,10 @@
 // until the owner names the business: on the company page, in the dashboard
 // banner, or in the one-field prompt before the first send to a client
 // (components/company-name/company-name-gate). Saving any name clears it.
+//
+// Since 2026-11-18 step 1 asks for the company name itself (owner's decision), so a new sign-up is never marked: only
+// a sign-up started before that (a draft or pending intent with no company) still is. The person's own name is the one
+// asked later now — lib/ownerName.
 import { db } from "@/lib/db";
 
 export const orgNameUnsetKey = (orgId: string) => `orgNameUnset:${orgId}`;

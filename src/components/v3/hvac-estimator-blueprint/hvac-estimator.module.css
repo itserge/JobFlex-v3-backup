@@ -1336,3 +1336,103 @@
 :global(.jf-blueprint .content) .fp-k .ic { width: 16px; height: 16px; color: var(--blueprint); }
 :global(.jf-blueprint .content) .fp-p { margin: 6px 0 12px; font-size: 13px; line-height: 1.5; color: var(--muted); max-width: 72ch; }
 :global(.jf-blueprint .content) .from-plans .zone { min-height: 96px; }
+
+/* ============================================================
+   POLISH PASS (2026-11-17) — the audit's fixes. Last in the file,
+   so each rule here stands over the passes above it.
+   ============================================================ */
+
+/* Step 1: a job tile says what it covers, in a line under its name (it was a hover title, never seen on a phone). */
+:global(.jf-blueprint .content) .job { padding: 8px 40px 8px 12px; row-gap: 1px; }
+:global(.jf-blueprint .content) .job-ic { grid-row: 1 / span 2; }
+:global(.jf-blueprint .content) .job-s { grid-column: 2; font-size: 11.5px; font-weight: 500; line-height: 1.35; letter-spacing: 0; text-transform: none; color: var(--muted); }
+:global(.jf-blueprint .content) .job.on .job-s { color: var(--muted); }
+
+/* "Sized for 97° summer / 23° winter": two figures and their words wrap inside a narrow cell rather than run into the next. */
+:global(.jf-blueprint .content) .hero-v.hero-wrap { white-space: normal; line-height: 1.12; }
+
+/* What was typed is not a number (or is out of range): said under the box. */
+:global(.jf-blueprint .content) .field-err { display: block; margin-top: 4px; font-size: 11.5px; font-weight: 600; line-height: 1.35; letter-spacing: 0; text-transform: none; color: var(--danger); }
+
+/* A line's own note ("10 ft assumed — measure to the termination") under its name, and in the phone's line sheet. */
+:global(.jf-blueprint .content) .line-note { display: block; margin-top: 2px; font-size: 11.5px; font-weight: 500; line-height: 1.35; color: var(--muted); }
+:global(.bps) .ls-note { flex: 1 1 100%; margin-top: -4px; font-size: 12px; line-height: 1.4; color: #5c5c5c; }
+
+/* The checks' chip carries its group's word — "to measure" is wider than "verify" was. */
+:global(.jf-blueprint .content) .chk-b { grid-template-columns: 94px minmax(0, 1fr) 16px; }
+:global(.jf-blueprint .content) .chk-pass > summary { grid-template-columns: 94px minmax(0, 1fr) auto; }
+:global(.jf-blueprint .content) .chk-d { padding-left: 104px; }
+
+/* The upload zones take the keyboard (Enter or Space opens the picker): the focus shows. */
+:global(.jf-blueprint .content) .zone:focus-visible { outline: 2px solid var(--blueprint); outline-offset: 2px; }
+
+/* ── The phone ─────────────────────────────────────────────── */
+/* iPhone Safari zooms the whole page when a focused control is under 16px, and does not zoom back: every control
+   here (and in the estimate line's sheet) is 16px up to 900px. */
+@media (max-width: 900px) {
+  :global(.jf-blueprint .content) .in,
+  :global(.jf-blueprint .content) .sel,
+  :global(.jf-blueprint .content) .ta,
+  :global(.jf-blueprint .content) .hvsel :global(.bp-sel-in),
+  :global(.jf-blueprint .content) .addr-in,
+  :global(.jf-blueprint .content) .addr-sm .addr-in { font-size: 16px; }
+  :global(.bps) .ls-in { font-size: 16px; }
+}
+/* Targets a thumb can hit: the text buttons ("Remove", "Type it") 32px tall, the task rows and the "got it" rows 40px. */
+@media (max-width: 860px) {
+  :global(.jf-blueprint .content) button.link { display: inline-flex; align-items: center; min-height: 32px; }
+  :global(.jf-blueprint .content) .svc-rb { min-height: 40px; }
+  :global(.jf-blueprint .content) .cov-r button { min-height: 40px; }
+  :global(.jf-blueprint .content) .chk-b { grid-template-columns: 90px minmax(0, 1fr) 16px; }
+  :global(.jf-blueprint .content) .chk-pass > summary { grid-template-columns: 90px minmax(0, 1fr) auto; }
+  :global(.jf-blueprint .content) .chk-d { padding-left: 0; }
+}
+
+/* ── SHOW THE CUSTOMER (customer-view.tsx, 2026-11-17) ───────────────────────
+   The design step turned round for the homeowner: full screen over the page,
+   three cards, big type, no controls but "Choose" and "Back". Same tokens,
+   same scoping; the list styles are spelled out because the dashboard reset
+   strips them. */
+/* A <dialog> in the top layer: the browser's own box (centred, bordered, shrink-to-fit, capped) is undone so it is the whole screen. */
+:global(.jf-blueprint .content) .cv {
+  position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: 0; border-radius: 0;
+  background: var(--paper); color: var(--ink); font-family: var(--font);
+  overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+}
+:global(.jf-blueprint .content) .cv::backdrop { background: var(--paper); }
+:global(.jf-blueprint .content) .cv-in { max-width: 1180px; margin: 0 auto; padding: 28px max(20px, env(safe-area-inset-right, 0px)) 44px max(20px, env(safe-area-inset-left, 0px)); }
+:global(.jf-blueprint .content) .cv-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 22px; }
+:global(.jf-blueprint .content) .cv-k { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+:global(.jf-blueprint .content) .cv-title { font-size: 42px; font-weight: 900; letter-spacing: -0.03em; text-transform: uppercase; line-height: 0.95; }
+:global(.jf-blueprint .content) .cv-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 16px; align-items: stretch; }
+:global(.jf-blueprint .content) .cv-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 20px; border: var(--border); border-radius: var(--radius); background: #fff; }
+:global(.jf-blueprint .content) .cv-card.on { box-shadow: 6px 6px 0 var(--ink); }
+:global(.jf-blueprint .content) .cv-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 24px; }
+:global(.jf-blueprint .content) .cv-tier { font-family: var(--font-mono); font-size: 12px; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase; }
+:global(.jf-blueprint .content) .cv-rec { padding: 4px 8px; border-radius: 3px; background: var(--blueprint); color: #fff; font-size: 10px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
+:global(.jf-blueprint .content) .cv-kind { font-size: 23px; font-weight: 900; letter-spacing: -0.01em; line-height: 1.15; text-wrap: balance; }
+:global(.jf-blueprint .content) .cv-unit { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.04em; color: var(--muted); overflow-wrap: anywhere; }
+:global(.jf-blueprint .content) .cv-points { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 9px; font-size: 15px; line-height: 1.45; }
+:global(.jf-blueprint .content) .cv-points li { position: relative; padding-left: 18px; }
+:global(.jf-blueprint .content) .cv-points li::before { content: ''; position: absolute; left: 0; top: 0.5em; width: 7px; height: 7px; border-radius: 50%; background: var(--sky); }
+:global(.jf-blueprint .content) .cv-inc { padding-top: 10px; border-top: 1.5px solid var(--hair-soft); font-size: 13px; line-height: 1.45; }
+:global(.jf-blueprint .content) .cv-inc-k { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); margin-bottom: 5px; }
+:global(.jf-blueprint .content) .cv-inc ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+:global(.jf-blueprint .content) .cv-foot { margin-top: auto; padding-top: 14px; border-top: 1.5px solid var(--hair-soft); display: grid; gap: 4px; }
+:global(.jf-blueprint .content) .cv-price { font-size: 40px; font-weight: 900; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+:global(.jf-blueprint .content) .cv-price-k { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+:global(.jf-blueprint .content) .cv-on { display: flex; align-items: center; justify-content: center; height: 40px; border-radius: var(--radius); background: var(--ink); color: var(--paper); font-size: 12px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
+:global(.jf-blueprint .content) .cv-how { margin-top: 24px; padding: 20px; border: var(--border); border-radius: var(--radius); background: var(--paper-deep); }
+:global(.jf-blueprint .content) .cv-how-t { font-size: 13px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; margin-bottom: 10px; }
+:global(.jf-blueprint .content) .cv-how ul { list-style: disc; margin: 0; padding: 0 0 0 20px; display: grid; gap: 8px; font-size: 15px; line-height: 1.5; max-width: 96ch; }
+:global(.jf-blueprint .content) .cv-how li { list-style: disc; }
+:global(.jf-blueprint .content) .cv-note { margin-top: 16px; max-width: 96ch; font-size: 12px; line-height: 1.5; color: var(--muted); }
+:global(.jf-blueprint .content) .cv-open { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 12px 18px; border-bottom: 1.5px solid var(--hair-soft); }
+:global(.jf-blueprint .content) .cv-open-note { flex: 1 1 260px; min-width: 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
+@media (max-width: 600px) {
+  :global(.jf-blueprint .content) .cv-in { padding-top: 18px; }
+  :global(.jf-blueprint .content) .cv-title { font-size: 30px; }
+  :global(.jf-blueprint .content) .cv-price { font-size: 34px; }
+  :global(.jf-blueprint .content) .cv-head .btn { width: 100%; }
+}

@@ -46,9 +46,15 @@ import { ChunkRecoveryBoundary } from "@/components/v3/shared/chunk-recovery-bou
 import type {
   PdAvailProposal,
   PdBudget,
+  PdBuying,
+  PdField,
   PdJob,
   PdLooseProposal,
+  PdOpens,
+  PdPayments,
   PdProject,
+  PdStages,
+  PdWorker,
   PdProposal,
 } from "@/components/v3/project-detail-blueprint/project-detail-data";
 
@@ -93,6 +99,21 @@ export function ProjectDetailViewportSwitch(props: {
   availableProposals: PdAvailProposal[];
   looseProposals: PdLooseProposal[];
   budget: PdBudget;
+  /** Owner or manager — change orders are theirs (actions/changeOrders requireManager). */
+  canManage?: boolean;
+  /** The pages this role may open from here (lib/roleRoutes). */
+  opens?: PdOpens;
+  payments?: PdPayments;
+  roster?: PdWorker[];
+  /** The order of the work (2026-11-05). */
+  stages?: PdStages;
+  /** The to-buy list and the orders (2026-11-05). */
+  buying?: PdBuying;
+  /** On site: problems, hours, the subs' bills (2026-11-05). */
+  field?: PdField;
+  /** The later cards' reads travel through the spread as well (the timeline, the finish line, the client's page, the
+   *  contractors, the selections, a new build's phases and lot — 2026-11); the two pages type them. */
+  [extra: string]: unknown;
 }) {
   const isHandheld = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   // The handheld half is a lazy chunk, so it inherits the deploy-skew failure

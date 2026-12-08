@@ -9,7 +9,10 @@
  * tokens restated on the root so the sheet draws the same wherever it opens.
  */
 
-.bps {
+/* The tokens, shared with `.bps-tokens` (2026-11-09): a panel drawn outside a sheet that still uses its buttons — the
+ * document viewer's side panel ("What the AI read") — takes the class so `.bps-btn` has its colours and border there. */
+.bps,
+.bps-tokens {
   --bps-ink: #0a0a0a;
   --bps-paper: #f2f0eb;
   --bps-muted: #555;
@@ -25,7 +28,8 @@
   --bps-font: var(--font-inter), "Inter", "Helvetica Neue", Helvetica, Arial, sans-serif;
   --bps-mono: var(--font-jbmono), "JetBrains Mono", "SF Mono", ui-monospace, "Courier New", monospace;
   --bps-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
-
+}
+.bps {
   position: fixed;
   inset: 0;
   z-index: 130;
@@ -224,6 +228,117 @@ textarea.bps-in { height: auto; padding: 8px 10px; resize: vertical; }
 .bps button.group.h-8 { height: 30px; padding: 0 10px; font-size: 10.5px; border-width: 1.5px; gap: 5px; }
 .bps button.group.h-8:hover { box-shadow: 2px 2px 0 var(--bps-ink); }
 .bps button.group .truncate { overflow: visible; }
+
+/* ── On the side: the working panel on the right (2026-11-18) ─────────────
+   BlueprintSheet's side mode (inside <SheetsOnTheSide>, on a desk-sized
+   window) and ./side-panel-space. The root is the panel's place on the
+   window's right edge, from under the shell's top bar to the bottom, as wide
+   as the sheet asks (held to 640px): it lets every click through to the
+   page, and the box fills it — or, tucked away, only the tab on its right
+   edge shows. No dimmed ground: the page beside it stays readable and usable.
+   10% bigger (owner, 2026-11-19, of "Ask subs for a price": "make bigger font
+   on that sidebar … it's barely you can read. Like 10%"): the panel is portalled
+   to <body>, outside the shell's FLUID SCALE zoom, so it drew ~16% smaller than
+   the page beside it. The box and the tab are drawn under zoom 1.1 (words,
+   fields and buttons together), and the place is up to 10% wider, so the
+   layout inside stays as it was, only bigger. Wider only where the window has
+   room for it: never over 37% of the window (at 37vw the page keeps ~754 of
+   its own px beside the panel at every window from 1730px up, and a 1700px
+   window squeezed the Subcontractors card's three boxes into each other at
+   704px), and never under the 640px it had. */
+.bps.bps--side {
+  inset: var(--bps-side-top, 0px) 0 0 auto;
+  width: min(calc(var(--bps-w, 520px) * 1.1), 704px, max(37vw, 640px), 100vw);
+  padding: 0;
+  display: block;
+  pointer-events: none;
+  z-index: 125;
+}
+.bps--side .bps-box {
+  position: absolute;
+  inset: 0;
+  zoom: 1.1;
+  width: auto;
+  max-width: none;
+  max-height: none;
+  border-width: 0 0 0 2px;
+  border-radius: 0;
+  box-shadow: -6px 0 0 rgba(10, 10, 10, 0.07);
+  pointer-events: auto;
+  animation: bpsSideIn 260ms var(--bps-ease);
+}
+.bps--side .bps-box[hidden] { display: none; }
+.bps--side .bps-box:focus { outline: none; }
+.bps--side .bps-head { padding: 16px 18px 0; }
+.bps--side .bps-body { padding: 12px 18px 16px; }
+.bps--side .bps-foot { padding: 12px 18px; }
+/* Too narrow to give it room: it lies over the right of the page, its edge marked. */
+html[data-bps-side="over"] .bps--side .bps-box { box-shadow: -10px 0 26px rgba(10, 10, 10, 0.16); }
+
+.bps-head-acts { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; margin: -3px -3px 0 0; }
+.bps-head-acts .bps-x { margin: 0; }
+.bps-tuck {
+  height: 26px; padding: 0 9px 0 7px;
+  display: inline-flex; align-items: center; gap: 5px;
+  border: 1.5px solid var(--bps-hair-soft); border-radius: var(--bps-radius);
+  background: none; color: var(--bps-muted);
+  font-family: var(--bps-mono); font-size: 10px; font-weight: 700;
+  letter-spacing: 0.1em; text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+.bps-tuck:hover { border-color: var(--bps-ink); color: var(--bps-ink); background: var(--bps-paper); }
+.bps-tuck svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Tucked away: a tab on the right edge with the panel's name running down it. */
+.bps-tab {
+  position: absolute;
+  top: 18px;
+  right: 0;
+  writing-mode: vertical-rl;
+  display: inline-flex; align-items: center; gap: 8px;
+  zoom: 1.1;
+  /* Under its own zoom every length here is drawn 1.1× (100vh too), so the window's height is divided back. */
+  max-height: calc((100vh - var(--bps-side-top, 0px) - 36px) / 1.1);
+  padding: 14px 8px;
+  border: 2px solid var(--bps-ink); border-right: 0;
+  border-radius: var(--bps-radius) 0 0 var(--bps-radius);
+  background: #fff; color: var(--bps-ink);
+  box-shadow: -3px 3px 0 var(--bps-ink);
+  font-family: var(--bps-font); font-size: 11px; font-weight: 900;
+  letter-spacing: 0.08em; text-transform: uppercase;
+  cursor: pointer;
+  pointer-events: auto;
+  animation: bpsTabIn 200ms var(--bps-ease);
+  transition: background 0.12s, box-shadow 0.12s;
+}
+.bps-tab:hover { background: var(--bps-paper); box-shadow: -4px 4px 0 var(--bps-ink); }
+.bps-tab:focus-visible { outline: 2px solid var(--bps-blue); outline-offset: 2px; }
+.bps-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bps-tab svg { width: 14px; height: 14px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* The page makes room: the shell's layout narrows by the panel's width (in the shell's own pixels — it is drawn under
+   a zoom), and the page's side margins tighten so the cards keep their width. Only while a panel is shown and the
+   window is wide enough (side-panel-space: "push"). */
+.jf-blueprint .layout { transition: padding-right 260ms cubic-bezier(0.22, 0.61, 0.36, 1); }
+.jf-blueprint .content { transition: padding-left 260ms cubic-bezier(0.22, 0.61, 0.36, 1), padding-right 260ms cubic-bezier(0.22, 0.61, 0.36, 1); }
+html[data-bps-side="push"] .jf-blueprint .layout { padding-right: var(--bps-side-pad, 0px); }
+html[data-bps-side="push"] .jf-blueprint .content { padding-left: 44px; padding-right: 44px; }
+/* The top bar narrows with the page, and its search box would not go under the width of its words, so the bar ran
+   out of room and cut the bell off at its right end (seen with the 10% wider panel on a 1900px window; the 640px panel
+   did the same on a ~1700px one). While the page makes room, the search yields instead, as on the phone, and its
+   words end in "…" (.search-ph). */
+html[data-bps-side="push"] .jf-blueprint .topbar .search { min-width: 0; }
+/* The corner help button (support-widget) steps aside, left of the panel, while one is shown. */
+.jf-blueprint .jfsup.jfsup { transition: right 260ms cubic-bezier(0.22, 0.61, 0.36, 1); }
+html[data-bps-side="push"] .jf-blueprint .jfsup.jfsup,
+html[data-bps-side="over"] .jf-blueprint .jfsup.jfsup { right: calc(var(--bps-side-room, 0px) + 22px); }
+@media (prefers-reduced-motion: reduce) {
+  .bps--side .bps-box, .bps-tab { animation: none; }
+  .jf-blueprint .layout, .jf-blueprint .content, .jf-blueprint .jfsup.jfsup { transition: none; }
+}
+@keyframes bpsSideIn { from { transform: translateX(100%); } to { transform: none; } }
+@keyframes bpsTabIn { from { transform: translateX(100%); } to { transform: none; } }
 
 /* ── Phone: a bottom sheet in the same tokens ─────────────────────────── */
 @media (max-width: 768px) {

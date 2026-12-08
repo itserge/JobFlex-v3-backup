@@ -232,6 +232,18 @@ body:has(.jf-proposal-portal)::before { content: none; }
   font-variant-numeric: tabular-nums; }
 .jf-proposal-portal .pv-facts .total b { color: var(--blueprint); }
 
+/* Updated (2026-11-28) — what the last send changed, while it waits for the client's answer. */
+.jf-proposal-portal .pv-upd { display: flex; flex-direction: column; gap: 4px; margin-top: 18px; padding: 12px 14px;
+  border: 1.5px solid var(--blueprint); border-radius: var(--radius); background: var(--sheet);
+  box-shadow: inset 4px 0 0 var(--blueprint); font-size: 13.5px; line-height: 1.5; color: var(--ink-soft); }
+.jf-proposal-portal .pv-upd b { font-size: 14px; font-weight: 800; color: var(--ink); }
+.jf-proposal-portal .pv-upd--discount { border-color: var(--success); background: var(--success-soft);
+  box-shadow: inset 4px 0 0 var(--success); }
+.jf-proposal-portal .pv-upd--discount b { color: var(--success-dark); }
+.jf-proposal-portal .pv-upd-fig { font-family: var(--font-mono); font-size: 12.5px; font-weight: 600;
+  font-variant-numeric: tabular-nums; color: var(--ink); }
+.jf-proposal-portal .pv-tot-r--off b { color: var(--success-dark); }
+
 /* Действия */
 /* (RU: "Actions") */
 .jf-proposal-portal .pv-actions { margin-top: 26px; }
@@ -431,7 +443,7 @@ body:has(.jf-proposal-portal)::before { content: none; }
   display: flex; align-items: center; gap: 10px;
   font-family: var(--font-mono); font-size: 10.5px; font-weight: 600;
   letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
-.jf-proposal-portal .pv-foot i { width: 20px; height: 20px; display: grid; place-items: center;
+.jf-proposal-portal .pv-foot .jf-mark { width: 20px; height: 20px; display: grid; place-items: center;
   background: var(--ink); color: var(--paper); border-radius: var(--radius);
   font-style: normal; font-size: 9px; font-weight: 900; }
 

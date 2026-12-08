@@ -10,7 +10,7 @@
 //
 // The visitor's name appears in it as they type it (app-preview-live.tsx fills the [data-pv-*] slots).
 import { Fragment } from "react";
-import { ProductMark } from "@/components/brand/ProductMark";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 import type { TradeType } from "@/lib/tradeTypes";
 import { previewCalendar, previewMoney, previewPackFor, type PreviewIcon } from "@/lib/signupPreview";
 import css from "./app-preview.module.css";
@@ -88,7 +88,7 @@ const NAV: Array<{ label: string; rows: Row[] }> = [
       { icon: "i-bulb", label: "Smart Proposal", tone: "#6a4bd1" },
       { icon: "i-plans", label: "Blueprint estimator", tone: "#2f4a7a" },
       { icon: "i-sofa", label: "Design Studio", tone: "#66702a", fold: true },
-      { icon: "i-leaf", label: "Lawn estimator", tone: "#2c7a5a" },
+      { icon: "i-leaf", label: "Yard and Lawn Works", tone: "#2c7a5a" },
       { icon: "i-roof", label: "Roof estimator", tone: "#1854a0", fold: true },
       { icon: "i-fence", label: "Fence estimator", tone: "#2c7a5a", fold: true },
       { icon: "i-video", label: "Video estimator", tone: "#b8406a" },
@@ -142,9 +142,11 @@ export function SignupAppPreview({ trade, name = null, now = new Date() }: { tra
   const pack = previewPackFor(trade);
   const cal = previewCalendar(now, pack);
   const g = trendGeometry(pack.trend);
-  const first = (name ?? "").trim().split(/\s+/)[0] ?? "";
-  const greet = first ? `Welcome, ${first}` : "Welcome";
-  const shownName = (name ?? "").trim() || "Your name";
+  // The name the account will carry: the company typed on step 1 (owner, 2026-11-18 — the person's own name is asked
+  // in the app, and until then the app says the company), or Google's. Greeted whole, as the app does.
+  const whole = (name ?? "").trim().replace(/\s+/g, " ").slice(0, 40);
+  const greet = whole ? `Welcome, ${whole}` : "Welcome";
+  const shownName = whole || "Your company";
   const initials = (name ?? "").trim() ? (name ?? "").trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("") : "You";
   return (
     <div className={css.root} inert aria-hidden="true" data-signup-preview="">
@@ -152,10 +154,7 @@ export function SignupAppPreview({ trade, name = null, now = new Date() }: { tra
       <div className={css.desk}>
         <aside className={css.side}>
           <div className={css.brand}>
-            <ProductMark tone="paper" className={css.mark} />
-            <span className={css.brandName}>
-              JobFlex<small>Contractor OS</small>
-            </span>
+            <BrandLockup tone="paper" name="JobFlex" sub="Contractor OS" nameClassName={css.brandName} subClassName={css.brandSub} />
           </div>
           <div className={css.nav}>
             {NAV.map((sec) => (
@@ -350,10 +349,7 @@ export function SignupAppPreview({ trade, name = null, now = new Date() }: { tra
           <span className={css.pBtn}>
             <Ic id="menu" />
           </span>
-          <ProductMark tone="paper" className={css.pMark} />
-          <span className={css.pBrand}>
-            JobFlex<small>Contractor OS</small>
-          </span>
+          <BrandLockup tone="paper" name="JobFlex" sub="Contractor OS" className={css.pBrand} nameClassName={css.pName} subClassName={css.brandSub} />
           <span className={css.pBtn}>
             <Ic id="plus" />
           </span>

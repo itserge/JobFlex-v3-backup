@@ -141,6 +141,8 @@
 }
 
 .bp :global(.sb-head) {
+  /* The lockup's text sizes (components/brand/BrandLockup sizes the mark from them). */
+  --lk-name: 16px; --lk-sub: 9.5px; --lk-lines: 3px;
   display: flex;
   align-items: center;
   gap: var(--lockup-gap);
@@ -151,62 +153,16 @@
   color: var(--paper);
   flex-shrink: 0;
 }
-/* .sb-mark is the retired drawn "J" sketch. The live shell no longer renders
-   it, but /v3/proposals-v2 and /v3/proposals-v3 still do, so the rule stays. */
-.bp :global(.sb-mark) { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: square; flex-shrink: 0; }
-/* The real product mark, carried over from the handheld shell (owner's call,
-   2026-07-30) so desktop and mobile show the same logo. The .sb-head is an ink
-   plate on both, so the treatment transfers unchanged: an unframed crop window
-   over an oversized image, because only ~42.5% of /jobflex-mark.png is ink and
-   the rest is transparent margin that must stay out of the layout.
-   At --mark-size 116px the ink lands at ~40.2 x 49.3px against the 28.5px
-   JOBFLEX / CONTRACTOR OS block (16 + 3 + 9.5) — the mark leads the lockup
-   rather than matching the type. brightness(0) invert(1) makes the black asset
-   paper-white for the plate, so one asset serves both colourways.
-
-   The box no longer hardcodes pixels; it derives from --mark-size, and it is
-   TOP-ANCHORED so a size change extends the bottom only. Two earlier bugs this
-   shape prevents: the box once read 46 x 45 with the axes transposed (46 is the
-   ink HEIGHT, so as a WIDTH it left 8.6px of dead air while the 45 height
-   clipped the J), and any hand-kept pair of numbers drifts from the token the
-   moment the size changes.
-   Shared with components/v3/mobile-shell/mobile-nav.module.css and with the
-   same rule in proposals-blueprint/proposals.module.css — both .bp classes are
-   always applied to the shell root, so the two MUST agree. */
-.bp :global(.sb-mark-box) {
-  position: relative;
-  /* Top-anchored, not centred: --mark-top IS where the ink's top edge sits,
-     measured from the bar's top. The -0.5px is the hair of clearance the box
-     carries so antialiasing is not clipped. */
-  align-self: flex-start;
-  margin-top: calc(var(--mark-top) - 0.5px);
-  width: calc(var(--mark-size) * 0.3462 + 1px);
-  height: calc(var(--mark-size) * 0.4253 + 1px);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-.bp :global(.sb-mark-img) {
-  position: absolute;
-  left: 50%;
-  /* Pull the oversized square up by the asset's own top inset so the INK, not
-     the image, starts at the box top. Only translateX here — a translateY would
-     re-centre it and undo the anchoring. */
-  top: calc(var(--mark-size) * -0.2876 + 0.5px);
-  width: var(--mark-size);
-  height: var(--mark-size);
-  transform: translateX(-50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
-}
-.bp :global(.sb-head-txt) {
-  display: flex; flex-direction: column; justify-content: center; gap: 3px;
-}
-.bp :global(.sb-head-name) { font-size: 16px; font-weight: 900; letter-spacing: 0.01em; line-height: 1; }
+/* The mark beside JOBFLEX / CONTRACTOR OS is sized by BrandLockup from the
+   sizes above (cap top of JOBFLEX to the baseline of the second line). The
+   folded rail's mark alone keeps the old box (blueprint-global.css). Both .bp
+   classes are always applied to the shell root, so this and the twin in
+   proposals-blueprint/proposals.module.css must agree. */
+.bp :global(.sb-head-name) { font-weight: 900; letter-spacing: 0.01em; }
 .bp :global(.sb-head-sub) {
-  font-size: 9.5px; font-weight: 800;
+  font-weight: 800;
   letter-spacing: 0.26em; text-transform: uppercase;
   color: var(--sky);
-  line-height: 1;
 }
 
 .bp :global(.sb-scroll) {
@@ -315,9 +271,8 @@
 .bp :global(.sb-foot-txt) { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .bp :global(.sb-foot-name) { font-size: 13px; font-weight: 700; color: var(--ink); line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bp :global(.sb-foot-role) { font-size: 9.5px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted-light); line-height: 1; }
-/* A platform admin in their own organization: the caps do not apply, and the
-   foot says so where a quota pill would otherwise count (2026-09-22). */
-.bp :global(.sb-foot-unlim) { margin-top: 3px; color: var(--blueprint); }
+/* A platform admin in their own organization reads "Owner" over "Platform admin", both in the role's caps — the
+   phone's "Owner · Platform admin" (owner, 2026-12-03); the blue "Unlimited · platform admin" line is gone. */
 .bp :global(.sb-foot-ic) {
   position: relative;
   width: 34px; height: 34px;
@@ -415,6 +370,63 @@
 }
 
 .bp :global(.topbar-right) { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+
+/* WATCH TUTORIALS (owner, 2026-11-11: moved from the sidebar to the top bar). Quiet like the search beside it (owner,
+   2026-12-05: "not have a shadow … less contrasting like the search bar is"): the search's own paper fill and 2px ink
+   frame, no offset shadow, the glyph and the caps in the search icon's --muted, no filled square, no orange. Hover
+   takes the white the search takes on focus and lifts the words to ink; on the Tutorials page (.on) it stays white
+   and ink. It stands straight after the search, the bar's own gap between them; .topbar-right's auto margin takes
+   the free room. */
+.bp :global(.tut-cta) {
+  position: relative;
+  margin-left: 0;
+  display: inline-flex; align-items: center; gap: 10px;
+  height: 40px;
+  padding: 0 16px 0 5px;
+  border: var(--border);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--muted);
+  box-shadow: none;
+  font-size: 12px; font-weight: 700;
+  letter-spacing: 0.12em; text-transform: uppercase;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: background 0.12s, color 0.12s;
+}
+.bp :global(.tut-cta:hover),
+.bp :global(.tut-cta:active),
+.bp :global(.tut-cta.on) { background: var(--paper-deep); color: var(--ink); }
+.bp :global(.tut-cta:focus-visible) { outline: 2px solid var(--blueprint); outline-offset: 3px; }
+.bp :global(.tut-cta-ic) {
+  display: grid; place-items: center;
+  width: 26px; height: 26px;
+  background: transparent;
+  color: inherit;
+  flex: none;
+}
+.bp :global(.tut-cta-ic .ic) { width: 17px; height: 17px; }
+.bp :global(.tut-cta-short) { display: none; }
+/* Never watched one yet: a blueprint-blue dot on the corner, its ring pulsing; still (no ring) for reduced motion. */
+.bp :global(.tut-cta-new) {
+  position: absolute; top: -6px; right: -6px;
+  width: 12px; height: 12px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--sky);
+}
+.bp :global(.tut-cta-new)::after {
+  content: "";
+  position: absolute; inset: -5px;
+  border: 2px solid var(--sky);
+  border-radius: 50%;
+  opacity: 0;
+  animation: tutPing 2s var(--ease) infinite;
+}
+@keyframes tutPing { 0% { transform: scale(0.5); opacity: 0.9; } 80%, 100% { transform: scale(1.5); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .bp :global(.tut-cta-new)::after { animation: none; }
+}
 
 .bp :global(.icon-btn) {
   width: 40px; height: 40px;
@@ -1050,6 +1062,20 @@
 .bp :global(.stage-cards.previewing .lead-empty) { display: none; }
 /* @keyframes leadLand lives in blueprint-keyframes.css (global name). */
 .bp :global(.lead-card.landed) { animation: leadLand 0.45s cubic-bezier(0.22, 0.61, 0.36, 1); }
+/* The column's foot: "Load more" / "Show less" (owner, 2026-12-03), filled by
+   blueprint-behavior. Overview only — the Leads board shares .stage-col and
+   .stage-cards but has no .stage-foot, so nothing here reaches it. A column
+   with a foot stops stretching its cards, so the button sits right under the
+   last shown card, not at the bottom of a column a longer one stretched. */
+.bp :global(.stage-cards:has(+ .stage-foot:not(:empty))) { flex: 0 0 auto; }
+.bp :global(.stage-foot) { padding: 0 10px 10px; }
+.bp :global(.stage-foot:empty) { display: none; }
+.bp :global(.stage-foot .card-foot-btn) { margin-top: 0; width: 100%; }
+/* A chevron says which way the column goes; it does not fly off like the
+   "go somewhere" arrows (the .card-foot-btn:hover .ic rule below). */
+.bp :global(.stage-foot .stage-more:hover .ic) { transform: none; }
+.bp :global(.stage-foot .stage-more--less .ic),
+.bp :global(.stage-foot .stage-more--less:hover .ic) { transform: rotate(180deg); }
 .bp :global(.stage-dot) {
   width: 8px; height: 8px;
   border-radius: 50%;
@@ -1087,6 +1113,9 @@
   .bp :global(.grid-11) { grid-template-columns: 1fr; }
   .bp :global(.page-title) { font-size: 38px; }
   .bp :global(.search) { max-width: 240px; }
+  /* The tutorials button says "Tutorials" once the bar narrows. */
+  .bp :global(.tut-cta-long) { display: none; }
+  .bp :global(.tut-cta-short) { display: inline; }
 }
 @media (max-width: 860px) {
   .bp :global(.layout) { grid-template-columns: 1fr; }
@@ -1118,6 +1147,9 @@
   .bp :global(.content) { padding: 18px 14px 44px; }
   .bp :global(.topbar) { padding: 0 12px; gap: 10px; }
   .bp :global(.search) { max-width: none; flex: 1; }
+  /* Still straight after the search; 36px tall like the New Estimate here (.btn below). */
+  .bp :global(.tut-cta) { height: 36px; padding: 0 12px 0 4px; gap: 8px; font-size: 11px; }
+  .bp :global(.tut-cta-ic) { width: 24px; height: 24px; }
   .bp :global(.page-head) { flex-wrap: wrap; gap: 14px; }
   .bp :global(.page-title) { font-size: 30px; }
   .bp :global(.btn) { height: 36px; padding: 0 12px; font-size: 11px; }
@@ -1194,6 +1226,10 @@
      padding alone left it a few px shorter than the 40px burger/bell row. */
   .bp :global(.topbar-right .btn-primary .cta-label) { display: none; }
   .bp :global(.topbar-right .btn-primary) { width: 40px; height: 40px; padding: 0; justify-content: center; }
+  /* Tutorials sheds its word too: the glyph alone on the search's paper, the size of the plus beside it. */
+  .bp :global(.tut-cta) { width: 40px; height: 40px; padding: 0; justify-content: center; }
+  .bp :global(.tut-cta-short) { display: none; }
+  .bp :global(.tut-cta-ic .ic) { width: 19px; height: 19px; }
   /* The same 10px the topbar puts between burger, search and this group —
      one gap between every neighbour on the phone bar (owner, 2026-10-03). */
   .bp :global(.topbar-right) { gap: 10px; }
@@ -1262,20 +1298,20 @@
    own fill colour) so one- and two-digit plates match to the pixel. */
 .bp :global(.sb-badge) { border: 1.5px solid var(--blueprint); }
 
-/* ── ONE ROW GRAMMAR (owner, 2026-09-21): [icon 20] [label] … [badge slot]
-   [chevron slot]. The two slots at the end are reserved on every row, empty
-   or not, so the badges of different rows stand in one column and the
-   chevrons in theirs; the slots are 24px tall, so every row is the same
-   height whether or not it folds. The badge slot is right-aligned and grows
-   leftwards for a wider label ("none left"), keeping the column's right edge. */
+/* ── ONE ROW GRAMMAR (owner, 2026-09-21): [icon 20] [label] … [badge slot].
+   The badge slot is reserved on every row that draws something in it, so the
+   badges of different rows stand in one column; it is 24px tall, so every row
+   is the same height. It is right-aligned and grows leftwards for a wider
+   label ("none left"), keeping the column's right edge — the row's own 11px
+   padding, mirroring the icon's (owner, 2026-12-03: the reserved chevron slot
+   after it is gone; it held nothing and kept the count 28px in from the edge). */
 .bp :global(.sb-link) { gap: 10px; padding: 6px 11px; min-height: 39px; }
 .bp :global(.sb-link .ic) { width: 20px; height: 20px; flex: 0 0 auto; }
 .bp :global(.sb-lbl) { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bp :global(.sb-slot) { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: flex-end; height: 24px; }
-/* The label keeps the room: 8px before the badge slot, 4px between the slots. */
+/* The label keeps the room: 8px before the badge slot. */
 .bp :global(.sb-slot-b) { min-width: 28px; gap: 6px; margin-left: auto; padding-left: 8px; box-sizing: content-box; }
 .bp :global(.sb-lbl + .sb-slot-b) { margin-left: -2px; }
-.bp :global(.sb-slot-c) { width: 24px; margin-left: -6px; }
 .bp :global(.sb-slot .sb-badge), .bp :global(.sb-slot .sb-quota), .bp :global(.sb-slot .sb-lock-ic) { margin-left: 0; }
 
 /* The quota is a short mono label, not a numbered plate: "2 left" in

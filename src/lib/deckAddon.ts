@@ -13,6 +13,9 @@
 // months' price for twelve, the custom plan's rule (lib/customPlan CUSTOM_YEAR_MULTIPLIER).
 
 import { CUSTOM_YEAR_MULTIPLIER } from "@/lib/customPlan";
+import { isWebAddonLine } from "@/lib/webAddon";
+import { isLawnAddonLine } from "@/lib/lawnAddon";
+import { isToolsExtraKind } from "@/lib/toolPlans/shared";
 
 /** $79 a month (from 2026-10-26; $49 before — those lines keep $49). */
 export const DECK_ADDON_CENTS = 7900;
@@ -64,9 +67,16 @@ export function isDeckAddonLine(item: { price?: { metadata?: Record<string, stri
   return item?.price?.metadata?.jfKind === DECK_ADDON_KIND;
 }
 
-/** The plan's own lines — every line but the add-on. A subscription's plan is read off these, never the add-on. */
+/** Any add-on line: the Deck Studio one, a website estimator's (lib/webAddon, 2026-10-27), a Classic shop's Yard and
+ *  Lawn Works line (lib/lawnAddon, 2026-11-20), or — on the new plans (lib/toolPlans, 2026-11-10) — a tool's line or
+ *  the extra-people line. Never the plan's own line. */
+export function isAddonLine(item: { price?: { metadata?: Record<string, string> | null } | null } | null | undefined): boolean {
+  return isDeckAddonLine(item) || isWebAddonLine(item) || isLawnAddonLine(item) || isToolsExtraKind(item?.price?.metadata?.jfKind);
+}
+
+/** The plan's own lines — every line but the add-ons. A subscription's plan is read off these, never an add-on. */
 export function planLines<T extends { price?: { metadata?: Record<string, string> | null } | null }>(items: readonly T[]): T[] {
-  return items.filter((i) => !isDeckAddonLine(i));
+  return items.filter((i) => !isAddonLine(i));
 }
 
 /** The plan's line: the first that is not the add-on (the first line as it was, when the add-on is all there is). */
@@ -115,8 +125,9 @@ export interface DeckAddonPick {
   offer: boolean;
   /** On the plan: what it costs ("$49/mo (your price)" for a line bought before 2026-10-26) and its term. */
   held: { words: string; interval: AddonInterval } | null;
-  /** The studio is open without it: a complimentary plan, or the Custom plan's deck page. */
-  included: "grant" | "custom" | null;
+  /** The studio is open without it: a complimentary plan, the Custom plan's deck page, or a platform admin
+   *  (lib/fullAccess — the studio is always whole for them, lib/editions). */
+  included: "grant" | "custom" | "admin" | null;
   /** In a trial — the box says "Included in your trial, billed after it". */
   trialing: boolean;
 }

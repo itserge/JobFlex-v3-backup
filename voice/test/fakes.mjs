@@ -12,9 +12,11 @@ export const SPEECH = Buffer.from(mulawEncode(new Int16Array(160).map((_, i) => 
  * A fake realtime server. Scenario (FAKE_SCENARIO or the option): "book" — greeting,
  * then open_times → book_visit → end_call; "transfer" — greeting then transfer_call;
  * "message" — greeting, take_message, end_call. Records every session.update.
+ * "silentbye" — as "message", but the model calls end_call without a word (the goodbye is asked for after it).
+ * "quiet" — greeting, then the caller never speaks. "refuse" — the API refuses the new way of listening.
  */
-export function fakeRealtime({ port = 0, scenario = process.env.FAKE_SCENARIO || "book" } = {}) {
-  const seen = { sessions: [], items: [], responses: 0, cancels: 0, truncates: [], deletes: [] };
+export function fakeRealtime({ port = 0, scenario = process.env.FAKE_SCENARIO || "book", commitAt = 55 } = {}) {
+  const seen = { sessions: [], retunes: [], items: [], responses: 0, creates: [], cancels: 0, truncates: [], deletes: [] };
   const wss = new WebSocketServer({ port });
   wss.on("connection", (ws) => {
     const session = { steps: 0, timesId: null };
@@ -28,7 +30,13 @@ export function fakeRealtime({ port = 0, scenario = process.env.FAKE_SCENARIO ||
     ws.on("message", (raw) => {
       const ev = JSON.parse(String(raw));
       if (session.dead) return;
-      if (ev.type === "session.update") seen.sessions.push(ev.session);
+      // The way of listening changed mid-call (call.mjs setDetail) is not the session being set up.
+      if (ev.type === "session.update") (ev.event_id === "desk_listen" ? seen.retunes : seen.sessions).push(ev.session);
+      // "refuse": an account or model that does not take the new way of listening — the API says so about that event.
+      if (ev.type === "session.update" && scenario === "refuse" && ev.session?.audio?.input?.turn_detection?.type === "semantic_vad") {
+        send({ type: "error", event_id: "evt_refused", error: { type: "invalid_request_error", code: "invalid_value", message: "Invalid value: 'semantic_vad'. Supported values are: 'server_vad'.", param: "session.audio.input.turn_detection.type", event_id: ev.event_id ?? null } });
+        return;
+      }
       // "badkey": what OpenAI does with a key it refuses — the socket opens, an error event, silence, then it closes.
       if (ev.type === "session.update" && scenario === "badkey") {
         session.dead = true;
@@ -36,6 +44,7 @@ export function fakeRealtime({ port = 0, scenario = process.env.FAKE_SCENARIO ||
         setTimeout(() => ws.close(), 50);
         return;
       }
+      if (ev.type === "session.update") send({ type: "session.updated", session: ev.session });
       if (ev.type === "response.cancel") seen.cancels++;
       if (ev.type === "conversation.item.truncate") seen.truncates.push(ev);
       if (ev.type === "conversation.item.delete") seen.deletes.push(ev.item_id);
@@ -44,7 +53,8 @@ export function fakeRealtime({ port = 0, scenario = process.env.FAKE_SCENARIO ||
       if (scenario === "talkover" && ev.type === "input_audio_buffer.append") {
         session.audio = (session.audio || 0) + 1;
         if (session.audio === 30) send({ type: "input_audio_buffer.speech_started", audio_start_ms: 600, item_id: "item_caller" });
-        if (session.audio === 55) {
+        // `commitAt`: a detector that ends a turn by meaning keeps a short sound's turn open much longer than 0.5 s.
+        if (session.audio === commitAt) {
           send({ type: "input_audio_buffer.speech_stopped", audio_end_ms: 1100, item_id: "item_caller" });
           send({ type: "input_audio_buffer.committed", item_id: "item_caller" });
         }
@@ -67,13 +77,13 @@ export function fakeRealtime({ port = 0, scenario = process.env.FAKE_SCENARIO ||
       if (ev.type === "input_audio_buffer.append") {
         // After the greeting and ~1 s of caller audio, the caller "speaks".
         session.audio = (session.audio || 0) + 1;
-        if (session.audio === 50 && session.steps === 1) {
+        if (session.audio === 50 && session.steps === 1 && scenario !== "quiet") {
           send({ type: "input_audio_buffer.speech_started" });
-          send({ type: "conversation.item.input_audio_transcription.completed", transcript: scenario === "transfer" ? "Can I talk to someone there?" : scenario === "message" ? "Please have someone call me back about my gutters." : scenario === "outreach" ? "Sure, email me the link — sam@example.com." : "Can someone come look at my roof this week?" });
+          send({ type: "conversation.item.input_audio_transcription.completed", transcript: scenario === "transfer" ? "Can I talk to someone there?" : scenario === "message" || scenario === "silentbye" ? "Please have someone call me back about my gutters." : scenario === "outreach" ? "Sure, email me the link — sam@example.com." : "Can someone come look at my roof this week?" });
           session.steps = 2;
           if (scenario === "transfer") call("transfer_call", { reason: "caller asked for a person" });
           else if (scenario === "outreach") call("email_trial_link", { email: "sam@example.com" });
-          else if (scenario === "message") call("take_message", { name: "Dana Lee", phone: "+12065550123", about: "Gutters — call back" });
+          else if (scenario === "message" || scenario === "silentbye") call("take_message", { name: "Dana Lee", phone: "+12065550123", about: "Gutters — call back" });
           else call("open_times", { service: "roof estimate", days: 7 });
         }
       }
@@ -87,9 +97,20 @@ export function fakeRealtime({ port = 0, scenario = process.env.FAKE_SCENARIO ||
       }
       if (ev.type === "response.create") {
         seen.responses++;
+        seen.creates.push(ev.response ?? null);
         if (session.steps === 0) {
           session.steps = 1;
-          speak("Thanks for calling. This is the virtual assistant, and this call is recorded. How can I help?");
+          send({ type: "response.created" });
+          // The hello is the words the create carries, when it carries them.
+          const said = /"([^"]+)"/.exec(ev.response?.instructions ?? "")?.[1];
+          speak(said ?? "Thanks for calling. This is the virtual assistant, and this call is recorded. How can I help?");
+          send({ type: "response.done" });
+          return;
+        }
+        // A turn the server asked for in its own words (the quiet line, the wrap-up): said, and done.
+        if (ev.response?.instructions && session.steps === 1 && scenario === "quiet") {
+          send({ type: "response.created" });
+          speak(/silent\. Say/.test(ev.response.instructions) ? "I can't hear anyone — feel free to call back any time." : "Are you still there?");
           send({ type: "response.done" });
           return;
         }
@@ -102,12 +123,22 @@ export function fakeRealtime({ port = 0, scenario = process.env.FAKE_SCENARIO ||
         }
         const last = seen.items[seen.items.length - 1];
         const out = last ? JSON.parse(last.output || "{}") : {};
-        if (out.booked || out.taken || out.sent) {
-          speak(out.booked ? `You're booked for ${out.when}. Anything else?` : out.sent ? "It's in your inbox. Thanks for your time." : "I've passed that on. Anything else?");
+        if (out.taken && scenario === "silentbye") {
+          // The real API's order: created, the tool call alone (not a word), done.
+          send({ type: "response.created" });
           call("end_call", {});
+          send({ type: "response.done" });
+          return;
+        }
+        if (out.booked || out.taken || out.sent) {
+          send({ type: "response.created" });
+          speak(out.booked ? `You're booked for ${out.when}. Thanks for calling — goodbye.` : out.sent ? "It's in your inbox. Thanks for your time." : "I've passed that on. Thanks for calling — goodbye.");
+          call("end_call", {});
+          send({ type: "response.done" });
           return;
         }
         if (out.ending || out.transferring) {
+          send({ type: "response.created" });
           speak(out.ending ? "Thanks for calling — goodbye." : "Putting you through now.");
           send({ type: "response.done" });
           return;
@@ -131,7 +162,7 @@ export const OUTREACH_TOOLS = [
 ];
 
 /** A fake JobFlex internal API: a brief for any token except "bad", and a log of every call. */
-export function fakeApp({ port = 0 } = {}) {
+export function fakeApp({ port = 0, brief = {} } = {}) {
   const log = [];
   const srv = http.createServer((req, res) => {
     let body = "";
@@ -150,7 +181,7 @@ export function fakeApp({ port = 0 } = {}) {
           // An outreach call (JobFlex calling a contractor) brings its own tools.
           if (json.token === "tok-outreach")
             return reply({ ok: true, instructions: "You are JobFlex's virtual assistant calling Sam at Test Roofing.", voice: "marin", maxSeconds: 300, callSid: "CAout", tools: OUTREACH_TOOLS });
-          return reply({ ok: true, instructions: "You are the phone assistant for Test Roofing.", voice: "marin", maxSeconds: 120, callSid: "CAtest" });
+          return reply({ ok: true, instructions: "You are the phone assistant for Test Roofing.", voice: "marin", maxSeconds: 120, callSid: "CAtest", ...brief });
         case "/api/desk/tool":
           return reply({ ok: true, outcome: "done", output: { sent: true, to: json.args?.email ?? null } });
         case "/api/desk/open-times":

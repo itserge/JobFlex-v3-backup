@@ -1,0 +1,17 @@
+/* A price with cents (./price.tsx). Two classes on every selector (the .bp :global(*) reset rule).
+   - closed digits: the body's features without ss01 (cv11 and ss03 kept), tabular figures;
+   - no kerning and no tracking inside the price, whatever the heading around it uses;
+   - the dot’s own room: 0.05em a side, never under 2px. Picked from pictures of every price on /roof-report
+     (.cache/pricedot/tune.cjs, tune3.cjs): the clear gap each side of the dot in the 62px title goes 2 px (before)
+     → 9 px; in the smallest lines (12-15px: the Pay button, the hero plate) 1 px with a 1px floor → 2-3 px with
+     2px; 0.07em and up already reads as "9 . 99" in the title. */
+.price.price {
+  font-kerning: none;
+  font-feature-settings: "cv11", "ss03", "tnum";
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+.price.price .dot.dot {
+  all: unset;
+  margin-inline: max(0.05em, 2px);
+}

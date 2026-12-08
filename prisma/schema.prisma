@@ -58,6 +58,10 @@ model Organization {
   gmailTokensJson       String? // OAuth secrets      {accessToken,refreshToken,expiryDate,email} — set by the Gmail connect callback
   metaSettingsJson      String? // settings/meta      {connected,autoCreate,autoText,defaultPage,formCategory}
   proposalSettingsJson  String? // settings/proposals {validityDays,markups{...},schedule[],terms,requireSig,autoFollowUp}
+  projectSettingsJson   String? // Projects → Automatic projects (2026-11-05) {auto,trades[]} — lib/projectStages/shared parseProjectSettings
+  // THE JOBFLEX NETWORK (2026-11-08, the subcontractors plan, part 3; lib/subFinder): the company's opt-in to be found
+  // by other JobFlex companies as a sub — {on, trades[], serviceAreas, contact{name,phone,email}, since}.
+  networkJson           String?
   // Lead Center matching profile — canonical TRADE_TYPES multi-select (JSON string[],
   // closed vocabulary from src/lib/tradeTypes.ts; distinct from the free-text Specialty
   // model which steers AI estimator prompts). lat/lng geocoded from `address` at
@@ -110,64 +114,94 @@ model Organization {
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 
-  memberships          Membership[]
-  paymentConnections   PaymentConnection[]
-  invites              Invite[]
-  clients              Client[]
-  leads                Lead[]
-  proposals            Proposal[]
-  templates            ProposalTemplate[]
-  jobs                 Job[]
-  jobEvents            JobEvent[]
-  workDays             WorkDay[]
-  workerProfiles       WorkerProfile[]
-  payments             Payment[]
-  invoices             Invoice[]
-  activities           ActivityEvent[]
-  conversations        Conversation[]
-  announcements        Announcement[]
-  emailTemplates       EmailTemplate[]
-  followUpRules        FollowUpRule[]
-  followUps            FollowUp[]
-  aiDrafts             AiDraft[]
-  aiPromptPacks        AiPromptPack[]
-  aiEstimates          AiEstimate[]
-  tags                 Tag[]
-  subscription         Subscription?
-  supportTickets       SupportTicket[]
-  specialties          Specialty[]
-  homeownerReqs        HomeownerRequest[]
-  leadOffers           LeadOffer[]
-  changeOrders         ChangeOrder[]
-  reviewRequests       ReviewRequest[]
-  referralCodes        ReferralCode[]
-  tradePosts           TradePost[]
-  phoneCalls           AiPhoneCall[]
-  notificationPhones   NotificationPhone[]
-  appointments         Appointment[]
-  blockedTimes         BlockedTime[]
-  unavailabilityRules  UnavailabilityRule[]
-  projects             Project[]
-  applicants           Applicant[]
-  influencerPayouts    InfluencerPayout[]
-  influencerStatements InfluencerStatement[]
-  eagleViewReports     EagleViewReport[]
-  roofMeasurements     RoofMeasurement[]
-  overheads            MonthlyOverhead[]
-  suppliers            Supplier[]
-  inventoryItems       InventoryItem[]
-  servicePlanTemplates ServicePlanTemplate[]
-  servicePlans         ServicePlan[]
-  servicePlanVisits    ServicePlanVisit[]
-  clientEquipment      ClientEquipment[]
-  visitReports         VisitReport[]
-  bookings             Booking[]
+  memberships            Membership[]
+  paymentConnections     PaymentConnection[]
+  invites                Invite[]
+  clients                Client[]
+  clientFacts            ClientFact[]
+  clientPromises         ClientPromise[]
+  clientBriefs           ClientBrief[]
+  clientMerges           ClientMerge[]
+  clientThreads          ClientThread[]
+  clientMessages         ClientMessage[]
+  dealStates             DealState[]
+  leads                  Lead[]
+  proposals              Proposal[]
+  templates              ProposalTemplate[]
+  jobs                   Job[]
+  jobEvents              JobEvent[]
+  workDays               WorkDay[]
+  workerProfiles         WorkerProfile[]
+  payments               Payment[]
+  invoices               Invoice[]
+  activities             ActivityEvent[]
+  conversations          Conversation[]
+  announcements          Announcement[]
+  emailTemplates         EmailTemplate[]
+  followUpRules          FollowUpRule[]
+  followUps              FollowUp[]
+  aiDrafts               AiDraft[]
+  aiPromptPacks          AiPromptPack[]
+  aiEstimates            AiEstimate[]
+  tags                   Tag[]
+  subscription           Subscription?
+  supportTickets         SupportTicket[]
+  specialties            Specialty[]
+  homeownerReqs          HomeownerRequest[]
+  leadOffers             LeadOffer[]
+  changeOrders           ChangeOrder[]
+  reviewRequests         ReviewRequest[]
+  referralCodes          ReferralCode[]
+  tradePosts             TradePost[]
+  phoneCalls             AiPhoneCall[]
+  notificationPhones     NotificationPhone[]
+  appointments           Appointment[]
+  blockedTimes           BlockedTime[]
+  unavailabilityRules    UnavailabilityRule[]
+  projects               Project[]
+  applicants             Applicant[]
+  influencerPayouts      InfluencerPayout[]
+  influencerStatements   InfluencerStatement[]
+  eagleViewReports       EagleViewReport[]
+  roofMeasurements       RoofMeasurement[]
+  overheads              MonthlyOverhead[]
+  suppliers              Supplier[]
+  inventoryItems         InventoryItem[]
+  servicePlanTemplates   ServicePlanTemplate[]
+  servicePlans           ServicePlan[]
+  servicePlanVisits      ServicePlanVisit[]
+  clientEquipment        ClientEquipment[]
+  dataImports            DataImport[]
+  clientHistory          ClientHistory[]
+  importRequests         ImportRequest[]
+  // The ad that first brought the company, and its later ad visits (2026-11-17, multi-account plan part 2).
+  acquisition            Acquisition?
+  adInteractions         AdInteraction[]
+  visitReports           VisitReport[]
+  bookings               Booking[]
   // Why a plan was cancelled, and asks for more trial days (2026-10-20).
-  cancellationFeedback CancellationFeedback[]
+  cancellationFeedback   CancellationFeedback[]
   trialExtensionRequests TrialExtensionRequest[]
   // Every declined plan charge, for /admin/revenue/failed-payments (2026-10-21).
-  paymentFailures      PaymentFailure[]
-  signupPromo          PromoCode?            @relation("OrgSignupPromo", fields: [signupPromoCodeId], references: [id], onDelete: SetNull)
+  paymentFailures        PaymentFailure[]
+  // The JobFlex Assistant's phones, turns and proposed changes (2026-11-04).
+  assistantLinks         AssistantLink[]
+  assistantMessages      AssistantMessage[]
+  assistantActions       AssistantAction[]
+  assistantTraces        AssistantTrace[]
+  advisorThreads         AdvisorThread[]
+  advisorMessages        AdvisorMessage[]
+  advisorFacts           AdvisorFact[]
+  contractors            Contractor[]
+  subRequests            SubRequest[]
+  subDocuments           SubDocument[]
+  inboundEmails          InboundEmail[]
+  subcontracts           Subcontract[]
+  subInvoices            SubInvoice[]
+  subPayments            SubPayment[]
+  subPayoutAccounts      SubPayoutAccount[]
+  subCardPayments        SubCardPayment[]
+  signupPromo            PromoCode?              @relation("OrgSignupPromo", fields: [signupPromoCodeId], references: [id], onDelete: SetNull)
 
   @@index([slug])
   @@index([signupPromoCodeId])
@@ -366,6 +400,16 @@ model User {
   cancellationFeedback   CancellationFeedback[]
   trialExtensionRequests TrialExtensionRequest[] @relation("TrialExtensionRequester")
   trialExtensionsDecided TrialExtensionRequest[] @relation("TrialExtensionDecider")
+
+  // The JobFlex Assistant (2026-11-04) — back-relations only.
+  assistantLinks    AssistantLink[]
+  assistantMessages AssistantMessage[]
+  assistantActions  AssistantAction[]
+  assistantTraces   AssistantTrace[]
+  advisorThreads    AdvisorThread[]
+  clientPromises    ClientPromise[]
+  clientThreads     ClientThread[]
+  clientMessages    ClientMessage[]
 }
 
 model Account {
@@ -409,6 +453,10 @@ model Membership {
   organizationId String
   role           String   @default("USER")
   createdAt      DateTime @default(now())
+  // SALES COMMISSION (2026-11-10, the ProSmart gaps plan, part 4): this member's percent on the proposals they own,
+  // earned as the client's money is collected (lib/proposalRow). Null = no commission. A change stamps the old
+  // percent onto their sold proposals first (Proposal.commissionPct), so a past deal keeps its terms.
+  commissionPct  Float?
 
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -453,8 +501,17 @@ model Client {
   deletedAt      DateTime?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
+  // THE CLIENT'S HOME PAGE (2026-11-10, Smart CRM part 5): one lasting link per client — /c/<homeToken> — with their
+  // proposals, project, payments, messages, documents and warranty, plan visits and a button to book a visit. Made
+  // on first use (lib/clientHome), kept for good; a new one only when the office replaces it (the old link stops).
+  // `homeViewedAt`: when the client last opened it — the office sees "opened 2d ago".
+  homeToken      String?   @unique
+  homeViewedAt   DateTime?
+  // Brought over from another program (2026-11-16, lib/import): the import that made it, and its number there.
+  importId       String?
+  importKey      String?
 
-  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   proposals      Proposal[]
   jobs           Job[]
   projects       Project[]
@@ -467,9 +524,370 @@ model Client {
   equipment      ClientEquipment[]
   visitReports   VisitReport[]
   bookings       Booking[]
+  facts          ClientFact[]
+  promises       ClientPromise[]
+  brief          ClientBrief?
+  threads        ClientThread[]
+  history        ClientHistory[]
 
   @@index([organizationId])
   @@index([organizationId, deletedAt])
+  @@index([importId])
+  @@index([organizationId, importKey])
+}
+
+// THE CLIENT'S MEMORY (Smart CRM part 1, 2026-11-08 — the plan doc: structured, source-linked facts; a
+// contradiction is flagged and the newer choice wins while the old one stays). One row per remembered fact.
+// `status` CURRENT | SUPERSEDED (an older choice the newer one replaced) | RETRACTED (a person removed it).
+// `sourceKind` says where it came from — CALL | EMAIL | SMS | NOTE | VISIT | LEAD | PORTAL | PERSON (typed by
+// hand) — and sourceId points into that table, so every line can show its original.
+model ClientFact {
+  id             String    @id @default(cuid())
+  organizationId String
+  clientId       String
+  category       String // CONTACT | PROJECT | DECISION | COMMITMENT | MONEY | PREFERENCE | HOUSE
+  fact           String
+  status         String    @default("CURRENT")
+  supersededById String?
+  sourceKind     String?
+  sourceId       String?
+  sourceAt       DateTime?
+  byAi           Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, clientId, status])
+}
+
+// A PROMISE EITHER SIDE MADE (part 1 keeps them; part 4's tracker finds them in messages and closes them when
+// the promised thing verifiably happened). `direction` OURS (we owe the client) | THEIRS (the client owes us,
+// e.g. "will pay Friday"). `status` OPEN | KEPT | MISSED | CANCELED.
+model ClientPromise {
+  id             String    @id @default(cuid())
+  organizationId String
+  clientId       String
+  direction      String    @default("OURS")
+  text           String
+  ownerId        String?
+  dueAt          DateTime?
+  status         String    @default("OPEN")
+  keptAt         DateTime?
+  sourceKind     String?
+  sourceId       String?
+  sourceAt       DateTime?
+  /// What was promised (Smart CRM part 4, lib/promises): PROPOSAL | INVOICE | CALL | SCHEDULE | INFO | PAY | SIGN |
+  /// DECIDE | OTHER — decides which later event counts as proof it was kept.
+  kind           String    @default("OTHER")
+  /// What closed it on its own ("Proposal sent Nov 12"); null when a person ticked it.
+  evidence       String?
+  /// The one reminder to its owner went out then.
+  remindedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  owner        User?        @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status, dueAt])
+  @@index([organizationId, clientId])
+}
+
+// WHERE THE CLIENT STANDS — the saved AI summary at the top of the client's page, rebuilt when something newer
+// than `builtAt` lands on the timeline. `nextAction` is the one next step it ends on.
+model ClientBrief {
+  clientId       String   @id
+  organizationId String
+  summary        String
+  nextAction     String?
+  builtAt        DateTime
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+}
+
+// BRING CLIENTS BACK (Smart CRM part 6, 2026-11-10; lib/winback). Smart lists over the company's own clients, one
+// email to the people on a list, who it went to, who asked for no more of them, and what is known about each
+// client's house. No relations on purpose (like TextRule / PageView): these tables reach production on their own,
+// before the code that reads them; every read is scoped by organizationId.
+
+/// A smart list the company kept: a filter over its clients, with the words it was asked for in.
+model ClientList {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  words          String? // what the person typed, when the list came from plain words
+  filterJson     String // lib/winback/shared ListFilter
+  createdById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([organizationId, createdAt])
+}
+
+/// One email to the people on a list. The filter and its plain-words reading are copied in when it is made, so a
+/// list edited later never changes who an old campaign says it went to.
+model ClientCampaign {
+  id             String    @id @default(cuid())
+  organizationId String
+  name           String
+  listId         String?
+  filterJson     String
+  audience       String // the filter in plain words (lib/winback/shared filterWords)
+  subject        String
+  body           String
+  status         String    @default("DRAFT") // DRAFT | SENDING | SENT | CANCELED
+  writtenBy      String    @default("person") // ai | rules | person
+  createdById    String?
+  startedById    String?
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([organizationId, status])
+  @@index([organizationId, createdAt])
+}
+
+/// One client on one campaign: queued when it starts, then sent, failed, or left out with the reason.
+model ClientCampaignRecipient {
+  id             String    @id @default(cuid())
+  organizationId String
+  campaignId     String
+  clientId       String
+  name           String
+  email          String? // lower case
+  lastJob        String? // what {last job} reads as for them
+  status         String    @default("QUEUED") // QUEUED | SENT | SKIPPED | FAILED
+  reason         String? // why skipped (lib/winback/shared SKIP_REASONS) or the send error
+  sentAt         DateTime?
+  optedOutAt     DateTime? // they used this email's unsubscribe link
+  createdAt      DateTime  @default(now())
+
+  @@unique([campaignId, clientId])
+  @@index([campaignId, status])
+  @@index([organizationId, clientId, sentAt])
+  @@index([organizationId, status, sentAt])
+}
+
+/// An address that asked one company for no more campaign emails. Other mail (proposals, invoices) still goes.
+model ClientEmailOptOut {
+  id             String   @id @default(cuid())
+  organizationId String
+  email          String // lower case
+  via            String   @default("page") // one-click | page | office
+  campaignId     String?
+  createdAt      DateTime @default(now())
+
+  @@unique([organizationId, email])
+}
+
+/// What is known about a client's house, from free public records or typed in by the office.
+model ClientHouse {
+  clientId       String   @id
+  organizationId String
+  addressKey     String? // the address the facts were looked up for (lib/reportall addressKeyOf)
+  yearBuilt      Int?
+  livingSqft     Int?
+  storeys        Float?
+  lotAcres       Float?
+  roofSqft       Int?
+  source         String   @default("none") // hand | parcel | county | none (looked up, nothing found)
+  sourceNote     String? // which record answered
+  checkedAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([organizationId])
+}
+
+// TWO RECORDS OF ONE PERSON, FOLDED TOGETHER (part 1: duplicates found by phone and email; merging always asks
+// first). The log row keeps what the removed record said, so the merge can be read back later.
+model ClientMerge {
+  id             String   @id @default(cuid())
+  organizationId String
+  keptId         String
+  mergedId       String
+  mergedName     String
+  mergedEmail    String?
+  mergedPhone    String?
+  movedJson      String? // counts of what moved, by table
+  byUserId       String?
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, keptId])
+}
+
+// A CONTRACTOR'S BOOK BROUGHT OVER FROM ANOTHER PROGRAM (2026-11-16 — the owner: "move contractors' CRM base with clients
+// to JobFlex from other platforms like Housecall Pro"; lib/import). One row per import: where from, which files, what
+// came in. Every client, job and invoice it made carries its id (importId) — "Undo this import" takes exactly those
+// away — and a key from the other program's own number (importKey), so a file brought in twice adds nothing twice.
+// `filledJson`: clients already in JobFlex whose empty fields it filled ([{ id, fields: {email: "…"} }]) — an undo
+// empties them again where they still hold what it brought.
+model DataImport {
+  id             String    @id @default(cuid())
+  organizationId String
+  byUserId       String?
+  source         String // HOUSECALL_PRO | JOBBER | SERVICETITAN | WORKIZ | JOBNIMBUS | QUICKBOOKS | CONTACTS | OTHER
+  status         String    @default("RUNNING") // RUNNING | DONE | FAILED | UNDONE
+  filesJson      String? // [{ name, kind, rows }]
+  countsJson     String? // what came in (lib/import/plan PlanCounts)
+  filledJson     String?
+  createdAt      DateTime  @default(now())
+  undoneAt       DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+}
+
+// A CLIENT'S HISTORY FROM THE PROGRAM THEY CAME FROM (2026-11-16, lib/import): a past job, an invoice or an estimate as
+// the other program kept it — what, when, for how much, paid or not, by whom. Read by the client's own page (the
+// timeline, and the paid figure) only: it starts nothing and is in no other list.
+model ClientHistory {
+  id             String    @id @default(cuid())
+  organizationId String
+  clientId       String
+  importId       String?
+  importKey      String?
+  kind           String // JOB | INVOICE | ESTIMATE
+  number         String?
+  title          String
+  status         String?
+  amount         Float?
+  paid           Float?
+  due            Float?
+  date           DateTime?
+  by             String?
+  notes          String?
+  source         String // the program (DataImport.source)
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, clientId, date])
+  @@index([importId])
+  @@index([organizationId, importKey])
+}
+
+// "DO IT FOR ME" (2026-11-16 — CRM migration plan part 4; the owner: free for everyone, answered within 2 business
+// days, worked by the platform admins). A contractor sends the files their old program exported (into the private
+// store, under imports/<organizationId>/) with a note; a platform admin opens it in Admin → Imports, checks the columns
+// and brings it in for that company (it becomes a DataImport, `importId`, which the company can undo like its own).
+// The files are deleted from the store when it is done or cancelled (`filesDeletedAt`).
+model ImportRequest {
+  id             String    @id @default(cuid())
+  organizationId String
+  byUserId       String? // who asked (the owner, an admin or a manager of the company)
+  source         String // lib/import/sources ImportSource
+  note           String?
+  filesJson      String // [{ url, name, bytes, contentType, addedBy: "company" | "admin" }]
+  status         String    @default("NEW") // NEW | WORKING | DONE | CANCELED
+  workerId       String? // the platform admin who took it
+  importId       String? // the DataImport it became
+  reason         String? // why it was cancelled (the company is told)
+  dueAt          DateTime // 2 business days after it was asked (lib/import/requests dueBy)
+  createdAt      DateTime  @default(now())
+  doneAt         DateTime?
+  filesDeletedAt DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@index([status, dueAt])
+}
+
+// THE INBOX (Smart CRM part 2, 2026-11-08 — the plan doc "JobFlex Smart CRM — plan"): one thread per client.
+// The thread is the conversation's spine: who it is (a client when known — one thread per client — else the sender's
+// email or phone until someone links it), where it stands (OPEN · NEEDS_REPLY · WAITING on the client · CLOSED),
+// and what the AI read in the newest inbound message (aiReadJson, drawn by the page's "what this means" panel).
+// `replyToken` names the thread in our Reply-To address (c-<token>@<the receiving domain>), so a client's email
+// reply lands here without any login. Texts and desk calls stay in their own tables and are merged into the
+// thread's view by phone; ClientMessage holds what has no other home — inbound emails (body kept), replies sent
+// from the inbox, and portal notes.
+model ClientThread {
+  id             String   @id @default(cuid())
+  organizationId String
+  clientId       String?
+  leadId         String?
+  name           String
+  email          String?
+  phone          String?
+  replyToken     String   @unique @default(cuid())
+  status         String   @default("OPEN") // OPEN | NEEDS_REPLY | WAITING | CLOSED
+  urgent         Boolean  @default(false)
+  assignedToId   String?
+  unread         Int      @default(0)
+  lastAt         DateTime @default(now())
+  lastPreview    String?
+  lastDirection  String? // IN | OUT
+  lastChannel    String? // EMAIL | SMS | CALL | PORTAL | NOTE
+  aiReadJson     String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client?         @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  assignedTo   User?           @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
+  messages     ClientMessage[]
+
+  @@unique([organizationId, clientId])
+  @@index([organizationId, status, lastAt])
+  @@index([organizationId, lastAt])
+}
+
+model ClientMessage {
+  id              String   @id @default(cuid())
+  organizationId  String
+  threadId        String
+  direction       String // IN | OUT
+  channel         String // EMAIL | PORTAL | NOTE
+  fromAddr        String?
+  toAddr          String?
+  subject         String?
+  body            String
+  attachmentsJson String?
+  rawUrl          String?
+  externalId      String?  @unique
+  emailMessageId  String?
+  sentById        String?
+  aiReadJson      String?
+  status          String   @default("RECEIVED") // RECEIVED | SENT | FAILED
+  createdAt       DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  thread       ClientThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  sentBy       User?        @relation(fields: [sentById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, threadId, createdAt])
+}
+
+// THE PIPELINE'S HAND (Smart CRM part 3, 2026-11-08 — the plan doc). The board is worked out from leads and
+// proposals as they stand (lib/pipeline); this row keeps only what a person set on a card: a stage it was dragged
+// to (Negotiation has no event of its own), who owns it, when it should close, why it was lost. Keyed by the card —
+// "lead:<id>" or "proposal:<id>". An event later than `stageAt` (a proposal signed) wins over the hand.
+model DealState {
+  key            String    @id
+  organizationId String
+  stage          String?
+  stageAt        DateTime?
+  ownerId        String?
+  expectedClose  DateTime?
+  lostReason     String?
+  movedById      String?
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
 }
 
 model Tag {
@@ -526,7 +944,7 @@ model Lead {
   activities   ActivityEvent[]
   phoneCalls   AiPhoneCall[]
   appointments Appointment[]
-  bookings       Booking[]
+  bookings     Booking[]
 
   @@index([organizationId, status])
   @@index([assignedToId])
@@ -840,6 +1258,14 @@ model Proposal {
   // Automatic payment reminders for THIS proposal: true / false override the
   // company's reminder mode; null follows it (settings → payments).
   remindersOn       Boolean?
+  // THE PROPOSAL ROW (2026-11-10, the ProSmart gaps plan, part 4). `commissionPct`: this deal's sales commission, frozen
+  // (null = the owner's own percent on Membership). `canceledAt` / `cancelReason`: a SOLD job cancelled by the
+  // office — the status goes to DECLINED (out of sold work and money to collect) and Reopen puts it back.
+  // `callRepFirst`: the crew calls the rep before starting (a tricky build, something to explain).
+  commissionPct     Float?
+  canceledAt        DateTime?
+  cancelReason      String?
+  callRepFirst      Boolean   @default(false)
   // "Listen to this proposal" (2026-09-23): the spoken summary's cached audio
   // file and the hash of the script it was read from (lib/proposalAudio). A
   // price change moves the hash and the next play regenerates the audio.
@@ -848,22 +1274,22 @@ model Proposal {
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
-  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  owner        User?             @relation("ProposalOwner", fields: [ownerId], references: [id])
-  audio        ProposalAudio?
-  client       Client?           @relation(fields: [clientId], references: [id])
-  project      Project?          @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  lineItems    LineItem[]
-  discounts    Discount[]
-  installments Installment[]
-  invoices     Invoice[]
-  payments     Payment[]
-  activities   ActivityEvent[]
-  jobs         Job[]
-  changeOrders ChangeOrder[]
-  aiDraft      AiDraft?          @relation(fields: [aiDraftId], references: [id])
-  snapshots    PricingSnapshot[]
-  appointments Appointment[]
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  owner          User?             @relation("ProposalOwner", fields: [ownerId], references: [id])
+  audio          ProposalAudio?
+  client         Client?           @relation(fields: [clientId], references: [id])
+  project        Project?          @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  lineItems      LineItem[]
+  discounts      Discount[]
+  installments   Installment[]
+  invoices       Invoice[]
+  payments       Payment[]
+  activities     ActivityEvent[]
+  jobs           Job[]
+  changeOrders   ChangeOrder[]
+  aiDraft        AiDraft?          @relation(fields: [aiDraftId], references: [id])
+  snapshots      PricingSnapshot[]
+  appointments   Appointment[]
   reviewRequests ReviewRequest[]
 
   @@index([organizationId, status])
@@ -942,13 +1368,13 @@ model Discount {
 }
 
 model Installment {
-  id         String    @id @default(cuid())
-  proposalId String
-  label      String
-  amount     Float
-  isPercent  Boolean   @default(false)
-  dueDate    DateTime?
-  position   Int       @default(0)
+  id               String    @id @default(cuid())
+  proposalId       String
+  label            String
+  amount           Float
+  isPercent        Boolean   @default(false)
+  dueDate          DateTime?
+  position         Int       @default(0)
   // Payment-stage state (src/lib/paymentSchedule.ts is the only place that
   // derives money from these). UNPAID | PENDING (a checkout is open) | PAID |
   // WAIVED (proposal reached PAID before this stage was collected).
@@ -1018,6 +1444,9 @@ model Invoice {
   paidAt         DateTime?
   // The service plan this invoice bills (2026-09-22); null for a proposal invoice.
   servicePlanId  String?
+  // Money still owed when a contractor came over from another program (2026-11-16, lib/import).
+  importId       String?
+  importKey      String?
   createdAt      DateTime  @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -1027,28 +1456,30 @@ model Invoice {
 
   @@unique([organizationId, number])
   @@index([organizationId, status])
+  @@index([importId])
+  @@index([organizationId, importKey])
 }
 
 model Payment {
-  id             String    @id @default(cuid())
-  organizationId String
-  proposalId     String?
-  invoiceId      String?
-  clientId       String?
-  amount         Float
-  currency       String    @default("USD")
-  provider       String    @default("STRIPE") // STRIPE | SQUARE | MANUAL
-  status         String    @default("PENDING") // PENDING | PAID | PARTIAL | REFUNDED | PARTIALLY_REFUNDED | VOID
-  externalId     String? // Stripe checkout session id / Square order id — dedupe key
-  method         String? // card | us_bank_account | BANK_TRANSFER | CASH | CHECK | OTHER
-  paidAt         DateTime?
+  id                String    @id @default(cuid())
+  organizationId    String
+  proposalId        String?
+  invoiceId         String?
+  clientId          String?
+  amount            Float
+  currency          String    @default("USD")
+  provider          String    @default("STRIPE") // STRIPE | SQUARE | MANUAL
+  status            String    @default("PENDING") // PENDING | PAID | PARTIAL | REFUNDED | PARTIALLY_REFUNDED | VOID
+  externalId        String? // Stripe checkout session id / Square order id — dedupe key
+  method            String? // card | us_bank_account | BANK_TRANSFER | CASH | CHECK | OTHER
+  paidAt            DateTime?
   // Platform payments (contractor's own Stripe/Square via JobFlex). Money in
   // dollars like `amount`; the settle path is the only writer.
-  feeAmount         Float    @default(0) // JobFlex application fee
+  feeAmount         Float     @default(0) // JobFlex application fee
   netAmount         Float? // amount − feeAmount
   externalPaymentId String? // Stripe payment_intent / Square payment id — refunds key on this
-  livemode          Boolean  @default(true)
-  refundedAmount    Float    @default(0)
+  livemode          Boolean   @default(true)
+  refundedAmount    Float     @default(0)
   scheduleVersion   Int? // Proposal.scheduleVersion the checkout was minted under
   meta              String? // JSON: {orphan, unappliedMinor, duplicate, note}
   // Key-joined Stripe: the fee can't ride inside the charge, so it is billed
@@ -1056,7 +1487,7 @@ model Payment {
   // that happened. Null on a key-joined payment = accrued in the ledger only
   // (no subscription customer to bill), for the operator to collect by hand.
   feeInvoiceItemId  String?
-  createdAt      DateTime  @default(now())
+  createdAt         DateTime  @default(now())
 
   organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   proposal     Proposal?     @relation(fields: [proposalId], references: [id])
@@ -1084,9 +1515,9 @@ model PaymentConnection {
 
   stripeAccountId        String?
   stripeLivemode         Boolean?
-  stripeChargesEnabled   Boolean @default(false)
-  stripeDetailsSubmitted Boolean @default(false)
-  stripeAchEnabled       Boolean @default(false)
+  stripeChargesEnabled   Boolean  @default(false)
+  stripeDetailsSubmitted Boolean  @default(false)
+  stripeAchEnabled       Boolean  @default(false)
   // "Paste an API key" join: the contractor's secret (sk_) or restricted (rk_)
   // key, AES-GCM at rest. Present = this row charges with the key itself;
   // JobFlex's cut is billed separately (Payment.feeInvoiceItemId).
@@ -1100,13 +1531,13 @@ model PaymentConnection {
   stripeWebhookId        String?
   stripeWebhookSecretEnc String?
 
-  squareMerchantId      String?
-  squareLocationId      String?
-  squareLocationName    String?
-  squareAccessTokenEnc  String?
-  squareRefreshTokenEnc String?
-  squareTokenExpiresAt  DateTime?
-  squareEnv             String? // sandbox | production at connect time
+  squareMerchantId             String?
+  squareLocationId             String?
+  squareLocationName           String?
+  squareAccessTokenEnc         String?
+  squareRefreshTokenEnc        String?
+  squareTokenExpiresAt         DateTime?
+  squareEnv                    String? // sandbox | production at connect time
   // "Paste an access token" join (2026-09-13): the seller's own personal
   // access token from their Square developer app — no refresh token, no
   // expiry, and no app fee (that needs the platform app), so JobFlex's cut is
@@ -1152,26 +1583,45 @@ model PaymentConnection {
 // ─────────────────────────────────────────────
 
 model Job {
-  id             String    @id @default(cuid())
-  organizationId String
-  clientId       String?
-  proposalId     String?
-  projectId      String?
-  title          String
-  status         String    @default("SCHEDULED")
-  scopeOfWork    String? // seeded from the linked proposal's scope; shown above notes on the job
+  id                  String    @id @default(cuid())
+  organizationId      String
+  clientId            String?
+  proposalId          String?
+  projectId           String?
+  title               String
+  status              String    @default("SCHEDULED")
+  scopeOfWork         String? // seeded from the linked proposal's scope; shown above notes on the job
   // When the crew marked the pick list loaded from the warehouse (2026-09-20).
-  materialsLoadedAt DateTime?
-  notes          String?
-  startsAt       DateTime?
-  endsAt         DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  materialsLoadedAt   DateTime?
+  notes               String?
+  startsAt            DateTime?
+  endsAt              DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  // REPAIRS AND COME-BACKS (2026-11-09, the ProSmart gaps plan, part 2). A repair is a real crew job — kind REPAIR —
+  // sent back to the house of the job that came back (`repairOfId`): the crew is texted, it lands on their schedule
+  // and the calendar, and it closes with the same Done as any job. It never carries the proposal (the contract
+  // stays the original job's); its crew pay and receipts count against the original job's profit (lib/jobCost).
+  // `repairReasons` = JSON string[] of lib/repairs/shared reason keys; `repairCause` WORKMANSHIP | PRODUCT | CLIENT
+  // (null = not sure) — only "our work" counts against the crew who did the job; `repairBillable` + `repairCharge`
+  // = the client pays, through a change order on the original contract (`repairChangeOrderId`). WORK | REPAIR.
+  kind                String    @default("WORK")
+  repairOfId          String?
+  repairReasons       String?
+  repairCause         String?
+  repairBillable      Boolean   @default(false)
+  repairCharge        Float?
+  repairChangeOrderId String?
+  // A job brought over from another program (2026-11-16, lib/import): the import, and its number there.
+  importId            String?
+  importKey           String?
 
   organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   client         Client?         @relation(fields: [clientId], references: [id])
   proposal       Proposal?       @relation(fields: [proposalId], references: [id])
   project        Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  repairOf       Job?            @relation("JobRepairs", fields: [repairOfId], references: [id], onDelete: SetNull)
+  repairs        Job[]           @relation("JobRepairs")
   events         JobEvent[]
   assignments    JobAssignment[]
   photos         JobPhoto[]
@@ -1181,9 +1631,16 @@ model Job {
   conversation   Conversation?
   changeOrders   ChangeOrder[]
   reviewRequests ReviewRequest[]
+  crewHours      CrewHours[]
+  flags          JobFlag[]
+  punchItems     PunchItem[]
 
   @@index([organizationId, status])
   @@index([projectId])
+  @@index([repairOfId])
+  @@index([organizationId, kind])
+  @@index([importId])
+  @@index([organizationId, importKey])
 }
 
 model JobEvent {
@@ -1235,6 +1692,7 @@ model WorkerProfile {
   organization           Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   assignments            JobAssignment[]
   appointmentAssignments AppointmentAssignment[]
+  hours                  CrewHours[]
 
   @@index([organizationId])
   @@index([lastSeenAt])
@@ -1283,6 +1741,9 @@ model WorkDay {
   note           String?
   // worker | office — who opened it.
   source         String    @default("worker")
+  // The weather the day it was opened, noted by itself from the job's address ("48–61°F, light rain") — the
+  // crew build, 2026-11-05 (lib/weather). Null when nothing could be read.
+  weather        String?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
@@ -1295,13 +1756,13 @@ model WorkDay {
 }
 
 model JobPhoto {
-  id        String   @id @default(cuid())
-  jobId     String
-  url       String
-  kind      String   @default("BEFORE")
-  caption   String?
-  analysis  String? // JSON-encoded vision output
-  createdAt DateTime @default(now())
+  id           String    @id @default(cuid())
+  jobId        String
+  url          String
+  kind         String    @default("BEFORE")
+  caption      String?
+  analysis     String? // JSON-encoded vision output
+  createdAt    DateTime  @default(now())
   // Stage A (2026-09-30): the columns behind the crew's gallery. Older rows
   // leave them null and are read as before (the analysis JSON marks a video).
   uploadedById String?
@@ -1312,26 +1773,30 @@ model JobPhoto {
   bytes        Int?
   // Set when the crew edits the caption after upload ("edited" mark).
   editedAt     DateTime?
+  // Chosen for the client's project page (the client build, 2026-11-06): the office picks which photos the
+  // homeowner sees; null = theirs alone.
+  sharedAt     DateTime?
 
-  job     Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
-  workDay WorkDay? @relation(fields: [workDayId], references: [id], onDelete: SetNull)
+  job       Job        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  workDay   WorkDay?   @relation(fields: [workDayId], references: [id], onDelete: SetNull)
+  punchItem PunchItem?
 
   @@index([workDayId])
 }
 
 model JobExpense {
-  id         String   @id @default(cuid())
+  id             String    @id @default(cuid())
   // Null for a purchase FOR STOCK (stage D, 2026-09-30): the money is the
   // company's the day it is spent and the warehouse's value; it reaches a job
   // only when the stock is issued to it (InventoryMovement PICKED / USED at
   // its unitCost). A receipt for a job is purpose JOB with its jobId.
-  jobId      String?
-  category   String
-  amount     Float
-  note       String?
-  receiptUrl String?
-  ocrJson    String? // JSON-encoded OCR output
-  createdAt  DateTime @default(now())
+  jobId          String?
+  category       String
+  amount         Float
+  note           String?
+  receiptUrl     String?
+  ocrJson        String? // JSON-encoded OCR output
+  createdAt      DateTime  @default(now())
   // Stage A (2026-09-30): a worker's receipt is SUBMITTED and counts nowhere
   // until the owner or a manager APPROVES it (or REJECTS it with a reason);
   // REIMBURSED marks the money handed back to a worker who paid from their
@@ -1490,6 +1955,11 @@ model FollowUpRule {
   isDefault      Boolean @default(false)
   /// Which starter rule this row is (DEFAULT_RULES key); null on the owner's own rules.
   defaultKey     String?
+  /// Who sends (Smart CRM part 4, lib/followUps/agent): AUTO = on its own · ASK = the draft waits for a person's
+  /// OK · SUGGEST = only a reminder to follow up. Existing rules stay AUTO.
+  mode           String  @default("AUTO")
+  /// STANDARD = the fixed copy (lib/followUps/copy) · AI = written for this client from their history.
+  words          String  @default("STANDARD")
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
@@ -1504,6 +1974,19 @@ model FollowUp {
   completedAt    DateTime?
   note           String?
   templateId     String? // EmailTemplate chosen by the rule that scheduled this
+  /// Stamped from the rule when queued (Smart CRM part 4), so editing the rule never changes a queued row.
+  mode           String    @default("AUTO")
+  words          String    @default("STANDARD")
+  /// QUEUED = waiting for its time · READY = due, waiting for a person (ASK / SUGGEST).
+  state          String    @default("QUEUED")
+  draftSubject   String?
+  draftBody      String?
+  draftChannel   String?
+  /// "ai" | "rules" | "person" — who wrote the draft.
+  draftBy        String?
+  readyAt        DateTime?
+  /// Why it is held or was pushed back, in plain words (shown on the queue row).
+  reason         String?
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
@@ -1648,13 +2131,17 @@ model SupportTicket {
   @@index([lastMessageAt])
 }
 
-// ── Why a plan was cancelled (owner, 2026-10-20) ────────────────────────────
-// One row per cancellation booked from Settings → Billing → Manage
-// subscription → … → "Cancel <plan>?" (actions/billing cancelSubscription),
-// where the owner must tick at least one reason. `reasons` is a JSON array of
-// lib/cancelFeedback keys; `otherText` is the "Other" box (3–500 chars) and
-// null otherwise. `plan` and `periodEnd` are as they stood when it was booked.
-// Read by /admin/cancellations and the /admin/users sheet.
+// ── Why a plan was cancelled (owner, 2026-10-20; the question tree 2026-11-09) ──
+// One row per cancellation booked from the Subscription page → "Cancel
+// subscription" → the questions → Before you go → "Cancel <plan>?"
+// (actions/billing cancelSubscription), and per platform admin's cancel
+// (lib/adminCancel, reasons ["admin"]). `path` is the main reason (A1 no time,
+// A2 tools, A3 something else — lib/cancelTree) and `answersJson` the whole
+// answer; both null on rows from before 2026-11-09. `reasons` keeps the flat
+// lib/cancelFeedback keys, `otherText` the main "Other" box. `wantsFollowUp`
+// = "Yes — email me when it's fixed" with its box on; `followUpEmail` is the
+// owner's address then. `plan` and `periodEnd` are as they stood when it was
+// booked. Read by /admin/cancellations and the /admin/users sheet.
 model CancellationFeedback {
   id             String    @id @default(cuid())
   organizationId String
@@ -1662,6 +2149,10 @@ model CancellationFeedback {
   plan           String
   reasons        String    @default("[]")
   otherText      String?
+  path           String?
+  answersJson    String?
+  wantsFollowUp  Boolean   @default(false)
+  followUpEmail  String?
   periodEnd      DateTime?
   createdAt      DateTime  @default(now())
 
@@ -1672,7 +2163,7 @@ model CancellationFeedback {
   @@index([createdAt])
 }
 
-// ── More trial days, asked from "Before you go" (owner, 2026-10-20) ─────────
+// ── More trial days, asked from the cancel questions (owner, 2026-10-20) ─────
 // Offered only while the plan is on its trial or the trial ended at most 14
 // days ago (lib/trialExtension). One PENDING row per organization at a time.
 // status: PENDING | APPROVED | DENIED. A platform admin decides in
@@ -1696,6 +2187,9 @@ model TrialExtensionRequest {
   decisionNote   String?
   decidedBy      String?
   decidedAt      DateTime?
+  // Asked from the cancel questions (2026-11-09): what got in the way and
+  // what they wanted to try (lib/cancelTree A1); null otherwise.
+  answersJson    String?
   createdAt      DateTime  @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -1872,43 +2366,43 @@ model Specialty {
 // ─────────────────────────────────────────────
 
 model ChangeOrder {
-  id             String    @id @default(cuid())
-  organizationId String
+  id                String    @id @default(cuid())
+  organizationId    String
   // A change order amends a contract. It attaches to either a Job (legacy) or a
   // Proposal (the contract itself) — exactly one is set, enforced in the action.
-  jobId          String?
-  proposalId     String?
-  title          String
-  description    String?
-  amount         Float // signed pre-tax delta: positive adds, negative reduces (legacy readers)
-  status         String    @default("DRAFT") // DRAFT | SENT | APPROVED | DECLINED | VOID
-  publicToken    String    @unique @default(cuid())
-  sentAt         DateTime?
-  approvedAt     DateTime?
-  declinedAt     DateTime?
-  approvedIp     String?
+  jobId             String?
+  proposalId        String?
+  title             String
+  description       String?
+  amount            Float // signed pre-tax delta: positive adds, negative reduces (legacy readers)
+  status            String    @default("DRAFT") // DRAFT | SENT | APPROVED | DECLINED | VOID
+  publicToken       String    @unique @default(cuid())
+  sentAt            DateTime?
+  approvedAt        DateTime?
+  declinedAt        DateTime?
+  approvedIp        String?
   // ── Itemized change orders (2026-09-13). All nullable: a row from before
   // this carries only `amount`, and an APPROVED row with `total` null was
   // already folded into its proposal's total by the old approval code, so the
   // contract-total derivation (lib/contractTotal) excludes it. ──
-  number         Int? // per proposal: "CO #2"
-  kind           String? // change-order type key: plywood_sheathing | custom | an org-authored key
-  linesJson      String? // [{ key, name, quantity, unit, unitPrice, kind: material|labor, meta }]
-  taxable        Boolean   @default(true)
-  taxRate        Float? // copied from the proposal at send — a later rate edit cannot move a sent order
-  taxTotal       Float?
-  total          Float? // amount + taxTotal, rounded to cents; the installment an approval creates
-  photosJson     String?   @default("[]") // [{ id, url, caption }] on Blob
-  reason         String? // why the client is paying more — shown on the client page
-  approvedName   String? // the client's typed full name (lightweight e-sign)
-  approvedVia    String? // client | in_person
-  approvedByUserId String? // the staff member who recorded an in-person approval
+  number            Int? // per proposal: "CO #2"
+  kind              String? // change-order type key: plywood_sheathing | custom | an org-authored key
+  linesJson         String? // [{ key, name, quantity, unit, unitPrice, kind: material|labor, meta }]
+  taxable           Boolean   @default(true)
+  taxRate           Float? // copied from the proposal at send — a later rate edit cannot move a sent order
+  taxTotal          Float?
+  total             Float? // amount + taxTotal, rounded to cents; the installment an approval creates
+  photosJson        String?   @default("[]") // [{ id, url, caption }] on Blob
+  reason            String? // why the client is paying more — shown on the client page
+  approvedName      String? // the client's typed full name (lightweight e-sign)
+  approvedVia       String? // client | in_person
+  approvedByUserId  String? // the staff member who recorded an in-person approval
   approvedUserAgent String?
-  declineReason  String?
-  createdByUserId String?
-  voidedAt       DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  declineReason     String?
+  createdByUserId   String?
+  voidedAt          DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   job          Job?         @relation(fields: [jobId], references: [id], onDelete: Cascade)
@@ -2282,30 +2776,1037 @@ model UnavailabilityException {
 // ─────────────────────────────────────────────
 
 model Project {
-  id             String    @id @default(cuid())
-  organizationId String
-  name           String
-  description    String?
-  status         String    @default("ACTIVE") // ACTIVE | ON_HOLD | COMPLETED | ARCHIVED
-  startsAt       DateTime?
-  endsAt         DateTime?
-  budget         Float     @default(0)
+  id              String    @id @default(cuid())
+  organizationId  String
+  name            String
+  description     String?
+  status          String    @default("ACTIVE") // ACTIVE | ON_HOLD | COMPLETED | ARCHIVED
+  startsAt        DateTime?
+  endsAt          DateTime?
+  budget          Float     @default(0)
   // The client the project is for (owner, 2026-09-18: "move the client to
   // the project … keep all his proposals under the same project"). Optional:
   // projects made before this, and multi-client builds, carry none.
-  clientId       String?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  clientId        String?
+  // REMODEL (every project made before 2026-11-07) or NEW_BUILD — the plan "Projects: Remodel and New construction"
+  // (lib/projectKind): the templates, the questions at the start and, as the plan ships, the gates and the money.
+  kind            String    @default("REMODEL")
+  // The questions asked when the project is made, as JSON (lib/projectKind parseAnswers): the client lives there
+  // during a remodel; the template the stages came from.
+  answersJson     String?
+  // The project's own number, counted per company from 1001 ("#1042") — the stages build (2026-11-05).
+  // Null on a project made before then until the one-time numbering (prisma/sql/prod-2026-11-05-project-stages.sql).
+  number          Int?
+  // Set when the AI drafted the stages from the proposal lines and nobody has kept or edited them yet; the
+  // card shows "Drafted by AI" with Keep until then (lib/projectStages).
+  stagesDraftedAt DateTime?
+  // THE FINISH LINE (the timeline build, 2026-11-06): the client's sign-off (who, when), the warranty's last day,
+  // and the day the office called the project finished (status COMPLETED). Each a step on the project's Finish
+  // line card; the review ask and the final payment are read from the proposals (lib/projectFinish).
+  signedOffAt     DateTime?
+  signedOffBy     String?
+  warrantyUntil   DateTime?
+  finishedAt      DateTime?
+  // WHO IT IS FOR, AND THE MONEY (2026-11-07, the plan "Projects: Remodel and New construction", part 5,
+  // lib/projectMoneyPlan): CLIENT — the client has a budget and the contractor earns a margin or a fee — or SELF, a
+  // spec house or the contractor's own home, a cost tracker with no margin. moneyMode: PROJECT_MARGIN | JOB_MARGIN |
+  // COST_PLUS | NONE; marginPct the margin (or the cost-plus fee) in percent; feeAmount a fixed cost-plus fee;
+  // salePrice a spec house's, which its profit shows against. Every project made before this: for a client, no mode.
+  forWhom         String    @default("CLIENT")
+  moneyMode       String    @default("NONE")
+  marginPct       Float?
+  feeAmount       Float?
+  salePrice       Float?
+  // THE LOT (2026-11-07, the plan "Projects: Remodel and New construction", part 4): a new build's parcel record
+  // (number, zoning, setbacks, acreage, flood zone), the utilities at the street and the permits with their numbers
+  // and expiry, as JSON (lib/projectPhases parseLot). Null on a remodel.
+  lotJson         String?
+  // THE CLIENT'S PAGE (the client build, 2026-11-06): the homeowner's link key (/p/<token>, made the first time the
+  // office shares the project), when it was first shared, and when the last update went to them (lib/projectClient).
+  publicToken     String?   @unique
+  sharedAt        DateTime?
+  updateSentAt    DateTime?
+  // THE LENDER'S PAGE (2026-11-08, the plan "Projects: Remodel and New construction", part 7, lib/projectClient): a
+  // read-only link key (/l/<token>) with the draws and their bundles, the inspections and the photos the office chose;
+  // made from the Payments card's Draws. Null until then.
+  lenderToken     String?   @unique
+  lenderSharedAt  DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
-  organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  client       Client?               @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client?             @relation(fields: [clientId], references: [id], onDelete: SetNull)
   jobs         Job[]
   proposals    Proposal[]
   budgetLines  ProjectBudgetLine[]
   expenses     ProjectExpense[]
+  stages       ProjectStage[]
+  tasks        ProjectTask[]
+  materials    ProjectMaterial[]
+  orders       ProjectOrder[]
+  flags        JobFlag[]
+  inspections  ProjectInspection[]
+  punchItems   PunchItem[]
+  files        ProjectFile[]
+  subQuotes    ProjectSubQuote[]
+  subRequests  SubRequest[]
+  subDocuments SubDocument[]
+  subcontracts Subcontract[]
+  subInvoices  SubInvoice[]
+  subPayments  SubPayment[]
+  subCardPayments SubCardPayment[]
+  selections   ProjectSelection[]
+  phases       ProjectPhase[]
+  draws        ProjectDraw[]
 
+  @@unique([organizationId, number])
   @@index([organizationId])
   @@index([clientId])
+}
+
+// A STAGE OF A PROJECT (the stages build, 2026-11-05) — "Footings", "Framing", "Decking and railings": the
+// remodel's order of work, from a trade template (lib/projectStages/templates) or drafted by the AI from the
+// proposal lines. % done = the done stages' weight over all stages' weight (an active stage counts its ticked
+// tasks' share), so framing counts more than cleanup. Dates are DAYS (UTC midnight, like Project.startsAt).
+// Status: PLANNED | ACTIVE | DONE (lib/prismaEnums StageStatus).
+model ProjectStage {
+  id        String    @id @default(cuid())
+  projectId String
+  name      String
+  position  Int       @default(0)
+  status    String    @default("PLANNED")
+  startsAt  DateTime?
+  endsAt    DateTime?
+  doneAt    DateTime?
+  doneById  String?
+  // The stage's share of the work (its cost share from the template; 1 for a hand-added stage).
+  weight    Float     @default(1)
+  // NEW CONSTRUCTION (2026-11-07, part 4): the phase the stage belongs to, the lane it is drawn in on the Timeline
+  // (null = the house; "Site", "Shop" run beside it), and the stage it cannot start before — "Shift the rest" moves
+  // only what depends on the slipped stage (lib/projectTimeline shiftPlan). All null on a remodel's stages.
+  phaseId   String?
+  lane      String?
+  afterId   String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  project      Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  phase        ProjectPhase?       @relation(fields: [phaseId], references: [id], onDelete: SetNull)
+  after        ProjectStage?       @relation("StageAfter", fields: [afterId], references: [id], onDelete: SetNull)
+  dependents   ProjectStage[]      @relation("StageAfter")
+  tasks        ProjectTask[]
+  materials    ProjectMaterial[]
+  orders       ProjectOrder[]
+  inspections  ProjectInspection[]
+  subQuotes    ProjectSubQuote[]
+  subRequests  SubRequest[]
+  subcontracts Subcontract[]
+  selections   ProjectSelection[]
+
+  @@index([projectId, position])
+  @@index([phaseId])
+}
+
+// THE PHASES OF A NEW BUILD (2026-11-07, the plan "Projects: Remodel and New construction", part 4): land →
+// design → permits → site work → foundation → framing and dry-in → rough-ins → insulation and drywall → finishes →
+// final and keys, plus a Shop lane when there is one (lib/projectPhases). Each groups its stages, carries its share
+// of the work and its gate (the county's inspections on its stages, the client's word or the lender's) and the lead
+// times it is known for; `budget` and `margin` are part 5's (the money). A remodel has none.
+model ProjectPhase {
+  id             String   @id @default(cuid())
+  organizationId String
+  projectId      String
+  // LAND | DESIGN | PERMITS | SITE | FOUNDATION | FRAME | ROUGH | DRYWALL | FINISHES | FINAL | SHOP
+  key            String
+  name           String
+  position       Int      @default(0)
+  share          Float    @default(0)
+  // INSPECTION | CLIENT | LENDER
+  gateKind       String   @default("CLIENT")
+  gateWords      String?
+  lane           String?
+  // The lead times, as JSON [{ what, days }].
+  leadsJson      String?
+  budget         Float?
+  margin         Float?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  project  Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stages   ProjectStage[]
+  expenses ProjectExpense[]
+  draws    ProjectDraw[]
+
+  @@index([projectId, position])
+}
+
+// DRAWS (2026-11-07, the plan "Projects: Remodel and New construction", part 6): a lender's draw on a new build —
+// its number and name, the phase whose close releases it (by key, and the row when it exists), its percent of the
+// loan and its dollars, PLANNED → REQUESTED → FUNDED with the days and what was funded, the retainage held back until
+// the final, and the bundle sent with the request (the inspections passed, the photos, % done, what was spent) as
+// JSON (lib/projectDraws). A remodel has none.
+model ProjectDraw {
+  id             String    @id @default(cuid())
+  organizationId String
+  projectId      String
+  phaseId        String?
+  afterPhase     String?
+  number         Int       @default(1)
+  name           String
+  pct            Float     @default(0)
+  amount         Float     @default(0)
+  // PLANNED | REQUESTED | FUNDED
+  status         String    @default("PLANNED")
+  retainagePct   Float     @default(10)
+  requestedAt    DateTime?
+  fundedAt       DateTime?
+  fundedAmount   Float?
+  snapshotJson   String?
+  note           String?
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  project Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  phase   ProjectPhase? @relation(fields: [phaseId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, number])
+}
+
+// A TASK INSIDE A STAGE — "Set joists, east side", ticked on the desk or the crew's phone. `photoNeeded`: the
+// task wants a photo when it is ticked (the crew's phone asks for it in part 3). Done = doneAt set.
+model ProjectTask {
+  id          String    @id @default(cuid())
+  projectId   String
+  stageId     String
+  title       String
+  position    Int       @default(0)
+  photoNeeded Boolean   @default(false)
+  doneAt      DateTime?
+  doneById    String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  project Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage   ProjectStage @relation(fields: [stageId], references: [id], onDelete: Cascade)
+
+  @@index([stageId, position])
+  @@index([projectId])
+}
+
+// AN INSPECTION ON A PROJECT (the timeline build, 2026-11-06) — "Rough-in inspection, Tue Nov 12, have ready: the
+// permit card, the ladder". On a stage when it belongs to one (drawn on that stage's bar), dated as a DAY (UTC
+// midnight), with what to have ready for the inspector. Result: PENDING | PASSED | FAILED, with a note. `isFinal`
+// marks the final inspection — the first step of the project's finish line (lib/projectFinish).
+model ProjectInspection {
+  id             String    @id @default(cuid())
+  organizationId String
+  projectId      String
+  stageId        String?
+  name           String
+  // THE GATE (2026-11-07, the plan "Projects: Remodel and New construction", part 3): `kind` is the inspection's
+  // key in lib/projectGates (FRAMING, ROUGH_IN, FINAL…; the name is the county's words, editable), null on one typed
+  // free; `gate` holds the stage it is on — the stage cannot be marked done until this passes (the card, the crew's
+  // page and the Operator all refuse). Templates add their inspections as gates; the office can turn one off.
+  kind           String?
+  gate           Boolean   @default(false)
+  date           DateTime?
+  readyNote      String?
+  isFinal        Boolean   @default(false)
+  result         String    @default("PENDING")
+  resultNote     String?
+  resultAt       DateTime?
+  resultById     String?
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  project Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage   ProjectStage? @relation(fields: [stageId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, date])
+  @@index([organizationId, date])
+}
+
+// A PUNCH-LIST ITEM (the timeline build, 2026-11-06) — "Touch up the paint by the pantry door": the small things
+// left at the end, ticked off by the office or by the crew from the job's board, each with an "after" photo when
+// one is taken (the JobPhoto, kind AFTER, on the job the item was done from). Done = doneAt set.
+model PunchItem {
+  id             String    @id @default(cuid())
+  organizationId String
+  projectId      String
+  jobId          String?
+  note           String
+  position       Int       @default(0)
+  doneAt         DateTime?
+  doneById       String?
+  photoId        String?   @unique
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  project Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  job     Job?      @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  photo   JobPhoto? @relation(fields: [photoId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, position])
+  @@index([jobId])
+}
+
+// A FILE ON A PROJECT (the client build, 2026-11-06) — the contract, the permit, the plans, the warranty, an
+// invoice: uploaded into the private store (lib/media/privateStore, read through a signed link) or a link to
+// where it lives (Google Drive, the county's permit portal). `kind`: CONTRACT | PERMIT | PLAN | WARRANTY |
+// INVOICE | OTHER. `clientVisible` puts it on the homeowner's page; the crew sees every file, read-only.
+// CONTRACTORS (2026-11-07, the plan "Projects: Remodel and New construction", part 2): the company's subs — the
+// list a project asks for quotes from. A contractor is a business contact, never a user.
+model Contractor {
+  id                String            @id @default(cuid())
+  organizationId    String
+  name              String
+  company           String?
+  // One of lib/tradeTypes, or the company's own word.
+  trade             String?
+  phone             String?
+  email             String?
+  license           String?
+  insuranceUntil    DateTime?
+  notes             String?
+  // THE DIRECTORY (2026-11-08, the subcontractors plan, part 1): the profile the company keeps on a sub — who to
+  // talk to, where they are and work, their other trades (JSON string[]), the license's state (by hand now, from
+  // the state register in part 3), the insurance's carrier and policy beside its expiry, the bond, the W-9, where
+  // the contact came from (MINE | NETWORK | SEARCH), Google's place id when found by search, and a texts opt-out.
+  contactName       String?
+  website           String?
+  address           String?
+  serviceAreas      String?
+  tradesJson        String?
+  // UNKNOWN | ACTIVE | EXPIRED | SUSPENDED | NONE
+  licenseStatus     String            @default("UNKNOWN")
+  licenseVerifiedAt DateTime?
+  licenseSource     String?
+  insuranceCarrier  String?
+  insurancePolicy   String?
+  bondAmount        Float?
+  bondUntil         DateTime?
+  // NONE | REQUESTED | ON_FILE
+  w9Status          String            @default("NONE")
+  w9DocumentId      String?
+  source            String            @default("MINE")
+  placeId           String?
+  // Part 3: the state register's last word on this sub (status, specialties, bond, insurance, UBI, principal) and
+  // when it was checked — lib/subFinder verifies by hand and nightly.
+  registerJson      String?
+  registerCheckedAt DateTime?
+  textsOptOut       Boolean           @default(false)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  organization      Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  quotes            ProjectSubQuote[]
+  documents         SubDocument[]
+  subcontracts      Subcontract[]
+  invoices          SubInvoice[]
+  payments          SubPayment[]
+  payoutAccounts    SubPayoutAccount[]
+  cardPayments      SubCardPayment[]
+
+  @@index([organizationId, name])
+}
+
+// A quote asked of a contractor for a stage's work, through its award and its invoice (lib/projectSubs). The
+// contractor answers on their own page, /q/<publicToken>, with no sign-in: the price and a note, later the invoice.
+// Since part 1 of the subcontractors plan (2026-11-08) a row is one RECIPIENT of a SubRequest: it carries the sent,
+// viewed and expiry stamps, and every price the sub sends is a SubQuoteVersion (the row's `amount`/`note` mirror the
+// current one, so the older readers keep working).
+model ProjectSubQuote {
+  id                String            @id @default(cuid())
+  organizationId    String
+  projectId         String
+  stageId           String?
+  contractorId      String
+  number            Int               @default(1)
+  scope             String
+  // ASKED (sent) | VIEWED | QUOTED | REVISION (a revision asked) | AWARDED | DECLINED | EXPIRED | CANCELLED | INVOICED | PAID
+  status            String            @default("ASKED")
+  dueBy             DateTime?
+  askedAt           DateTime          @default(now())
+  amount            Float?
+  note              String?
+  quotedAt          DateTime?
+  awardedAt         DateTime?
+  declinedAt        DateTime?
+  invoiceAmount     Float?
+  invoiceUrl        String?
+  invoicedAt        DateTime?
+  paidAt            DateTime?
+  // The Subcontractors expense "Mark paid" logged on the project.
+  expenseId         String?
+  publicToken       String            @unique @default(cuid())
+  // The request (part 1): the SubRequest this recipient belongs to, the stamps, the versions and the review words.
+  requestId         String?
+  sentAt            DateTime?
+  viewedAt          DateTime?
+  expiresAt         DateTime?
+  currentVersionId  String?
+  approvedVersionId String?
+  declineReason     String?
+  revisionNote      String?
+  // Part 2: the one "reply by tomorrow" reminder the sweep sends (lib/subQuotes/sweep).
+  remindedAt        DateTime?
+  createdById       String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  project           Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage             ProjectStage?     @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  contractor        Contractor        @relation(fields: [contractorId], references: [id], onDelete: Cascade)
+  request           SubRequest?       @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  versions          SubQuoteVersion[]
+  inboundEmails     InboundEmail[]
+  contracts         Subcontract[]
+  invoices          SubInvoice[]
+  payments          SubPayment[]
+
+  @@index([projectId, status])
+  @@index([organizationId, status])
+  @@index([requestId])
+}
+
+// THE REQUEST FOR QUOTES (2026-11-08, the subcontractors plan, part 1, lib/projectSubs): what the office sends one or
+// several subs about a stage's work — a company-wide number ("RFQ-1042"), the trade, the scope, a description,
+// materials and labor words, the dates, the deadline, instructions, and the files attached (project Files by id in
+// `fileIdsJson`; drawings uploaded for it are SubDocuments with `requestId`). Each sub asked is a ProjectSubQuote.
+model SubRequest {
+  id             String            @id @default(cuid())
+  organizationId String
+  projectId      String
+  stageId        String?
+  number         Int
+  trade          String?
+  title          String
+  scope          String
+  description    String?
+  materials      String?
+  labor          String?
+  fileIdsJson    String?
+  startsAt       DateTime?
+  endsAt         DateTime?
+  dueBy          DateTime?
+  instructions   String?
+  // Part 2: the AI's two-sentence comparison of the quotes on this request, with the versions it read (lib/subQuotes).
+  compareJson    String?
+  comparedAt     DateTime?
+  // DRAFT | SENT | CLOSED | CANCELLED
+  status         String            @default("SENT")
+  sentAt         DateTime?
+  createdById    String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project        Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage          ProjectStage?     @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  recipients     ProjectSubQuote[]
+  documents      SubDocument[]
+
+  @@unique([organizationId, number])
+  @@index([projectId, status])
+}
+
+// ONE PRICE A SUB SENT (2026-11-08, part 1): a version on its recipient row — the amount, a note, the document it
+// came with, where it came from (PORTAL = their page, UPLOAD = the office on their behalf, EMAIL and SMS in part 2),
+// the AI's read of the document and its review (part 2), and whether this is the version that was approved. An
+// original is never overwritten: a new price is a new version.
+model SubQuoteVersion {
+  id             String          @id @default(cuid())
+  organizationId String
+  quoteId        String
+  version        Int
+  amount         Float?
+  note           String?
+  documentId     String?
+  source         String          @default("PORTAL")
+  submittedAt    DateTime        @default(now())
+  submittedById  String?
+  extractedJson  String?
+  extractedAt    DateTime?
+  // NONE (nothing to read) | PENDING (a document landed, the read is queued) | READ (the AI's figures wait for a
+  // person) | REVIEWED (Use these pressed) | REJECTED (the person said the read is wrong) | FAILED (two tries)
+  reviewStatus   String          @default("NONE")
+  reviewedById   String?
+  reviewedAt     DateTime?
+  // Part 2: how many times the reader tried, and the last error's words.
+  readAttempts   Int             @default(0)
+  readError      String?
+  approved       Boolean         @default(false)
+  createdAt      DateTime        @default(now())
+  quote          ProjectSubQuote @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  document       SubDocument?    @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  contracts      Subcontract[]
+
+  @@unique([quoteId, version])
+  @@index([organizationId, submittedAt])
+}
+
+// A SUBCONTRACTOR DOCUMENT (2026-11-08, part 1, lib/subDocs): an estimate, later an invoice, a contract, a lien
+// waiver, an insurance certificate, a W-9, a drawing attached to a request — in the private store, read through a
+// signed link or the sub's token, never a permanent URL. `sha256` finds the same file sent twice; `scanStatus` is
+// the malware scan's word once a scanner exists (PENDING | CLEAN | FLAGGED | SKIPPED).
+model SubDocument {
+  id              String            @id @default(cuid())
+  organizationId  String
+  projectId       String?
+  contractorId    String?
+  requestId       String?
+  // Part 2: the email it arrived in, when it came by email.
+  inboundEmailId  String?
+  // QUOTE | INVOICE | CONTRACT | WAIVER | INSURANCE | W9 | PLAN | OTHER
+  kind            String            @default("QUOTE")
+  name            String
+  url             String
+  contentType     String?
+  bytes           Int?
+  sha256          String?
+  scanStatus      String            @default("SKIPPED")
+  // OFFICE | SUB | EMAIL
+  uploadedVia     String            @default("OFFICE")
+  uploadedById    String?
+  createdAt       DateTime          @default(now())
+  organization    Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project         Project?          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  contractor      Contractor?       @relation(fields: [contractorId], references: [id], onDelete: SetNull)
+  request         SubRequest?       @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  inboundEmail    InboundEmail?     @relation(fields: [inboundEmailId], references: [id], onDelete: SetNull)
+  versions        SubQuoteVersion[]
+  signedContracts Subcontract[]
+  invoices        SubInvoice[]
+  waivers         SubPayment[]
+
+  @@index([organizationId, createdAt])
+  @@index([projectId, kind])
+  @@index([requestId])
+  @@index([inboundEmailId])
+}
+
+// AN EMAIL THAT CAME IN (2026-11-08, the subcontractors plan, part 2, lib/subInbound): a sub's reply to a request,
+// delivered by Resend Inbound to rfq-<token>@<the inbound domain>. The token in the address names the recipient row;
+// a letter with no token, a closed request, or a stranger's address is held for review (state REVIEW) and matched by
+// hand or ignored. The provider's id makes a redelivery a no-op; the raw message is kept in the private store; the
+// attachments are SubDocuments that point back here; the version it became, when it did, is `versionId`.
+model InboundEmail {
+  id             String           @id @default(cuid())
+  organizationId String?
+  providerId     String           @unique
+  fromAddr       String
+  toJson         String
+  subject        String?
+  messageId      String?
+  text           String?
+  rawUrl         String?
+  receivedAt     DateTime
+  quoteId        String?
+  requestId      String?
+  versionId      String?
+  // MATCHED | REVIEW | IGNORED
+  state          String           @default("REVIEW")
+  note           String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  organization   Organization?    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  quote          ProjectSubQuote? @relation(fields: [quoteId], references: [id], onDelete: SetNull)
+  documents      SubDocument[]
+
+  @@index([organizationId, state, receivedAt])
+  @@index([quoteId])
+}
+
+// THE SUBCONTRACT (2026-11-08, the subcontractors plan, part 4, lib/subContracts): the agreement drafted from an
+// awarded quote — the price, the scope, the dates, the deposit and the payment schedule, the terms, the documents
+// attached — numbered company-wide ("SC-1001"), signed for the company when it is sent (a typed name), signed by the
+// sub on /s/<token> (a typed name, the consent, the time, the address and the browser kept), executed at that moment
+// with the signed PDF stored as a SubDocument. An executed contract (plus its approved change orders) is what the
+// stage's budget counts as committed; the awarded quote counts until then.
+model Subcontract {
+  id                String                   @id @default(cuid())
+  organizationId    String
+  projectId         String
+  stageId           String?
+  contractorId      String
+  quoteId           String
+  versionId         String?
+  number            Int
+  // DRAFT | SENT | VIEWED | EXECUTED (signed by both) | CANCELLED
+  status            String                   @default("DRAFT")
+  title             String
+  amount            Float
+  scope             String
+  startsAt          DateTime?
+  endsAt            DateTime?
+  depositPct        Float?
+  // [{ name, pct, due }] — the payment schedule; the amounts follow the price.
+  milestonesJson    String                   @default("[]")
+  terms             String
+  // SubDocument ids the sub sees with the agreement (the awarded estimate, the drawings).
+  attachmentIdsJson String                   @default("[]")
+  // Part 5a: the percent held back from each payment, released with the last (null = none).
+  retainagePct      Float?
+  publicToken       String                   @unique @default(cuid())
+  sentAt            DateTime?
+  viewedAt          DateTime?
+  companySignedName String?
+  companySignedAt   DateTime?
+  companySignedById String?
+  signedName        String?
+  signedAt          DateTime?
+  signedIp          String?
+  signedUserAgent   String?
+  executedAt        DateTime?
+  cancelledAt       DateTime?
+  cancelReason      String?
+  pdfDocumentId     String?
+  createdById       String?
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+  organization      Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project           Project                  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage             ProjectStage?            @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  contractor        Contractor               @relation(fields: [contractorId], references: [id], onDelete: Cascade)
+  quote             ProjectSubQuote          @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  version           SubQuoteVersion?         @relation(fields: [versionId], references: [id], onDelete: SetNull)
+  pdfDocument       SubDocument?             @relation(fields: [pdfDocumentId], references: [id], onDelete: SetNull)
+  changeOrders      SubcontractChangeOrder[]
+  invoices          SubInvoice[]
+  payments          SubPayment[]
+
+  @@unique([organizationId, number])
+  @@index([projectId, status])
+  @@index([organizationId, status])
+  @@index([quoteId])
+}
+
+// A CHANGE ORDER ON A SUBCONTRACT (part 4): a priced change to the scope (plus or minus), proposed by the office,
+// agreed by the sub on the signing page (or approved in person, the sub's name typed by the office) or declined;
+// approved ones move the commitment. Numbered per contract ("CO #2").
+model SubcontractChangeOrder {
+  id               String      @id @default(cuid())
+  organizationId   String
+  contractId       String
+  number           Int
+  // PROPOSED | APPROVED | DECLINED | VOID (withdrawn by the office)
+  status           String      @default("PROPOSED")
+  amount           Float
+  scope            String
+  reason           String?
+  proposedById     String?
+  proposedAt       DateTime    @default(now())
+  decidedAt        DateTime?
+  decidedName      String?
+  decidedIp        String?
+  decidedUserAgent String?
+  // SUB (on the signing page) | OFFICE (in person, or withdrawn)
+  decidedVia       String?
+  declineReason    String?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+  contract         Subcontract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+
+  @@index([contractId, status])
+  @@index([organizationId, status])
+}
+
+// A SUB'S INVOICE (2026-11-09, the subcontractors plan, part 5a, lib/subInvoices): what a sub bills — sent on their
+// contract's page (/s/<token>), by email, or uploaded by the office — numbered company-wide ("SI-1001") beside the
+// sub's own number, tied to the quote and, when there is one, the contract and a payment of its schedule. The document
+// is read by the AI like an estimate and a person confirms the figures; the rules flag a duplicate, an amount above the
+// payment or the contract's balance, a change order not yet approved, the stage going over its share. Approved, it is
+// paid by recorded payments (SubPayment) — or sent to Ramp as a bill.
+model SubInvoice {
+  id             String          @id @default(cuid())
+  organizationId String
+  projectId      String
+  contractorId   String
+  quoteId        String
+  contractId     String?
+  number         Int
+  // The sub's own invoice number, as written on it.
+  invoiceNumber  String?
+  // null until typed or read and confirmed.
+  amount         Float?
+  // The payment of the contract's schedule it bills (an index into milestonesJson), its name kept as it was.
+  milestone      Int?
+  milestoneName  String?
+  issuedAt       DateTime?
+  dueAt          DateTime?
+  receivedAt     DateTime        @default(now())
+  // PORTAL (the sub's page) | EMAIL | OFFICE
+  source         String          @default("PORTAL")
+  documentId     String?
+  inboundEmailId String?
+  note           String?
+  // The AI's read, the same words as an estimate's: NONE | PENDING | READ | REVIEWED | REJECTED | FAILED
+  extractedJson  String?
+  reviewStatus   String          @default("NONE")
+  readAttempts   Int             @default(0)
+  readError      String?
+  // [{ kind, text }] — the rules' flags, written when it lands and again after the read.
+  flagsJson      String          @default("[]")
+  duplicateOfId  String?
+  // RECEIVED | APPROVED | PAID | DISPUTED | VOID
+  status         String          @default("RECEIVED")
+  approvedAt     DateTime?
+  approvedById   String?
+  disputedAt     DateTime?
+  disputeReason  String?
+  voidedAt       DateTime?
+  voidReason     String?
+  // The office was told once that it is due (the sweep).
+  dueNotifiedAt  DateTime?
+  rampBillId     String?
+  createdById    String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  contractor     Contractor      @relation(fields: [contractorId], references: [id], onDelete: Cascade)
+  quote          ProjectSubQuote @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  contract       Subcontract?    @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  document       SubDocument?    @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  payments       SubPayment[]
+  cardPayments   SubCardPayment[]
+
+  @@unique([organizationId, number])
+  @@index([projectId, status])
+  @@index([quoteId])
+  @@index([contractorId, receivedAt])
+  @@index([organizationId, reviewStatus])
+}
+
+// A PAYMENT TO A SUB (part 5a): money that left the company outside JobFlex — a check, ACH, a wire, Zelle, cash, a
+// card — or through Ramp's Bill Pay, recorded against an invoice (or as a release of the retainage held), with the
+// retainage kept back from it and the sub's lien waiver. Each one writes the project's Subcontractors expense on the
+// stage's phase; voiding it takes the expense back out.
+model SubPayment {
+  id               String          @id @default(cuid())
+  organizationId   String
+  projectId        String
+  contractorId     String
+  quoteId          String
+  contractId       String?
+  invoiceId        String?
+  // What left the company's account.
+  amount           Float
+  // Kept back from this invoice under the contract's retainage, still owed.
+  retainageHeld    Float           @default(0)
+  // A payment that releases retainage held earlier (no invoice of its own).
+  retainageRelease Boolean         @default(false)
+  // CHECK | ACH | WIRE | ZELLE | CASH | CARD | RAMP | OTHER
+  method           String
+  reference        String?
+  paidAt           DateTime
+  // RECORDED | VOID
+  status           String          @default("RECORDED")
+  waiverDocumentId String?
+  // CONDITIONAL_PROGRESS | UNCONDITIONAL_PROGRESS | CONDITIONAL_FINAL | UNCONDITIONAL_FINAL
+  waiverKind       String?
+  expenseId        String?
+  rampBillId       String?
+  // One payment per key: a double press, or Ramp's paid bill read twice, records once.
+  idempotencyKey   String?         @unique
+  note             String?
+  voidedAt         DateTime?
+  voidReason       String?
+  createdById      String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  organization     Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project          Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  contractor       Contractor      @relation(fields: [contractorId], references: [id], onDelete: Cascade)
+  quote            ProjectSubQuote @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  contract         Subcontract?    @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  invoice          SubInvoice?     @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  waiverDocument   SubDocument?    @relation(fields: [waiverDocumentId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, status])
+  @@index([invoiceId])
+  @@index([quoteId])
+  @@index([contractorId, paidAt])
+}
+
+// PAYING A SUB BY CARD THROUGH JOBFLEX (2026-11-20 — owner: "keep Ramp and let the user just pay subs with a regular
+// card"; the company pays the card fee). Once, the sub sets up deposits on Stripe's own page: an Express account on
+// JobFlex's platform, one per Stripe mode (test / live). The office then pays an approved invoice by card on Stripe's
+// Checkout as a destination charge — the sub's account gets the invoice's amount, the card fee on top covers Stripe's
+// card and payout fees — and the payment records itself on the invoice (SubPayment, method JFCARD). lib/subPay.
+model SubPayoutAccount {
+  id               String       @id @default(cuid())
+  organizationId   String
+  contractorId     String
+  livemode         Boolean
+  stripeAccountId  String       @unique
+  // ONBOARDING | READY | RESTRICTED
+  status           String       @default("ONBOARDING")
+  detailsSubmitted Boolean      @default(false)
+  payoutsEnabled   Boolean      @default(false)
+  transfersActive  Boolean      @default(false)
+  // What Stripe still asks of the sub, in words, when anything.
+  dueWords         String?
+  readyAt          DateTime?
+  // When the office last sent the sub the link to set up deposits.
+  linkSentAt       DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contractor       Contractor   @relation(fields: [contractorId], references: [id], onDelete: Cascade)
+
+  @@unique([contractorId, livemode])
+  @@index([organizationId])
+}
+
+// One card payment started from an invoice's panel: Stripe's Checkout session, the amount the sub gets, the retainage
+// kept back, the card fee and the total charged; PAID once Stripe says so (the return page or the webhook, whichever
+// is first), with the SubPayment it recorded.
+model SubCardPayment {
+  id              String       @id @default(cuid())
+  organizationId  String
+  projectId       String
+  contractorId    String
+  quoteId         String
+  invoiceId       String
+  stripeAccountId String
+  livemode        Boolean
+  amountCents     Int
+  heldCents       Int          @default(0)
+  feeCents        Int
+  totalCents      Int
+  stripeSessionId String?      @unique
+  paymentIntentId String?
+  // OPEN | PAID | EXPIRED | FAILED | DISPUTED | REFUNDED
+  status          String       @default("OPEN")
+  paymentId       String?
+  createdById     String?
+  paidAt          DateTime?
+  disputedAt      DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project         Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  contractor      Contractor   @relation(fields: [contractorId], references: [id], onDelete: Cascade)
+  invoice         SubInvoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@index([organizationId, status])
+  @@index([paymentIntentId])
+}
+
+// SELECTIONS (2026-11-07, the plan "Projects: Remodel and New construction", part 3): what the client has to choose
+// — cabinets, counters, tile, fixtures, flooring, paint — each with the stage that needs it and a lead time, so its
+// due day reads from the stage's first day the way a material's order-by day does (lib/projectSelections); an
+// allowance (the money set aside), and once chosen what was picked, from whom and at what price. A choice not made by
+// its day flags the project the way a late order does. Templates seed the usual ones; the office adds its own.
+model ProjectSelection {
+  id             String    @id @default(cuid())
+  organizationId String
+  projectId      String
+  // The stage that needs the choice made (its first day less leadDays = the due day); null = the project as a whole.
+  stageId        String?
+  name           String
+  // Days before the stage starts that the choice must be in (the lead time to order and receive it).
+  leadDays       Int       @default(14)
+  // A due day set by hand wins over the one read from the stage.
+  dueBy          DateTime?
+  // The money set aside for it; null = not set (the card suggests the proposal's matching material lines).
+  allowance      Float?
+  // What was chosen, from whom, at what price — chosenAt set when the choice is in.
+  chosen         String?
+  vendor         String?
+  price          Float?
+  chosenAt       DateTime?
+  chosenById     String?
+  note           String?
+  position       Int       @default(0)
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  project Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage   ProjectStage? @relation(fields: [stageId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, position])
+  @@index([organizationId])
+}
+
+model ProjectFile {
+  id             String   @id @default(cuid())
+  organizationId String
+  projectId      String
+  name           String
+  kind           String   @default("OTHER")
+  url            String
+  contentType    String?
+  bytes          Int?
+  isLink         Boolean  @default(false)
+  clientVisible  Boolean  @default(false)
+  uploadedById   String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+}
+
+// WHAT A PROJECT HAS TO BUY (the buying build, 2026-11-05) — one line per material the project needs: from a sold
+// proposal's lines (lineItemId), an approved change order (changeOrderId), the Deck Studio takeoff, or typed by
+// hand. Bought in parts: `orderedQty` is what orders cover, `receivedQty` what arrived (lib/projectBuying).
+model ProjectMaterial {
+  id             String   @id @default(cuid())
+  organizationId String
+  projectId      String
+  // The stage it is needed for — the order-by date comes from the stage's first day.
+  stageId        String?
+  proposalId     String?
+  lineItemId     String?
+  changeOrderId  String?
+  name           String
+  quantity       Float    @default(1)
+  unit           String   @default("each")
+  // What it should cost, each (the estimate's material cost when it has one).
+  unitCost       Float?
+  // PROPOSAL | CHANGE_ORDER | TAKEOFF | HAND
+  source         String   @default("HAND")
+  store          String?
+  productUrl     String?
+  orderedQty     Float    @default(0)
+  receivedQty    Float    @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  project Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage   ProjectStage?      @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  lines   ProjectOrderLine[]
+
+  @@index([projectId])
+  @@index([stageId])
+}
+
+// AN ORDER ON A PROJECT — part of the to-buy list bought one way: a SUPPLIER (the purchase order is emailed),
+// a BUYER (anyone, by a link, no login — the crew, the office, a helper), or STOCK (from the warehouse, in at
+// once). It is the delivery too: ORDERED → SHIPPED → DELIVERED, or PARTIAL when something was missing (those
+// lines go back on the list), or CANCELED. `number` counts per project (#1042 · order 3).
+model ProjectOrder {
+  id             String    @id @default(cuid())
+  organizationId String
+  projectId      String
+  number         Int       @default(1)
+  how            String    @default("SUPPLIER")
+  status         String    @default("ORDERED")
+  stageId        String?
+  supplierId     String?
+  buyerName      String?
+  buyerEmail     String?
+  buyerPhone     String?
+  // The crew member asked to buy it, when the buyer is one (their crew texts carry the link).
+  buyerWorkerId  String?
+  publicToken    String    @unique @default(cuid())
+  // The day it must be ordered by (the stage's first day less the lead time), and when it is expected.
+  orderBy        DateTime?
+  expectedAt     DateTime?
+  orderedAt      DateTime?
+  shippedAt      DateTime?
+  deliveredAt    DateTime?
+  carrier        String?
+  trackingNumber String?
+  note           String?
+  // What it was quoted at, and what was paid (the buyer's figure, or the invoice); the expense logged for it.
+  quotedTotal    Float?
+  paidTotal      Float?
+  expenseId      String?
+  // The buyer's own note from the link, and when they last touched it.
+  buyerNote      String?
+  buyerSeenAt    DateTime?
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  project  Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stage    ProjectStage?      @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  supplier Supplier?          @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  lines    ProjectOrderLine[]
+
+  @@index([projectId])
+  @@index([organizationId, status])
+  @@index([organizationId, expectedAt])
+}
+
+// ONE LINE OF AN ORDER: so much of one material. OPEN until it is bought or arrives; BOUGHT (the buyer ticked it);
+// RECEIVED (in full); MISSING (short or damaged — the shortfall goes back on the to-buy list).
+model ProjectOrderLine {
+  id          String   @id @default(cuid())
+  orderId     String
+  materialId  String
+  quantity    Float
+  receivedQty Float    @default(0)
+  status      String   @default("OPEN")
+  note        String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  order    ProjectOrder    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  material ProjectMaterial @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([materialId])
+}
+
+// HOURS A CREW MEMBER WORKED on a job on a day (the crew build, 2026-11-05) — typed when they close the day (or by
+// the office). `rate` is the worker's hourly rate the day it was typed, so a later raise never re-prices old days;
+// hours × rate is Labor on the job and the project (lib/jobCost). One row per worker, job and day.
+model CrewHours {
+  id             String   @id @default(cuid())
+  organizationId String
+  jobId          String
+  workerId       String
+  workDayId      String?
+  // "2026-11-06" in the company's timezone, like WorkDay.date.
+  date           String
+  hours          Float
+  rate           Float?
+  note           String?
+  createdById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  job    Job           @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  worker WorkerProfile @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, workerId, date])
+  @@index([organizationId, date])
+  @@index([workerId, date])
+}
+
+// A PROBLEM FLAGGED FROM THE FIELD (the crew build, 2026-11-05) — "the subfloor is rotten", "no power on site":
+// a note, whether the crew can keep working, and the job it is on (and its project). The office is texted at
+// once; the project reads red until the office resolves it with a word on what was done.
+model JobFlag {
+  id             String    @id @default(cuid())
+  organizationId String
+  jobId          String
+  projectId      String?
+  workerId       String?
+  raisedById     String?
+  note           String
+  blocking       Boolean   @default(false)
+  // OPEN | RESOLVED
+  status         String    @default("OPEN")
+  resolution     String?
+  resolvedAt     DateTime?
+  resolvedById   String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  job     Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status])
+  @@index([jobId])
+  @@index([projectId])
 }
 
 // A project's cost budget, one line per category (MATERIALS, LABOR,
@@ -2331,19 +3832,26 @@ model ProjectBudgetLine {
 // rather than to one of its jobs. Spent-to-date on the budget is these plus
 // the JobExpense rows of the project's jobs.
 model ProjectExpense {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   projectId   String
   category    String
   amount      Float
   vendor      String?
   note        String?
-  spentAt     DateTime @default(now())
+  spentAt     DateTime  @default(now())
+  // A sub's bill (category SUBCONTRACTORS, the crew build 2026-11-05): when it was paid; null = still owed to them.
+  paidAt      DateTime?
+  // The phase the cost belongs to (part 5, 2026-11-07): set from the order's or the quote's stage, or picked when the
+  // cost is logged by hand; null = on no phase (the project's Money card counts it as loose).
+  phaseId     String?
   createdById String?
-  createdAt   DateTime @default(now())
+  createdAt   DateTime  @default(now())
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  phase   ProjectPhase? @relation(fields: [phaseId], references: [id], onDelete: SetNull)
 
   @@index([projectId, spentAt])
+  @@index([phaseId])
 }
 
 // ─────────────────────────────────────────────
@@ -2459,7 +3967,12 @@ model PromoCode {
   durationType          String   @default("REPEATING") // PromoDurationType
   durationMonths        Int? // required when REPEATING
   customerPercentOff    Int? // display mirror of the Stripe coupon percent_off
-  clicks                Int      @default(0) // promo-link landing visits (lightweight, no PII)
+  // How many PAID months the customer discount lasts (owner, 2026-11-14) — the
+  // Stripe coupon's duration_in_months is minted from it (lib/promoCoupon). Null
+  // = 1, every code minted before the field. Immutable like the coupon: a new
+  // discount is a replacement row (actions/influencers replacePromoDiscount).
+  customerDiscountMonths Int?
+  clicks               Int      @default(0) // promo-link landing visits (lightweight, no PII)
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 
@@ -2711,23 +4224,23 @@ model ProductPriceCache {
 // ReportAll's stable robust_id. `wkt` is the raw MULTIPOLYGON in EPSG:4326 —
 // parsed on read by src/lib/parcels.ts, stored verbatim so nothing is lost.
 model ParcelCache {
-  robustId   String   @id
-  parcelId   String?
-  owner      String?
-  address    String?
+  robustId      String    @id
+  parcelId      String?
+  owner         String?
+  address       String?
   // Upper-cased, whitespace-collapsed `address` — the key the address lookup
   // matches on. Equality, never `contains`/`mode: insensitive`: SQLite LIKE is
   // case-insensitive while Postgres LIKE is not, and `mode: "insensitive"` does
   // not exist on SQLite, so the only form that behaves identically on the dev
   // and production engines is exact equality over a pre-normalised column.
-  addressKey String?
-  city       String?
-  zip        String?
-  acreage    Float?
-  wkt        String
-  lat        Float
-  lon        Float
-  fetchedAt  DateTime @default(now())
+  addressKey    String?
+  city          String?
+  zip           String?
+  acreage       Float?
+  wkt           String
+  lat           Float
+  lon           Float
+  fetchedAt     DateTime  @default(now())
   // The assessor's record (2026-09-16): null on rows cached before the client
   // read these fields; `enrichedAt` says whether a row was ever fetched with
   // them, so a stale row can be refreshed once instead of guessed at.
@@ -2738,7 +4251,7 @@ model ParcelCache {
   countyName    String?
   stateAbbr     String?
   landUseClass  String?
-  buildingsJson String?   // JSON array of WKT polygons
+  buildingsJson String? // JSON array of WKT polygons
   enrichedAt    DateTime?
 
   @@index([addressKey])
@@ -2865,15 +4378,15 @@ model EagleViewEntitlement {
 /// The rasters are held as gzipped little-endian float32, the same wire format
 /// the QA fixtures use (dsm.f32.gz / mask.f32.gz), about 1.2 MB each.
 model SolarCache {
-  id         String   @id @default(cuid())
+  id         String @id @default(cuid())
   /// Upper-cased, whitespace-collapsed address, or `@lat,lng` rounded to ~1 m
   /// when the caller had only a pin. Same normalisation as the Instant ledger.
-  addressKey String   @unique
+  addressKey String @unique
   lat        Float
   lng        Float
 
   /// DataLayerUrls as returned, minus nothing — the URLs are re-keyed on use.
-  layersJson String
+  layersJson   String
   /// BuildingInsights, when Google answered; its failure is non-fatal upstream.
   insightsJson String?
 
@@ -2900,31 +4413,31 @@ model SolarCache {
 // change.
 
 model HvacEstimate {
-  id             String   @id @default(cuid())
-  organizationId String
-  createdById    String
-  address        String
-  state          String?
-  county         String?
-  status         String   @default("draft") // draft | converted
-  siteFactsJson  String
-  modelJson      String
-  engineJson     String
-  draftJson      String
+  id                String   @id @default(cuid())
+  organizationId    String
+  createdById       String
+  address           String
+  state             String?
+  county            String?
+  status            String   @default("draft") // draft | converted
+  siteFactsJson     String
+  modelJson         String
+  engineJson        String
+  draftJson         String
   /// The permit-grade Manual J report (Cool Calc), once one is attached.
   approvedReportUrl String?
   /// Cool Calc project/system ids and the report endpoint, JSON (2026-09-15).
-  permitJson     String?
+  permitJson        String?
   /// What was actually quoted or installed, JSON {tons, price, model, notes} — the calibration loop.
-  actualJson     String?
+  actualJson        String?
   /// The engine's nominal size when saved (tons × systems), for calibration without parsing engineJson.
-  sizedTons      Float?
+  sizedTons         Float?
   /// What was priced (src/lib/hvac/jobs.ts): replace-system, water-heater, …
-  jobKind        String?
-  proposalId     String?
-  subtotal       Float    @default(0)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  jobKind           String?
+  proposalId        String?
+  subtotal          Float    @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
   @@index([organizationId, createdAt])
 }
@@ -2932,11 +4445,11 @@ model HvacEstimate {
 model HvacCatalogItem {
   id             String   @id @default(cuid())
   organizationId String
-  itemId         String   // stable key from the import (kind-brand-model)
+  itemId         String // stable key from the import (kind-brand-model)
   kind           String
   brand          String
   model          String
-  itemJson       String   // the CatalogItem, whole
+  itemJson       String // the CatalogItem, whole
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -2967,10 +4480,14 @@ model Supplier {
   phone          String?
   website        String?
   notes          String?
+  // How many days this supplier takes to deliver — a project's order-by date is the stage's first day less this
+  // (the buying build, 2026-11-05); null reads as 3.
+  leadDays       Int?
   createdAt      DateTime @default(now())
 
   organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   items        InventoryItem[]
+  orders       ProjectOrder[]
 
   @@index([organizationId])
 }
@@ -3342,4 +4859,503 @@ model TextRule {
   updatedAt      DateTime @updatedAt
 
   @@index([organizationId, trigger])
+}
+
+// ── THE JOBFLEX ASSISTANT (2026-11-04, lib/assistant) ───────────────────────
+// A contractor runs JobFlex by talking or texting to it: the app's panel now,
+// the "JobFlex Assistant" number next. Questions are answered at once; a
+// change is proposed, read back in words the code builds, and waits for YES.
+
+/// A phone allowed to text or call the Assistant number as this person in
+/// this company. Proved by a code the person texts FROM that phone — never by
+/// User.smsPhone, which a manager can type for someone else. `active` false =
+/// paused (STOP to the Assistant pauses this row only, never SmsOptOut).
+model AssistantLink {
+  id             String    @id @default(cuid())
+  userId         String
+  organizationId String
+  phone          String    @unique // E.164
+  verifiedAt     DateTime?
+  pinHash        String? // the 4-digit PIN for money actions, hashed
+  active         Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([organizationId])
+}
+
+/// One turn, in or out: the conversation the model reads back, the log, and
+/// the monthly `assistantCommands` meter (`countsAsCommand` = a turn the model
+/// read; YES / NO / a digit never count). `externalId` = Twilio's MessageSid,
+/// so a retried webhook is one turn.
+model AssistantMessage {
+  id              String   @id @default(cuid())
+  organizationId  String
+  userId          String
+  channel         String // app | sms | voice
+  direction       String // IN | OUT
+  body            String
+  externalId      String?  @unique
+  countsAsCommand Boolean  @default(false)
+  actionId        String?
+  // A reply's own notes (2026-12-03, lib/assistant/shared MessageMeta): the records its look-ups named, the tools
+  // that ran and the turn's time — what the Operator's own screen needs to offer "Open" on an answer. Null on
+  // everything kept before and on the person's own words.
+  metaJson        String?
+  createdAt       DateTime @default(now())
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@index([userId, createdAt])
+}
+
+/// A change the Assistant proposed. AWAITING (read back, waiting for YES) →
+/// QUEUED (approved; runs at `executeAfter`, the undo window) → RUNNING (claimed
+/// by one worker) → DONE | FAILED. NO or UNDO → CANCELED; no answer → EXPIRED.
+/// `readback` is the sentence the person approved, built by code from
+/// `argsJson`; `resultJson` is what actually happened.
+model AssistantAction {
+  id             String    @id @default(cuid())
+  organizationId String
+  userId         String
+  channel        String
+  tool           String
+  argsJson       String
+  readback       String
+  status         String    @default("AWAITING")
+  resultJson     String?
+  error          String?
+  executeAfter   DateTime?
+  approvedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status])
+  @@index([userId, status])
+  @@index([status, executeAfter])
+}
+
+// ONE REQUEST TO THE AI OPERATOR, TIMED STAGE BY STAGE (2026-12-02, lib/assistant/trace). The id is the Trace ID
+// the page, the response header and the server log all carry. Names and times only — never the words said or
+// answered. Kept 30 days (lib/assistant/runner).
+model AssistantTrace {
+  id             String   @id
+  organizationId String
+  userId         String
+  channel        String // app | sms | voice
+  entry          String // turn (the route that tells it as it happens) | action | sms | answer
+  kind           String // model | quick | pick | closed | limit | error
+  spoken         Boolean  @default(false)
+  ok             Boolean  @default(true)
+  engine         String?
+  model          String?
+  rounds         Int      @default(0)
+  tools          String   @default("") // the tools called, in order
+  toolsShown     Int      @default(0) // how many tools the model was given
+  promptTokens   Int      @default(0)
+  cachedTokens   Int      @default(0)
+  totalMs        Int // the whole request on the server
+  replyMs        Int? // …until the answer's words were handed to the page
+  firstMs        Int? // …until the first sign of life reached the page (a step, the first words)
+  authMs         Int      @default(0)
+  startMs        Int      @default(0)
+  contextMs      Int      @default(0)
+  modelMs        Int      @default(0)
+  modelFirstMs   Int? // of modelMs, the wait before the model's first piece (streamed rounds)
+  toolMs         Int      @default(0)
+  keepMs         Int      @default(0)
+  feedMs         Int      @default(0)
+  dbCount        Int      @default(0)
+  dbMs           Int      @default(0) // every query's time added up (queries asked together overlap)
+  spansJson      String   @default("[]")
+  clientJson     String? // the page's own times: the wait after the last word, the writing down, the voice
+  createdAt      DateTime @default(now())
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@index([organizationId, createdAt])
+}
+
+// ─────────────────────────────────────────────
+// ADVERTISING ACCOUNTS (2026-11-16, multi-account plan part 1 — owner's brief: "independent Meta advertising
+// accounts for different JobFlex products, one consolidated analytics system"). Admin → Advertising → Meta accounts
+// (lib/ads). Every connected ad account reads its own campaigns and daily figures; one failing never stops the others,
+// and a failed read never replaces figures already kept. The deployment's own account (META_AD_ACCOUNT_ID) is the
+// first one, Deck Studio; lib/metaAdSpend still writes SyncState adSpend / metaInsights from it exactly as before
+// (the investor link reads those — untouched).
+// ─────────────────────────────────────────────
+
+/// A JobFlex product an ad can sell. The first five are made on first use (lib/ads/products DEFAULT_PRODUCTS); an
+/// admin adds more. `landingKeys` = the `?tool=` / `?industry=` values on a landing link that mean this product.
+model AdProduct {
+  id          String    @id @default(cuid())
+  key         String    @unique // "deck", "hvac", "fence", "roof", "landscaping", or an admin's own
+  name        String
+  color       String    @default("#2D6CDF") // "#RRGGBB" — its colour on the map and the charts
+  landingKeys String    @default("") // comma list, lower case
+  sortOrder   Int       @default(0)
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  accounts  AdAccountProduct[]
+  campaigns AdCampaign[]
+}
+
+/// One advertising account on an ad platform (Meta today). The access key is the deployment's META_ADS_ACCESS_TOKEN
+/// (`tokenSource` "env") or the account's own, sealed with lib/crypto/secretBox (`tokenSource` "own", `tokenEnc`) —
+/// never sent to a page.
+model AdAccount {
+  id               String    @id @default(cuid())
+  platform         String    @default("meta")
+  externalId       String // digits only, no "act_"
+  name             String    @default("")
+  currency         String?
+  timezone         String?
+  pixelId          String? // the Pixel / dataset its product's landing loads (part 3)
+  tokenSource      String    @default("env") // env | own
+  tokenEnc         String?
+  syncEnabled      Boolean   @default(true)
+  status           String    @default("NEW") // NEW | CONNECTED | ERROR | RECONNECT | NO_ACCESS | RATE_LIMITED
+  statusDetail     String?
+  pixelStatus      String    @default("NONE") // NONE | CONFIGURED | ACTIVE | QUIET | ERROR
+  pixelDetail      String?
+  pixelLastFiredAt DateTime?
+  pixelCheckedAt   DateTime?
+  lastSyncAt       DateTime? // the last read that worked
+  lastAttemptAt    DateTime?
+  lastError        String?
+  campaignCount    Int       @default(0)
+  // Meta's Conversions API (part 3, 2026-11-17): the server's own copy of CompleteRegistration / StartTrial /
+  // Purchase to this account's Pixel, deduplicated with the browser's by event id (lib/ads/capi). Off until an admin
+  // turns it on for the first (Deck) account — its tracking stays as it was; on for accounts connected after. Since
+  // 2026-11-18 a company's server events go to the Pixel it is bound to (metaPixel:<orgId>), with that account's key.
+  capiEnabled      Boolean   @default(false)
+  capiLastAt       DateTime?
+  capiLastEvent    String?
+  capiLastError    String?
+  // ONE PIXEL PER LANDING (2026-11-18, lib/ads/pixelMap): the account's Pixel is loaded on its product's landings only
+  // while this is on — off (or no id) sends those landings to the default Pixel and logs `[metaPixel] fallback`.
+  pixelEnabled     Boolean   @default(true)
+  // The Pixel for every landing without its own (the main page, Deck…). One account at most; none marked = the
+  // deployment's (Deck) account, else the Pixel the site has always loaded (lib/ads/shared EXISTING_PIXEL_ID).
+  pixelDefault     Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  products  AdAccountProduct[]
+  campaigns AdCampaign[]
+  stats     AdDailyStat[]
+  geoStats  AdGeoStat[]
+  syncLogs  AdSyncLog[]
+
+  @@unique([platform, externalId])
+}
+
+/// Which products an account advertises. One is its primary — the product its campaigns count for unless a campaign
+/// says otherwise (AdCampaign.productId).
+model AdAccountProduct {
+  accountId String
+  productId String
+  primary   Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  account AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  product AdProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([accountId, productId])
+  @@index([productId])
+}
+
+/// A campaign as the ad platform lists it — every status, kept after it stops or is archived.
+model AdCampaign {
+  id              String    @id @default(cuid())
+  accountId       String
+  externalId      String
+  name            String    @default("")
+  status          String    @default("") // ACTIVE | PAUSED | ARCHIVED | DELETED (the platform's word)
+  effectiveStatus String    @default("") // what is really running (CAMPAIGN_PAUSED, ADSET_PAUSED, IN_PROCESS…)
+  objective       String?
+  productId       String? // only when this campaign sells another product than its account's primary one
+  startAt         DateTime?
+  stopAt          DateTime?
+  firstSeenAt     DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  account AdAccount     @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  product AdProduct?    @relation(fields: [productId], references: [id], onDelete: SetNull)
+  stats   AdDailyStat[]
+  geoStats AdGeoStat[]
+
+  @@unique([accountId, externalId])
+}
+
+/// One campaign's figures for one day (the account's own time zone), as the platform reported them. Re-read days
+/// replace their row; days the platform did not list stay as they were.
+model AdDailyStat {
+  id          String   @id @default(cuid())
+  accountId   String
+  campaignId  String
+  date        String // YYYY-MM-DD
+  spendCents  Int      @default(0)
+  impressions Int      @default(0)
+  clicks      Int      @default(0)
+  linkClicks  Int      @default(0)
+  reach       Int      @default(0) // the campaign's reach that day — not additive across campaigns
+  updatedAt   DateTime @updatedAt
+
+  account  AdAccount  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  campaign AdCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, date])
+  @@index([accountId, date])
+}
+
+/// WHAT THE SITE SENT TO EACH PIXEL, BY DAY (2026-11-18, api/pixel-beacon — "our data" on Admin → Advertising → Meta
+/// accounts): landing visits (PageView on /), Lead and StartTrial, counted by the browser right after it sent them to
+/// that Pixel. A sign that the Pixel is alive, not a report: Meta's own counts are in Events Manager.
+model MetaPixelDay {
+  pixelId   String
+  day       String // YYYY-MM-DD, UTC
+  visits    Int      @default(0)
+  leads     Int      @default(0)
+  trials    Int      @default(0)
+  lastAt    DateTime @default(now())
+  lastEvent String   @default("")
+
+  @@id([pixelId, day])
+}
+
+/// Every read of an account: when, why, what came back, or the error.
+model AdSyncLog {
+  id         String    @id @default(cuid())
+  accountId  String
+  trigger    String // cron | admin | page
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  ok         Boolean   @default(false)
+  campaigns  Int       @default(0)
+  rows       Int       @default(0)
+  days       Int       @default(0)
+  error      String?
+
+  account AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, startedAt])
+}
+
+// ─────────────────────────────────────────────
+// FIRST AD, KEPT FOR GOOD (2026-11-17, multi-account plan part 2 — owner's brief §4: "the original advertising
+// acquisition source must remain permanently associated with the JobFlex customer"). lib/ads/acquisition.
+// ─────────────────────────────────────────────
+
+/// What first brought a company to JobFlex: the first ad visit this browser made (the `jf_ft` cookie, written once
+/// and never replaced), copied onto the company when it signs up. Never changed by using other tools, changing plans
+/// or clicking other ads — those are AdInteraction rows. Only an admin's correction changes it, with an
+/// AcquisitionCorrection row for each field. A company made before this existed has no row; the reports then read its
+/// signup tags (Organization.utm*, landingIndustry) and call them so.
+model Acquisition {
+  id                  String    @id @default(cuid())
+  organizationId      String    @unique
+  userId              String? // the person who signed up
+  visitorId           String? // the browser's own id (jf_vid) at the first visit
+  source              String // first-touch | signup-tags | unknown
+  productKey          String? // AdProduct.key (deck, hvac…) — a key, so a renamed or archived product keeps its history
+  adAccountExternalId String? // Meta ad account (digits) when the campaign is known
+  campaignExternalId  String?
+  adsetExternalId     String?
+  adExternalId        String?
+  pixelId             String? // the product's Pixel when the company signed up
+  platform            String? // facebook | instagram | messenger | audience-network | google | tiktok | … | direct | referral
+  utmSource           String?
+  utmMedium           String?
+  utmCampaign         String?
+  utmContent          String?
+  utmTerm             String?
+  fbclid              String? // only with marketing consent
+  landingPath         String? // the first page, with only the ad's own parameters kept
+  referrerHost        String?
+  firstVisitAt        DateTime?
+  registeredAt        DateTime  @default(now())
+  correctedAt         DateTime?
+  createdAt           DateTime  @default(now())
+
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  corrections  AcquisitionCorrection[]
+
+  @@index([productKey, registeredAt])
+  @@index([campaignExternalId])
+}
+
+/// An admin's correction of one field of an Acquisition: who, when, from what to what, and why.
+model AcquisitionCorrection {
+  id            String   @id @default(cuid())
+  acquisitionId String
+  byUserId      String
+  field         String
+  before        String?
+  after         String?
+  reason        String
+  at            DateTime @default(now())
+
+  acquisition Acquisition @relation(fields: [acquisitionId], references: [id], onDelete: Cascade)
+
+  @@index([acquisitionId, at])
+}
+
+/// A later ad visit by a company that already has its first one — the second, third… ad a signed-in member came in
+/// through, and the last ad before signup when it differs from the first. Kept apart; never moves the first.
+model AdInteraction {
+  id                 String   @id @default(cuid())
+  organizationId     String
+  userId             String?
+  at                 DateTime @default(now())
+  kind               String // before-signup | signed-in
+  productKey         String?
+  campaignExternalId String?
+  adsetExternalId    String?
+  adExternalId       String?
+  platform           String?
+  utmSource          String?
+  utmMedium          String?
+  utmCampaign        String?
+  utmContent         String?
+  landingPath        String?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, at])
+}
+
+/// One campaign's figures in one region on one day, as Meta reports them with its `region` breakdown (2026-11-17,
+/// multi-account plan part 5 — the all-accounts map). Meta's own geography: where the ads were SHOWN, aggregated, never
+/// a visitor's location. `region` is Meta's name ("California", "Ontario", "Unknown"); `state` its US code when it is a
+/// US state, else null. Read once a day per account (lib/ads/sync readGeo); a re-read day replaces its rows.
+model AdGeoStat {
+  id          String   @id @default(cuid())
+  accountId   String
+  campaignId  String
+  date        String // YYYY-MM-DD, the account's time zone
+  region      String
+  state       String?
+  spendCents  Int      @default(0)
+  impressions Int      @default(0)
+  clicks      Int      @default(0)
+  reach       Int      @default(0)
+
+  account  AdAccount  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  campaign AdCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, date, region])
+  @@index([accountId, date])
+}
+
+/// BUSINESS ADVISOR (2026-11-23, stage 5 — an internal test; lib/advisor). One conversation per person per company.
+/// `draftJson` is what the Advisor understood from the owner's latest words and has NOT been confirmed: nothing in it
+/// is a fact of the company until the owner presses Save (it then becomes AdvisorFact rows and the draft is emptied).
+model AdvisorThread {
+  id             String   @id @default(cuid())
+  organizationId String
+  userId         String
+  draftJson      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages     AdvisorMessage[]
+
+  @@unique([organizationId, userId])
+}
+
+/// What was said in an Advisor conversation: the owner's words (typed; spoken from stage 6) and the Advisor's lines.
+/// `metaJson` keeps, for a line a model helped with, the model's name, its token counts and the cost in cents.
+model AdvisorMessage {
+  id             String   @id @default(cuid())
+  threadId       String
+  organizationId String
+  role           String // owner | advisor
+  kind           String   @default("text") // text | voice
+  body           String
+  metaJson       String?
+  createdAt      DateTime @default(now())
+
+  thread       AdvisorThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+  @@index([organizationId, createdAt])
+}
+
+/// A fact about the company that its owner told the Advisor AND confirmed. The Advisor's own notes: never a JobFlex
+/// record, and never written from a model's output without that confirmation. A newer confirmed fact with the same
+/// key retires the older one (status RETIRED — kept, so the history of what the company said is never lost).
+model AdvisorFact {
+  id             String    @id @default(cuid())
+  organizationId String
+  key            String
+  text           String
+  valueJson      String
+  source         String // owner_text | owner_voice
+  quote          String?
+  messageId      String?
+  status         String    @default("CONFIRMED") // CONFIRMED | RETIRED
+  confirmedById  String?
+  confirmedAt    DateTime  @default(now())
+  retiredAt      DateTime?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status, key])
+}
+
+/// BUSINESS ADVISOR · THE EVIDENCE LIBRARY (2026-11-24, stage 8; the prompt's "evidence registry"). One row per
+/// outside source the Advisor may be allowed to cite: who published it, where it is, ONE short exact quotation, what
+/// that quotation supports, where it applies and where it does not, and its licence. JobFlex's own — not a company's:
+/// it has no organizationId. A row is PROPOSED until a platform admin approves it, and can be approved only after the
+/// quotation was found on the page (by code, or confirmed by hand where the site refuses automated reading). Nothing
+/// the Advisor shows may cite a row that is not APPROVED. A retired row is kept, dated, never deleted.
+model AdvisorSource {
+  id            String    @id @default(cuid())
+  key           String    @unique
+  topic         String // cash | hiring | advertising | jobCosting | profit
+  publisher     String
+  title         String
+  docType       String
+  url           String
+  publishedText String
+  quote         String
+  claim         String
+  appliesTo     String
+  limits        String
+  license       String
+  grade         String // A | B | C | D
+  status        String    @default("PROPOSED") // PROPOSED | APPROVED | RETIRED
+  note          String?
+  checkedAt     DateTime?
+  checkOk       Boolean?
+  checkHow      String? // auto | hand
+  checkNote     String?
+  checkedBy     String?
+  approvedBy    String?
+  approvedAt    DateTime?
+  retiredAt     DateTime?
+  nextReviewAt  DateTime?
+  addedBy       String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, topic])
 }

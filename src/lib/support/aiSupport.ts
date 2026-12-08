@@ -24,20 +24,29 @@ import { trialExtensionEligible } from "@/lib/trialExtension";
 // the request's organization through lib/trialMeter, and a new ticket's
 // answer runs inside the CUSTOMER's request — their trial AI budget would pay
 // for our support. Answering tickets is the platform's cost, so this client is
-// not metered. Same key, same model (resolveOpenAIModel), same sampling rule.
+// not metered (lib/support/unmeteredOpenAI, shared with SmartHelp). Same key,
+// same model (resolveOpenAIModel), same sampling rule.
 //
 // NOTHING HERE CHANGES AN ACCOUNT. It reads the customer's facts, writes a
 // letter, keeps a record (SyncState `supportAi:<ticketId>`, `supportAi:
 // settings` — no schema change) and sends email. A fix is a proposal that
 // waits for an admin's Approve; "Mark fixed" only tells the customer.
+//
+// A SMARTHELP HAND-OFF ("Ask a person", 2026-10-30) is marked in the same
+// transaction that files it (SyncState `supportOrigin:<ticketId>`), so none
+// exists unmarked: every answer the AI writes for it — the first, a
+// follow-up, the safety net's — waits for a person to send.
 
-import OpenAI from "openai";
+import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
+import { textingFrom } from "@/lib/sms/houseLine";
 import { appBaseUrl } from "@/lib/appUrl";
 import { isOpenAIEnabled, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
+import { unmeteredOpenAI } from "@/lib/support/unmeteredOpenAI";
 import { isEmailEnabled, sendEmail } from "@/lib/sdk/resend";
+import { SUPPORT_EMAIL, onlySupportAddress } from "@/lib/email/senders";
 import { supportRecipients, supportTicketRef } from "@/lib/notify";
-import { postSupportMessage, recipientForTicket, threadOf, threadsFor } from "@/lib/supportThread";
+import { emailSenderOf, postSupportMessage, recipientForTicket, threadOf, threadsFor, ticketReplyTo } from "@/lib/supportThread";
 import type { AiKind, ThreadMessage } from "@/lib/supportReply";
 import { getOrgLimitUsage } from "@/lib/limitsEngine";
 import { recentServerErrors } from "@/lib/posthog";
@@ -57,6 +66,7 @@ import {
   recordFor,
   supportAiAnswerSchema,
   supportAiMode,
+  supportOriginOf,
   supportSystemPrompt,
   supportUserPrompt,
   teamCopyEmail,
@@ -66,10 +76,12 @@ import {
   type SupportAiMode,
   type SupportAiOutcome,
   type SupportAiRecord,
+  type SupportOrigin,
 } from "./aiReply";
 
 const SETTINGS_KEY = "supportAi:settings";
 const RECORD_KEY = (ticketId: string) => `supportAi:${ticketId}`;
+const ORIGIN_KEY = (ticketId: string) => `supportOrigin:${ticketId}`;
 const TEAM_SIGNATURE = "JobFlex support";
 
 // ── The switch and the records ───────────────────────────────────────────────
@@ -111,6 +123,21 @@ async function writeSupportAi(ticketId: string, rec: SupportAiRecord): Promise<v
   await db.syncState.upsert({ where: { key: RECORD_KEY(ticketId) }, create: { key: RECORD_KEY(ticketId), cursor }, update: { cursor } });
 }
 
+/** Marks a ticket filed from SmartHelp's "Ask a person": the AI only drafts for it. `tx` is the transaction that
+ *  creates the ticket (actions/support), so a hand-off never exists unmarked. `logId`: the SmartHelp question it
+ *  carries, or null. */
+export async function markSmartHelpTicket(tx: Prisma.TransactionClient, ticketId: string, logId: string | null): Promise<void> {
+  const cursor = JSON.stringify({ origin: "smarthelp", logId });
+  await tx.syncState.upsert({ where: { key: ORIGIN_KEY(ticketId) }, create: { key: ORIGIN_KEY(ticketId), cursor }, update: { cursor } });
+}
+
+/** Where a ticket came from (aiReply supportOriginOf): no row is none. A failed read REJECTS rather than taking a
+ *  hand-off for a plain ticket — every caller of answerTicketWithAi catches it, and the safety net tries again. */
+async function readSupportOrigin(ticketId: string): Promise<SupportOrigin | undefined> {
+  const row = await db.syncState.findUnique({ where: { key: ORIGIN_KEY(ticketId) }, select: { cursor: true } });
+  return supportOriginOf(row?.cursor);
+}
+
 // ── What the model is told about the customer ───────────────────────────────
 
 const day = (d: Date | null | undefined) =>
@@ -145,6 +172,10 @@ function loadTicket(ticketId: string) {
 async function accountFacts(t: TicketRow): Promise<string[]> {
   const org = t.organization;
   const facts: string[] = [];
+  const sender = await emailSenderOf(t.id);
+  if (sender?.account === false) {
+    return [`Written by email to ${sender.door === "no-reply" ? "our no-reply address" : SUPPORT_EMAIL} from ${sender.name ? `${sender.name}, ` : ""}${sender.email} — there is NO JobFlex account with this address. They may be a homeowner, a contractor who is not a customer yet, or a customer writing from another address: do not guess which, and never tell them anything about an account.`];
+  }
   const [sub, membership, members, google, proposals, proposals30, clients, others, usage] = await Promise.all([
     db.subscription.findUnique({ where: { organizationId: org.id } }).catch(() => null),
     t.user ? db.membership.findFirst({ where: { organizationId: org.id, userId: t.user.id }, select: { role: true } }).catch(() => null) : null,
@@ -195,7 +226,9 @@ async function accountFacts(t: TicketRow): Promise<string[]> {
   const limited = usage.filter((u) => u.limit !== null);
   if (limited.length) facts.push(`Usage this period: ${limited.map((u) => `${u.resource} ${u.used}/${u.limit}`).join(", ")}.`);
   if (proposals !== null) facts.push(`Proposals: ${proposals} in total, ${proposals30 ?? 0} in the last 30 days. Clients: ${clients ?? 0}.`);
-  facts.push(`Texting: ${org.smsFromNumber ? "has a JobFlex texting number" : "no texting number yet"}; texts to clients ${org.smsClientsOn ? "on" : "off"}. Logo ${org.logoUrl ? "uploaded" : "not uploaded"}.`);
+  // The number texts really go from: JobFlex's own company texts from the JobFlex line (lib/sms/houseLine; audit brief 09).
+  const textsFrom = await textingFrom(org.id, org.smsFromNumber);
+  facts.push(`Texting: ${textsFrom ? (org.smsFromNumber ? "has a JobFlex texting number" : "texts from JobFlex's own line") : "no texting number yet"}; texts to clients ${org.smsClientsOn ? "on" : "off"}. Logo ${org.logoUrl ? "uploaded" : "not uploaded"}.`);
   if (others.length) {
     facts.push(`Their other recent tickets: ${others.map((o) => `${supportTicketRef(o.id)} "${o.subject.slice(0, 60)}" (${o.status}, ${day(o.createdAt)})`).join("; ")}.`);
   }
@@ -204,14 +237,10 @@ async function accountFacts(t: TicketRow): Promise<string[]> {
 
 // ── The call ─────────────────────────────────────────────────────────────────
 
-/** Unmetered on purpose — see the header. Reads OPENAI_BASE_URL like the SDK always does. */
-function supportClient(): OpenAI {
-  return new OpenAI({ apiKey: process.env.OPENAI_API_KEY, maxRetries: 1, timeout: 120_000 });
-}
-
+/** Unmetered on purpose — see the header. */
 async function askModel(system: string, user: string): Promise<{ model: string; text: string }> {
   const model = await resolveOpenAIModel();
-  const completion = await supportClient().chat.completions.create({
+  const completion = await unmeteredOpenAI().chat.completions.create({
     model,
     ...(await samplingOptions(0.3)),
     messages: [
@@ -229,19 +258,21 @@ async function askModel(system: string, user: string): Promise<{ model: string; 
  *  customer is emailed (lib/supportThread). Kept even when the email fails —
  *  the customer reads it in the app; `emailNote` says why it didn't go. */
 async function sendToCustomer(t: TicketRow, body: string, kind: AiKind): Promise<{ message: ThreadMessage; emailed: boolean; emailNote?: string }> {
-  const r = await postSupportMessage({ ticketId: t.id, from: "ai", body, channel: "app", authorName: TEAM_SIGNATURE, kind });
+  const r = await postSupportMessage({ ticketId: t.id, from: "ai", body: onlySupportAddress(body), channel: "app", authorName: TEAM_SIGNATURE, kind });
   if (!r) throw new Error("That ticket is gone.");
   return r;
 }
 
-/** One send per address, as notifySupportTicket does — one bad address never silences the rest. */
+/** One send per address, as notifySupportTicket does — one bad address never silences the rest. `replyTo`: the ticket's
+ *  own address, so a team member's Reply goes into the conversation and reaches the customer from support@ — never the
+ *  customer's address (2026-11-22: a Reply then went to them straight from that person's mailbox). */
 async function sendToTeam(mail: { subject: string; html: string; text: string }, replyTo: string | null): Promise<boolean> {
   if (!isEmailEnabled()) return false;
   const to = await supportRecipients().catch(() => [] as string[]);
   let sent = 0;
   for (const address of to) {
     try {
-      await sendEmail({ to: address, subject: mail.subject, html: mail.html, text: mail.text, replyTo: replyTo ?? undefined, kind: "support" });
+      await sendEmail({ mailClass: "transactional", to: address, subject: mail.subject, html: mail.html, text: mail.text, replyTo: replyTo ?? undefined, kind: "support" });
       sent += 1;
     } catch (err) {
       console.error(`[support-ai] copy to ${address} failed:`, err instanceof Error ? err.message : err);
@@ -268,9 +299,10 @@ export async function answerTicketWithAi(ticketId: string, opts: AnswerOptions):
   const ref = supportTicketRef(t.id);
   const base = await appBaseUrl();
   const link = `${base.replace(/\/$/, "")}/admin/support?ticket=${t.id}`;
-  const customerEmail = t.user?.email ?? null;
+  const sender = await emailSenderOf(t.id);
+  const customerEmail = t.user?.email ?? sender?.email ?? null;
   const ticketForMail = { ref, subject: t.subject, body: t.body, orgName: t.organization.name, customerEmail };
-  const [previous, thread] = await Promise.all([readSupportAi(t.id), threadOf(t.id)]);
+  const [previous, thread, origin] = await Promise.all([readSupportAi(t.id), threadOf(t.id), readSupportOrigin(t.id)]);
   const automatic = opts.trigger !== "admin";
 
   // In the conversation the AI keeps out once a person leads it (owner, 2026-10-17).
@@ -285,7 +317,7 @@ export async function answerTicketWithAi(ticketId: string, opts: AnswerOptions):
   const fail = async (model: string, reason: string) => {
     const rec = failedRecord(at, model, reason);
     if (previous?.fix) rec.fix = previous.fix;
-    if (automatic) rec.copied = await sendToTeam(teamCopyEmail({ ticket: ticketForMail, record: rec, sentBody: null, facts: [], link }), customerEmail);
+    if (automatic) rec.copied = await sendToTeam(teamCopyEmail({ ticket: ticketForMail, record: rec, sentBody: null, facts: [], link }), ticketReplyTo(t.id));
     await writeSupportAi(t.id, rec);
     return rec;
   };
@@ -315,8 +347,11 @@ export async function answerTicketWithAi(ticketId: string, opts: AnswerOptions):
 
   // A person may have written while the model was reading: their word stands, the AI's is a draft.
   const overtaken = automatic && (await threadOf(t.id)).some((m) => m.from === "team");
-  const effective: SupportAiMode = !automatic || overtaken ? "draft" : mode;
-  const delivery = deliveryFor(answer, effective);
+  // A letter from an address with no account (lib/support/emailTicket): drafted, a person sends.
+  const noAccount = sender?.account === false;
+  const effective: SupportAiMode = !automatic || overtaken || noAccount ? "draft" : mode;
+  // A SmartHelp hand-off is held here on every trigger — the first answer, a follow-up, the safety net's.
+  const delivery = deliveryFor(answer, effective, origin);
   let outcome: SupportAiOutcome = effective === "auto" ? "held" : "drafted";
   let reason: string | undefined = overtaken ? "A person on the team answered while the AI was reading." : undefined;
   let sentBody: string | null = null;
@@ -334,7 +369,7 @@ export async function answerTicketWithAi(ticketId: string, opts: AnswerOptions):
       reason = `The answer wasn't kept: ${err instanceof Error ? err.message : String(err)}`;
     }
   } else if (!overtaken) {
-    reason = delivery.reason;
+    reason = noAccount && automatic ? "It came by email from an address with no JobFlex account — a person sends this one." : delivery.reason;
   }
   // Held in "answers on its own": the customer still hears from us at once.
   if (outcome === "held" && automatic) {
@@ -352,7 +387,7 @@ export async function answerTicketWithAi(ticketId: string, opts: AnswerOptions):
   // A fix already decided keeps its decision when the AI reads the ticket again.
   if (previous?.fix && previous.fix.status !== "awaiting") rec.fix = previous.fix;
   if (automatic) {
-    rec.copied = await sendToTeam(teamCopyEmail({ ticket: ticketForMail, record: rec, sentBody, facts, link }), customerEmail);
+    rec.copied = await sendToTeam(teamCopyEmail({ ticket: ticketForMail, record: rec, sentBody, facts, link }), ticketReplyTo(t.id));
   }
   await writeSupportAi(t.id, rec);
   console.info(`[support-ai] ${ref}: ${opts.trigger} · ${rec.outcome} · ${rec.category} · ${rec.confidence}%${rec.fix ? ` · fix ${rec.fix.status}` : ""}${reason ? ` · ${reason}` : ""}`);
@@ -411,7 +446,7 @@ export async function recordCustomerVerdict(
       note: clean,
       link: `${base.replace(/\/$/, "")}/admin/support?ticket=${t.id}`,
     }),
-    t.user?.email ?? null,
+    ticketReplyTo(t.id),
   );
   return { ok: true };
 }
@@ -540,7 +575,7 @@ export async function decideFix(
     const link = `${base.replace(/\/$/, "")}/admin/support?ticket=${ticketId}`;
     await sendToTeam(
       fixApprovedEmail({ ticket: { ref: supportTicketRef(t.id), subject: t.subject, body: t.body, orgName: t.organization.name }, fix: rec.fix, by: who, link }),
-      t.user?.email ?? null,
+      ticketReplyTo(t.id),
     );
     // The approved fix lands on the team's board (/admin/tasks) — once.
     try {
@@ -592,7 +627,7 @@ export async function markFixDone(ticketId: string, by: { email: string; name: s
       html: `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:14px;color:#111">Marked fixed by ${escapeHtml(rec.fix.doneBy ?? "")}. Sent to ${escapeHtml(to)}:<div style="background:#eef6ef;border-radius:6px;padding:12px 14px;margin-top:8px;line-height:1.5">${escapeHtml(body).replace(/\n/g, "<br>")}</div></div>`,
       text: `Marked fixed by ${rec.fix.doneBy}. Sent to ${to}:\n\n${body}`,
     },
-    t.user?.email ?? null,
+    ticketReplyTo(t.id),
   );
   return { ok: true, record: rec, reply };
 }

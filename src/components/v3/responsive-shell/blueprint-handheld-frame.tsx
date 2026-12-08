@@ -28,6 +28,9 @@ import dashboardStyles from "@/components/v3/dashboard-blueprint/blueprint.modul
 import jobsStyles from "@/components/v3/jobs-blueprint/jobs.module.css";
 import roofEstimatorStyles from "@/components/v3/roof-estimator-blueprint/roof-estimator.module.css";
 import fenceEstimatorStyles from "@/components/v3/fence-estimator-blueprint/fence-estimator.module.css";
+import leadsStyles from "@/components/v3/leads-blueprint/leads.module.css";
+import clientsStyles from "@/components/v3/clients-blueprint/clients.module.css";
+import projectsStyles from "@/components/v3/projects-blueprint/projects.module.css";
 import styles from "./blueprint-handheld-frame.module.css";
 
 export function BlueprintHandheldFrame({ children }: { children: React.ReactNode }) {
@@ -44,7 +47,15 @@ export function BlueprintHandheldFrame({ children }: { children: React.ReactNode
       ? roofEstimatorStyles.bp
       : pathname?.startsWith("/dashboard/fence-estimator")
         ? fenceEstimatorStyles.bp
-        : null;
+        : // The 2026-12-03 sweep's pages under a desk page key: a lead's record, the clients book's Import and a
+          // project's Subcontractors section wear their list page's sheet on the desk (PAGE_STYLES), so here too.
+          pathname?.startsWith("/dashboard/leads/")
+          ? leadsStyles.bp
+          : pathname?.startsWith("/dashboard/clients/")
+            ? clientsStyles.bp
+            : pathname?.startsWith("/dashboard/projects/")
+              ? projectsStyles.bp
+              : null;
   return (
     <div
       className={[proposalStyles.bp, dashboardStyles.bp, pageStyles, "jf-blueprint", styles.frame]

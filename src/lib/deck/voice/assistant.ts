@@ -118,7 +118,7 @@ function showPart(part: PartName, fixture: FixtureKind | undefined, pkg: DeckPac
     case "cupola":
       return { say: d.roof.cupola ? "The cupola at the peak." : "No cupola — say \"add a cupola\".", light: { label: "Cupola at the peak" }, fly: null, view: {} };
     case "slab":
-      return { say: d.floor === "slab" ? "The concrete slab." : "It doesn't stand on a slab.", light: { label: "It stands" }, fly: null, view: {} };
+      return { say: d.floor === "slab" ? "The new concrete slab — it is in the price." : d.floor === "existing" ? "The existing slab — not in the price." : "It doesn't stand on a slab.", light: { label: "It stands" }, fly: null, view: {} };
     case "lights": {
       const f = d.electrical.fixtures.find((x) => !fixture || x.kind === fixture);
       if (!f) return { say: fixture ? `No ${FIXTURE_SAY[fixture][1]} yet — say "add ${FIXTURE_SAY[fixture][1]}".` : "No lights yet — say \"add post cap lights\" or \"add string lights\".", light: null, fly: null, view: {} };
@@ -185,7 +185,9 @@ function joistAnswer(about: string, d: DeckDesign, env: RunEnv): string | null {
   if (!m || !fr) return null;
   const size = m[1] as "2x6" | "2x8" | "2x10" | "2x12";
   const beamOut = (f: NonNullable<typeof fr>) => (f.beams.length ? Math.round(Math.max(...f.beams.map((b) => b.y)) / 12) : null);
-  if (size === fr.joistSize) return `Yes — ${size} at ${fr.spacingIn} in. on center is what the code tables use here${beamOut(fr) ? `, with the beam about ${beamOut(fr)} ft out` : ""}.`;
+  // (A beam's place is along the joists: out from the house, or — the joists along the house, lib/deck/frame turned — from the deck's left end.)
+  const out = (f: NonNullable<typeof fr>) => (f.turned ? "ft from the deck's left end" : "ft out");
+  if (size === fr.joistSize) return `Yes — ${size} at ${fr.spacingIn} in. on center is what the code tables use here${beamOut(fr) ? `, with the beam about ${beamOut(fr)} ${out(fr)}` : ""}.`;
   const alt = applyDeckPatch(d, { framing: { joist: size } });
   const s = buildStructure(alt, { rates: env.rates, market: env.market });
   const fails = deckChecks(s).filter((c) => c.level === "fail" && /^joist/.test(c.id));
@@ -194,7 +196,7 @@ function joistAnswer(about: string, d: DeckDesign, env: RunEnv): string | null {
   const lines = (f: NonNullable<typeof fr>) => [...new Set(f.beams.map((b) => Math.round(b.y / 12)))].sort((a, b) => a - b);
   const was = lines(fr);
   const will = lines(s.frame);
-  const beams = will.join(",") === was.join(",") ? "" : will.length > was.length ? ` with ${will.length} beams (${will.join(" and ")} ft out) where ${fr.joistSize} needs ${was.length}` : ` with the beam at about ${will[will.length - 1]} ft out`;
+  const beams = will.join(",") === was.join(",") ? "" : will.length > was.length ? ` with ${will.length} beams (${will.join(" and ")} ${out(s.frame)}) where ${fr.joistSize} needs ${was.length}` : ` with the beam at about ${will[will.length - 1]} ${out(s.frame)}`;
   return `Yes — ${size} works${beams}, ${delta === 0 ? "for the same price" : `${dollars(Math.abs(delta))} ${delta > 0 ? "more" : "less"}`}. Say "${size} joists" to use it.`;
 }
 
@@ -482,7 +484,7 @@ export function designSummary(d: DeckDesign): string {
     `structure: ${d.structure}${d.structure !== "deck" ? ` (roof ${d.roof.kind}, pitch ${d.roof.pitch}/12, roofing ${d.roof.roofing}, ceiling ${d.roof.ceiling}, walls ${d.roof.walls.fill})` : ""}, floor: ${d.floor}`,
     `size: ${d.shape.widthFt} ft along the house × ${d.shape.depthFt} ft out (${d.shape.kind}), height ${d.heightIn} in., placement ${d.placement}, wall ${d.wall}`,
     `decking: ${d.decking.product}, pattern ${d.decking.pattern}, border ${d.decking.border}; rail: ${d.rail.type} ${d.rail.heightIn} in.`,
-    `stairs: ${d.stairs.length ? d.stairs.map((s) => `${s.side} ${s.widthFt} ft${s.wrap ? " wrap" : ""}`).join(", ") : "none"}; lower level: ${d.lower.on ? `${d.lower.widthFt}×${d.lower.depthFt}` : "no"}; hot tub: ${d.spa.on ? "yes" : "no"}`,
+    `stairs: ${d.stairs.length ? d.stairs.map((s) => (s.wrap ? `box steps (wrap) round ${s.wrapSides} side${s.wrapSides === 1 ? " — the front" : "s"}` : `${s.side} ${s.widthFt} ft${s.level === "lower" ? " (lower level)" : ""}`)).join(", ") : "none"}; lower level: ${d.lower.on ? `${d.lower.widthFt}×${d.lower.depthFt}` : "no"}; hot tub: ${d.spa.on ? "yes" : "no"}`,
     `fixtures: ${d.electrical.fixtures.map((f) => `${f.qty} ${f.kind}`).join(", ") || "none"}; house: ${d.house.storeys} story, ${d.house.siding} siding`,
   ];
   return lines.join("\n");

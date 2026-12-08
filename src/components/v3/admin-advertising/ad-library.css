@@ -1,0 +1,543 @@
+/* ============================================================================
+   ADMIN → ADVERTISING → AD LIBRARY (2026-11-17) — ./ad-library.tsx
+   On top of ./ad-accounts.css (the shared .jf-ads pieces: buttons, chips, forms)
+   and ./product-traffic.css (the tabs). Same rules: the root class doubled,
+   globals.css tokens, light only like the admin shell.
+   ========================================================================= */
+
+.jf-adlib.jf-adlib {
+  max-width: 1240px;
+}
+
+/* ── what to run next ────────────────────────────────────────────────────── */
+.jf-adlib.jf-adlib .adlib-tips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.jf-adlib.jf-adlib .adlib-tip {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--paper);
+  border: 1.5px solid var(--ink);
+  border-left-width: 6px;
+  border-radius: var(--r-sm);
+}
+.jf-adlib.jf-adlib .adlib-tip p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.jf-adlib.jf-adlib .adlib-tip-replace,
+.jf-adlib.jf-adlib .adlib-tip-waste {
+  border-left-color: var(--danger, #b42318);
+}
+.jf-adlib.jf-adlib .adlib-tip-fill {
+  border-left-color: var(--accent, #2d6cdf);
+}
+.jf-adlib.jf-adlib .adlib-tip-best {
+  border-left-color: var(--success, #1e7d4f);
+}
+.jf-adlib.jf-adlib .adlib-tip .ads-btn,
+.jf-adlib.jf-adlib .adlib-tip .ads-link {
+  align-self: flex-start;
+}
+
+/* ── filters ─────────────────────────────────────────────────────────────── */
+.jf-adlib.jf-adlib .adlib-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.jf-adlib.jf-adlib .adlib-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.jf-adlib.jf-adlib .adlib-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 1.5px solid var(--ink-line);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.jf-adlib.jf-adlib .adlib-pill span {
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+.jf-adlib.jf-adlib .adlib-pill[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+.jf-adlib.jf-adlib .adlib-pill[aria-pressed="true"] span {
+  color: var(--paper);
+}
+.jf-adlib.jf-adlib .adlib-search {
+  min-width: 0;
+  width: 200px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--ink-line);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13.5px;
+}
+.jf-adlib.jf-adlib .adlib-check,
+.jf-adlib.jf-adlib .ads-form .adlib-check {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+}
+
+/* ── the cards ───────────────────────────────────────────────────────────── */
+.jf-adlib.jf-adlib .adlib-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.jf-adlib.jf-adlib .adlib-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--paper);
+  border: 1.5px solid var(--ink);
+  border-top-width: 6px;
+  border-radius: var(--r-sm);
+}
+.jf-adlib.jf-adlib .adlib-card.is-hidden {
+  opacity: 0.6;
+}
+.jf-adlib.jf-adlib .adlib-film {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  background: #111;
+  aspect-ratio: 4 / 5;
+  max-height: 420px;
+}
+.jf-adlib.jf-adlib .adlib-film video,
+.jf-adlib.jf-adlib .adlib-film img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #111;
+}
+.jf-adlib.jf-adlib .adlib-poster {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.jf-adlib.jf-adlib .adlib-poster:focus-visible {
+  outline: 3px solid var(--accent, #2d6cdf);
+  outline-offset: -3px;
+}
+.jf-adlib.jf-adlib .adlib-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  margin: -29px 0 0 -29px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  font-size: 22px;
+  line-height: 1;
+}
+.jf-adlib.jf-adlib .adlib-nofilm {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  padding: 16px;
+  color: #c9ccd1;
+  font-size: 13px;
+  text-align: center;
+}
+.jf-adlib.jf-adlib .adlib-sizes {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 4px;
+}
+.jf-adlib.jf-adlib .adlib-sizes button {
+  padding: 3px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.jf-adlib.jf-adlib .adlib-sizes button[aria-pressed="true"] {
+  background: #fff;
+  color: #111;
+}
+.jf-adlib.jf-adlib .adlib-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px 14px;
+}
+.jf-adlib.jf-adlib .adlib-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 800;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+.jf-adlib.jf-adlib .adlib-state {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 800;
+}
+.jf-adlib.jf-adlib .adlib-state::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--ink-line);
+  vertical-align: 1px;
+}
+.jf-adlib.jf-adlib .adlib-state.is-on::before { background: var(--success, #1e7d4f); }
+.jf-adlib.jf-adlib .adlib-state.is-review::before { background: var(--warning, #b7791f); }
+.jf-adlib.jf-adlib .adlib-state.is-bad { color: var(--danger, #b42318); }
+.jf-adlib.jf-adlib .adlib-state.is-bad::before { background: var(--danger, #b42318); }
+.jf-adlib.jf-adlib .adlib-state.is-never,
+.jf-adlib.jf-adlib .adlib-state.is-off {
+  color: var(--ink-soft);
+}
+.jf-adlib.jf-adlib .adlib-results {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+.jf-adlib.jf-adlib .adlib-results b {
+  color: var(--ink);
+}
+.jf-adlib.jf-adlib .adlib-story {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+.jf-adlib.jf-adlib .adlib-flag {
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px dashed var(--ink);
+  border-radius: var(--r-sm);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.jf-adlib.jf-adlib .adlib-flag-new {
+  border-style: solid;
+  border-color: var(--ink-line);
+}
+.jf-adlib.jf-adlib .adlib-acts {
+  margin-top: 2px;
+}
+.jf-adlib.jf-adlib .adlib-where {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.jf-adlib.jf-adlib .adlib-where li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  background: var(--paper-deep);
+  border-radius: var(--r-sm);
+  font-size: 13px;
+}
+.jf-adlib.jf-adlib .adlib-where li > div {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.jf-adlib.jf-adlib .adlib-where small {
+  color: var(--ink-soft);
+}
+.jf-adlib.jf-adlib .adlib-where-line {
+  display: block;
+  margin-top: 2px;
+}
+.jf-adlib.jf-adlib .adlib-where .ads-btn {
+  padding: 5px 10px;
+  font-size: 12.5px;
+}
+.jf-adlib.jf-adlib .adlib-edit {
+  padding: 10px 12px;
+}
+.jf-adlib.jf-adlib .adlib-edit textarea,
+.jf-adlib.jf-adlib .adlib-run textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--ink-line);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  text-transform: none;
+  letter-spacing: 0;
+  resize: vertical;
+}
+.jf-adlib.jf-adlib .adlib-count {
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-soft);
+}
+
+/* ── a launch's steps ───────────────────────────────────────────────────── */
+.jf-adlib.jf-adlib .adlib-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.jf-adlib.jf-adlib .adlib-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.jf-adlib.jf-adlib .adlib-steps li::before {
+  content: "○";
+  display: inline-block;
+  width: 18px;
+}
+.jf-adlib.jf-adlib .adlib-steps li.is-now {
+  color: var(--ink);
+  font-weight: 800;
+}
+.jf-adlib.jf-adlib .adlib-steps li.is-now::before {
+  content: "●";
+  animation: adlib-pulse 1.2s ease-in-out infinite;
+}
+.jf-adlib.jf-adlib .adlib-steps li.is-done {
+  color: var(--ink);
+}
+.jf-adlib.jf-adlib .adlib-steps li.is-done::before {
+  content: "✓";
+  color: var(--success, #1e7d4f);
+}
+@keyframes adlib-pulse {
+  50% { opacity: 0.35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .jf-adlib.jf-adlib .adlib-steps li.is-now::before { animation: none; }
+}
+
+/* ── the side sheets (Run this ad, Add an ad) ─────────────────────────────── */
+.jf-adlib.jf-adlib.adlib-portal {
+  display: block;
+  max-width: none;
+}
+/* Put on <body>: over the admin's top bar and sidebar (30) and the overlay layer (120), under ⌘K (200). */
+.jf-adlib.jf-adlib .adlib-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  display: flex;
+  justify-content: flex-end;
+  background: rgba(17, 17, 17, 0.38);
+}
+.jf-adlib.jf-adlib .adlib-sheet-in {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(640px, 100%);
+  height: 100%;
+  overflow-y: auto;
+  padding: 18px 20px 28px;
+  background: var(--paper);
+  border-left: 1.5px solid var(--ink);
+}
+.jf-adlib.jf-adlib .adlib-sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.jf-adlib.jf-adlib .adlib-sheet-head h2 {
+  margin: 2px 0 0;
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+.jf-adlib.jf-adlib .adlib-run {
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+}
+.jf-adlib.jf-adlib .adlib-adsets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.jf-adlib.jf-adlib .adlib-adset,
+.jf-adlib.jf-adlib .ads-form .adlib-adset {
+  display: flex;
+  flex-direction: row;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 9px 11px;
+  border: 1.5px solid var(--ink-line);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+}
+.jf-adlib.jf-adlib .ads-form .adlib-adset.is-on {
+  border-color: var(--ink);
+}
+.jf-adlib.jf-adlib .adlib-adset input {
+  margin-top: 3px;
+}
+.jf-adlib.jf-adlib .adlib-adset span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.jf-adlib.jf-adlib .adlib-adset small {
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+.jf-adlib.jf-adlib .adlib-adset-note {
+  color: var(--danger, #b42318) !important;
+}
+.jf-adlib.jf-adlib .ads-form .adlib-adset .adlib-adset-top {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+/* What is typed reads as text, not as the label's capitals. */
+.jf-adlib.jf-adlib .ads-form input,
+.jf-adlib.jf-adlib .ads-form textarea,
+.jf-adlib.jf-adlib .ads-form select {
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.jf-adlib.jf-adlib .adlib-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 800;
+  vertical-align: 1px;
+}
+.jf-adlib.jf-adlib .adlib-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+.jf-adlib.jf-adlib .adlib-drop,
+.jf-adlib.jf-adlib .ads-form .adlib-drop {
+  padding: 14px;
+  border: 1.5px dashed var(--ink);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+}
+.jf-adlib.jf-adlib .adlib-picked {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.jf-adlib.jf-adlib .adlib-picked li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+}
+.jf-adlib.jf-adlib .adlib-picked img {
+  width: 48px;
+  height: 60px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: #111;
+}
+.jf-adlib.jf-adlib .adlib-picked span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.jf-adlib.jf-adlib .adlib-picked small {
+  color: var(--ink-soft);
+}
+
+@media (max-width: 640px) {
+  .jf-adlib.jf-adlib .adlib-grid {
+    grid-template-columns: 1fr;
+  }
+  .jf-adlib.jf-adlib .adlib-sheet-in {
+    padding: 14px 16px 24px;
+  }
+}
+
+.jf-adlib.jf-adlib .adlib-progress > .ads-btn {
+  align-self: flex-start;
+}

@@ -7,6 +7,10 @@
 //   - the same words to the same number twice in ten minutes is once;
 //   - caps per number, per company and platform-wide, per day, fail-closed —
 //     every text costs money, so a limiter outage pauses texting;
+//   - the plan's monthly allowance (entitlements SMS_ALLOWANCE) is a soft
+//     stop: past it a company's texts are SKIPPED "allowance" until the
+//     next month, nothing is billed (owner, 2026-10-26); JobFlex's own texts
+//     (billing, codes, HELP — format isSystemText) are never stopped;
 //   - quiet hours hold a text until the morning, folded with the others;
 //   - Twilio off (the local stand, a fresh deploy) is a SKIPPED row, not an
 //     error — the app works the same, and the log shows what would have gone;
@@ -17,6 +21,10 @@
 //     once Twilio approved it (jobflexSender.ts). No number: a SKIPPED row
 //     "no-number". A company's number texts its team, and anyone else only
 //     after they said yes on the booking page (consent.ts), else "no-consent".
+//   - ON THE NEW PLANS (Base + Tools, 2026-11-10) texts to clients and leads are the Text messaging tool's: a shop
+//     without it texts only its own team (members, the crew, its extra numbers — isTeamPhone) and those texts count
+//     against no allowance; a text to anyone else is refused "not-on-plan" (a SKIPPED row says so). JobFlex's own
+//     texts (format isSystemText) always go. Classic shops are never asked (lib/toolPlans/allowances).
 // Every text is a row in SmsMessage: the usage counter, the delivery status
 // from Twilio's callback, the thing a support question is answered from.
 
@@ -33,12 +41,16 @@ import {
   SMS_URGENT_KEYS,
   smsDecision,
   type PrefKey, allowsSms, audienceForRole, textEventsFor } from "@/lib/notificationPrefsShared";
-import { brand, clip, heldDigestText, jobflexRoundupText, SMS_MAX, unbrand } from "./format";
+import { brand, clip, heldDigestText, isSystemText, jobflexRoundupText, SMS_MAX, unbrand } from "./format";
 import { trialBlocksText } from "@/lib/trialMeter";
 import { hasTextConsent, isTeamPhone } from "./consent";
 import { jobflexSender } from "./jobflexSender";
 import { houseLineFor } from "./houseLine";
 import { orgMayText } from "@/lib/paidCaps";
+import { smsAllowanceFor } from "@/lib/entitlements";
+import { getOrgPlanById } from "@/lib/orgPlan";
+import { toolsSmsAllowance, toolsTextingClosed } from "@/lib/toolPlans/allowances";
+import { activeCapture } from "@/lib/leadCenter/outboxContext";
 
 const CAP_PER_NUMBER_PER_DAY = 25;
 const CAP_PER_ORG_PER_DAY = 500;
@@ -59,10 +71,13 @@ export type SendTextResult =
   | { ok: true; id: string; status: "SENT" | "HELD" }
   /** `why`: "no-number" (the company has no registered number), "no-consent", "not-configured" (no Twilio here). */
   | { ok: true; id: string; status: "SKIPPED"; why: string }
-  | { ok: false; reason: "invalid-number" | "opted-out" | "duplicate" | "cap" | "trial" | "plan-ended" | "limiter-down" | "failed" };
+  | { ok: false; reason: "invalid-number" | "opted-out" | "duplicate" | "cap" | "trial" | "plan-ended" | "allowance" | "not-on-plan" | "limiter-down" | "failed" };
 
 /** What a member reads when the card-less trial held a text back (lib/trialCaps). */
 export const TRIAL_TEXT_MESSAGE = "The free trial without a card sends no texts except the verification code. Add a card to unlock full limits.";
+
+/** What a member reads when a new-plan shop without Text messaging texts a client or a lead. */
+export const TEXTING_NOT_ON_PLAN_MESSAGE = "Texts to clients and leads come with Text messaging — add it under Upgrade your plan.";
 
 /** What a member reads when the company's plan has ended (lib/paidCaps). */
 export const PLAN_ENDED_TEXT_MESSAGE = "Your plan has ended, so texts from your company's number are paused. Choose a plan on Subscription to send them again.";
@@ -72,6 +87,13 @@ export async function sendText(input: SendTextInput): Promise<SendTextResult> {
   const to = toE164(input.to);
   if (!to) return { ok: false, reason: "invalid-number" };
   const body = clip(input.body, SMS_MAX);
+  // THE LEAD CENTER TEST ENVIRONMENT (lib/leadCenter/sandbox, 2026-10-29): recorded on the Lead Center, never sent,
+  // no SmsMessage row (it would count against the company's allowance).
+  const capture = activeCapture();
+  if (capture) {
+    await capture.record({ channel: "sms", to, body, what: input.kind, note: input.organizationId ? "From the company's number" : "From JobFlex's number" });
+    return { ok: true, id: "lead-test:captured", status: "SKIPPED", why: "test-environment" };
+  }
   try {
     if (await db.smsOptOut.findUnique({ where: { phone: to }, select: { phone: true } })) return { ok: false, reason: "opted-out" };
     const since = new Date(Date.now() - DUPLICATE_WINDOW_MS);
@@ -91,6 +113,14 @@ export async function sendText(input: SendTextInput): Promise<SendTextResult> {
 }
 
 async function dispatch(m: { organizationId: string | null; to: string; body: string; kind: string }): Promise<SendTextResult> {
+  // STOP is asked again right before a text leaves (2026-11-11): a text held for the morning or for days (a rule's
+  // "3 days after the job") was checked when it was queued, and the person may have replied STOP since.
+  try {
+    if (await db.smsOptOut.findUnique({ where: { phone: m.to }, select: { phone: true } })) return { ok: false, reason: "opted-out" };
+  } catch (err) {
+    console.error(`[sms] opt-out check failed, text not sent: ${msg(err)}`);
+    return { ok: false, reason: "failed" };
+  }
   // The card-less trial sends nothing but the verification code (lib/trialMeter):
   // a SKIPPED row says so, and the per-number allowance is not spent on it.
   // A held text is checked here too, when the morning sends it.
@@ -116,6 +146,22 @@ async function dispatch(m: { organizationId: string | null; to: string; body: st
     if (!jobflexOwn && m.organizationId && own && !(await orgMayText(m.organizationId))) {
       await db.smsMessage.create({ data: { organizationId: m.organizationId, direction: "OUT", to: m.to, body: m.body, kind: m.kind, status: "SKIPPED", error: "plan-ended" } }).catch(() => null);
       return { ok: false, reason: "plan-ended" };
+    }
+    // A new-plan shop without Text messaging (Base + Tools, 2026-11-10): its own team only, and those texts spend
+    // no allowance — the tool's 1,000 a month are for clients and leads. Classic: toolsTextingClosed is false.
+    let teamOnly = false;
+    if (!jobflexOwn && m.organizationId && own && !isSystemText(m.kind) && (await toolsTextingClosed(m.organizationId))) {
+      if (!(await isTeamPhone(m.organizationId, m.to))) {
+        await db.smsMessage.create({ data: { organizationId: m.organizationId, direction: "OUT", to: m.to, body: m.body, kind: m.kind, status: "SKIPPED", error: "not-on-plan" } }).catch(() => null);
+        return { ok: false, reason: "not-on-plan" };
+      }
+      teamOnly = true;
+    }
+    // The month's allowance is used: a soft stop, nothing billed (2026-10-26). JobFlex's own texts — billing,
+    // codes, HELP — always go (format isSystemText).
+    if (!jobflexOwn && m.organizationId && own && !teamOnly && !isSystemText(m.kind) && (await smsAllowanceUsed(m.organizationId))) {
+      await db.smsMessage.create({ data: { organizationId: m.organizationId, direction: "OUT", to: m.to, body: m.body, kind: m.kind, status: "SKIPPED", error: "allowance" } }).catch(() => null);
+      return { ok: false, reason: "allowance" };
     }
     let blocked: string | null = null;
     if (!own) blocked = "no-number";
@@ -154,6 +200,8 @@ async function dispatch(m: { organizationId: string | null; to: string; body: st
     return { ok: true, id: row.id, status: "SENT" };
   } catch (err) {
     await db.smsMessage.update({ where: { id: row.id }, data: { status: "FAILED", error: msg(err).slice(0, 200) } }).catch(() => null);
+    // Twilio's 21610: this number replied STOP on Twilio's side — kept here too, so nothing tries it again.
+    if (isTwilioStopError(err)) await noteTwilioStop(m.to);
     console.error(`[sms] send failed (${m.kind} → …${m.to.slice(-4)}): ${msg(err)}`);
     return { ok: false, reason: "failed" };
   }
@@ -165,6 +213,33 @@ async function capped(m: { organizationId: string | null; to: string; body: stri
     .catch(() => null);
   console.warn(`[sms] ${which} cap reached, text skipped (${m.kind})`);
   return { ok: false, reason: "cap" };
+}
+
+/** The company's texts this calendar month (UTC) — the count Settings and Subscription show — against its plan's allowance. */
+export async function smsAllowanceUsed(organizationId: string): Promise<boolean> {
+  const monthStart = new Date();
+  monthStart.setUTCDate(1);
+  monthStart.setUTCHours(0, 0, 0, 0);
+  const [tier, sent, tools] = await Promise.all([
+    getOrgPlanById(organizationId),
+    db.smsMessage.count({ where: { organizationId, direction: "OUT", status: { in: ["SENT", "DELIVERED", "QUEUED"] }, createdAt: { gte: monthStart } } }),
+    // The new plans' allowance (lib/toolPlans/allowances); null for a Classic shop, which keeps its tier's.
+    toolsSmsAllowance(organizationId),
+  ]);
+  return sent >= (tools ?? smsAllowanceFor(tier));
+}
+
+/** Twilio refused because the number opted out (error 21610). */
+export function isTwilioStopError(err: unknown): boolean {
+  const e = err as { code?: unknown; message?: unknown } | null;
+  return String(e?.code ?? "") === "21610" || /21610/.test(String(e?.message ?? ""));
+}
+
+/** Keep Twilio's word that a number opted out (21610) as an SmsOptOut row, the one every send asks. */
+export async function noteTwilioStop(rawPhone: string): Promise<void> {
+  const phone = toE164(rawPhone);
+  if (!phone) return;
+  await db.smsOptOut.upsert({ where: { phone }, create: { phone, body: "twilio:21610" }, update: {} }).catch(() => null);
 }
 
 function msg(err: unknown): string {
@@ -297,12 +372,20 @@ export async function textWorker(w: WorkerLike, body: string, kind: string, key?
  * The held rows are marked MERGED; the text that went out is its own row.
  */
 export async function flushHeldTexts(now = new Date()): Promise<number> {
-  const due = await db.smsMessage.findMany({
+  let due = await db.smsMessage.findMany({
     where: { status: "HELD", sendAfter: { lte: now } },
     orderBy: { createdAt: "asc" },
     select: { id: true, organizationId: true, to: true, body: true, kind: true },
   });
   if (!due.length) return 0;
+  // Asked again now (2026-11-11): a number that replied STOP while its texts waited gets none of them — the rows are
+  // taken off, SKIPPED "opted-out", and nothing is sent.
+  const stopped = new Set((await db.smsOptOut.findMany({ where: { phone: { in: [...new Set(due.map((r) => r.to))] } }, select: { phone: true } })).map((x) => x.phone));
+  if (stopped.size) {
+    await db.smsMessage.updateMany({ where: { id: { in: due.filter((r) => stopped.has(r.to)).map((r) => r.id) } }, data: { status: "SKIPPED", error: "opted-out" } });
+    due = due.filter((r) => !stopped.has(r.to));
+    if (!due.length) return 0;
+  }
   const orgIds = [...new Set(due.map((r) => r.organizationId).filter((x): x is string => Boolean(x)))];
   const orgs = new Map((await db.organization.findMany({ where: { id: { in: orgIds } }, select: { id: true, name: true } })).map((o) => [o.id, o.name]));
   const groups = new Map<string, typeof due>();

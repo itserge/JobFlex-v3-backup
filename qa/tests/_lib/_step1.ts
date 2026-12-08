@@ -15,7 +15,7 @@ export async function fillStepOne(page: Page, opts: { name: string; email: strin
   const email = page.locator("#step1 #email, #email").filter({ visible: true }).first();
   await email.waitFor({ state: "visible", timeout });
   await email.fill(opts.email);
-  const name = page.locator("#step1 #name, #name").filter({ visible: true }).first();
+  const name = page.locator("#step1 #company, #company").filter({ visible: true }).first();
   await name.waitFor({ state: "visible", timeout });
   await name.fill(opts.name);
 }

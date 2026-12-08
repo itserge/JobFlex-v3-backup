@@ -70,6 +70,7 @@ import { browserTimeZone, type WizardPrefill } from "@/lib/home/prefill";
 import { prefersReducedMotion, referralCodeFromUrl, testKeyFromUrl } from "../use-homeowner-behavior";
 import { usePlaceholderCycle } from "./use-placeholder-cycle";
 import { attachmentsLine, useRequestAttachments } from "./use-request-attachments";
+import { PriceChoice, PriceNudge } from "@/components/v3/price-my-project/price-here";
 
 /** How long the thinking pane waits for the adaptive questions before going
  *  on with the static set. */
@@ -82,7 +83,9 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 
-export function HomeownerWizard({ uid, prefill = null }: { uid: string; prefill?: WizardPrefill | null }) {
+/** `house`: the house estimators are on (lib/publicEstimate/store houseOrgId) — deck, fence, heating & cooling and
+ *  any project are priced in the portal too, not only the roof. */
+export function HomeownerWizard({ uid, prefill = null, house = false }: { uid: string; prefill?: WizardPrefill | null; house?: boolean }) {
   /* donor `S` */
   const [step, setStep] = useState(0);
   const [desc, setDesc] = useState(prefill?.description ?? "");
@@ -443,13 +446,10 @@ export function HomeownerWizard({ uid, prefill = null }: { uid: string; prefill?
           defaultValue={desc}
           onChange={onDescInput}
         />
-        {/* Press and speak — the words land in the field as they are recognised,
-            as on the Smart Proposal (owner, 2026-09-21). The field is uncontrolled,
-            so the text goes in the way typing would and onDescInput still runs. */}
-        <DictateButton value={desc} onChange={(next) => setTextareaValue(descRef.current, next)} icon={<MicIcon />} label="Speak your project"
-          wrapClassName="dictate" buttonClassName="mic" onClassName="on" noteClassName="dictate-note" />
       </div>
       {chips(true)}
+      {/* ONE PORTAL (2026-10-28): once the words point at an estimator, the way into it (lib/home/portalPrice). */}
+      <PriceNudge desc={desc} house={house} />
       <div className="tools">
         <input
           type="file"
@@ -471,6 +471,12 @@ export function HomeownerWizard({ uid, prefill = null }: { uid: string; prefill?
           </svg>
           Photos &amp; video
         </button>
+        {/* Press and speak — the words land in the field as they are recognised,
+            as on the Smart Proposal (owner, 2026-09-21). The field is uncontrolled,
+            so the text goes in the way typing would and onDescInput still runs.
+            In the footer beside Photos since 2026-10-31, so the whole box fits the first screen. */}
+        <DictateButton value={desc} onChange={(next) => setTextareaValue(descRef.current, next)} icon={<MicIcon />} label="Speak your project"
+          wrapClassName="dictate" buttonClassName="mic" onClassName="on" noteClassName="dictate-note" />
         <button className="go go-refine" type="button" disabled={!canRefine} onClick={onRefine}>
           Continue
           <svg className="ic">
@@ -712,7 +718,9 @@ export function HomeownerWizard({ uid, prefill = null }: { uid: string; prefill?
             : paneDone;
 
   return (
-    <div className="win-wrap anim a4">
+    <div id="plan" className="win-wrap anim a4">
+      {/* "What are you planning?" (owner, 2026-10-30): the estimators as a plain choice over the box while it asks for words. */}
+      {step === 0 && !thinking ? <PriceChoice desc={desc} house={house} /> : null}
       <div
         className={dragging ? "win drag" : "win"}
         ref={rootRef}

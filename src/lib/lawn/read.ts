@@ -16,6 +16,10 @@ import { findHouse, slopeBands, type SlopeBands } from "./measure";
 import { findPhoto, readCanopy, readPhoto, readStructures } from "./aerial";
 import { keepYard, shadedUndergrowth } from "./yard";
 import { encodeLabels, type LawnSite } from "./site";
+import { packCanopy } from "./clearing";
+import { footprintShift } from "./align";
+import { findPaving } from "./paving";
+import { findTreeTops } from "./treetops";
 
 export type ReadInput = { address?: string | null; lat?: number | null; lng?: number | null; /** The contractor's own lot line. */ ring?: LatLng[] | null };
 
@@ -126,7 +130,7 @@ export async function readProperty(inp: ReadInput): Promise<LawnSite> {
     place = [g.city, state].filter(Boolean).join(", ");
     if ("formatted" in g && typeof g.formatted === "string" && g.formatted) address = g.formatted;
   }
-  if (lat < 17 || lat > 72 || lng > -64) throw new ReadError("The lawn estimator works in the United States only.");
+  if (lat < 17 || lat > 72 || lng > -64) throw new ReadError("Yard and Lawn Works measures addresses in the United States only.");
   // Onto the house itself — the county's lot lookup and the stand-in lot both go by it.
   const house = address && !inp.ring ? await snapToHouse({ lat, lng }, address).catch(() => null) : null;
   if (house) {
@@ -183,13 +187,32 @@ export async function readProperty(inp: ReadInput): Promise<LawnSite> {
   }
   const lotPx = ring.map((p) => toPx(grid, p));
   const lot = fillRings(grid.w, grid.h, [lotPx]);
-  const bmask = buildings.length ? fillRings(grid.w, grid.h, buildings.map((b) => b.map((p) => toPx(grid, p)))) : null;
-  const { labels } = classify({ raster: { w: grid.w, h: grid.h, gsdM: grid.gsdM, rgb: pix.rgb, nir: pix.nir, chm }, lot, buildings: bmask });
+  const raster = { w: grid.w, h: grid.h, gsdM: grid.gsdM, rgb: pix.rgb, nir: pix.nir, chm };
+  // The building outlines are drawn from another flight than the photo: slid onto the photo's own roofs first
+  // (lib/lawn/align), so a roof's edge isn't read as paving beside the house, nor the lawn on its far side as house.
+  let buildingsPx = buildings.map((b) => b.map((p) => toPx(grid, p)));
+  const slide = buildingsPx.length ? footprintShift(raster, buildingsPx) : { dx: 0, dy: 0 };
+  if (slide.dx || slide.dy) buildingsPx = buildingsPx.map((b) => b.map((p) => ({ x: p.x + slide.dx, y: p.y + slide.dy })));
+  const bmask = buildingsPx.length ? fillRings(grid.w, grid.h, buildingsPx) : null;
+  const { labels, stats } = classify({ raster, lot, buildings: bmask });
   if (!bmask) findHouse(labels, lot, grid);
   // What the photo read (the woods' undergrowth told from lawn), then the yard a crew keeps picked out of it.
   shadedUndergrowth(labels, lot, grid, pix);
+  // The driveway and the other paving, found by their shape and place (lib/lawn/paving) — and what it found is paving
+  // in the yard's own picture too: a cream concrete drive had read as a planting bed.
+  const paved = findPaving({ raster, labels, lot, vegT: stats.vegT, shadowT: stats.shadowT, parcel: source === "parcel" });
+  let anyPaved = false;
+  for (let i = 0; i < paved.length; i++)
+    if (paved[i]) {
+      anyPaved = true;
+      if (labels[i] !== CLS.BUILDING && labels[i] !== CLS.WATER && labels[i] !== CLS.TREE) labels[i] = CLS.HARD;
+    }
+  // Every tree the photo shows, where it stands and how tall (lib/lawn/treetops).
+  const tops = findTreeTops({ raster, labels });
   const yard = keepYard(labels, lot, grid);
   const { slope, ok: lidar } = await readSlope(grid, yard.labels, lot);
+  // The trees' heights, kept coarse with the property: what stands on ground drawn to clear is read from them.
+  const packed = chm ? packCanopy(chm, pix.nir, labels, grid) : null;
   return {
     v: 1,
     address,
@@ -205,6 +228,9 @@ export async function readProperty(inp: ReadInput): Promise<LawnSite> {
     labels: encodeLabels(yard.labels),
     readLabels: encodeLabels(labels),
     yard: { reachFt: yard.reachFt },
+    ...(packed ? { canopy: { k: packed.k, w: packed.w, h: packed.h, data: encodeLabels(packed.cells) } } : {}),
+    paved: anyPaved ? encodeLabels(paved) : "",
+    ...(chm ? { trees: tops.flatMap((t) => [t.x, t.y, Math.round(t.m * 10)]) } : {}),
     slope,
     sources: { parcel: source === "parcel", footprints: !!bmask, footprintSource, canopyMap: !!chm, lidar },
     readAt: new Date().toISOString(),

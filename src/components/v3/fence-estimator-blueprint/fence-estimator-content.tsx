@@ -17,14 +17,20 @@
 // `position: absolute` <svg>, so it takes no space in the `.content` flex
 // column and contributes no `gap`.
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
+import Link from "next/link";
+import { proposalsOfType } from "@/lib/proposals/listPlace";
 import { useBlueprintContent } from "@/components/v3/blueprint-shell/use-blueprint-content";
 import { initFenceEstimatorContent } from "./fence-estimator-behavior";
+import type { WebFenceSeed } from "@/lib/webHandoff";
 import { Sprite } from "./sprite";
 
-export function FenceEstimatorContent({ initialAddress }: { initialAddress?: string } = {}) {
+export function FenceEstimatorContent({ initialAddress, webFence: webFenceProp = null }: { initialAddress?: string; webFence?: WebFenceSeed | null } = {}) {
+  // The fence as it was at mount: the seed strip spends the seed a moment later and the page re-renders without it —
+  // a changed prop would tear the studio down and rebuild it empty.
+  const [webFence] = useState(() => webFenceProp);
   // "Convert to proposal" creates a real proposal and has to land on it. A
   // behavior module is plain DOM with no React tree, so the only client-side
   // router on this page is the one THIS component can hold — it is handed down
@@ -47,8 +53,9 @@ export function FenceEstimatorContent({ initialAddress }: { initialAddress?: str
       initFenceEstimatorContent(content, {
         navigate: (href) => routerRef.current.push(href as Route),
         initialAddress,
+        initialFence: webFence,
       }),
-    [initialAddress],
+    [initialAddress, webFence],
   );
   useBlueprintContent(init);
 
@@ -58,6 +65,16 @@ export function FenceEstimatorContent({ initialAddress }: { initialAddress?: str
         <div>
           <div className="kicker">Automation · Estimating</div>
           <h1 className="page-title">Fence studio</h1>
+        </div>
+        {/* The fence proposals, one click (audit brief 03, 2026-11-30): Proposals opened on Type Fence
+            (lib/proposals/listPlace) — before, the list opened on every trade, sixteen pages of it. */}
+        <div className="page-actions">
+          <Link className="btn btn-ghost" href={proposalsOfType("fence") as Route} data-fence-proposals>
+            <svg className="ic">
+              <use href="#i-file" />
+            </svg>
+            Fence proposals
+          </Link>
         </div>
       </div>
 
@@ -454,6 +471,9 @@ export function FenceEstimatorContent({ initialAddress }: { initialAddress?: str
               <div className="kpi-lbl">Estimated total</div>
               <div className="tk-total" id="tkTotal" data-tour="fence-total">—</div>
               <div className="tk-sub" id="tkSub">—</div>
+              {/* Before tax, and what the proposal adds — the convert writes the job state's sales tax on top
+                  (lib/fence/proposalWrite), so the number here and the proposal's grand total differ by it. */}
+              <div className="tk-sub tk-tax is-hidden" id="tkTax"></div>
               {/* Good / Better / Best for the picked type — three totals from
                   the same engine; tapping one picks that fence. Hidden until
                   there is fence to price. */}

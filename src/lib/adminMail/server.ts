@@ -13,6 +13,7 @@ import { parseTradeTypes } from "@/lib/tradeTypes";
 import { VARIANT_TRADE, resolveLandingVariant } from "@/components/v3/landing-e/landing-variants";
 import { OFFER_DAYS, OFFER_MONTHS, OFFER_PCT, ensureWinbackCoupon, grantWinbackOffer, readWinback } from "@/lib/trialWinback";
 import { contractorLetter, firstNameOf, type AccountKind, type ContractorProfile, type Draft, type OfferState, type SentMail, type TopicKey, type TradeKey } from "./compose";
+import { SUPPORT_EMAIL, supportFrom } from "@/lib/email/senders";
 import { readOptOut, unsubscribeHeaders, unsubscribeUrl } from "./optout";
 
 const DAY_MS = 86_400_000;
@@ -199,6 +200,12 @@ export async function sendToContractor(input: {
   if (!acc) return { ok: false, error: "That account no longer exists." };
   if (!acc.ownerEmail) return { ok: false, error: "This account has no owner email to send to." };
   if (acc.profile.optedOut) return { ok: false, error: "They unsubscribed from our emails — nothing was sent." };
+  // The email law asks for a postal address in a letter like this (2026-11-11): none set, none sent.
+  if (!postalAddress()) return { ok: false, error: "JobFlex's postal address isn't set (JOBFLEX_POSTAL_ADDRESS) — the email law asks for it at the foot of this letter, so nothing was sent." };
+  {
+    const { readMailBlock } = await import("@/lib/mailBlock");
+    if (await readMailBlock(acc.ownerEmail)) return { ok: false, error: "This address is on the do-not-email list (Platform · Mail · Do not email) — nothing was sent." };
+  }
   if (input.offer && !acc.profile.offer.can) return { ok: false, error: `The 10% offer can't be attached: ${acc.profile.offer.reason}.` };
 
   let offer: string | null = null;
@@ -214,11 +221,12 @@ export async function sendToContractor(input: {
   const { sendEmail } = await import("@/lib/sdk/resend");
   const base = await appBaseUrl();
   const sender = senderName(input.admin);
-  const unsub = unsubscribeUrl(base, input.orgId);
+  const unsub = unsubscribeUrl(base, input.orgId, acc.ownerEmail);
   const { subject, html, text } = contractorLetter({ draft: input.draft, p: acc.profile, offer: input.offer, base, sender, unsubscribeUrl: unsub, postal: postalAddress() });
   try {
-    // From the sender's own name at the platform address; replies to the admin who wrote it.
-    await sendEmail({ to: acc.ownerEmail, subject, html, text, from: fromLine(sender), replyTo: input.admin.email, headers: unsubscribeHeaders(unsub) });
+    // From and back to support@ (owner, 2026-11-22: a contractor never sees an admin's own address); signed with the
+    // admin's first name over "JobFlex support". A "stop" is read there too (lib/supportMail).
+    await sendEmail({ mailClass: "marketing", to: acc.ownerEmail, subject, html, text, from: supportFrom(), replyTo: SUPPORT_EMAIL, headers: unsubscribeHeaders(unsub) });
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err);
     return { ok: false, error: offer ? `The discount was applied, but the email did not go out: ${why}` : `The email did not go out: ${why}`, ...(offer ? { offerApplied: offer } : {}) };
@@ -233,17 +241,8 @@ export function postalAddress(): string | null {
   return process.env.JOBFLEX_POSTAL_ADDRESS?.trim() || null;
 }
 
-/** "Dmitriy at JobFlex <app@jobflex.app>" — a person's name on the From line,
- *  at the platform's own verified address (EMAIL_FROM's). */
-export function fromLine(sender: string): string {
-  const raw = process.env.EMAIL_FROM ?? process.env.FROM_EMAIL ?? "JobFlex <app@jobflex.app>";
-  const address = (raw.match(/<([^>]+)>/)?.[1] ?? raw).trim();
-  const display = /jobflex/i.test(sender) ? sender : `${sender} at JobFlex`;
-  return `${display.replace(/["<>]/g, "")} <${address}>`;
-}
-
 /** "Dmitriy" from the admin's name; the team when there is none. */
 export function senderName(admin: { name: string | null; email: string }): string {
   const first = (admin.name ?? "").trim().split(/\s+/)[0];
-  return first && !/admin/i.test(first) ? first : "The JobFlex team";
+  return first && !/admin|@/i.test(first) ? first : "JobFlex support";
 }

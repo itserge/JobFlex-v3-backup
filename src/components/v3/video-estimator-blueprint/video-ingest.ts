@@ -8,14 +8,19 @@
 //   openClip           — ONE <video> on the file. Its `ready` is the probe: is
 //                        it a video, how long, what size (rejects > 5 minutes).
 //   reader.frames      — seeks the same element through the clip and paints up
-//                        to 14 evenly spaced stills onto a canvas → JPEG data
-//                        URLs (~100–200KB each at 960px); plays the clip through
-//                        for whatever a seek would not give.
+//                        to 30 evenly spaced stills onto a canvas → JPEG data
+//                        URLs (~100–200KB each at 960px), each with how sharp
+//                        it is and what it looks like; plays the clip through
+//                        for whatever a seek would not give. MORE are pulled
+//                        than the reader is sent: lib/estimate/video-stills
+//                        picks the ones that go (2026-11-21).
 //   extractAudioChunks — decodes the audio track with Web Audio, renders it to
 //                        16kHz mono PCM through an OfflineAudioContext, and cuts
-//                        it into ≤100s WAV chunks for the transcribe route. A
-//                        QuickTime movie's AAC is lifted out as ADTS first
-//                        (movie-audio.ts) — Safari will not decode a .MOV.
+//                        it into ≤110s WAV chunks — where the talking pauses,
+//                        never mid-word — for the transcribe route. A QuickTime
+//                        movie's AAC is lifted out as ADTS first (movie-audio.ts)
+//                        — Safari will not decode a .MOV — and so is any clip
+//                        too heavy to load whole.
 //
 // WHY HERE AND NOT ON A SERVER
 // The server has no ffmpeg (Vercel functions) and a 4.5MB request cap; the
@@ -55,16 +60,23 @@
 // line instead of "try a different export".
 
 import { aacAsAdts, isQuickTimeHead, type ByteReader } from "./movie-audio";
+import { STILLS_PULL_MAX, STILLS_PULL_MIN, greyOf, printOf, pullCountFor, sharpnessOf } from "@/lib/estimate/video-stills";
+import { speechCuts } from "@/lib/estimate/video-speech";
 
 export const MAX_DURATION_S = 300;
-export const MAX_FRAMES = 14;
-export const MIN_FRAMES = 4;
+export const MAX_FRAMES = STILLS_PULL_MAX;
+export const MIN_FRAMES = STILLS_PULL_MIN;
 /** Longest side of a rendered still. */
 const FRAME_MAX_W = 960;
 const JPEG_Q = 0.72;
 const AUDIO_RATE = 16_000;
-/** 100s × 16kHz × 16-bit mono = 3.2MB, under the transcribe route's 4MB cap. */
-const AUDIO_CHUNK_S = 100;
+/** 110s × 16kHz × 16-bit mono = 3.5MB, under the transcribe route's 4MB cap. */
+const AUDIO_CHUNK_MAX_S = 110;
+/** A clip heavier than this has its sound LIFTED out of the file first, whatever made it: loading several hundred
+ *  MB whole just to reach a few MB of sound is what kills a phone's tab. */
+const WHOLE_FILE_MAX_BYTES = 64 * 1024 * 1024;
+/** The side of the small grey copy a still's sharpness and look-alike print are worked out on. */
+const JUDGE_PX = 192;
 /** A seek that has not landed in this long is not going to. */
 const SEEK_TIMEOUT_MS = 5_000;
 /** A paused seek still pending after this long gets the nudge (seekTo). */
@@ -90,7 +102,14 @@ const BLANK_LUMA = 10;
 export const VIDEO_ACCEPT = "video/*";
 
 export type VideoProbe = { duration: number; width: number; height: number };
-export type VideoFrame = { t: number; dataUrl: string };
+export type VideoFrame = {
+  t: number;
+  dataUrl: string;
+  /** How sharp it is (lib/estimate/video-stills sharpnessOf) — a still caught mid-pan scores low. */
+  sharp?: number;
+  /** Its look-alike print (printOf): two stills of one view differ in a few bits. */
+  print?: string;
+};
 export type AudioChunk = { offset: number; blob: Blob };
 
 /** What the still pass did, in numbers — the error line reads it. */
@@ -124,7 +143,9 @@ export type ClipReader = {
 
 export function isVideoFile(file: File): boolean {
   if (file.type && file.type.startsWith("video/")) return true;
-  return /\.(mp4|mov|m4v|webm)$/i.test(file.name);
+  // A file the system gave no type (a share sheet, a network drive): its name decides, and the browser's own
+  // decoder then says whether it can play it.
+  return /\.(mp4|mov|m4v|webm|3gp|3g2|mkv|avi|mpe?g|ogv)$/i.test(file.name);
 }
 
 export function fmtClock(sec: number): string {
@@ -302,9 +323,29 @@ async function presentFrame(el: HTMLVideoElement, target: number, ms: number): P
   }
 }
 
+/**
+ * The element's NEXT presented frame, as a promise — armed BEFORE a seek, so the frame the seek lands is the one it
+ * reports. Null where the engine has no frame callback.
+ */
+function nextFrame(el: HTMLVideoElement): Promise<void> | null {
+  const v = el as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number };
+  if (typeof v.requestVideoFrameCallback !== "function") return null;
+  return new Promise<void>((resolve) => {
+    v.requestVideoFrameCallback!(() => resolve());
+  });
+}
+
 /** Wait until the frame at the new time has actually been painted — `seeked`
- *  can fire before the decoder delivers it on some engines. */
-function painted(el: HTMLVideoElement, ms = 350): Promise<void> {
+ *  can fire before the decoder delivers it on some engines.
+ *
+ *  `armed` is nextFrame() taken BEFORE the seek (2026-11-21). The frame
+ *  callback used to be asked for only after `seeked` — by when Chrome had
+ *  usually presented the frame already, so the callback never came and every
+ *  still waited out the whole 350 ms: fourteen stills, five seconds of nothing.
+ *  Armed first, the wait ends when the picture is on the element (tens of
+ *  milliseconds), and the 350 ms is only the ceiling it always was. */
+function painted(el: HTMLVideoElement, armed: Promise<void> | null = null, ms = 350): Promise<void> {
+  if (armed) return Promise.race([armed, sleep(ms)]);
   return new Promise((resolve) => {
     const v = el as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number };
     let settled = false;
@@ -377,8 +418,16 @@ export function openClip(file: File): ClipReader {
 
   let closed = false;
   const ready: Promise<VideoProbe> = (async () => {
-    if (!isVideoFile(file)) throw new Error("That is not a video file — MP4, MOV or WebM.");
-    await waitFor(video, ["loadedmetadata"], 20_000, "reading the video");
+    if (!isVideoFile(file)) throw new Error("That is not a video file. Add the walkthrough as a video — MP4, MOV or WebM.");
+    try {
+      await waitFor(video, ["loadedmetadata"], 20_000, "reading the video");
+    } catch (err) {
+      // The browser's own words ("code 4: DEMUXER_ERROR…") tell a contractor nothing; what to do does.
+      if (errName(err) === "MediaDecodeError") {
+        throw new Error("This browser can't play that video's format. Add it from the phone that filmed it, or export it as MP4 (H.264) and add that.");
+      }
+      throw new Error("The video took too long to open. Try adding it again.");
+    }
     // MediaRecorder-made WebM carries no duration header; seeking past the end
     // makes the browser scan for it and report the real figure.
     if (!Number.isFinite(video.duration) || video.duration === 0) {
@@ -398,7 +447,8 @@ export function openClip(file: File): ClipReader {
       throw new Error(`Walkthroughs are capped at 5 minutes — this one is ${fmtClock(duration)}.`);
     }
     if (!video.videoWidth || !video.videoHeight) {
-      throw new Error("This file has no video track the browser can decode.");
+      // An HEVC clip on a browser without that decoder plays its sound and no picture.
+      throw new Error("This browser can't show that video's picture (often an HEVC clip from a newer phone). Add it from the phone that filmed it, or export it as MP4 (H.264) and add that.");
     }
     return { duration, width: video.videoWidth, height: video.videoHeight };
   })();
@@ -453,9 +503,10 @@ export async function probeVideo(file: File): Promise<VideoProbe> {
 
 // ── Frames ──────────────────────────────────────────────────────────────────
 
-/** One frame per ~12s of clip, never fewer than 4 nor more than 14. */
+/** How many stills are PULLED from a clip: one per ~2.5 s, never fewer than 8 nor more than 30. The reader is
+ *  sent the best of them (lib/estimate/video-stills chooseStills), not all. */
 export function frameCountFor(duration: number): number {
-  return Math.min(MAX_FRAMES, Math.max(MIN_FRAMES, Math.round(duration / 12)));
+  return pullCountFor(duration);
 }
 
 export function frameTimes(duration: number, n: number): number[] {
@@ -540,6 +591,22 @@ async function pullFrames(
   peek.height = 24;
   const pctx = peek.getContext("2d", { alpha: false, willReadFrequently: true });
   if (!ctx || !pctx) throw new Error("Canvas is unavailable in this browser.");
+  // A small grey copy each still is JUDGED on: how sharp it is, and what it looks like.
+  const judge = document.createElement("canvas");
+  judge.width = JUDGE_PX;
+  judge.height = JUDGE_PX;
+  const jctx = judge.getContext("2d", { alpha: false, willReadFrequently: true });
+  const judged = (): { sharp?: number; print?: string } => {
+    if (!jctx) return {};
+    try {
+      jctx.drawImage(canvas, 0, 0, JUDGE_PX, JUDGE_PX);
+      const grey = greyOf(jctx.getImageData(0, 0, JUDGE_PX, JUDGE_PX).data);
+      return { sharp: sharpnessOf(grey, JUDGE_PX, JUDGE_PX), print: printOf(grey, JUDGE_PX, JUDGE_PX) };
+    } catch {
+      // The still is kept unjudged; the pick treats it as typical.
+      return {};
+    }
+  };
 
   // The last still's 24×24 fingerprint: a still that matches it is the
   // picture from before the seek (WebKit, a pending seek), not a new one.
@@ -563,7 +630,7 @@ async function pullFrames(
     const print = fingerprint(px);
     if (print === lastPrint && !allowSame) return "same";
     lastPrint = print;
-    got.set(i, { t, dataUrl: canvas.toDataURL("image/jpeg", JPEG_Q) });
+    got.set(i, { t, dataUrl: canvas.toDataURL("image/jpeg", JPEG_Q), ...judged() });
     return "ok";
   };
   const tick = () => onProgress?.(got.size, n);
@@ -574,8 +641,10 @@ async function pullFrames(
   for (let i = 0; i < times.length && !isClosed(); i++) {
     const t = times[i];
     try {
+      // Armed before the seek, so the frame this seek lands ends the wait (see painted).
+      const shown = nextFrame(video);
       await seekTo(video, t, refused ? 2_500 : SEEK_TIMEOUT_MS, !clip.webm);
-      await painted(video);
+      await painted(video, shown);
       let got1 = grab(i, t);
       if (got1 !== "ok") {
         // Black (WebKit after a paused seek in a WebM) or the last still again
@@ -780,10 +849,12 @@ async function isQuickTime(file: File): Promise<boolean> {
  *   lifted — the AAC track lifted out of the movie as ADTS (movie-audio.ts),
  *            which Safari decodes where it refuses the .MOV around it.
  * A QuickTime movie (an iPhone's) goes lifted-first, which also spares the
- * phone loading a several-hundred-MB original whole; anything else goes
- * whole-first. Either way the other is the fallback. A lifted stream that
- * decodes far shorter than its track says it is was demuxed wrong, and is
- * not used.
+ * phone loading a several-hundred-MB original whole — and so does ANY clip
+ * over 64 MB (2026-11-21: a five-minute 1080p MP4 is 300–600 MB, and reading
+ * it whole into memory to reach 5 MB of sound is what closes a phone's tab).
+ * Anything else goes whole-first. Either way the other is the fallback. A
+ * lifted stream that decodes far shorter than its track says it is was
+ * demuxed wrong, and is not used.
  */
 async function decodeSound(file: File, AC: typeof AudioContext): Promise<AudioBuffer | null> {
   const ctx = new AC();
@@ -795,7 +866,7 @@ async function decodeSound(file: File, AC: typeof AudioContext): Promise<AudioBu
     return aac.seconds > 0 && buf.duration < aac.seconds * 0.5 ? null : buf;
   };
   try {
-    const ways = (await isQuickTime(file)) ? [lifted, whole] : [whole, lifted];
+    const ways = (await isQuickTime(file)) || file.size > WHOLE_FILE_MAX_BYTES ? [lifted, whole] : [whole, lifted];
     for (const way of ways) {
       try {
         const buf = await way();
@@ -877,10 +948,12 @@ export async function extractAudioChunks(
   }
   if (peak <= 0.004) return null;
 
+  // Cut where the talking pauses (lib/estimate/video-speech speechCuts): a word split across two chunks is two
+  // half-words to the speech model, and a size is the one word a walkthrough cannot lose.
   const chunks: AudioChunk[] = [];
-  const step = AUDIO_CHUNK_S * AUDIO_RATE;
-  for (let s = 0; s < mono.length; s += step) {
-    chunks.push({ offset: s / AUDIO_RATE, blob: wavFromPcm(mono.subarray(s, s + step), AUDIO_RATE) });
+  const edges = [0, ...speechCuts(mono, AUDIO_RATE, AUDIO_CHUNK_MAX_S), mono.length];
+  for (let i = 0; i + 1 < edges.length; i++) {
+    chunks.push({ offset: edges[i] / AUDIO_RATE, blob: wavFromPcm(mono.subarray(edges[i], edges[i + 1]), AUDIO_RATE) });
   }
   onProgress?.(3, 3);
   return chunks;
@@ -905,10 +978,20 @@ export class TranscribeError extends Error {
 }
 
 async function transcribeChunk(chunk: AudioChunk): Promise<TranscriptSegment[]> {
-  const form = new FormData();
-  form.append("audio", chunk.blob, "walkthrough.wav");
-  form.append("offset", String(chunk.offset));
-  const res = await fetch("/api/estimator/video/transcribe", { method: "POST", body: form });
+  const send = () => {
+    const form = new FormData();
+    form.append("audio", chunk.blob, "walkthrough.wav");
+    form.append("offset", String(chunk.offset));
+    return fetch("/api/estimator/video/transcribe", { method: "POST", body: form });
+  };
+  let res: Response;
+  try {
+    res = await send();
+  } catch {
+    // The connection dropped (a phone between a basement and the yard): once more after a breath.
+    await sleep(900);
+    res = await send();
+  }
   const body = (await res.json().catch(() => ({}))) as {
     error?: string;
     code?: string;
@@ -923,7 +1006,8 @@ async function transcribeChunk(chunk: AudioChunk): Promise<TranscriptSegment[]> 
 }
 
 /**
- * Every chunk through the route, two at a time, re-joined in clip order.
+ * Every chunk through the route, three at a time — a five-minute clip is three
+ * chunks, so all of it at once — re-joined in clip order.
  * A chunk that fails for a transient reason is dropped and the rest continue;
  * a plan-limit or auth refusal is rethrown so the caller can stop everything.
  */
@@ -952,7 +1036,7 @@ export async function transcribeChunks(
       onProgress?.(done, chunks.length);
     }
   };
-  await Promise.all([worker(), worker()]);
+  await Promise.all([worker(), worker(), worker()]);
   const segments = results.flat().sort((a, b) => a.start - b.start);
   return { segments, failed };
 }

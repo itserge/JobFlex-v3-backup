@@ -134,6 +134,55 @@ export const LEAD_STAGES = ["new", "routed", "claimed", "contacted", "quoted"] a
 /** `Lead.status` values the board columns above accept, in column order. */
 export const BOARD_STATUSES = ["NEW", "ROUTED", "CLAIMED", "CONTACTED", "QUOTED"] as const;
 
+/* ---- The Lead Flow fold (owner, 2026-12-03) ------------------------------
+   Each column first shows LEAD_FLOW_FIRST leads; its "Load more" at the foot
+   shows LEAD_FLOW_STEP more a tap; once all are shown it reads "Show less" and
+   folds the column back to the first five. A column of five or fewer has no
+   button. It only reveals what the page already holds — the server's newest
+   60 stay the payload. One rule for the desk sheet and the handheld build. */
+export const LEAD_FLOW_FIRST = 5;
+export const LEAD_FLOW_STEP = 5;
+
+/** How many cards each column shows; every column starts folded. */
+export type LeadFold = Record<string, number>;
+
+export function leadFoldStart(): LeadFold {
+  return Object.fromEntries(LEAD_STAGES.map((s) => [s, LEAD_FLOW_FIRST]));
+}
+
+/** The column's foot: "more" while some are hidden, "less" once every lead is
+ *  shown in a column longer than the first five, nothing otherwise. */
+export function leadFoldFoot(total: number, shown: number): "more" | "less" | null {
+  if (total > shown) return "more";
+  if (total > LEAD_FLOW_FIRST) return "less";
+  return null;
+}
+
+/**
+ * A lead moved into column `to` (a drop on the desk, the stage sheet on the
+ * phone, the rollback of a refused move) lands VISIBLE: just after the last
+ * card the column shows — where the desk's drop slot opens — never behind the
+ * fold. When that spot would be hidden, the column shows one more. Pure: new
+ * arrays, the inputs untouched; unknown id → the inputs as they were.
+ */
+export function landAtFold(
+  leads: BoardLead[],
+  id: string,
+  to: string,
+  shown: LeadFold,
+): { leads: BoardLead[]; shown: LeadFold } {
+  const lead = leads.find((l) => l.id === id);
+  if (!lead) return { leads, shown };
+  const rest = leads.filter((l) => l.id !== id);
+  const col = rest.filter((l) => l.stage === to);
+  const fold = shown[to] ?? LEAD_FLOW_FIRST;
+  const moved = { ...lead, stage: to };
+  const next = rest.slice();
+  if (col.length > fold) next.splice(next.indexOf(col[fold]), 0, moved);
+  else next.push(moved);
+  return { leads: next, shown: col.length >= fold ? { ...shown, [to]: fold + 1 } : shown };
+}
+
 /** ActivityEvent.kind → sprite symbol. The kinds are the ones the server
  *  actions actually write (see `db.activityEvent.create` across src/actions).
  *  Anything unrecognised falls back to the generic document mark. */

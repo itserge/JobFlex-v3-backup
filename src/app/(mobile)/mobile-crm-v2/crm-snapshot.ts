@@ -12,11 +12,16 @@
 // nothing here writes. Writes go through the existing actions in
 // src/actions/followUps.ts and src/actions/leads.ts.
 
+import { emailLogoSrc } from "@/lib/orgLogo";
+import { SITE_URL } from "@/lib/siteUrl";
 import { UnauthorizedError, requireOrg, roleMayOpen } from "@/lib/orgContext";
 import { db } from "@/lib/db";
 import { longDate, relative } from "@/lib/format";
 import { isTwilioEnabled } from "@/lib/sdk/twilio";
 import { parseChannel } from "@/lib/followUps/copy";
+import { parseMode, parseWords } from "@/lib/followUps/agent";
+import { smartCrmAccess } from "@/lib/crm/smartAccessServer";
+import { readTalkCounts } from "@/lib/crm/sheetServer";
 import { actorsOf, whoOfEvent } from "@/lib/activityLog";
 import type {
   ActivityItem,
@@ -56,8 +61,12 @@ function deriveTopStatus(statuses: string[]): string {
 export async function getCrmSnapshot(): Promise<CrmSnapshotResult> {
   let organizationId: string;
   let role: string;
+  let userId: string;
   try {
-    ({ organizationId, role } = await requireOrg());
+    const ctx = await requireOrg();
+    organizationId = ctx.organizationId;
+    role = ctx.role;
+    userId = ctx.user.id;
   } catch (err) {
     if (err instanceof UnauthorizedError) return { ok: false, error: "Sign in to see the CRM." };
     return { ok: false, error: "Sign in to an organization to see the CRM." };
@@ -67,12 +76,13 @@ export async function getCrmSnapshot(): Promise<CrmSnapshotResult> {
   if (!roleMayOpen(role, "/dashboard/crm")) return { ok: false, error: "Your role doesn't include the CRM." };
 
   const now = new Date();
+  const smartCrm = await smartCrmAccess(organizationId, role);
 
   const [
     leadRows,
     freshLeads,
     activityEvents,
-    conversations,
+    talk,
     clients,
     ruleRows,
     org,
@@ -91,9 +101,12 @@ export async function getCrmSnapshot(): Promise<CrmSnapshotResult> {
       orderBy: { createdAt: "desc" },
       take: 8,
     }),
-    db.conversation.count({ where: { organizationId } }),
+    // Who is talking (audit WORK-012, lib/crm/sheetServer): this person's own team chats and, with the Inbox, the
+    // clients waiting for an answer — the same two numbers the desktop sheet shows.
+    readTalkCounts(organizationId, userId, smartCrm.open),
     db.client.findMany({
-      where: { organizationId },
+      // A deleted client is out of the book, as on Clients.
+      where: { organizationId, deletedAt: null },
       include: {
         proposals: { select: { id: true, total: true, status: true, createdAt: true } },
         payments: { where: { status: "PAID" }, select: { amount: true, paidAt: true } },
@@ -140,6 +153,8 @@ export async function getCrmSnapshot(): Promise<CrmSnapshotResult> {
       overdue,
       days: overdue ? Math.floor((now.getTime() - f.runAt.getTime()) / 86_400_000) : 0,
       runAt: f.runAt.getTime(),
+      waiting: f.state === "READY",
+      reason: f.reason,
     };
   });
 
@@ -200,6 +215,8 @@ export async function getCrmSnapshot(): Promise<CrmSnapshotResult> {
     enabled: r.enabled,
     channel: parseChannel(r.template),
     isDefault: r.isDefault,
+    mode: parseMode(r.mode),
+    words: parseWords(r.words),
   }));
 
   return {
@@ -211,7 +228,8 @@ export async function getCrmSnapshot(): Promise<CrmSnapshotResult> {
         active: leadRows.filter((l) =>
           ["NEW", "ROUTED", "CLAIMED", "CONTACTED", "QUOTED"].includes(l.status),
         ).length,
-        conversations,
+        teamChats: talk.teamChats,
+        needsAnswer: talk.needsAnswer,
       },
       leads,
       activity,
@@ -221,9 +239,11 @@ export async function getCrmSnapshot(): Promise<CrmSnapshotResult> {
       org: {
         name: org?.name ?? "Your company",
         phone: org?.phone ?? null,
-        logoUrl: org?.logoUrl ?? null,
+        // The mail preview draws the logo as the mail links it (lib/orgLogo emailLogoSrc), not the stored data URL.
+        logoUrl: emailLogoSrc(org?.logoUrl, organizationId, SITE_URL),
       },
       smsEnabled: await isTwilioEnabled(),
+      smartCrm,
       renderedAt: now.getTime(),
     },
   };

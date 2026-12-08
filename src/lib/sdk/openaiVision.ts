@@ -1,6 +1,6 @@
 import type { ZodType } from "zod";
 import { zodTextFormat } from "openai/helpers/zod";
-import { getOpenAI, getVisionModel, isOpenAIEnabled, isReasoningModelName } from "./openai";
+import { getOpenAI, isOpenAIEnabled, isReasoningModelName, resolveVisionModel, samplingOptions } from "./openai";
 
 interface VisionInput {
   systemPrompt: string;
@@ -13,16 +13,16 @@ interface VisionInput {
   detail?: "auto" | "high" | "low";
 }
 
-// Returns the parsed JSON a vision model reads off one image (getVisionModel: the
-// estimators' model, gpt-4o under a mini tier). The system prompt describes the exact JSON schema expected.
+// Returns the parsed JSON a vision model reads off one image (resolveVisionModel: the
+// estimators' model, the family's larger one under a small tier). The system prompt describes the exact JSON schema expected.
 export async function runVisionJson<T>(input: VisionInput): Promise<T | null> {
   if (!isOpenAIEnabled()) return null;
   const client = getOpenAI();
-  const model = getVisionModel(input.model);
+  const model = await resolveVisionModel(input.model);
   const completion = await client.chat.completions.create({
     model,
-    // A reasoning model rejects a temperature.
-    ...(isReasoningModelName(model) ? {} : { temperature: 0.2 }),
+    // A reasoning model rejects a temperature; a GPT-6 one is told to think briefly.
+    ...(await samplingOptions(0.2, undefined, { model })),
     response_format: { type: "json_object" },
     messages: [
       { role: "system", content: input.systemPrompt },

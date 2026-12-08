@@ -282,7 +282,7 @@ export function initReviewsContent(
         return '<li data-req="' + escapeAttr(r.id) + '"><div class="pend-main">' +
           '<div class="pend-t">' + escapeText(r.client) + "</div>" +
           '<div class="pend-s">' + escapeText(r.job) + " · " + escapeText(r.when) + "</div></div>" +
-          '<span class="pstatus st--' + escapeAttr(r.status.toLowerCase()) + '">' + escapeText(r.status.toLowerCase()) + "</span>" +
+          '<span class="pstatus st--' + escapeAttr(r.status.toLowerCase()) + '">' + escapeText(r.status === "SENT" ? "sent" : r.status === "PENDING" ? "not sent yet" : r.status.toLowerCase()) + "</span>" +
           copy + "</li>";
       }).join("");
     }
@@ -335,8 +335,30 @@ export function initReviewsContent(
           " · " + escapeText(j.status.toLowerCase()) + "</option>";
       }).join("") +
       "</select></span></div>" +
-      '<div class="mf-note">The client is emailed their own review link. It appears under ' +
-      "Awaiting response until they submit a score.</div>";
+      '<div class="mf-note" id="rvReqWho" data-rv-recipient></div>' +
+      '<div class="mf-note">It appears under Awaiting response until they submit a score.</div>';
+    renderRecipient();
+  }
+
+  /** WHO GETS IT, before Send (audit brief 09, AUTO-004, 2026-11-30): a job marked "No client" still read "the client
+   *  is emailed their own review link". The request is mailed to the job's client's email (actions/reviewRequests);
+   *  with none, it is made as a link to send by hand — said so, with where to add the email. */
+  function renderRecipient() {
+    const box = $("#rvReqWho");
+    const id = $<HTMLSelectElement>("#rvReqJob")?.value;
+    const j = eligibleJobs.find(function (x) { return x.id === id; });
+    if (!box || !j) return;
+    // The button says what it will really do: email it, or only make the link to send by hand (audit brief 09).
+    const lbl = $("#rvReqOk")?.querySelector<HTMLElement>("[data-save-lbl]");
+    if (lbl && !rv.saving) lbl.textContent = j.email ? "Send request" : "Make the link";
+    if (j.email) {
+      box.innerHTML = "Emails <b>" + escapeText(j.client) + "</b> their own review link at <b>" + escapeText(j.email) + "</b>.";
+    } else if (j.clientId) {
+      box.innerHTML = "<b>" + escapeText(j.client) + "</b> has no email on file — the request is made as a link you send by hand. " +
+        '<a href="/dashboard/client-detail?client=' + encodeURIComponent(j.clientId) + '">Add their email</a> to have it emailed.';
+    } else {
+      box.innerHTML = "<b>No client on this job</b> — nobody can be emailed. The request is made as a link you send by hand; link a client to the job to have it emailed.";
+    }
   }
 
   function openReq() {
@@ -361,7 +383,7 @@ export function initReviewsContent(
     if (!jobId) return;
     const job = eligibleJobs.find(function (j) { return j.id === jobId; });
     reqError(null);
-    setSaving(true, "Sending…", "");
+    setSaving(true, job?.email ? "Sending…" : "Making the link…", "");
     try {
       const res = await createReviewRequest(jobId);
       setSaving(false, "", "Send request");
@@ -375,7 +397,8 @@ export function initReviewsContent(
           id: res.id,
           jobId,
           proposalId: null,
-          status: "SENT",
+          // Emailed only when the client has an email (actions/reviewRequests); else a link still to send (audit brief 09).
+          status: job?.email ? "SENT" : "PENDING",
           rating: null,
           client: job?.client ?? "Client",
           job: job?.title ?? "Job",
@@ -483,6 +506,10 @@ export function initReviewsContent(
 
   const reqBtn = $("#rvReqBtn");
   if (reqBtn) on(reqBtn, "click", () => { openReq(); });
+  // A different job, a different recipient.
+  on(root, "change", (ev) => {
+    if (ev.target instanceof HTMLSelectElement && ev.target.id === "rvReqJob") renderRecipient();
+  });
 
   const reqOk = $("#rvReqOk");
   if (reqOk) {

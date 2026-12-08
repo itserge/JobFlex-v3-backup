@@ -15,33 +15,30 @@
 //
 // Both are for admins while the estimator is marked Coming soon (lib/deck/access),
 // the same rule the page applies.
-import { revalidatePath } from "next/cache";
 import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
 import { NoOrgError, UnauthorizedError, isEstimatorRole, isSalesRole, requireEstimatorOrManager } from "@/lib/orgContext";
-import { deckStudioAccess } from "@/lib/deck/access";
+import { canSeePhotoDeckReader, canUsePhotoToDeck, deckStudioAccess } from "@/lib/deck/access";
 import { checkPlanLimit } from "@/lib/limitsEngine";
 import { PLAN_LIMIT_MESSAGE, type LimitKey } from "@/lib/planLimits";
-import { ProposalStatus } from "@/lib/prismaEnums";
-import { clearFilingContext, filedClientId, leadProposalText, readFilingContext } from "@/lib/filingContext";
-import { stateFromAddress, stateTaxRate } from "@/lib/pricing/salesTax";
-import { applyMemberDiscount } from "@/lib/servicePlanBook";
-import { recordInventoryLink } from "@/lib/inventoryPick";
+import { clearFilingContext, readFilingContext } from "@/lib/filingContext";
 import { logServerError } from "@/lib/server-events";
 import { runVisionJson } from "@/lib/sdk/openaiVision";
 import { friendlyAIError, isOpenAIEnabled } from "@/lib/sdk/openai";
 import { parseWallRead, WALL_READ_PROMPT, type WallRead } from "@/lib/deck/photoFit";
-import { keepHousePhoto, photoOf, readHouseImage, type DeckPhotoResult, type HousePhotoRead } from "@/lib/deck/housePhotoServer";
+import { keepHousePhoto, photoOf, readHouseCornerImage, readHouseImage, type DeckPhotoResult, type HouseCornerRead, type HousePhotoRead } from "@/lib/deck/housePhotoServer";
 import { readHouseDepthImage, type HouseDepthResult } from "@/lib/deck/houseDepth";
+import { readDeckFromPhotoImage, type PhotoDeckResult } from "@/lib/deck/photoDeckServer";
+import { HOUR, RateLimitError, enforceRateLimit } from "@/lib/rateLimit";
 import { foldersOrgMayRead, orgMayReadFolder } from "@/lib/home/files";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { sanitizeDeckRateBook, type DeckRateBook } from "@/lib/deck/rates";
 import { deckBookKey as bookKey } from "@/lib/deck/rateBookStore";
-import { DECK_PLAN_EVENT, DECK_PLAN_VERSION, deckConvertSchema, deckUpdateSchema, firstIssue, type DeckConvertInput } from "@/lib/deck/convertSchema";
-import { DECK_LOCK_WORDS, deckProposalLock, deckProposalSeen, readDeckWritten, type DeckProposalLock, type DeckWritten, type LinkedDeckProposal } from "@/lib/deck/proposalEdit";
+import { DECK_PLAN_EVENT, DECK_PLAN_VERSION, deckConvertSchema, deckUpdateSchema, firstIssue } from "@/lib/deck/convertSchema";
+import { DECK_LOCK_WORDS, deckProposalLock, deckProposalSeen, readDeckWritten, type DeckProposalLock, type LinkedDeckProposal } from "@/lib/deck/proposalEdit";
 import { deckUpdatePayload } from "@/lib/deck/proposalUpdate";
-import { clientLinkOfDraft, clientOfLink, markClientLinkSeen, tieClientLinkToProposal } from "@/lib/deck/clientLinksServer";
-import { findClientForLead } from "@/lib/leadClient";
+import { clientFromDesignLink, ownDeckPhoto, ownReferencePhoto, writeDeckProposal } from "@/lib/deck/proposalWrite";
+import { clientLinkOfDraft, markClientLinkSeen, tieClientLinkToProposal } from "@/lib/deck/clientLinksServer";
 import { CLIENT_TOKEN_RE, linkTitle } from "@/lib/deck/clientDesign";
 import { saveProposal } from "@/actions/proposals";
 import { proposalRef } from "@/components/v3/manual-card-lab/manual-blueprint/manual-blueprint-bridge";
@@ -89,7 +86,7 @@ export async function saveDeckRateBook(raw: unknown): Promise<{ ok: true; book: 
 
 /* ── The photo of the house (M2, 2026-10-10) ───────────────────────── */
 
-export type { DeckPhotoResult, HousePhotoRead } from "@/lib/deck/housePhotoServer";
+export type { DeckPhotoResult, HouseCornerRead, HousePhotoRead } from "@/lib/deck/housePhotoServer";
 export type { HouseDepthResult } from "@/lib/deck/houseDepth";
 
 /**
@@ -158,6 +155,18 @@ export async function readHouseDepth(form: FormData): Promise<HouseDepthResult> 
   return readHouseDepthImage(form, { organizationId: g.organizationId });
 }
 
+/**
+ * ONE CORNER OF THE WALL, LOOKED AT BY ITSELF (2026-11-13, owner: "make it more smart to understand and read the
+ * jogs"): where the picture shows a corner but not which side of it stands forward, a close cut round that corner is
+ * read on its own (lib/deck/houseCorner; lib/deck/housePhotoServer readHouseCornerImage). The studio lays the answer
+ * on the read.
+ */
+export async function readHouseCorner(form: FormData): Promise<HouseCornerRead> {
+  const g = await gate("design");
+  if (!g.ok) return { ok: false, error: g.error, configured: true };
+  return readHouseCornerImage(form, { organizationId: g.organizationId });
+}
+
 export interface ClientPhoto {
   id: string;
   name: string;
@@ -211,12 +220,33 @@ export async function deckClientPhotoData(id: string): Promise<{ ok: true; dataU
   }
 }
 
-/** The shop's own photo: a private file whose path BEGINS with its folder
- *  (never "contains" — a query string could carry the folder name past a
- *  substring test, security audit 1.2), or an inline picture. */
-function ownDeckPhoto(url: unknown, organizationId: string): boolean {
-  if (typeof url !== "string") return false;
-  return isPrivateFileUnder(url, `deck-photos/${organizationId}/`) || /^data:image\//i.test(url);
+/** How many photos one person may have read in an hour: each read is a paid call to the model. */
+const PHOTO_DECK_READS_PER_HOUR = 20;
+
+/**
+ * AI PHOTO TO DECK · THE READ (2026-11-20). Owner: "users should be able to upload a reference photograph of a deck and
+ * have AI automatically recreate a similar deck as a fully editable 3D project". The vision model looks at the picture
+ * and says what the deck is like (lib/deck/photoDeckServer readDeckFromPhotoImage → the reading of
+ * lib/deck/photoDeckRead); the studio builds the deck from it in the browser, at the sizes its user confirms
+ * (lib/deck/photoDeck). Nothing is saved here and no design is touched.
+ * An admin's while it is tried (lib/deck/access canUsePhotoToDeck), and no more than twenty reads an hour a person.
+ */
+export async function readDeckFromPhoto(form: FormData): Promise<PhotoDeckResult> {
+  const g = await gate("design");
+  if (!g.ok) return { ok: false, error: g.error, configured: true, reason: "picture" };
+  if (!(await canUsePhotoToDeck({ id: g.userId }, g.organizationId))) return { ok: false, error: "AI Photo to Deck is being tested and is not open on this account yet.", configured: true, reason: "picture" };
+  try {
+    await enforceRateLimit(`deck-photo-deck:${g.userId}`, PHOTO_DECK_READS_PER_HOUR, HOUR, "photo reads");
+  } catch (err) {
+    if (err instanceof RateLimitError) return { ok: false, error: err.message, configured: true, reason: "busy" };
+    throw err;
+  }
+  const res = await readDeckFromPhotoImage(form, { organizationId: g.organizationId });
+  // Why it was not Claude ("the Claude key is not set on this server…") is a platform admin's to read: it never leaves
+  // the server for anyone else (owner 2026-11-21: "Don't show it to users"). The model's name stays on the deck, for the
+  // admin who opens it later.
+  if (res.ok && res.fallback && !(await canSeePhotoDeckReader({ id: g.userId }, g.organizationId))) return { ...res, fallback: null };
+  return res;
 }
 
 /** A fresh read link for a photo the design already holds (the stored URL never goes to the browser as is). */
@@ -241,124 +271,16 @@ export async function convertDeckEstimateToProposal(raw: unknown): Promise<DeckC
   const parsed = deckConvertSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, code: "INVALID", error: firstIssue(parsed.error) };
   try {
-    return { ok: true, id: await writeProposal(g.organizationId, g.userId, g.role, parsed.data) };
+    // Started from a project, a client or a lead, the picker recorded where this estimate files (lib/filingContext).
+    const filing = await readFilingContext(g.organizationId);
+    const id = await writeDeckProposal({ organizationId: g.organizationId, userId: g.userId, role: g.role }, parsed.data, filing);
+    if (filing) await clearFilingContext();
+    return { ok: true, id };
   } catch (err) {
     logServerError("deck-convert", err, { kind: "action", organizationId: g.organizationId });
     return { ok: false, code: "FAILED", error: "The proposal could not be saved. Try again in a moment; if it keeps failing, tell support the time it happened." };
   }
 }
-
-const unitToType = (unit: string | undefined) => (unit === "sqft" ? "SQFT" : unit === "ln ft" ? "LINEAR_FT" : unit === "lot" ? "LUMP_SUM" : "UNIT");
-const round2 = (n: number) => Math.round(n * 100) / 100;
-
-/** A design the client sent back through their link is THEIR job (2026-10-17 audit: four priced client designs
- *  sat "Unassigned" though the link carried the client's name and phone). The link's own client record when it
- *  was made from one; else the client with that email or phone; else a new client from what the contractor typed
- *  on the link — within the plan's client cap (over the cap it stays unassigned, as before). Never throws. */
-async function clientFromDesignLink(organizationId: string, userId: string, token: string | null | undefined, title: string): Promise<string | null> {
-  try {
-    const c = await clientOfLink(token, organizationId);
-    if (!c) return null;
-    if (c.clientId) {
-      const own = await db.client.findFirst({ where: { id: c.clientId, organizationId, deletedAt: null }, select: { id: true } });
-      if (own) return own.id;
-    }
-    const known = c.clientEmail || c.clientPhone ? await findClientForLead(organizationId, { email: c.clientEmail, phone: c.clientPhone }) : null;
-    if (known) return known.id;
-    const name = c.clientName.trim();
-    if (!name) return null;
-    // A link with only a name: the client already on file by that exact name — when there is just the one.
-    if (!c.clientEmail && !c.clientPhone) {
-      const same = (await db.client.findMany({ where: { organizationId, deletedAt: null }, select: { id: true, name: true }, take: 5000 })).filter((x) => x.name.trim().toLowerCase() === name.toLowerCase());
-      if (same.length === 1) return same[0].id;
-    }
-    const cap = await checkPlanLimit(organizationId, "clients");
-    if (!cap.allowed) return null;
-    const made = await db.client.create({
-      data: { organizationId, name, email: c.clientEmail?.trim() || null, phone: c.clientPhone?.trim() || null, address: c.address?.trim() || null },
-      select: { id: true, name: true },
-    });
-    await logActivity({ organizationId, actorId: userId, kind: TRAIL_KINDS.CLIENT, clientId: made.id, summary: `Added client ${made.name} from their deck design ("${title}")`, meta: { from: "deck-client-design" } });
-    return made.id;
-  } catch {
-    return null;
-  }
-}
-
-async function writeProposal(organizationId: string, userId: string, role: string, data: DeckConvertInput): Promise<string> {
-  // A client id from the browser must belong to this org.
-  const named = data.clientId ? ((await db.client.findFirst({ where: { id: data.clientId, organizationId }, select: { id: true } }))?.id ?? null) : null;
-  // Started from a project, a client or a lead, the picker recorded where this estimate files (lib/filingContext).
-  const filing = await readFilingContext(organizationId);
-  const clientId = named ?? (await filedClientId(organizationId, role, filing)) ?? (await clientFromDesignLink(organizationId, userId, data.clientToken, data.title));
-  const projectId = filing?.projectId ?? null;
-  const text = leadProposalText(filing?.lead ?? null, data.scope ?? "");
-
-  // The studio's prices are SELLING prices (owner, 2026-10-01): the proposal
-  // is the ticket to the cent, with no markup on top.
-  const org = await db.organization.findUnique({ where: { id: organizationId }, select: { defaultTaxRate: true } });
-  const lines = data.lines.map((l, i) => {
-    const unitPrice = round2(l.materialCost + l.laborCost);
-    return { name: l.name, description: l.description, measurementType: unitToType(l.unit), quantity: l.quantity, unitPrice, materialCost: l.materialCost, laborCost: round2(unitPrice - l.materialCost), total: l.quantity * unitPrice, position: i };
-  });
-  const subtotal = lines.reduce((a, l) => a + l.total, 0);
-  const address = data.address?.trim() || null;
-  const taxRate = stateTaxRate(stateFromAddress(address)) ?? org?.defaultTaxRate ?? 0;
-  const taxTotal = subtotal * taxRate;
-
-  const proposal = await db.proposal.create({
-    data: {
-      trade: "deck",
-      publicId: randomUUID(),
-      organizationId,
-      ownerId: userId,
-      clientId,
-      projectId,
-      title: data.title,
-      scopeOfWork: text.scopeOfWork,
-      description: text.overview,
-      address,
-      status: ProposalStatus.DRAFT,
-      subtotal,
-      taxRate,
-      taxTotal,
-      total: subtotal + taxTotal,
-      materialMarkupPct: 0,
-      laborMarkupPct: 0,
-      validUntil: new Date(Date.now() + 1000 * 60 * 60 * 24 * 14),
-      lineItems: { create: lines },
-      installments: {
-        create: [
-          { label: "Deposit", amount: 30, isPercent: true, position: 0 },
-          { label: "Completion", amount: 70, isPercent: true, position: 1 },
-        ],
-      },
-    },
-  });
-  await applyMemberDiscount(proposal.id).catch(() => {});
-  await recordInventoryLink(organizationId, proposal.id, data.inventoryLinked, userId);
-  // The deck rides with the proposal: the design (to open it again) and the frozen 3D (for the client's page).
-  if (data.plan) {
-    try {
-      // `written`: what the studio put on the proposal, so an update from the studio knows its own lines (lib/deck/proposalEdit).
-      const written: DeckWritten = { title: data.title, scope: text.scopeOfWork, lines: lines.map((l) => l.name.trim()) };
-      const plan: { v: number; design: typeof data.plan.design; scene: typeof data.plan.scene; address: string | null; written: DeckWritten } = { v: DECK_PLAN_VERSION, design: data.plan.design, scene: data.plan.scene, address, written };
-      // A photo from another shop's folder never rides along.
-      if (plan.design.photo && !ownDeckPhoto(plan.design.photo.url, organizationId)) plan.design = { ...plan.design, photo: null };
-      await db.activityEvent.create({ data: { organizationId, actorId: userId, proposalId: proposal.id, kind: DECK_PLAN_EVENT, summary: `Deck designed for the proposal — ${data.plan.scene.facts}`, meta: JSON.stringify(plan) } });
-    } catch {
-      /* the picture never blocks the proposal */
-    }
-  }
-  await logActivity({ organizationId, actorId: userId, kind: TRAIL_KINDS.ESTIMATE, proposalId: proposal.id, summary: `Priced a deck — ${data.plan?.scene.facts ?? data.title}, $${Math.round(subtotal).toLocaleString("en-US")}`, meta: { trade: "deck", amount: Math.round(subtotal) } });
-  // A design that came back through a client's link: the link now belongs to this proposal (2026-10-13).
-  await tieClientLinkToProposal(data.clientToken, organizationId, proposal.id);
-  if (filing) await clearFilingContext();
-  if (projectId) revalidatePath(`/dashboard/projects/${projectId}`);
-  revalidatePath("/dashboard/proposals");
-  return proposal.id;
-}
-
 
 /* ── Drafts: save the work in progress, open it later (M3, 2026-10-10) ───── */
 //
@@ -463,6 +385,8 @@ export interface ReturnedClientDesign {
   token: string;
   name: string;
   phone: string | null;
+  /** From the link, when the client gave one (a website visitor's quote always does). */
+  email: string | null;
   note: string;
   unsure: string[];
   sentAt: string | null;
@@ -502,7 +426,7 @@ export async function loadDeckDraft(id: string): Promise<{ ok: true; draft: Deck
   }
   if (token) {
     const link = await markClientLinkSeen(token, g.organizationId);
-    if (link) client = { token: link.token, name: link.clientName, phone: link.clientPhone, note: link.note, unsure: link.unsure, sentAt: link.sentAt, sends: link.sends, url: `${(await appBaseUrl()).replace(/\/$/, "")}/deck-design/${link.token}`, address: link.address, title: linkTitle(link) };
+    if (link) client = { token: link.token, name: link.clientName, phone: link.clientPhone, email: link.clientEmail ?? null, note: link.note, unsure: link.unsure, sentAt: link.sentAt, sends: link.sends, url: `${(await appBaseUrl()).replace(/\/$/, "")}/deck-design/${link.token}`, address: link.address, title: linkTitle(link) };
   }
   // A draft opened from a proposal goes on updating it, while the proposal is there.
   const proposalId = draft.proposalId ?? (client ? (await db.syncState.findUnique({ where: { key: `deckclient:${client.token}` }, select: { cursor: true } }).then((r) => (r ? (JSON.parse(r.cursor) as { proposalId?: unknown }).proposalId : null)).catch(() => null)) : null);
@@ -544,7 +468,7 @@ export async function loadDeckFromProposal(proposalId: string): Promise<{ ok: tr
     const design = normalizeDeckDesign(raw.design);
     // A photo from another shop's folder never comes along.
     if (design.photo && !ownDeckPhoto(design.photo.url, g.organizationId)) design.photo = null;
-    return { ok: true, design, address: proposal.address ?? (typeof raw.address === "string" ? raw.address : null), title: proposal.title, proposal: linked };
+    return { ok: true, design: ownReferencePhoto(design, g.organizationId), address: proposal.address ?? (typeof raw.address === "string" ? raw.address : null), title: proposal.title, proposal: linked };
   } catch {
     return { ok: false, error: "The saved deck could not be read." };
   }
@@ -608,6 +532,7 @@ export async function updateDeckProposal(raw: unknown): Promise<DeckUpdateResult
       try {
         const plan = { v: DECK_PLAN_VERSION, design: data.plan.design, scene: data.plan.scene, address: next.payload.address || null, written: next.written };
         if (plan.design.photo && !ownDeckPhoto(plan.design.photo.url, g.organizationId)) plan.design = { ...plan.design, photo: null };
+        plan.design = ownReferencePhoto(plan.design, g.organizationId);
         await db.activityEvent.create({ data: { organizationId: g.organizationId, actorId: g.userId, proposalId: row.id, kind: DECK_PLAN_EVENT, summary: `Deck design changed — ${data.plan.scene.facts}`, meta: JSON.stringify(plan) } });
       } catch {
         /* the picture never blocks the price */

@@ -34,7 +34,9 @@ ok("Deterministic: same inputs, same subtotal", l1.subtotal === l1b.subtotal && 
 ok("Gas house: AC first; a heat pump still fits, marked as the dual-fuel offer", r1.selection.chosen?.item.kind === "air-conditioner" && r1.selection.candidates.some((c) => !c.disqualified && c.item.kind === "heat-pump" && c.reasons.some((x) => /dual fuel/i.test(x))), `${r1.selection.chosen?.item.model}`);
 ok("Gas house: condenser + furnace + coil", l1.materials.some((l) => l.id === "eq-main") && l1.materials.some((l) => l.id === "eq-furnace") && l1.materials.some((l) => l.id === "eq-coil"), l1.materials.map((l) => l.id).join(","));
 ok("Furnace covers the heating load", (() => { const f = l1.materials.find((l) => l.id === "eq-furnace"); return !!f && /\d+k BTU/.test(f.name); })(), l1.materials.find((l) => l.id === "eq-furnace")?.name);
-ok("Starter rows price from the rate-card default and say so", l1.materials[0].basis === "estimated" && /rate-card default/.test(l1.materials[0].note ?? ""));
+// 2026-11-17: the contractor's words ("your typical price", "your prices"), and the markup as its own " · " part so the page can keep it off a screen a customer may see.
+ok("Starter rows price from the shop's typical price and say so", l1.materials[0].basis === "estimated" && /No cost of yours on this unit — your typical price per ton/.test(l1.materials[0].note ?? ""), l1.materials[0].note);
+ok("…the markup is its own part of the note", (l1.materials[0].note ?? "").split(" · ").some((x) => /^\+ \d+% markup$/.test(x)) && !(l1.materials[0].note ?? "").split(" · ")[0].includes("%"), l1.materials[0].note);
 ok("Line set defaults to the card's length, estimated", (() => { const s = l1.materials.find((l) => l.id === "m-lineset"); return !!s && s.quantity === 25 && s.basis === "estimated"; })());
 ok("Attic unit adds the condensate pump / pan", l1.materials.some((l) => l.id === "m-pump"));
 ok("Gas flex kit for an AC + furnace", l1.materials.some((l) => l.id === "m-gasflex"));
@@ -46,7 +48,7 @@ ok("No crane on a split system", !l1.labor.some((l) => l.id === "l-crane"));
 ok("Subtotal in a realistic band for an AC + furnace", l1.subtotal >= 7000 && l1.subtotal <= 18000, `$${l1.subtotal} · ${r1.selection.targetTons} t`);
 ok("Scope names the load and the design temps", /BTU\/h cooling/.test(l1.scope) && /design conditions/.test(l1.scope) && /Collin County/.test(l1.scope), l1.scope.slice(0, 160));
 ok("Title names the kind and street", /^AC \+ furnace replacement — 4518 Bluestem Hollow Dr$/.test(l1.title), l1.title);
-ok("Assumptions carry the rate card line", l1.assumptions.some((a) => /rate card/.test(a)));
+ok("Assumptions carry the 'priced from your prices' line", l1.assumptions.some((a) => /^Priced from your prices, by the task/.test(a)));
 
 // all-electric, heat pump
 const elec = house({ gas: { available: false }, preferences: { allElectric: true }, existing: { kind: "split-heat-pump", tons: 3, fuel: "electric" }, electrical: { mainAmps: 100, freeSlots: 0, electricRange: true, electricDryer: true, electricWaterHeater: true } });

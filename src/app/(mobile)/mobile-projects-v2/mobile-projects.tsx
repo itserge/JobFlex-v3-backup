@@ -56,12 +56,18 @@
 // patching a local array — the server stays the single source of truth.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { BUILD_DEFAULTS, BUILD_QUESTIONS, buildAnswersFromStrings } from "@/lib/projectPhases/shared";
+import { useRouter, useSearchParams } from "next/navigation";
+import { KIND_HINT, KIND_LABEL } from "@/lib/projectKind";
+import { SPACES, parseSpace, type SpaceId } from "@/lib/projectSpaces";
+import { ProjectSpacesHome, SpaceHeader, type SpaceOffer } from "@/components/v3/projects-blueprint/project-spaces";
+import { spaceOfRow } from "@/components/v3/projects-blueprint/project-spaces-data";
 import styles from "./mobile-projects.module.css";
 import { MobileNav } from "@/components/v3/mobile-shell/mobile-nav";
 import { useSheetDrag } from "@/components/v3/mobile-shell/use-sheet-drag";
 import { lockScroll } from "@/lib/scrollLock";
-import { archiveProject, createProject, listProjectClients, listProjects, updateProject } from "@/actions/projects";
+import { createClient } from "@/actions/clients";
+import { archiveProject, createProject, listClosedProjectSpaceOffers, listProjectClients, listProjects, updateProject } from "@/actions/projects";
 import {
   FILTERS,
   ISO_DATE,
@@ -498,8 +504,29 @@ export function MobileProjects() {
   // sheet opens; a picked client names a still-blank project for them.
   const [clientChoices, setClientChoices] = useState<Array<{ id: string; name: string; street: string }> | null>(null);
   const [clientPick, setClientPick] = useState("");
+  // "+ New client…" (2026-11-04): the client is made with the project.
+  const [newClient, setNewClient] = useState({ name: "", phone: "" });
+  const [clientErr, setClientErr] = useState(false);
   const nameAutoRef = useRef(false);
   const [draftStatus, setDraftStatus] = useState<string>(STATUSES[0]);
+  // The kind and the remodel's question (2026-11-07, lib/projectKind).
+  // The workspace (2026-11-09): `?space=`, read on every render so the drawer's links switch it in place. One the
+  // plan doesn't hold (the new plans' Remodeler / Home Builder — lib/projectSpacesServer) has no card and no switch
+  // link, and its address opens the chooser; the server refuses its work anyway. A Classic plan closes none.
+  const [closedSpaces, setClosedSpaces] = useState<readonly SpaceId[]>([]);
+  // Their tool and price, for the preview cards (owner, 2026-11-11: the closed workspaces stay as previews).
+  const [spaceOffers, setSpaceOffers] = useState<Partial<Record<SpaceId, SpaceOffer>>>({});
+  const askedSpace = parseSpace(useSearchParams().get("space"));
+  const space = askedSpace && !closedSpaces.includes(askedSpace) ? askedSpace : null;
+  const [draftKind, setDraftKind] = useState<"REMODEL" | "NEW_BUILD" | "JOB">("REMODEL");
+  const [draftOccupied, setDraftOccupied] = useState(false);
+  // A new build's start questions (part 4, lib/projectPhases): the picks by question; unsaid = the usual.
+  const [draftBuild, setDraftBuild] = useState<Record<string, string>>({});
+  // Who it is for and how the money is made (part 5): a new build for a client with one margin unless said.
+  const [draftForWhom, setDraftForWhom] = useState<"CLIENT" | "SELF">("CLIENT");
+  const [draftMode, setDraftMode] = useState<"PROJECT_MARGIN" | "JOB_MARGIN" | "COST_PLUS">("PROJECT_MARGIN");
+  const [draftMargin, setDraftMargin] = useState("");
+  const [draftSale, setDraftSale] = useState("");
   const [nameErr, setNameErr] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);
@@ -543,6 +570,20 @@ export function MobileProjects() {
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    let live = true;
+    void listClosedProjectSpaceOffers().then(
+      (c) => {
+        if (!live) return;
+        setClosedSpaces(c.closed);
+        setSpaceOffers(c.offers);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
 
   /* ---------- viewport height ------------------------------------------
      Mandatory rule: viewport heights only via var(--app-h). A phone's URL bar
@@ -702,7 +743,7 @@ export function MobileProjects() {
 
   /* ---------- derived ------------------------------------------------- */
   /** The loaded book, or an empty one while the first read is in flight. */
-  const book = useMemo(() => data ?? [], [data]);
+  const book = useMemo(() => (data ?? []).filter((p) => !space || spaceOfRow(p) === space), [data, space]);
   const loading = data === null;
 
   const visible = useMemo(
@@ -841,9 +882,18 @@ export function MobileProjects() {
   const openNew = () => {
     setForm({ name: "", scope: "", starts: "", ends: "", budget: "" });
     setClientPick("");
+    setNewClient({ name: "", phone: "" });
+    setClientErr(false);
     nameAutoRef.current = false;
     if (!clientChoices) void listProjectClients().then(setClientChoices).catch(() => setClientChoices([]));
     setDraftStatus(STATUSES[0]);
+    setDraftKind(space ? SPACES[space].kind : "REMODEL");
+    setDraftOccupied(false);
+    setDraftBuild({});
+    setDraftForWhom("CLIENT");
+    setDraftMode("PROJECT_MARGIN");
+    setDraftMargin("");
+    setDraftSale("");
     setNameErr(false);
     setSaveErr(null);
     setPickerFor(null);
@@ -870,9 +920,22 @@ export function MobileProjects() {
       nameRef.current?.focus();
       return;
     }
+    const making = clientPick === "__new";
+    if (making && !newClient.name.trim()) {
+      setClientErr(true);
+      return;
+    }
     setSaving(true);
     setSaveErr(null);
     try {
+      let clientId = making ? null : clientPick || null;
+      if (making) {
+        const made = await createClient({ name: newClient.name.trim(), phone: newClient.phone.trim() || undefined });
+        clientId = made.id;
+        // Picked from now on, so a refused project does not make the client twice on the second press.
+        setClientChoices((list) => [{ id: made.id, name: made.name, street: "" }, ...(list ?? [])]);
+        setClientPick(made.id);
+      }
       // The action's schema coerces the dates; the month grid writes the same
       // "YYYY-MM-DD" the native control produced, read as UTC midnight —
       // exactly what `listProjects` formats back for the row plates.
@@ -880,10 +943,21 @@ export function MobileProjects() {
         name,
         description: form.scope.trim() || null,
         status: draftStatus,
+        kind: draftKind,
+        occupied: draftKind === "REMODEL" && draftOccupied,
+        build: draftKind === "NEW_BUILD" ? buildAnswersFromStrings(Object.fromEntries(BUILD_QUESTIONS.map((q) => [q.key, draftBuild[q.key] ?? String(BUILD_DEFAULTS[q.key])]))) : undefined,
+        ...(draftKind === "NEW_BUILD"
+          ? {
+              forWhom: draftForWhom,
+              moneyMode: draftForWhom === "SELF" ? "NONE" : draftMode,
+              marginPct: draftForWhom === "CLIENT" && draftMargin.trim() ? Number(draftMargin.replace(/[^\d.]/g, "")) || null : null,
+              salePrice: draftForWhom === "SELF" && draftSale.trim() ? Number(draftSale.replace(/[^\d.]/g, "")) || null : null,
+            }
+          : {}),
         startsAt: ISO_DATE.test(form.starts) ? form.starts : null,
         endsAt: ISO_DATE.test(form.ends) ? form.ends : null,
         budget: Math.round(Number(form.budget.replace(/[^\d.]/g, "")) || 0),
-        clientId: clientPick || null,
+        clientId,
       });
       await load();
       // Drop back to All, so a project created while a filter was active is
@@ -917,17 +991,21 @@ export function MobileProjects() {
       {/* ============ SCROLLER ============ */}
       <main className={styles.scroll} ref={scrollRef}>
         <div className={styles.content} ref={contentRef}>
-          {/* PAGE HEAD — no eyebrow (owner's call, 2026-08-15). "Delivery" named
-              the sidebar group the page already sits in, so on a phone it spent a
-              whole line above the title saying where you already were. */}
-          <div className={styles.pageHead}>
-            <h1 className={styles.pageTitle}>Projects</h1>
-            <div className={styles.pageActions}>
-              <button className={`${styles.btn} ${styles.btnPrimary}`} type="button" onClick={openNew}>
-                <Icon id="i-plus" />New project
+          {/* THE WORKSPACES (2026-11-09, lib/projectSpaces): none chosen opens the three cards; one chosen, its own
+              header and road, and the book is its projects. */}
+          {!space ? <ProjectSpacesHome rows={data ?? []} closed={closedSpaces} offers={spaceOffers} /> : null}
+          {space ? (
+            <>
+          <SpaceHeader
+            space={space}
+            closed={closedSpaces}
+            rows={data ?? []}
+            actions={
+              <button className={`${styles.btn} ${styles.btnPrimary}`} type="button" onClick={openNew} style={{ background: SPACES[space].color, borderColor: SPACES[space].color }}>
+                <Icon id="i-plus" />New {SPACES[space].one}
               </button>
-            </div>
-          </div>
+            }
+          />
 
           {/* MASTHEAD */}
           <div className={styles.pmast}>
@@ -1094,6 +1172,7 @@ export function MobileProjects() {
                       <span className={`${styles.pjstatus} ${STATUS_CLASS[p.status] ?? ""}`}>
                         {statusLabel(p.status)}
                       </span>
+                      {p.kind === "NEW_BUILD" ? <span className={styles.pjKind}>New build</span> : null}
                       <span className={styles.pjFigs}>
                         <span className={`${styles.pjPct} ${done ? styles.isDone : ""}`}>{p.jobCount ? `${p.completedJobs}/${p.jobCount} jobs` : "no jobs"}</span>
                         <span className={`${styles.pjMoney} ${(p.sold ?? 0) > 0 ? "" : styles.isZero}`}>
@@ -1113,7 +1192,7 @@ export function MobileProjects() {
                             : "No budget set"}
                       </span>
                       {projectFlags(p).map((f) => (
-                        <span key={f.kind} className={`${styles.pjFlag} ${styles["pjFlag_" + f.kind]}`}>
+                        <span key={`${f.kind}:${f.text}`} className={`${styles.pjFlag} ${styles["pjFlag_" + f.kind]}`}>
                           {f.text}
                         </span>
                       ))}
@@ -1142,6 +1221,8 @@ export function MobileProjects() {
               </button>
               <span className={styles.pagerInfo}>{safePage} / {pages}</span>
             </div>
+          ) : null}
+            </>
           ) : null}
         </div>
       </main>
@@ -1218,6 +1299,85 @@ export function MobileProjects() {
             </div>
           ) : null}
 
+          {/* THE KIND (2026-11-07): a remodel or a new build; a remodel asks whether the client lives there. */}
+          <div className={styles.fld} style={space ? { display: "none" } : undefined}>
+            <span className={styles.fldLbl}>What kind of project</span>
+            <div className={styles.fseg} role="group" aria-label="Project kind" data-kind-seg>
+              {(["REMODEL", "NEW_BUILD", "JOB"] as const).map((k) => (
+                <button key={k} className={`${styles.fsegBtn} ${draftKind === k ? styles.on : ""}`} type="button" data-v={k} aria-pressed={draftKind === k} onClick={() => setDraftKind(k)}>
+                  {KIND_LABEL[k]}
+                </button>
+              ))}
+            </div>
+            <span className={styles.fldHint}>{KIND_HINT[draftKind]}</span>
+          </div>
+          {draftKind === "NEW_BUILD" ? (
+            <div className={styles.fld} data-money-seg>
+              <span className={styles.fldLbl}>Who is it for</span>
+              <div className={styles.fseg} role="group" aria-label="Who the project is for">
+                {(["CLIENT", "SELF"] as const).map((w) => (
+                  <button key={w} className={`${styles.fsegBtn} ${draftForWhom === w ? styles.on : ""}`} type="button" data-v={w} aria-pressed={draftForWhom === w} onClick={() => setDraftForWhom(w)}>
+                    {w === "CLIENT" ? "For a client" : "For myself"}
+                  </button>
+                ))}
+              </div>
+              <span className={styles.fldHint}>{draftForWhom === "SELF" ? "A spec house, your own home, a flip: one budget from the land to the keys, no margin." : "The client has a budget; you earn a margin or a fee on the work."}</span>
+              {draftForWhom === "CLIENT" ? (
+                <div style={{ marginTop: 8 }}>
+                  <span className={styles.fldHint} style={{ marginTop: 0 }}>How you earn</span>
+                  <div className={styles.fseg} role="group" aria-label="How the money is made">
+                    {(["PROJECT_MARGIN", "JOB_MARGIN", "COST_PLUS"] as const).map((m) => (
+                      <button key={m} className={`${styles.fsegBtn} ${draftMode === m ? styles.on : ""}`} type="button" data-v={m} aria-pressed={draftMode === m} onClick={() => setDraftMode(m)}>
+                        {m === "PROJECT_MARGIN" ? "One margin" : m === "JOB_MARGIN" ? "Per job" : "Cost-plus"}
+                      </button>
+                    ))}
+                  </div>
+                  <label className={styles.fldHint} htmlFor="mpMargin" style={{ display: "block", marginTop: 8 }}>{draftMode === "COST_PLUS" ? "Fee, percent of cost" : "Margin, percent of cost"}</label>
+                  <input className={styles.pinput} id="mpMargin" type="text" inputMode="decimal" placeholder="18" autoComplete="off" value={draftMargin} onChange={(e) => setDraftMargin(e.target.value)} style={{ maxWidth: 140 }} />
+                </div>
+              ) : (
+                <div style={{ marginTop: 8 }}>
+                  <label className={styles.fldHint} htmlFor="mpSale" style={{ display: "block", marginTop: 0 }}>Sale price ($, optional)</label>
+                  <input className={styles.pinput} id="mpSale" type="text" inputMode="numeric" placeholder="780,000" autoComplete="off" value={draftSale} onChange={(e) => setDraftSale(e.target.value)} style={{ maxWidth: 200 }} />
+                </div>
+              )}
+            </div>
+          ) : null}
+          {draftKind === "NEW_BUILD" ? (
+            <div className={styles.fld} data-build-seg>
+              <span className={styles.fldLbl}>About the lot and the house</span>
+              {BUILD_QUESTIONS.map((q) => (
+                <div key={q.key} data-build={q.key} style={{ marginTop: 8 }}>
+                  <span className={styles.fldHint} style={{ marginTop: 0 }}>{q.ask}</span>
+                  <div className={styles.fseg} role="group" aria-label={q.ask}>
+                    {q.choices.map((c) => {
+                      const v = String(c.v);
+                      const on = (draftBuild[q.key] ?? String(BUILD_DEFAULTS[q.key])) === v;
+                      return (
+                        <button key={v} className={`${styles.fsegBtn} ${on ? styles.on : ""}`} type="button" data-v={v} aria-pressed={on} onClick={() => setDraftBuild((cur) => ({ ...cur, [q.key]: v }))}>
+                          {c.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {draftKind === "REMODEL" ? (
+            <div className={styles.fld}>
+              <span className={styles.fldLbl}>Does the client live there during the work?</span>
+              <div className={styles.fseg} role="group" aria-label="Lives there during the work" data-occupied-seg>
+                <button className={`${styles.fsegBtn} ${draftOccupied ? styles.on : ""}`} type="button" data-v="yes" aria-pressed={draftOccupied} onClick={() => setDraftOccupied(true)}>
+                  Yes
+                </button>
+                <button className={`${styles.fsegBtn} ${!draftOccupied ? styles.on : ""}`} type="button" data-v="no" aria-pressed={!draftOccupied} onClick={() => setDraftOccupied(false)}>
+                  No
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           <div className={`${styles.fld} ${nameErr ? styles.invalid : ""}`}>
             <label className={styles.fldLbl} htmlFor="mpName">
               Project name<span className={styles.req}>*</span>
@@ -1251,6 +1411,7 @@ export function MobileProjects() {
                 if (c) setNameErr(false);
               }}>
               <option value="">{clientChoices ? "No client" : "Loading clients…"}</option>
+              <option value="__new">+ New client…</option>
               {(clientChoices ?? []).map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -1258,6 +1419,26 @@ export function MobileProjects() {
                 </option>
               ))}
             </select>
+            {clientPick === "__new" ? (
+              <>
+                <input className={`${styles.pinput} ${styles.fldMore}`} id="mpClientName" type="text" placeholder="Client name"
+                  autoComplete="off" aria-label="New client's name" value={newClient.name}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setNewClient((c) => ({ ...c, name: v }));
+                    if (v.trim()) setClientErr(false);
+                    setForm((f) => {
+                      if (f.name.trim() && !nameAutoRef.current) return f;
+                      nameAutoRef.current = !!v.trim();
+                      return { ...f, name: v.trim() };
+                    });
+                  }} />
+                <input className={`${styles.pinput} ${styles.fldMore}`} id="mpClientPhone" type="tel" inputMode="tel" placeholder="Phone (optional)"
+                  autoComplete="off" aria-label="New client's phone" value={newClient.phone}
+                  onChange={(e) => setNewClient((c) => ({ ...c, phone: e.target.value }))} />
+                {clientErr ? <span className={styles.fldErr}>Enter the client&apos;s name</span> : null}
+              </>
+            ) : null}
             <span className={styles.fldHint}>Its proposals can join the project from the project page.</span>
           </div>
 
@@ -1320,11 +1501,11 @@ export function MobileProjects() {
           </div>
 
           <div className={styles.fld}>
-            <label className={styles.fldLbl} htmlFor="mpBudget">Budget</label>
+            <label className={styles.fldLbl} htmlFor="mpBudget">Cost budget</label>
             <input className={styles.pinput} id="mpBudget" name="budget" type="text"
               inputMode="numeric" placeholder="74,300" autoComplete="off" value={form.budget}
               onChange={(e) => setForm((f) => ({ ...f, budget: e.target.value }))} />
-            <span className={styles.fldHint}>Leave it blank and the figure reads as a dash.</span>
+            <span className={styles.fldHint}>What the work should cost you — materials, labor, subs. Not the client&apos;s price: that comes from the proposals.</span>
           </div>
         </form>
         <div className={styles.formFoot}>

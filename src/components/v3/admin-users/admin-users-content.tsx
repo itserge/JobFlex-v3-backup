@@ -16,6 +16,7 @@
 // meters with the admin's reset in ./admin-usage-reset (actions/adminUsage).
 
 import { freeWasLabel, onFreePlan } from "@/lib/freePlan";
+import { adminTrialTag } from "@/lib/adminTrialRules";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -30,12 +31,20 @@ import {
   deleteAdminUser,
   previewAdminUserDeletion,
   syncSubscriptionsFromStripe,
+  searchAdminUsersByPhone,
 } from "@/actions/adminUsers";
+import {
+  formatPhoneMatch,
+  phoneQueryDigits,
+  PHONE_WHOSE_LABEL,
+  type AdminPhoneMatch,
+} from "@/lib/adminPhoneSearch";
 import type { AdminDeletionPreview, AdminUsersData, SubscriptionSummary } from "@/actions/adminUsers";
 import type { PlanGrant, SyncingMark } from "@/lib/planGrant";
 import { STRIPE_SCAN_CEILING_LABEL } from "@/components/v3/admin-subscribers/billing-metrics";
 import { SubscriptionEditor } from "./admin-subscription-editor";
 import { UsageReset } from "./admin-usage-reset";
+import { MailBlockControl } from "./admin-mail-block";
 import { CustomPagesEditor } from "./admin-custom-pages";
 import { setOrganizationInternal } from "@/actions/adminLeadCenter";
 import shared from "./admin-shared.module.css";
@@ -94,7 +103,14 @@ export interface AdminUserDTO {
   orgInternal: boolean;
   /** The organization's latest cancellation and the reasons ticked on it
    *  (lib/cancelFeedback, 2026-10-20); null when it never cancelled. */
-  lastCancel: { at: string; reasons: string[]; otherText: string | null } | null;
+  lastCancel: {
+    at: string;
+    reasons: string[];
+    otherText: string | null;
+    /** The cancel questions' main reason and two lines of the answer (lib/cancelTree, 2026-11-09); null on older rows. */
+    path?: string | null;
+    brief?: [string, string] | null;
+  } | null;
   createdAt: string;
 }
 
@@ -178,6 +194,46 @@ export function AdminUsersContent({
     }
   }, [router, syncing]);
 
+  // PHONE SEARCH (2026-11-06): a query that reads as a phone number is also
+  // asked of the server (actions/adminUsers searchAdminUsersByPhone — phones
+  // are not on the rows), and the rows it names join the text matches. The
+  // answer is kept with the digits it was for; one for an older query is dropped.
+  const phoneDigits = useMemo(() => phoneQueryDigits(query), [query]);
+  const [phoneHits, setPhoneHits] = useState<{ digits: string; matches: AdminPhoneMatch[] } | null>(null);
+  const phoneAsked = useRef<string | null>(null);
+  useEffect(() => {
+    phoneAsked.current = phoneDigits;
+    if (!phoneDigits) return;
+    const t = window.setTimeout(() => {
+      searchAdminUsersByPhone(phoneDigits)
+        .then((r) => {
+          if (r.digits && r.digits === phoneAsked.current) setPhoneHits({ digits: r.digits, matches: r.matches });
+        })
+        .catch(() => {
+          if (phoneAsked.current === phoneDigits) setPhoneHits({ digits: phoneDigits, matches: [] });
+        });
+    }, 200);
+    return () => window.clearTimeout(t);
+  }, [phoneDigits]);
+  const phoneMatches = phoneDigits && phoneHits?.digits === phoneDigits ? phoneHits.matches : null;
+  const phonePending = Boolean(phoneDigits) && !phoneMatches;
+
+  // Why a row is on a phone search: the account's own number first, then its
+  // company's (the owner's, a member's, the company line, the texting number).
+  const phoneMatchFor = useCallback(
+    (u: AdminUserDTO): AdminPhoneMatch | null => {
+      if (!phoneMatches) return null;
+      return (
+        phoneMatches.find((m) => m.userId === u.id && (m.orgId === u.orgId || m.orgId === null)) ??
+        phoneMatches.find((m) => m.userId === u.id) ??
+        phoneMatches.find((m) => m.orgId !== null && m.orgId === u.orgId && m.whose === "owner") ??
+        phoneMatches.find((m) => m.orgId !== null && m.orgId === u.orgId) ??
+        null
+      );
+    },
+    [phoneMatches],
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const pool = internalOnly ? users.filter((u) => u.orgInternal) : users;
@@ -188,11 +244,12 @@ export function AdminUsersContent({
             (u.name ?? "").toLowerCase().includes(q) ||
             u.email.toLowerCase().includes(q) ||
             (u.orgName ?? "").toLowerCase().includes(q) ||
-            u.plan.toLowerCase().includes(q),
+            u.plan.toLowerCase().includes(q) ||
+            phoneMatchFor(u) !== null,
         );
     // The signed-in admin first, so "where am I?" is always answerable.
     return [...matched].sort((a, b) => (b.id === meId ? 1 : 0) - (a.id === meId ? 1 : 0));
-  }, [users, query, meId, internalOnly]);
+  }, [users, query, meId, internalOnly, phoneMatchFor]);
 
   const openRow = useCallback(
     (u: AdminUserDTO) => {
@@ -247,7 +304,7 @@ export function AdminUsersContent({
             <Search className={cx("ic")} aria-hidden="true" />
             <input
               type="search"
-              placeholder="Name, email, org or plan…"
+              placeholder="Name, email, company or phone"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Search users"
@@ -331,7 +388,7 @@ export function AdminUsersContent({
       <section className={cx("card", "tbl-card")}>
         {filtered.length === 0 ? (
           <div className={cx("tbl-empty")}>
-            {users.length === 0 ? "No accounts." : "No matches."}
+            {users.length === 0 ? "No accounts." : phonePending ? "Searching phones…" : "No matches."}
           </div>
         ) : (
           <div className={cx("tbl-wrap")}>
@@ -375,6 +432,17 @@ export function AdminUsersContent({
                       <div className={cx("t-sub")} title={u.email}>
                         {u.email}
                       </div>
+                      {(() => {
+                        const m = phoneMatchFor(u);
+                        if (!m) return null;
+                        const other = m.who && m.userId !== u.id ? ` · ${m.who}` : "";
+                        return (
+                          <div className={cx("au-phone-hit")}>
+                            matched phone <b>{formatPhoneMatch(m.phone)}</b> · {PHONE_WHOSE_LABEL[m.whose]}
+                            {other}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td data-l="Org">
                       {u.orgName ? (
@@ -430,6 +498,11 @@ export function AdminUsersContent({
                             Stripe-only subscription are read differently. */}
                         {u.planSource === "stripe" && u.recordStatus === "NONE" ? (
                           <span className={cx("au-plan-src")}>Stripe only</span>
+                        ) : u.planSource === "record" && u.provider === "MANUAL" && u.grant?.trial && u.grant.endsAt && u.recordStatus === "ACTIVE" ? (
+                          // An admin trial (lib/adminTrial): a grant with a trial's end, told apart from a comp.
+                          <span className={cx("au-plan-src", "au-plan-trial")} data-admin-trial-tag="">
+                            {adminTrialTag(u.grant.endsAt)}
+                          </span>
                         ) : u.planSource === "record" && u.provider === "MANUAL" ? (
                           <span className={cx("au-plan-src")}>
                             {u.grant?.endsAt
@@ -573,6 +646,8 @@ function UserForm({
         <Link className={cx("btn", "btn-ghost", "btn-sm", "au-mail-link")} href={`/admin/mail/log?period=30d&q=${encodeURIComponent(user.email.toLowerCase())}` as Route} data-mail-log-link>
           Emails to this address
         </Link>
+        {/* The do-not-email list (2026-11-11, lib/mailBlock): where this address stands, and the admin's own switch. */}
+        <MailBlockControl key={user.email} email={user.email} />
       </div>
 
       <div className={cx("sec")}>
@@ -591,9 +666,18 @@ function UserForm({
         )}
         {user.lastCancel ? (
           <p className={cx("au-cancel")} data-last-cancel="">
-            <span className={cx("au-cancel-k")}>{`Last cancellation · ${longDate(user.lastCancel.at)}`}</span>
-            <span>{user.lastCancel.reasons.join(" · ") || "No reason recorded"}</span>
-            {user.lastCancel.otherText ? <span className={cx("au-cancel-o")}>{`“${user.lastCancel.otherText}”`}</span> : null}
+            <span className={cx("au-cancel-k")}>{`Last cancellation · ${longDate(user.lastCancel.at)}${user.lastCancel.path ? ` · ${user.lastCancel.path}` : ""}`}</span>
+            {user.lastCancel.brief ? (
+              <>
+                <span data-last-cancel-line="1">{user.lastCancel.brief[0]}</span>
+                <span className={cx("au-cancel-o")} data-last-cancel-line="2">{user.lastCancel.brief[1]}</span>
+              </>
+            ) : (
+              <>
+                <span>{user.lastCancel.reasons.join(" · ") || "No reason recorded"}</span>
+                {user.lastCancel.otherText ? <span className={cx("au-cancel-o")}>{`“${user.lastCancel.otherText}”`}</span> : null}
+              </>
+            )}
           </p>
         ) : null}
       </div>

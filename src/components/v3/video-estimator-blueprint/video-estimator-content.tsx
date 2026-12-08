@@ -313,7 +313,7 @@ export function VideoEstimatorContent({
             </button>
             <div className={cx("vt-empty-t")}>{drag ? "Drop to add" : "Drop a walkthrough"}</div>
             <div className={cx("vt-empty-m")}>MP4 / MOV &middot; up to 5 min &middot; say the measurements as you walk</div>
-            <button className={cx("btn", "btn-primary", "vt-add")} type="button" onClick={openPicker}>
+            <button className={cx("btn", "btn-primary", "vt-add")} type="button" onClick={openPicker} data-tour="video:add">
               <svg className={cx("ic")}>
                 <use href="#i-plus" />
               </svg>
@@ -527,6 +527,13 @@ export function VideoEstimatorContent({
                         <i className={cx("vr-m-tag")} data-c={m.confidence}>
                           {m.source} &middot; {m.confidence}
                         </i>
+                        {/* What the size was measured against, or where it was said — a number with its
+                            footing is one a contractor can check on site (2026-11-21). */}
+                        {m.basis ? (
+                          <em className={cx("vr-m-basis")} data-video-basis>
+                            {m.basis}
+                          </em>
+                        ) : null}
                       </div>
                     ))}
                   </div>

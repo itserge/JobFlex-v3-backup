@@ -10,10 +10,23 @@ import { fillRings, fromMerc, fromPx, M_TO_FT, mercScale, toMerc, toPx } from ".
 import { CLS } from "./classify";
 import { smoothLoop, signedArea, traceLoops } from "./vectorize";
 import { zoneFrame, type YardMeasures, type Zone } from "./measure";
-import { decodeLabels, gridOf, lotMaskOf, measureSite, type LawnSite } from "./site";
+import { decodeLabels, gridOf, lotMaskOf, measureSite, pavedOf, treesOf, type LawnSite } from "./site";
+import { PAVED } from "./paving";
 import { yardArea } from "./yard";
+import { readClearing } from "./clearing";
 
-export type ShapeKind = "lawn" | "bed" | "cut";
+/** "clear" (2026-11-17 — owner: "add option for clearing the land … brushes, small trees … measure the area"): ground
+ *  to be cleared — its own area, never mowed, priced as a one-time job.
+ *  "gravel", "wash", "roof" (2026-11-20 — owner: "if something needs to be regraveled or add gravel, like driveways or
+ *  something else, that you can measure and this is where the gravel will be, and also pressure washing driveways. And
+ *  pressure washing the roofs. And roof treatment"): where gravel goes, the paving to pressure wash, a roof to wash or
+ *  treat — each its own area, none of it mowed. */
+export type ShapeKind = "lawn" | "bed" | "cut" | "clear" | "gravel" | "wash" | "roof";
+/** The kinds that are outdoor work of their own (not the yard's grass, beds or cut-outs): counted each by its own
+ *  shapes, an overlap between two of a kind counted once. */
+export const WORK_KINDS = ["clear", "gravel", "wash", "roof"] as const;
+export type WorkKind = (typeof WORK_KINDS)[number];
+const isWork = (k: ShapeKind): k is WorkKind => (WORK_KINDS as readonly string[]).includes(k);
 export type LawnShape = {
   id: string;
   kind: ShapeKind;
@@ -22,7 +35,8 @@ export type LawnShape = {
   ring: LatLng[];
 };
 
-export const KIND_WORD: Record<ShapeKind, string> = { lawn: "Lawn", bed: "Bed", cut: "Not mowed" };
+export const KIND_WORD: Record<ShapeKind, string> = { lawn: "Lawn", bed: "Bed", cut: "Not mowed", clear: "Clearing", gravel: "Gravel", wash: "Pressure wash", roof: "Roof" };
+export const SHAPE_KINDS: ShapeKind[] = ["lawn", "bed", "cut", "clear", "gravel", "wash", "roof"];
 export const MAX_SHAPES = 120;
 export const MAX_POINTS = 600;
 
@@ -119,6 +133,12 @@ export type ShapeAreas = {
   /** Lawn to mow: the lawn shapes, less whatever beds and cut-outs lie in them and any overlap between lawns. */
   lawnSqft: number;
   bedSqft: number;
+  /** Ground to clear: the clearing shapes, an overlap between two counted once. */
+  clearSqft: number;
+  /** Where gravel goes · paving to pressure wash · roofs as seen from above — each kind's own shapes, an overlap counted once. */
+  gravelSqft: number;
+  washSqft: number;
+  roofSqft: number;
   /** Each shape as drawn — its area, its edge length — and, for a lawn, what's left to mow once the beds and cut-outs
    *  in it come off (`net`). */
   each: Record<string, { sqft: number; ft: number; net: number }>;
@@ -176,7 +196,7 @@ export function shapeAreas(site: LawnSite, shapes: LawnShape[]): ShapeAreas {
   const sqftPx = (g.gsdM * M_TO_FT) ** 2;
   const live = shapes.filter((x) => x.ring.length >= 3);
   const each: ShapeAreas["each"] = {};
-  if (!live.length) return { lawnSqft: 0, bedSqft: 0, each };
+  if (!live.length) return { lawnSqft: 0, bedSqft: 0, clearSqft: 0, gravelSqft: 0, washSqft: 0, roofSqft: 0, each };
   const o = live[0].ring[0];
   const ft = live.map((x) => feetAbout(o, x.ring));
   const area = live.map((x) => ringSqft(x.ring));
@@ -207,6 +227,7 @@ export function shapeAreas(site: LawnSite, shapes: LawnShape[]): ShapeAreas {
   };
   let lawn = 0;
   let bed = 0;
+  const work: Record<WorkKind, number> = { clear: 0, gravel: 0, wash: 0, roof: 0 };
   live.forEach((x, i) => {
     let net = area[i];
     if (x.kind === "lawn") {
@@ -221,10 +242,14 @@ export function shapeAreas(site: LawnSite, shapes: LawnShape[]): ShapeAreas {
       for (let j = 0; j < i; j++) if (live[j].kind === "bed") net -= overlap(i, j);
       net = Math.max(0, net);
       bed += net;
+    } else if (isWork(x.kind)) {
+      for (let j = 0; j < i; j++) if (live[j].kind === x.kind) net -= overlap(i, j);
+      net = Math.max(0, net);
+      work[x.kind] += net;
     }
     each[x.id] = { sqft: area[i], ft: pathFt(x.ring), net };
   });
-  return { lawnSqft: Math.round(lawn), bedSqft: Math.round(bed), each };
+  return { lawnSqft: Math.round(lawn), bedSqft: Math.round(bed), clearSqft: Math.round(work.clear), gravelSqft: Math.round(work.gravel), washSqft: Math.round(work.wash), roofSqft: Math.round(work.roof), each };
 }
 
 /** The grid's classes as the shapes say: what isn't drawn as lawn or bed isn't serviced; lawn painted where drawn
@@ -237,10 +262,12 @@ export function drawnLabels(site: LawnSite, base: Uint8Array, shapes: LawnShape[
   const read = base;
   const L = new Uint8Array(read);
   for (let i = 0; i < N; i++) if (L[i] === CLS.LAWN || L[i] === CLS.BED || L[i] === CLS.SHADOW) L[i] = CLS.NATURAL;
-  const order: ShapeKind[] = ["lawn", "cut", "bed"];
+  // Gravel, a wash area and a roof are not grass: painted like a cut-out (what the photo shows there is kept).
+  const paintAs = (k: ShapeKind): "lawn" | "cut" | "bed" | null => (k === "lawn" || k === "bed" || k === "cut" ? k : k === "gravel" || k === "wash" || k === "roof" ? "cut" : null);
+  const order = ["lawn", "cut", "bed"] as const;
   for (const kind of order)
     for (const s of shapes) {
-      if (s.kind !== kind || s.ring.length < 3) continue;
+      if (paintAs(s.kind) !== kind || s.ring.length < 3) continue;
       const m = rasterOf(site, s.ring);
       for (let i = 0; i < N; i++) {
         if (!m[i]) continue;
@@ -252,6 +279,19 @@ export function drawnLabels(site: LawnSite, base: Uint8Array, shapes: LawnShape[
       }
     }
   return L;
+}
+
+/** The tree-height map's cells, decoded once a property. */
+const canopyCells = new WeakMap<object, Uint8Array>();
+function canopyOf(site: LawnSite) {
+  const c = site.canopy;
+  if (!c || !c.w || !c.h) return null;
+  let cells = canopyCells.get(c);
+  if (!cells) {
+    cells = decodeLabels(c.data, c.w * c.h);
+    canopyCells.set(c, cells);
+  }
+  return { k: c.k, w: c.w, h: c.h, cells };
 }
 
 /** The yard's numbers from the shapes: the edges, zones, trees and slope as the photo shows them along and inside the
@@ -270,7 +310,16 @@ export function measureShapes(site: LawnSite, base: Uint8Array, shapes: LawnShap
     bedPerimeterFt: Math.round(beds.reduce((t, s) => t + (a.each[s.id]?.ft ?? 0), 0)),
     yardSqft: a.lawnSqft + a.bedSqft,
     naturalSqft: undefined,
+    clearSqft: a.clearSqft,
+    gravelSqft: a.gravelSqft,
+    washSqft: a.washSqft,
+    roofSqft: a.roofSqft,
   };
+  // What stands on the ground to clear, read from the tree-height map under the clearing areas.
+  const clearRings = shapes.filter((s) => s.kind === "clear").map((s) => s.ring);
+  const canopy = clearRings.length ? canopyOf(site) : null;
+  const read = canopy ? readClearing({ grid: gridOf(site), canopy, labels: base, rings: clearRings, tops: treesOf(site) }) : null;
+  if (read) measures.clearing = read;
   return { measures, areas: a };
 }
 
@@ -322,7 +371,7 @@ export function zoneOfShape(site: LawnSite, ring: LatLng[], labels: Uint8Array):
 
 /** A name for a new shape: "Front lawn", "Back bed", "Not mowed" — numbered when the name is taken. */
 export function nameFor(kind: ShapeKind, zone: Zone, taken: string[]): string {
-  const base = kind === "cut" ? "Not mowed" : `${zone[0].toUpperCase()}${zone.slice(1)} ${kind}`;
+  const base = kind === "cut" ? "Not mowed" : kind === "clear" ? "Clearing" : kind === "gravel" ? "Gravel" : kind === "wash" ? "Pressure wash" : kind === "roof" ? "Roof" : `${zone[0].toUpperCase()}${zone.slice(1)} ${kind}`;
   if (!taken.includes(base)) return base;
   for (let n = 2; ; n++) if (!taken.includes(`${base} ${n}`)) return `${base} ${n}`;
 }
@@ -368,7 +417,8 @@ export function suggestShapes(site: LawnSite, labels: Uint8Array, taken: string[
 }
 
 /** One tap on the photo: the piece of lawn (or bed) under it, outlined from the reading — the yard as read first, the
- *  photo's raw reading where the yard pass left it out. Null when there's no lawn or bed there. */
+ *  photo's raw reading where the yard pass left it out. A tap on the drive or paving outlines it as an area to pressure
+ *  wash, a tap on the house as its roof (2026-11-20). Null when the photo reads none of those there. */
 export function outlineAt(site: LawnSite, labels: Uint8Array, at: LatLng, taken: string[] = []): LawnShape | null {
   const g = gridOf(site);
   const { mask } = lotMaskOf(site);
@@ -378,7 +428,12 @@ export function outlineAt(site: LawnSite, labels: Uint8Array, at: LatLng, taken:
   if (x < 0 || y < 0 || x >= g.w || y >= g.h) return null;
   const start = y * g.w + x;
   const read = decodeLabels(site.readLabels, g.w * g.h);
-  const src = labels[start] === CLS.LAWN || labels[start] === CLS.BED ? labels : read[start] === CLS.LAWN || read[start] === CLS.BED ? read : null;
+  // Paving is what the driveway finder found (lib/lawn/paving) where the property has it — the driveway one piece, the
+  // patio and walks another; on an older estimate, whatever the photo's classes call a hard surface.
+  const pv = pavedOf(site);
+  const onPaved = pv ? pv[start] > 0 && read[start] !== CLS.BUILDING : read[start] === CLS.HARD;
+  const built = onPaved || read[start] === CLS.BUILDING;
+  const src = labels[start] === CLS.LAWN || labels[start] === CLS.BED ? labels : onPaved && pv ? pv : read[start] === CLS.LAWN || read[start] === CLS.BED || built ? read : null;
   if (!src) return null;
   const cls = src[start];
   const comp = new Uint8Array(g.w * g.h);
@@ -402,10 +457,140 @@ export function outlineAt(site: LawnSite, labels: Uint8Array, at: LatLng, taken:
     .filter((o) => o.a > 0)
     .sort((a, b) => b.a - a.a)[0];
   if (!outer) return null;
-  const ring = toRing(site, outer.loop, cls === CLS.LAWN ? 2 : 1.2);
+  if (src === pv) {
+    const ring = toRing(site, outer.loop, PAVED_TOL_FT);
+    return ring.length < 3 ? null : { id: newId(), kind: "wash", name: numbered(cls === PAVED.DRIVE ? PART_WORD.drive : PART_WORD.other, taken), ring };
+  }
+  const ring = toRing(site, outer.loop, cls === CLS.LAWN ? 2 : cls === CLS.BED ? 1.2 : 1.5);
   if (ring.length < 3) return null;
+  if (cls === CLS.HARD || cls === CLS.BUILDING) {
+    const kind = cls === CLS.HARD ? ("wash" as const) : ("roof" as const);
+    return { id: newId(), kind, name: numbered(READ_WORD[kind], taken), ring };
+  }
   const kind: ShapeKind = cls === CLS.LAWN ? "lawn" : "bed";
   return { id: newId(), kind, name: nameFor(kind, zoneOfShape(site, ring, labels), taken), ring };
+}
+
+/** A name not taken yet: the word, then "word 2", "word 3"… */
+function numbered(word: string, taken: string[]): string {
+  if (!taken.includes(word)) return word;
+  for (let n = 2; ; n++) if (!taken.includes(`${word} ${n}`)) return `${word} ${n}`;
+}
+
+/** WHAT THE PHOTO ALREADY SEES OF THE NEW WORK (2026-11-20 — owner: "make it smart"): the drive and paving for a
+ *  pressure wash or for gravel, the house for its roof — each piece of a fair size on the lot, outlined from the USDA
+ *  photo's own reading, so one tap puts them on the map to adjust instead of drawing them. The photo's reading, not
+ *  the measure: a wrong piece is deleted under Areas like any other. */
+const READ_WORD: Record<"gravel" | "wash" | "roof", string> = { gravel: "Driveway gravel", wash: "Driveway & paving", roof: "House roof" };
+const READ_MIN_SQFT: Record<"gravel" | "wash" | "roof", number> = { gravel: 120, wash: 120, roof: 150 };
+/** The driveway finder's two parts, by name. */
+const PART_WORD = { drive: "Driveway", other: "Patio & walks" } as const;
+/** A found piece's outline is straightened to this (feet): a driveway's sides are straight, the photo's pixels are not. */
+const PAVED_TOL_FT = 2.2;
+/** A piece the photo offers; `part` says which it is where the driveway was told from the rest of the paving. */
+export type ReadPiece = LawnShape & { part?: "drive" | "other" };
+export function readPieces(site: LawnSite, kind: "gravel" | "wash" | "roof", taken: string[] = []): ReadPiece[] {
+  const g = gridOf(site);
+  const N = g.w * g.h;
+  const read = decodeLabels(site.readLabels, N);
+  const { mask } = lotMaskOf(site);
+  const sqftPx = (g.gsdM * M_TO_FT) ** 2;
+  const names = [...taken];
+  const out: ReadPiece[] = [];
+  /** The pieces of a mask of `minSqft` and up, biggest first, outlined and named. */
+  const take = (m: Uint8Array, minSqft: number, word: string, tolFt: number, part?: "drive" | "other") => {
+    const loops = traceLoops(m, g.w, g.h)
+      .map((loop) => ({ loop, a: signedArea(loop) * sqftPx }))
+      .filter((o) => o.a >= minSqft)
+      .sort((a, b) => b.a - a.a);
+    for (const { loop } of loops) {
+      if (out.length >= 8) break;
+      const ring = toRing(site, loop, tolFt);
+      if (ring.length < 3) continue;
+      const name = numbered(word, names);
+      names.push(name);
+      out.push({ id: newId(), kind, name, ring, ...(part ? { part } : {}) });
+    }
+  };
+  const pv = kind === "roof" ? null : pavedOf(site);
+  if (pv) {
+    // The driveway by itself, then the patio and walks (2026-11-20): gravel goes on a driveway, so with one found
+    // only it is offered; a wash is offered both, each to take or leave.
+    const of = (v: number) => {
+      const m = new Uint8Array(N);
+      let any = false;
+      for (let i = 0; i < N; i++)
+        if (mask[i] && pv[i] === v && read[i] !== CLS.BUILDING) {
+          m[i] = 1;
+          any = true;
+        }
+      return any ? m : null;
+    };
+    const drive = of(PAVED.DRIVE);
+    const other = of(PAVED.OTHER);
+    if (drive) take(drive, 60, kind === "gravel" ? READ_WORD.gravel : PART_WORD.drive, PAVED_TOL_FT, "drive");
+    if (other && (kind === "wash" || !out.length)) take(other, kind === "gravel" ? READ_MIN_SQFT.gravel : 60, kind === "gravel" ? READ_WORD.gravel : PART_WORD.other, PAVED_TOL_FT, "other");
+    return out;
+  }
+  const cls = kind === "roof" ? CLS.BUILDING : CLS.HARD;
+  const m = new Uint8Array(N);
+  let any = 0;
+  for (let i = 0; i < N; i++)
+    if (mask[i] && read[i] === cls) {
+      m[i] = 1;
+      any++;
+    }
+  if (any * sqftPx < READ_MIN_SQFT[kind]) return [];
+  take(m, READ_MIN_SQFT[kind], READ_WORD[kind], 1.5);
+  return out;
+}
+/** The square feet those pieces come to (what the one-tap offer says before it is taken). */
+export const piecesSqft = (pieces: LawnShape[]): number => Math.round(pieces.reduce((t, x) => t + ringSqft(x.ring), 0));
+
+/** What isn't grass inside a grass area the contractor drew round (2026-11-16 — the owner's first area took in the
+ *  house and the drive: 48,048 sq ft "to mow"): the house, the drive and paving, a pool, as the USDA photo reads them,
+ *  each piece of a fair size made a "not mowed" area inside it — on the map and in the list to see, and to delete when
+ *  the reading is wrong — so the grass counts only grass. Clipped to the area; the photo's own reading (not the yard
+ *  pass), since the yard pass may have left a far corner out. */
+export const NOT_MOWED_READ: Array<{ cls: number; word: string; minSqft: number; tolFt: number }> = [
+  { cls: CLS.BUILDING, word: "House", minSqft: 150, tolFt: 1.5 },
+  { cls: CLS.HARD, word: "Drive & paving", minSqft: 120, tolFt: 1.5 },
+  { cls: CLS.WATER, word: "Pool", minSqft: 80, tolFt: 1.2 },
+];
+export function notMowedInside(site: LawnSite, ring: LatLng[], taken: string[] = []): LawnShape[] {
+  if (ring.length < 3) return [];
+  const g = gridOf(site);
+  const N = g.w * g.h;
+  const read = decodeLabels(site.readLabels, N);
+  const inside = rasterOf(site, ring);
+  const sqftPx = (g.gsdM * M_TO_FT) ** 2;
+  const names = [...taken];
+  const out: LawnShape[] = [];
+  const pv = pavedOf(site);
+  for (const c of NOT_MOWED_READ) {
+    const m = new Uint8Array(N);
+    let any = 0;
+    // Paving is what the driveway finder found, where the property has it: the shade beside a house is no longer cut
+    // out of the grass as "drive & paving".
+    const is = c.cls === CLS.HARD && pv ? (i: number) => pv[i] > 0 && read[i] !== CLS.BUILDING : (i: number) => read[i] === c.cls;
+    for (let i = 0; i < N; i++)
+      if (inside[i] && is(i)) {
+        m[i] = 1;
+        any++;
+      }
+    if (any * sqftPx < c.minSqft) continue;
+    for (const loop of traceLoops(m, g.w, g.h)) {
+      if (signedArea(loop) * sqftPx < c.minSqft) continue;
+      const r = toRing(site, loop, c.tolFt);
+      if (r.length < 3) continue;
+      let name = c.word;
+      for (let n = 2; names.includes(name); n++) name = `${c.word} ${n}`;
+      names.push(name);
+      out.push({ id: newId(), kind: "cut", name, ring: r });
+      if (out.length >= 12) return out;
+    }
+  }
+  return out;
 }
 
 /** A shape as the contractor drew it (corners clicked), named for where it lies. */
@@ -419,14 +604,32 @@ export function cleanShapes(raw: unknown): LawnShape[] | undefined {
   const out: LawnShape[] = [];
   for (const r of raw.slice(0, MAX_SHAPES)) {
     const o = r && typeof r === "object" ? (r as Record<string, unknown>) : null;
-    if (!o || (o.kind !== "lawn" && o.kind !== "bed" && o.kind !== "cut") || !Array.isArray(o.ring)) continue;
+    if (!o || !(SHAPE_KINDS as unknown[]).includes(o.kind) || !Array.isArray(o.ring)) continue;
+    const kind = o.kind as ShapeKind;
     const ring = (o.ring as unknown[])
       .slice(0, MAX_POINTS)
       .map((p) => (p && typeof p === "object" ? (p as Record<string, unknown>) : {}))
       .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(Number(p.lat)) <= 90 && Math.abs(Number(p.lng)) <= 180)
       .map((p) => ({ lat: Number(p.lat), lng: Number(p.lng) }));
     if (ring.length < 3) continue;
-    out.push({ id: typeof o.id === "string" && o.id.length <= 40 ? o.id : newId(), kind: o.kind, name: typeof o.name === "string" ? o.name.trim().slice(0, 60) || KIND_WORD[o.kind] : KIND_WORD[o.kind], ring });
+    out.push({ id: typeof o.id === "string" && o.id.length <= 40 ? o.id : newId(), kind, name: typeof o.name === "string" ? o.name.trim().slice(0, 60) || KIND_WORD[kind] : KIND_WORD[kind], ring });
+  }
+  return out;
+}
+
+/** The trees found on the photo that stand inside any of `rings` — where each is on the map and how tall (feet) — for
+ *  the marks on ground drawn to clear. Empty on an estimate read before the trees were looked for. */
+export function treesInside(site: LawnSite, rings: LatLng[][]): Array<{ at: LatLng; ft: number }> {
+  const tops = treesOf(site);
+  if (!tops?.length || !rings.length) return [];
+  const g = gridOf(site);
+  const m = fillRings(g.w, g.h, rings.filter((r) => r.length >= 3).map((r) => r.map((p) => toPx(g, p))));
+  const out: Array<{ at: LatLng; ft: number }> = [];
+  for (const t of tops) {
+    const x = Math.floor(t.x);
+    const y = Math.floor(t.y);
+    if (x < 0 || y < 0 || x >= g.w || y >= g.h || !m[y * g.w + x]) continue;
+    out.push({ at: fromPx(g, { x: t.x + 0.5, y: t.y + 0.5 }), ft: Math.round(t.m * M_TO_FT) });
   }
   return out;
 }

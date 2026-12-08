@@ -1,18 +1,19 @@
 // THE ANALYST'S READING, server side (2026-10-04): the week's sessions from
-// PostHog (traffic-server's ten-minute cache), the owner's names for the ads
+// PostHog (lib/posthog-cache, half an hour), the owner's names for the ads
 // (SyncState adname:*), analyse() over them, and what the ads' accounts are
 // now (lib/traffic-money, from the database). Shared by the admin's actions —
 // the panel, its exports, "Export everything" — so each of them reads the
 // same week the same way. No auth here: every caller checks it.
 
-import { countedOrgs, statsHiddenIds } from "@/lib/statsHidden";
+import { compCountedFrom, signupsBetween } from "@/lib/compPlan/stats";
+import { statsHiddenIds } from "@/lib/statsHidden";
 import { db } from "./db";
 import { analyse, analystWindowFrom, ANALYST_DAYS, type AnalystReport, type LandingSession } from "./traffic-analyst";
 import type { StaleNote } from "./traffic-contract";
 import { adNameKey, signupState } from "./traffic-live";
 import { adMoney, type AdMoney } from "./traffic-money";
 import { parseTrafficFilters } from "./traffic-query";
-import { fetchAnalystSessions, orLastGood, posthogApiConfig } from "./traffic-server";
+import { fetchAnalystSessions, posthogApiConfig } from "./traffic-server";
 import { TRAFFIC_SINCE_MS } from "./traffic-visitor";
 
 export interface AnalystResult {
@@ -44,7 +45,8 @@ export async function adNamesForTags(tags: readonly string[]): Promise<Record<st
 const MONEY_LIMIT = 5000;
 async function moneySignups() {
   const rows = await db.organization.findMany({
-    where: { createdAt: { gte: new Date(TRAFFIC_SINCE_MS) }, ...countedOrgs(await statsHiddenIds()) },
+    // (a complimentary company is no sign-up until it buys a plan — lib/compPlan/stats)
+    where: signupsBetween(await statsHiddenIds(), await compCountedFrom(), new Date(TRAFFIC_SINCE_MS)),
     orderBy: { createdAt: "desc" }, take: MONEY_LIMIT,
     select: { utmCampaign: true, utmContent: true, subscription: { select: { status: true } } },
   });
@@ -78,7 +80,7 @@ export async function readAnalyst(input: { timezone?: unknown; force?: unknown }
   try {
     if (!posthogApiConfig()) return none("disabled", "Connect a PostHog personal key with query:read and a numeric project ID.");
     // PostHog down: the week as it last read, and from when.
-    const { value: { sessions, readAt }, stale } = await orLastGood("analyst", fetchAnalystSessions(input.force === true));
+    const { sessions, readAt, stale } = await fetchAnalystSessions(input.force === true);
     const sessionNames = await adNamesForTags(sessions.flatMap((s) => [s.utmCampaign, s.utmContent]));
     const at = Date.parse(readAt);
     const windowFrom = analystWindowFrom(at);

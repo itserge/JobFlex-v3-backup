@@ -109,6 +109,16 @@ export function TrialBoardContent({ initial, ledger }: { initial: TrialBoard; le
         </p>
       )}
 
+      {/* Admin trials without a card (lib/adminTrial): their own line, in no count above. */}
+      {board.adminTrials && board.adminTrials.total > 0 && (
+        <p className={b.foot} data-board-admin-trials={board.adminTrials.total}>
+          {`Admin trials, counted apart (no card, given from Users & subscriptions): ${board.adminTrials.total} running — `}
+          {rowsOf(board.adminTrials.orgIds)
+            .map((r) => `${r.orgName || r.ownerEmail}${r.plan ? ` · ${r.plan}` : ""} · ends ${r.adminTrialEndsAt ? dayWords(r.adminTrialEndsAt, now) : "—"}`)
+            .join("; ")}
+          .
+        </p>
+      )}
       <div className={`kpi-grid ${b.kpi5}`}>
         <div className="kpi" data-kpi="on-trial">
           <div className="kpi-lbl">On a trial now</div>
@@ -243,6 +253,11 @@ export function TrialBoardContent({ initial, ledger }: { initial: TrialBoard; le
                     {r.paidHow ? PAID_HOW_LABEL[r.paidHow] : "Paying"}
                   </span>
                   {planPrice(r) && <span>{planPrice(r)}</span>}
+                  {r.paidHow === "paid-after-failing" && r.firstCharge ? (
+                    <span data-paid-after>
+                      {r.firstCharge.tries} failed {r.firstCharge.tries === 1 ? "try" : "tries"} from {dayInline(r.firstCharge.failedAt, now)}
+                    </span>
+                  ) : null}
                 </div>
                 <div className={b.listWhen}>
                   <b>{r.paidFrom !== null ? dayWords(r.paidFrom, now) : "—"}</b>

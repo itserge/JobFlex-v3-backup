@@ -164,10 +164,13 @@
    TOPBAR
    ============================================================ */
 .tbar {
-  /* 12px edges, one 8px gap between neighbours — the shared bar's geometry
-     (mobile-shell/mobile-nav.module.css, THE BAR'S OWN GEOMETRY). */
+  /* 12px edges, one 8px gap between neighbours, 12px burger → lockup
+     (.tbarLockup) — the shared bar's geometry (mobile-shell/mobile-nav.module.css,
+     THE BAR'S OWN GEOMETRY). */
   --tbar-edge: 12px;
   --tbar-space: 8px;
+  /* The lockup's text (components/brand/BrandLockup sizes the mark from it). */
+  --lk-name: 16px; --lk-sub: clamp(7.8px, 2.4vw, 9px); --lk-lines: 3px;
   display: flex;
   align-items: center;
   gap: var(--tbar-space);
@@ -193,68 +196,15 @@
    edge is what has to line up — and it has to line up with the bell's frame
    on the other side. */
 
-/* No longer a frame — purely a crop window. The asset carries ~29% dead
-   transparent margin per side, and this box is what keeps that margin out of
-   the LAYOUT: the oversized image below is clipped to exactly its ink.
-   46px = the ink width at 108px. The box had been left at 37px through the
-   92px step, which quietly clipped ~1px off each side of the mark. */
-.tbarMarkBox {
-  position: relative;
-  /* CENTRED, not top-anchored — same correction as the shared bar's own box in
-     mobile-shell/mobile-nav.module.css, and it has to be made in both places
-     because this surface draws its own copy of the topbar. --mark-top pinned
-     the ink's top edge at a flat 9px, which put ~50.3px of ink 8.5px down a
-     62px bar: ~2.7px BELOW the axis the wordmark beside it is centred on, and
-     that is the offset visible in the bar. */
-  align-self: center;
-  width: calc(var(--mark-size) * 0.3462 + 1px);
-  height: calc(var(--mark-size) * 0.4253 + 1px);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-/* The product mark is the real asset (/jobflex-mark.png), not a drawn glyph.
-   Rendered LARGER than its crop window on purpose: only ~42.5% of that
-   square is ink, so 108px lands the mark itself at ~45.9 × 37.3px.
-   Fourth enlargement (owner, 66 → 78 → 92 → 108px). The mark now clearly LEADS
-   the lockup rather than matching the 28px JOBFLEX / CONTRACTOR OS block
-   (16 + 3 + 9). brightness(0) invert(1) turns the black mark paper-white for
-   the ink plate without a second colourway.
-
-   The 320px budget still closes: burger 44 + --tbar-gap 6 + box 46 +
-   --lockup-gap 3.2 + --tbar-gap 6 + search/bell 94 + 2 × 12.16 padding =
-   223.5px, against ~89.7px of wordmark — ~6.8px of slack. The gap tightening
-   is what pays for the wider box.
-
-   KEEP IN STEP with components/v3/mobile-shell/mobile-nav.module.css (this
-   page is the last one still carrying a private copy of the bar instead of
-   mounting the shared MobileNav) AND with .sb-mark-img in
-   dashboard-blueprint/blueprint.module.css, which is the desktop sidebar's
-   copy of the same lockup. Three places, one number. */
-.tbarMarkImg {
-  position: absolute;
-  left: 50%;
-  /* Pull the oversized square up by the asset's own top inset so the INK, not
-     the image, starts at the box top. Only translateX here — a translateY would
-     re-centre it and undo the anchoring. */
-  top: calc(var(--mark-size) * -0.2876 + 0.5px);
-  width: var(--mark-size);
-  height: var(--mark-size);
-  transform: translateX(-50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
-}
-/* Flex `gap` is uniform, so the only way to tighten JUST the mark→wordmark pair
-   is to pull the text back over it — burger→mark and wordmark→controls have to
-   stay at --tbar-space. Always negative (--lockup-gap is the smaller of the two),
-   so it reclaims width rather than spending it. */
+/* The mark beside JOBFLEX / CONTRACTOR OS is sized by BrandLockup
+   (components/brand) from --lk-name / --lk-sub / --lk-lines on the bar: cap top
+   of JOBFLEX to the baseline of the second line, a third of that to the words.
+   Under 390px with the Complimentary plan's third control the words give way;
+   the mark then stands alone in the box it always had (the old ink's 0.3462 ×
+   0.4253 of --mark-size), centred in the bar. */
 .tbarTxt {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
   min-width: 0;
   overflow: hidden;
-  margin-left: calc(var(--lockup-gap) - var(--tbar-space));
 }
 /* nowrap + ellipsis is the guard, not the plan: the wordmark is measured to
    fit down to 320px. If a device font substitutes wider, it clips instead of
@@ -265,10 +215,8 @@
    2026-07-29: "nav bar stays the same all the time"). The topbar's old 15px
    was the only outlier in the set. */
 .tbarName {
-  font-size: 16px;
   font-weight: 900;
   letter-spacing: 0.01em;
-  line-height: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -279,15 +227,26 @@
    overflows by ~0.4px there. Above 375px nothing about this changed.
    The drawer head keeps a flat 9.5px; it has 288px to play with. */
 .tbarSub {
-  font-size: clamp(7.8px, 2.4vw, 9px);
   font-weight: 800;
   letter-spacing: 0.24em;
   text-transform: uppercase;
   color: var(--sky);
-  line-height: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* The logo stands off the burger (owner, 2026-12-03): 12px, the bar's edge, not the 8px gap. Same rule as
+   mobile-shell/mobile-nav.module.css .tbarLockup; keep the two in step. */
+.tbar .tbarLockup {
+  margin-left: calc(var(--tbar-edge) - var(--tbar-space));
+}
+/* The Complimentary plan's third control, "What's included in my plan" (components/v3/comp-welcome, 2026-11-24): the
+   budget above closes with two buttons, a third needs about 387px with the wordmark at 375px (the gaps grow with the
+   width). Under 390px the wordmark gives way and the mark stands alone (390px phones and up keep it). Keep in step with mobile-shell/mobile-nav.module.css. */
+@media (max-width: 389px) {
+  .tbar:has([data-comp-plan-cta]) .tbarTxt { display: none; }
+  .tbar:has([data-comp-plan-cta]) .jf-lockup { align-self: center; }
+  .tbar:has([data-comp-plan-cta]) .tbarMarkBox { margin-top: 0; width: calc(var(--mark-size) * 0.3462 + 1px); height: calc(var(--mark-size) * 0.4253 + 1px); }
 }
 .tbarRight {
   margin-left: auto;
@@ -1416,6 +1375,30 @@
   font-weight: 500;
   color: var(--muted-light);
 }
+/* The column's foot: "Load more" / "Show less" (owner, 2026-12-03) — the
+   Overview's own foot button, 44px tall, full width. A column with a foot
+   stops stretching its cards, so the button sits right under the last shown
+   card, not at the bottom of a column the rail stretched to a longer one. */
+.stageCards:has(+ .stageFoot) {
+  flex: 0 0 auto;
+}
+.stageFoot {
+  padding: 0 10px 10px;
+}
+.stageFoot .cardFootBtn {
+  margin-top: 0;
+  width: 100%;
+  padding: 0 12px;
+}
+/* A chevron says which way the column goes; it does not fly off like the
+   "go somewhere" arrows (.cardFootBtn:active .ic above). */
+.stageMore:active .ic {
+  transform: none;
+}
+.stageMore[data-fold="less"] .ic,
+.stageMore[data-fold="less"]:active .ic {
+  transform: rotate(180deg);
+}
 @keyframes leadLand {
   0% {
     opacity: 0;
@@ -1577,6 +1560,7 @@
   pointer-events: auto;
 }
 .sbHead {
+  --lk-name: 16px; --lk-sub: 9.5px; --lk-lines: 3px;
   display: flex;
   align-items: center;
   /* One lockup spacing with the topbar. The gap also lands between the wordmark
@@ -1590,54 +1574,16 @@
   color: var(--paper);
   flex-shrink: 0;
 }
-/* One mark size across every masthead — this drawer, the topbar above, and the
-   desktop sidebar (2026-07-30). The drawer head used to run its own number
-   because its text block is 0.5px taller than the bar's; at this scale that is
-   invisible, and it was only ever one more thing to keep in step. */
-.sbMarkBox {
-  position: relative;
-  /* Top-anchored, not centred: --mark-top IS where the ink's top edge sits,
-     measured from the bar's top. The -0.5px is the hair of clearance the box
-     carries so antialiasing is not clipped. */
-  align-self: flex-start;
-  margin-top: calc(var(--mark-top) - 0.5px);
-  width: calc(var(--mark-size) * 0.3462 + 1px);
-  height: calc(var(--mark-size) * 0.4253 + 1px);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-.sbMarkImg {
-  position: absolute;
-  left: 50%;
-  /* Pull the oversized square up by the asset's own top inset so the INK, not
-     the image, starts at the box top. Only translateX here — a translateY would
-     re-centre it and undo the anchoring. */
-  top: calc(var(--mark-size) * -0.2876 + 0.5px);
-  width: var(--mark-size);
-  height: var(--mark-size);
-  transform: translateX(-50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
-}
-.sbHeadTxt {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-}
+/* The drawer's lockup: the same BrandLockup rule as the bar, from the sizes on .sbHead. */
 .sbHeadName {
-  font-size: 16px;
   font-weight: 900;
   letter-spacing: 0.01em;
-  line-height: 1;
 }
 .sbHeadSub {
-  font-size: 9.5px;
   font-weight: 800;
   letter-spacing: 0.26em;
   text-transform: uppercase;
   color: var(--sky);
-  line-height: 1;
 }
 /* Framed to match the sibling mobile-proposals drawer head, which already
    carried the paper-white square — the two mastheads have to be the same bar
@@ -1686,6 +1632,11 @@
   text-transform: uppercase;
   color: var(--muted-light);
   user-select: none;
+}
+/* The first section sits up under SmartHelp (owner, 2026-12-03): 4px, not 20px, on top of the scroller's own 10px.
+   .sbIndicator is the scroller's first div. Same rule in mobile-shell/mobile-nav.module.css. */
+.sbScroll .sbIndicator + div > .sbSecLabel {
+  padding-top: 4px;
 }
 /* Every nav item carries its own square outline — a drawn box per row, the
    way a legend is boxed on a drawing. Kept at muted-faint so the ACTIVE
@@ -1744,22 +1695,26 @@
   opacity: 1;
   transition: top 0.34s var(--ease-soft), height 0.34s var(--ease-soft);
 }
+/* THE ACCOUNT FOOT (owner, 2026-12-03) — the MobileNav drawer's, number for number (mobile-shell/mobile-nav.module.css,
+   THE ACCOUNT FOOT): the links' 12px inset, the avatar under SmartHelp's white square, the name on one line and one
+   role line, "Owner · Platform admin" for a platform admin and never "Unlimited". */
 .sbFoot {
   flex-shrink: 0;
   border-top: var(--border);
-  padding: 12px 14px calc(12px + var(--safe-b));
+  padding: 12px 12px calc(12px + var(--safe-b));
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.sbFootAcc {
+.sbFoot .sbFootAcc {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex: 1;
   min-width: 0;
-  padding: 5px 8px;
-  border: 1.5px solid transparent;
+  min-height: 44px;
+  padding: 6px 6px 6px 7px;
+  border: 0;
   border-radius: var(--radius);
   text-align: left;
 }
@@ -1780,23 +1735,38 @@
 .sbFootTxt {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
+  flex: 1;
   min-width: 0;
 }
-.sbFootName {
-  font-size: 13px;
+.sbFootTxt .sbFootName {
+  font-size: 14px;
   font-weight: 700;
   color: var(--ink);
-  line-height: 1;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.sbFootUnlim { margin-top: 3px; color: var(--blueprint); }
-.sbFootRole {
-  font-size: 9.5px;
+/* One line: the role, then "· Platform admin" when it fits whole; what does not fit wraps under the cut. */
+.sbFootTxt .sbFootRole {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.28em;
+  height: 1.2em;
+  overflow: hidden;
+  font-size: 10px;
   font-weight: 800;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-light);
-  line-height: 1;
+  line-height: 1.2;
+}
+.sbFootTxt .sbFootRole > span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .sbFootIc {
   width: 44px;
@@ -2150,6 +2120,9 @@
 .sbScroll [data-tone="teal"] { --tone: var(--tool-hvac); }
 .sbScroll [data-tone="cedar"] { --tone: var(--tool-deck); }
 .sbScroll [data-tone="olive"] { --tone: var(--tool-design); }
+.sbScroll [data-tone="walnut"] { --tone: var(--tool-wood); }
+.sbScroll [data-tone="lawn"] { --tone: var(--tool-lawn); }
+.sbScroll [data-tone="gold"] { --tone: var(--tool-project); }
 .sbScroll .sbLink.sbTool {
   display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center;
   column-gap: 11px; padding: 7px 8px; border-radius: var(--radius);

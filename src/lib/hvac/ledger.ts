@@ -339,7 +339,7 @@ const TIER_FACTOR: Record<NonNullable<CatalogItem["tier"]>, { cooling: number; f
 
 function equipmentPrice(item: CatalogItem, card: HvacRateCard): { price: number; basis: LineBasis; note: string } {
   const d = card.equipmentDefaults;
-  if (item.cost && item.cost > 0) return { price: markup(item.cost, card.equipmentMarkupPct), basis: "entered", note: `${item.typed ? "Typed in — cost" : "Shop cost"} $${item.cost.toLocaleString("en-US")} + ${card.equipmentMarkupPct}%` };
+  if (item.cost && item.cost > 0) return { price: markup(item.cost, card.equipmentMarkupPct), basis: "entered", note: `${item.typed ? "Typed in — cost" : "Shop cost"} $${item.cost.toLocaleString("en-US")} · + ${card.equipmentMarkupPct}% markup` };
   const tons = item.tons ?? (item.coolingBtuh ? item.coolingBtuh / 12000 : 0);
   const tier = item.tier ? TIER_FACTOR[item.tier] : null;
   let cost = 0;
@@ -357,7 +357,7 @@ function equipmentPrice(item: CatalogItem, card: HvacRateCard): { price: number;
   if (tier && (item.kind === "air-conditioner" || item.kind === "heat-pump" || item.kind === "package" || item.kind === "ductless")) cost *= tier.cooling;
   if (tier && item.kind === "furnace") cost *= tier.furnace;
   const tiered = tier && (item.kind === "air-conditioner" || item.kind === "heat-pump" || item.kind === "package" || item.kind === "ductless" || item.kind === "furnace");
-  return { price: markup(cost, card.equipmentMarkupPct), basis: "estimated", note: `${item.typed ? "Typed in — no cost given" : "No shop cost on the catalog row"} — rate-card default ${item.kind === "furnace" ? "per 10k BTU" : item.kind === "water-heater" ? (item.whType === "tankless" || item.whType === "heat-pump" ? "each" : "per gallon") : "per ton"}${tiered && item.tier ? ` × ${item.tier} tier` : ""} + ${card.equipmentMarkupPct}%` };
+  return { price: markup(cost, card.equipmentMarkupPct), basis: "estimated", note: `${item.typed ? "Typed in — no cost given" : "No cost of yours on this unit"} — your typical price ${item.kind === "furnace" ? "per 10k BTU" : item.kind === "water-heater" ? (item.whType === "tankless" || item.whType === "heat-pump" ? "each" : "per gallon") : "per ton"}${tiered && item.tier ? ` × ${item.tier} tier` : ""} · + ${card.equipmentMarkupPct}% markup` };
 }
 
 /** The indoor half of the system: the smallest row that carries the load,
@@ -506,13 +506,13 @@ function systemLedger(job: JobKind, engine: EngineResult, m: BuildingModel, card
       }
       if (wantsFurnace || wantsCoilOnly) {
         const coil = pickCompanion(catalog, "coil", tons, undefined, item);
-        const cp = coil ? equipmentPrice(coil, card) : { price: markup(tons * card.equipmentDefaults.coilPerTon, card.equipmentMarkupPct), basis: "estimated" as LineBasis, note: "Rate-card default per ton" };
+        const cp = coil ? equipmentPrice(coil, card) : { price: markup(tons * card.equipmentDefaults.coilPerTon, card.equipmentMarkupPct), basis: "estimated" as LineBasis, note: "Your typical price per ton" };
         const why = job === "replace-outdoor" ? (refrigerantChanges(m, item) ? "the new refrigerant needs a matched coil" : `heat-pump-rated coil and TXV in the existing ${indoorWord}, matched to the new heat pump`) : dualFuel ? "on the existing furnace (dual fuel)" : undefined;
         mat.push({ id: "eq-coil", name: coil ? `${coil.brand} ${coil.model} — ${coil.brand === item.brand ? "matched evaporator coil" : "evaporator coil (cross-brand — confirm the AHRI match)"}` : `${tons}-ton matched evaporator coil`, quantity: n, unitPrice: cp.price, unit: "each", basis: cp.basis, note: [cp.note, why, sysNote].filter(Boolean).join(" · ") });
       }
       if (wantsAirHandler) {
         const ah = pickCompanion(catalog, "air-handler", tons, undefined, item);
-        const ap = ah ? equipmentPrice(ah, card) : { price: markup(tons * card.equipmentDefaults.airHandlerPerTon, card.equipmentMarkupPct), basis: "estimated" as LineBasis, note: "Rate-card default per ton" };
+        const ap = ah ? equipmentPrice(ah, card) : { price: markup(tons * card.equipmentDefaults.airHandlerPerTon, card.equipmentMarkupPct), basis: "estimated" as LineBasis, note: "Your typical price per ton" };
         mat.push({ id: "eq-ah", name: ah ? `${ah.brand} ${ah.model} — ${ah.brand === item.brand ? "matched air handler" : "air handler (cross-brand — confirm the AHRI match)"}` : `${tons}-ton matched air handler`, quantity: n, unitPrice: ap.price, unit: "each", basis: ap.basis, note: [ap.note, sysNote].filter(Boolean).join(" · ") });
         if (item.kind === "heat-pump") {
           const kw = Math.max(5, Math.ceil((chosen.backupKw ?? 0) / 5) * 5);
@@ -536,8 +536,8 @@ function systemLedger(job: JobKind, engine: EngineResult, m: BuildingModel, card
       mat.push({ id: "eq-main", name: `${Math.round(input / 1000)}k BTU 95% AFUE gas furnace (no catalog match)`, quantity: 1, unitPrice: markup(((input * 0.95) / 10000) * card.equipmentDefaults.furnacePer10kBtu, card.equipmentMarkupPct), unit: "each", basis: "estimated", note: "Sized from the heating load — pick a catalog row" });
     } else if (isPackage) {
       // No package rows in the catalog: the unit is priced from the rate card's package default.
-      mat.push({ id: "eq-main", name: `${fallbackTons}-ton ${gasHouse ? "gas/electric" : "heat-pump"} package unit (no catalog row — priced from the rate card)`, quantity: n, unitPrice: markup(fallbackTons * card.equipmentDefaults.packagePerTon, card.equipmentMarkupPct), unit: "each", basis: "estimated", note: "Rate-card package default per ton — add your package rows to pick a model" });
-    } else mat.push({ id: "eq-main", name: `${fallbackTons}-ton ${job === "ductless" ? (heads > 1 ? `${heads}-zone ductless outdoor unit (${heads} ports)` : "ductless system, wall head + outdoor unit") : "unit"} (no catalog match — pick a unit)`, quantity: 1, unitPrice: markup(fallbackTons * perTon, card.equipmentMarkupPct), unit: "each", basis: "estimated", note: "Rate-card default per ton until a catalog row fits" });
+      mat.push({ id: "eq-main", name: `${fallbackTons}-ton ${gasHouse ? "gas/electric" : "heat-pump"} package unit`, quantity: n, unitPrice: markup(fallbackTons * card.equipmentDefaults.packagePerTon, card.equipmentMarkupPct), unit: "each", basis: "estimated", note: "No package unit in your catalog — your typical price per ton. Add your package units to pick a model." });
+    } else mat.push({ id: "eq-main", name: `${fallbackTons}-ton ${job === "ductless" ? (heads > 1 ? `${heads}-zone ductless outdoor unit (${heads} ports)` : "ductless system, wall head + outdoor unit") : "unit"}`, quantity: 1, unitPrice: markup(fallbackTons * perTon, card.equipmentMarkupPct), unit: "each", basis: "estimated", note: "No unit in your catalog fits — your typical price per ton. Pick a unit, or add one to your catalog." });
     if (job === "ductless" && heads > 1) mat.push({ id: "eq-heads", name: "Indoor heads (wall-mount)", quantity: heads, unitPrice: markup(card.equipmentDefaults.ductlessHeadEach, card.equipmentMarkupPct), unit: "each", basis: "estimated" });
   }
 
@@ -653,7 +653,7 @@ function systemLedger(job: JobKind, engine: EngineResult, m: BuildingModel, card
   if (isPackage) lab.push({ id: "l-crane", name: "Crane / lift", quantity: 1, unitPrice: card.craneFee, unit: "lot", basis: "estimated" });
 
   if (n > 1) assumptions.push(`${n} systems, one per zone — the zoning (which rooms go on which system) is confirmed on site.`);
-  assumptions.push(`Priced from the shop rate card by the task: equipment +${card.equipmentMarkupPct}%, materials +${card.materialsMarkupPct}%.`);
+  assumptions.push(`Priced from your prices, by the task: equipment +${card.equipmentMarkupPct}%, materials +${card.materialsMarkupPct}%.`);
   if (serviceFix) assumptions.push("The panel is short for this unit by the NEC 220.83 count — the service upgrade is not in these lines.");
   if (job === "replace-outdoor" && !refrigerantChanges(m, chosen?.item) && !hpSwap) assumptions.push("The indoor coil stays: same refrigerant class. If the coil turns out mismatched or leaking, add the coil line.");
   if ((job === "heat-pump-conversion" || hpSwap) && !hpNeedsCircuit) assumptions.push("The existing condenser circuit is reused for the outdoor unit — confirm its ampacity covers the heat pump's MCA.");
@@ -712,21 +712,98 @@ function refrigerantChanges(m: BuildingModel, item: CatalogItem | undefined | nu
   return old !== item.refrigerant;
 }
 
-/** The catalog's water heater for a plan: same fuel and type, the smallest
- *  tank at or above the size, matching the vent when the row says one. */
-/** Good · Better · Best: the best-fitting unit of each tier the catalog
- *  carries, priced as the whole job. Empty when the catalog has one tier. */
-export function tiersFor(engine: EngineResult, m: BuildingModel, card: HvacRateCard, catalog: CatalogItem[], opts: LedgerOptions = {}, rerun?: (candidateId: string) => EngineResult): Array<{ tier: NonNullable<CatalogItem["tier"]>; candidate: SelectionCandidate; subtotal: number }> {
+/** A unit's nominal size, tons: the row's own figure, else its cooling capacity to the half ton. */
+function nominalTons(item: CatalogItem): number {
+  if (item.tons && item.tons > 0) return item.tons;
+  return item.coolingBtuh && item.coolingBtuh > 0 ? Math.round((item.coolingBtuh / 12000) * 2) / 2 : 0;
+}
+
+type Tier = NonNullable<CatalogItem["tier"]>;
+
+/** The coil a new furnace is set under on a furnace job (the engine's own rule): its blower must carry these tons. */
+export function furnaceCoilTons(job: JobKind | string, m: BuildingModel): number {
+  return job === "replace-furnace" && (m.existing.kind === "split-ac-furnace" || m.existing.kind === "split-heat-pump") ? m.existing.tons ?? 0 : 0;
+}
+
+/** A size the engine marked down for the house itself — ducts that cannot carry its air, or bigger than the unit that kept up. */
+const HOUSE_MARK = /ducts as measured carry|that kept up on the hottest days/;
+
+/**
+ * Good · Better · Best, LIKE FOR LIKE (2026-11-17). Each tier is the same job as the engine's own pick in another
+ * grade of unit — never a different machine:
+ *   · cooling gear (AC, heat pump, package, ductless): the engine's size. Only where a tier is not made in that
+ *     size (variable-speed lines skip the half tons) the nearest size the engine also passed — and never one it
+ *     marked down for this house's ducts or for being bigger than the unit that kept up. A package unit keeps its
+ *     heat (a gas pack is not swapped for a heat-pump pack);
+ *   · an electric furnace (air handler + heat kit): a cabinet at least as big as the one the engine sized for the
+ *     kit's airflow — a 2-ton cabinet cannot move a 20 kW kit's air, whatever its tier;
+ *   · a gas furnace: a cabinet whose blower carries the coil it is set under. Where the engine itself had to go
+ *     over Manual S's 140% to carry the coil, each tier is its smallest cabinet that carries it too.
+ * The tier the engine's pick belongs to is that pick. A tier with no such unit is left out — two honest options
+ * beat three where one is the wrong machine. Before this the tiers were "the best score of each tier among the
+ * fits", and the page's default (Better) could put a 40k furnace under a 3.5-ton coil or a 2-ton cabinet under a
+ * 25 kW kit.
+ */
+export function tierPicks(engine: EngineResult, m: BuildingModel): Array<{ tier: Tier; candidate: SelectionCandidate }> {
   const chosen = engine.selection.chosen;
   if (!chosen) return [];
-  const fits = engine.selection.candidates.filter((c) => !c.disqualified && c.item.kind === chosen.item.kind);
+  const kind = chosen.item.kind;
+  const own: Tier = chosen.item.tier ?? "mid";
+  const cabinet = (i: CatalogItem) => i.maxTons ?? i.tons ?? 99;
+  const others = engine.selection.candidates.filter((c) => c.item.kind === kind && c.item.id !== chosen.item.id);
+  let rank: (tier: Tier) => SelectionCandidate | undefined;
+  if (kind === "air-handler") {
+    // The smallest cabinet that does the work.
+    rank = (tier) => others.filter((c) => !c.disqualified && (c.item.tier ?? "mid") === tier && cabinet(c.item) >= cabinet(chosen.item)).sort((a, b) => cabinet(a.item) - cabinet(b.item) || b.score - a.score)[0];
+  } else if (kind === "furnace") {
+    const coil = furnaceCoilTons(engine.job, m);
+    const carries = (c: SelectionCandidate) => !coil || (chosen.item.maxTons ?? 99) < coil || (c.item.maxTons ?? 99) >= coil;
+    const overForCoil = coil > 0 && (chosen.outputRatio ?? 0) > 1.4 && (chosen.item.maxTons ?? 99) >= coil;
+    rank = overForCoil
+      ? (tier) => others.filter((c) => (c.item.tier ?? "mid") === tier && carries(c) && (c.outputRatio ?? 0) >= 1 && (!c.disqualified || /140%/.test(c.disqualified))).sort((a, b) => (a.outputRatio ?? 9) - (b.outputRatio ?? 9))[0]
+      : (tier) => others.filter((c) => !c.disqualified && (c.item.tier ?? "mid") === tier && carries(c)).sort((a, b) => b.score - a.score)[0];
+  } else {
+    const size = nominalTons(chosen.item);
+    const marked = chosen.reasons.some((r) => HOUSE_MARK.test(r));
+    const off = (c: SelectionCandidate) => Math.abs(nominalTons(c.item) - size);
+    rank = (tier) => others
+      .filter((c) => !c.disqualified && (c.item.tier ?? "mid") === tier && (kind !== "package" || (c.item.heatKind ?? "gas") === (chosen.item.heatKind ?? "gas")) && (marked || !c.reasons.some((r) => HOUSE_MARK.test(r))))
+      .sort((a, b) => off(a) - off(b) || b.score - a.score)[0];
+  }
   return (["value", "mid", "premium"] as const).flatMap((tier) => {
-    const best = fits.filter((c) => (c.item.tier ?? "mid") === tier).sort((a, b) => b.score - a.score)[0];
-    if (!best) return [];
+    const candidate = tier === own ? chosen : rank(tier);
+    return candidate ? [{ tier, candidate }] : [];
+  });
+}
+
+/**
+ * The unit the estimate opens on. The shop sells "Better" first, so the middle tier is the base quote — but only
+ * when it is the engine's pick in another grade: the same size, and where the engine chose a cold-climate heat
+ * pump for a design temperature of 17 °F or below, a cold-climate one. Otherwise the engine's own pick stays and
+ * the others are there to choose. Null = keep the engine's pick.
+ */
+export function betterBase(engine: EngineResult, m: BuildingModel): SelectionCandidate | null {
+  const chosen = engine.selection.chosen;
+  if (!chosen) return null;
+  const mid = tierPicks(engine, m).find((t) => t.tier === "mid")?.candidate;
+  if (!mid || mid.item.id === chosen.item.id) return null;
+  const cooling = chosen.item.kind !== "furnace" && chosen.item.kind !== "air-handler";
+  // Another size is a choice to make, not the quote to open on.
+  if (cooling && Math.abs(nominalTons(mid.item) - nominalTons(chosen.item)) > 0.01) return null;
+  if (chosen.item.coldClimate && !mid.item.coldClimate && engine.conditions.heatingF <= 17) return null;
+  return mid;
+}
+
+/** Good · Better · Best priced as the whole job (tierPicks above says which units). One row — the engine's own
+ *  pick — when the catalog has nothing else like it; the page shows the choice from two up. */
+export function tiersFor(engine: EngineResult, m: BuildingModel, card: HvacRateCard, catalog: CatalogItem[], opts: LedgerOptions = {}, rerun?: (candidateId: string) => EngineResult): Array<{ tier: Tier; candidate: SelectionCandidate; subtotal: number; /** The tier's own equipment lines, main unit first — for the customer's view (lib/hvac/customerView). */ equipment: string[] }> {
+  const chosen = engine.selection.chosen;
+  if (!chosen) return [];
+  return tierPicks(engine, m).map(({ tier, candidate }) => {
     // With a re-run the tier's checks (return, circuit, gas) are its own.
-    const e = rerun ? rerun(best.item.id) : { ...engine, selection: { ...engine.selection, chosen: best } };
+    const e = candidate.item.id === chosen.item.id ? engine : rerun ? rerun(candidate.item.id) : { ...engine, selection: { ...engine.selection, chosen: candidate } };
     const l = buildLedger(e, m, card, catalog, opts);
-    return [{ tier, candidate: best, subtotal: l.subtotal }];
+    return { tier, candidate, subtotal: l.subtotal, equipment: l.materials.filter((x) => x.id.startsWith("eq-")).map((x) => (x.quantity > 1 ? `${x.quantity} × ${x.name}` : x.name)) };
   });
 }
 
@@ -795,7 +872,7 @@ function waterHeaterLedger(engine: EngineResult, m: BuildingModel, card: HvacRat
     const p = equipmentPrice(row, card);
     mat.push({ id: "eq-main", name: eqName, quantity: 1, unitPrice: p.price, unit: "each", basis: p.basis, note: `${plan.sizedFrom} · ${p.note}` });
   } else {
-    mat.push({ id: "eq-main", name: eqName, quantity: 1, unitPrice: markup(eqCost, card.equipmentMarkupPct), unit: "each", basis: opts.input?.wh?.gallons ? "entered" : "estimated", note: `${plan.sizedFrom} · rate-card default + ${card.equipmentMarkupPct}%` });
+    mat.push({ id: "eq-main", name: eqName, quantity: 1, unitPrice: markup(eqCost, card.equipmentMarkupPct), unit: "each", basis: opts.input?.wh?.gallons ? "entered" : "estimated", note: `${plan.sizedFrom} · your typical price · + ${card.equipmentMarkupPct}% markup` });
     const largest = largestWaterHeater(catalog, plan);
     if (largest) extraAssumptions.push(`The catalog's largest ${plan.fuel} ${plan.type === "heat-pump" ? "heat-pump tank" : plan.type} is ${largest.brand} ${largest.model}${largest.gallons ? ` (${largest.gallons} gal)` : largest.btuInput ? ` (${Math.round(largest.btuInput / 1000)}k BTU/h)` : ""} — the ${plan.type === "tankless" ? `${Math.round((plan.btuInput ?? 0) / 1000)}k BTU/h` : `${plan.gallons} gal`} unit is priced from the rate card; add the row.`);
   }
@@ -834,7 +911,7 @@ function waterHeaterLedger(engine: EngineResult, m: BuildingModel, card: HvacRat
   if (engine.checks.find((c) => c.id === "gas")?.status === "fix") { const ft = Math.max(10, Math.round(m.gas.longestRunFt ?? 20)); task("l-gaspipe", "Gas pipe upsizing to the water heater", ft, "ln ft", L.gasPipePerFt, engine.checks.find((c) => c.id === "gas")?.detail); }
   lab.push({ id: "l-permit", name: "Plumbing permit and inspection", quantity: 1, unitPrice: card.permitFee, unit: "lot", basis: "estimated" });
   lab.push({ id: "l-disposal", name: "Haul-off and disposal of the old tank", quantity: 1, unitPrice: card.disposalFee, unit: "lot", basis: "estimated" });
-  const assumptions = [...plan.notes, ...extraAssumptions, `Priced from the shop rate card by the task: equipment +${card.equipmentMarkupPct}%, materials +${card.materialsMarkupPct}%.`];
+  const assumptions = [...plan.notes, ...extraAssumptions, `Priced from your prices, by the task: equipment +${card.equipmentMarkupPct}%, materials +${card.materialsMarkupPct}%.`];
   const subtotal = r2([...mat, ...lab].reduce((a, l) => a + l.quantity * l.unitPrice, 0));
   // The scope keeps the maker's name and the rating as written.
   const eqScope = row ? `${row.brand} ${row.model} — ${row.gallons ? `${row.gallons} gal ` : ""}${genericLower}${row.uef ? ` · ${row.uef} UEF` : ""}` : generic.charAt(0).toLowerCase() + generic.slice(1);
@@ -892,7 +969,7 @@ function ductsLedger(engine: EngineResult, m: BuildingModel, card: HvacRateCard,
   lab.push({ id: "l-startup", name: "Airflow and static check after the work, register balance", quantity: 1, unitPrice: L.startup, unit: "each", basis: "estimated" });
   if (replace) { lab.push({ id: "l-permit", name: "Mechanical permit and inspection", quantity: 1, unitPrice: card.permitFee, unit: "lot", basis: "estimated" }); if (!noDucts) lab.push({ id: "l-disposal", name: "Haul-off of the old duct", quantity: 1, unitPrice: card.disposalFee, unit: "lot", basis: "estimated" }); }
   if (replace) assumptions_extra.push("New runs are insulated flex (R-8): no separate insulation line.");
-  const assumptions = [...engine.notes.filter((x) => x.kind === "assumption").map((x) => x.text), ...assumptions_extra, `Priced from the shop rate card by the register: materials +${card.materialsMarkupPct}%.`];
+  const assumptions = [...engine.notes.filter((x) => x.kind === "assumption").map((x) => x.text), ...assumptions_extra, `Priced from your prices, by the register: materials +${card.materialsMarkupPct}%.`];
   if (check("return") === "verify") assumptions.push("Return grille not measured — measure it; an undersized return is the usual find and adds the upsize line.");
   const subtotal = r2([...mat, ...lab].reduce((a, l) => a + l.quantity * l.unitPrice, 0));
   return {
@@ -937,7 +1014,7 @@ function serviceLedger(engine: EngineResult, m: BuildingModel, card: HvacRateCar
   }
   for (const [i, p] of (s?.parts ?? []).entries()) {
     if (!p.name) continue;
-    mat.push({ id: `m-part-${i}`, name: p.name, quantity: 1, unitPrice: mk(p.cost), unit: "each", basis: "entered", note: `Shop cost $${p.cost.toLocaleString("en-US")} + ${card.materialsMarkupPct}%` });
+    mat.push({ id: `m-part-${i}`, name: p.name, quantity: 1, unitPrice: mk(p.cost), unit: "each", basis: "entered", note: `Shop cost $${p.cost.toLocaleString("en-US")} · + ${card.materialsMarkupPct}% markup` });
   }
   if (s?.task) lab.push({ id: "l-repair", name: s.task, quantity: 1, unitPrice: L.repairEach, unit: "each", basis: "entered" });
   const own = tasks.filter((t) => t.custom || t.ownLabor).length;

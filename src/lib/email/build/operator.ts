@@ -6,17 +6,28 @@
 import type { BoxRow, EmailDoc, Lockup } from "../doc";
 import { truncate } from "../fit";
 import { formatUSD, type OrgBrand } from "./client";
+import { waitWords, type Pulse } from "@/lib/pulse/shared";
 
 const TITLE_MAX = 70;
 
 const PLATFORM_LOCKUP: Lockup = { kind: "platform" };
 
 function orgLockup(org: OrgBrand): Lockup {
-  return { kind: "org", name: org.name, logoUrl: org.logoUrl ?? null };
+  return { kind: "org", name: org.name, logoUrl: org.logoUrl ?? null, orgId: org.id ?? null };
 }
 
 function orgFooter(org: OrgBrand) {
-  return { name: org.name, contact: org.phone ?? undefined };
+  return { name: org.name, contact: footerPhone(org.phone) };
+}
+
+/** The company's phone as people write it — "(425) 312-3385", not the "4253123385" a settings field may hold
+ *  (2026-11-07, the owner's new-lead mail); anything that isn't a US number stays as typed. */
+function footerPhone(phone: string | null | undefined): string | undefined {
+  const raw = phone?.trim();
+  if (!raw) return undefined;
+  const d = raw.replace(/\D/g, "");
+  const ten = d.length === 11 && d.startsWith("1") ? d.slice(1) : d.length === 10 ? d : null;
+  return ten ? `(${ten.slice(0, 3)}) ${ten.slice(3, 6)}-${ten.slice(6)}` : raw;
 }
 
 function shortDate(d: Date): string {
@@ -110,28 +121,55 @@ export function buildCrewResponse(i: CrewResponseInput): EmailDoc {
 export interface NewLeadInput {
   org: OrgBrand;
   leadName: string;
+  /** As shown ("(360) 820-9643"); `phoneHref` makes it a tap to call. */
   phone: string | null;
+  phoneHref?: string | null;
+  /** The lead's email, on its own row when there is one (a tap to write). */
+  email?: string | null;
+  /** Street, city, state and ZIP as one line, when the lead gave any. */
+  address?: string | null;
   project: string | null;
+  /** Where it came from, in the leads list's words ("Facebook", "Website"). */
   source: string;
+  /** When it came in, in the company's own time ("Nov 5, 7:35 PM"). */
+  when?: string | null;
+  /** A lead form's questions and answers, in the form's order (a Facebook lead form, lib/meta/leadPresentation). */
+  answers?: Array<{ question: string; answer: string }>;
+  /** The lead's own words, when they wrote some (not a form's answers). */
   enquiry?: string | null;
+  /** This lead in JobFlex. */
   href: string;
 }
 
+/**
+ * NEW LEAD (2026-11-05, owner: "send it right-looking, with all the info — make it smart"). Before, Gmail clipped
+ * this mail at the logo (doc.ts Lockup), and under it sat the Facebook form's raw lines ("full_name: …,
+ * inbox_url: …") cut at 400 characters, with a button to the whole leads list. Now: tap to call or write, the
+ * address, every question the form asked with its answer, where and when it came in, and the button opens THIS lead.
+ */
 export function buildNewLead(i: NewLeadInput): EmailDoc {
-  const box: BoxRow[] = [
-    { type: "field", label: "Phone", value: i.phone ?? "—" },
-    { type: "field", label: "Project", value: i.project ?? "—" },
-    { type: "field", label: "Source", value: i.source },
-    { type: "cond", label: "Call within", chip: "1 hour", tone: "warn" },
-  ];
+  const first = i.leadName.trim().split(/\s+/)[0] || i.leadName;
+  const box: BoxRow[] = [];
+  if (i.phone) box.push({ type: "field", label: "Phone", value: i.phone, ...(i.phoneHref ? { href: i.phoneHref } : {}) });
+  if (i.email) box.push({ type: "field", label: "Email", value: i.email, href: `mailto:${i.email}` });
+  if (!i.phone && !i.email) box.push({ type: "field", label: "Phone", value: "—" });
+  if (i.address) box.push({ type: "answer", question: "Job address", answer: i.address });
+  if (i.project) box.push({ type: "field", label: "Project", value: truncate(i.project, TITLE_MAX) });
+  for (const a of i.answers ?? []) box.push({ type: "answer", question: truncate(a.question, 160), answer: truncate(a.answer, 400) });
+  box.push({ type: "field", label: "Source", value: i.source });
+  if (i.when) box.push({ type: "field", label: "Came in", value: i.when });
+  box.push({ type: "cond", label: "Call within", chip: "1 hour", tone: "warn" });
+  const reach = i.phone && i.phoneHref ? `Call or text ${first} at ${i.phone}` : i.email ? `Write to ${first} at ${i.email}` : null;
   return {
-    subject: `New lead — ${i.leadName}`,
+    subject: `New lead — ${i.leadName}${i.source ? ` · ${i.source}` : ""}`,
     lockup: orgLockup(i.org),
-    kicker: { text: "Lead" },
+    kicker: { text: i.source ? `New lead · ${i.source}` : "New lead" },
     headline: i.leadName,
+    // The first line is the inbox preview too (renderEmail preheader): who, how to reach them.
+    prose: reach ? [`${reach}.`] : undefined,
     box,
-    after: i.enquiry ? [`"${truncate(i.enquiry, 400)}"`] : undefined,
-    cta: { label: "Open lead", href: i.href },
+    after: i.enquiry ? [`"${truncate(i.enquiry, 600)}"`] : undefined,
+    cta: { label: "Open this lead", href: i.href },
     footer: orgFooter(i.org),
   };
 }
@@ -503,6 +541,168 @@ export function buildPaymentIssue(i: PaymentIssueInput): EmailDoc {
     prose: [i.detail],
     box,
     cta: { label: "Open settings", href: i.href },
+    footer: orgFooter(i.org),
+  };
+}
+
+export interface BookedOnlineInput {
+  org: OrgBrand;
+  name: string;
+  service: string;
+  when: string;
+  price?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  answers: Array<{ label: string; value: string }>;
+  notes?: string | null;
+  /** Who they are to the company: a plan member, a new lead, or a customer on file. */
+  who: "member" | "lead" | "client";
+  href: string;
+  /** SmartBook booked it with a new lead (2026-10-31): said so, and `href` opens the lead. */
+  via?: "smartbook";
+}
+
+/** A customer booked a visit on the company's booking page — to the office (2026-10-28). SmartBook's bookings too. */
+export function buildBookedOnline(i: BookedOnlineInput): EmailDoc {
+  const box: BoxRow[] = [
+    { type: "field", label: "Service", value: i.service },
+    ...(i.price ? [{ type: "field" as const, label: "Price", value: i.price }] : []),
+    { type: "field", label: "Phone", value: i.phone || "—" },
+    { type: "field", label: "Email", value: i.email || "—" },
+    ...(i.address ? [{ type: "field" as const, label: "Address", value: i.address }] : []),
+    ...i.answers.filter((a) => a.value).map((a) => ({ type: "field" as const, label: truncate(a.label, 40), value: truncate(a.value, 60) })),
+    { type: "cond", label: "Customer", chip: i.who === "member" ? "Plan member" : i.who === "lead" ? "New lead" : "On file", tone: i.who === "lead" ? "warn" : "ok" },
+  ];
+  return {
+    subject: i.via === "smartbook" ? `SmartBook booked — ${i.name}, ${i.service}` : `Booked online — ${i.name}, ${i.service}`,
+    lockup: orgLockup(i.org),
+    kicker: { text: i.via === "smartbook" ? "SmartBook" : "Booked online", tone: "ok" },
+    headline: i.when,
+    prose: [i.via === "smartbook" ? `SmartBook booked ${i.name} for ${i.service.toLowerCase()}. It is on your calendar.` : `${i.name} booked ${i.service.toLowerCase()} on your booking page. It is on your calendar.`],
+    box,
+    after: i.notes ? [`"${truncate(i.notes, 400)}"`] : undefined,
+    cta: { label: i.via === "smartbook" ? "Open the lead" : "Open online booking", href: i.href },
+    footer: orgFooter(i.org),
+  };
+}
+
+export interface SmartBookRequestInput {
+  org: OrgBrand;
+  name: string;
+  /** "Sat Nov 7, 9am", or "Sat Nov 7, morning" when they named no hour. */
+  asked: string;
+  /** What the calendar holds then, in a line ("Your calendar is free then"). */
+  calendar: string;
+  source: string;
+  project: string | null;
+  phone: string | null;
+  words: string | null;
+  href: string;
+}
+
+/**
+ * SmartBook (owner, 2026-10-31: "if customer offers his date and time … you send this to us, and we confirm"): a new
+ * lead asked for a time of their own. One button opens the answer page (Confirm · Other times · Another time); the
+ * text with the same request can be answered YES / NO too.
+ */
+export function buildSmartBookRequest(i: SmartBookRequestInput): EmailDoc {
+  const box: BoxRow[] = [
+    { type: "field", label: "Asks for", value: i.asked },
+    { type: "field", label: "Calendar", value: i.calendar },
+    { type: "field", label: "Lead", value: [i.source, i.project].filter(Boolean).join(" · ") || "—" },
+    { type: "field", label: "Phone", value: i.phone || "—" },
+  ];
+  return {
+    subject: `${i.name} asks for ${i.asked}`,
+    lockup: orgLockup(i.org),
+    kicker: { text: "SmartBook · answer the customer", tone: "warn" },
+    headline: i.asked,
+    prose: [`${i.name} would like a visit then. SmartBook told them you'll check and get back to them shortly — say yes, offer other times, or name another time.`],
+    box,
+    after: [...(i.words ? [`In their words: "${truncate(i.words, 300)}"`] : []), "Or reply YES or NO to SmartBook's text."],
+    cta: { label: "Answer the request", href: i.href },
+    footer: orgFooter(i.org),
+  };
+}
+
+export interface ClientPageMessageInput {
+  org: OrgBrand;
+  clientName: string;
+  body: string;
+  href: string;
+}
+
+/** A client wrote on their own page (2026-11-10, Smart CRM part 5) — the office's heads-up; the message is in the Inbox. */
+export function buildClientPageMessage(i: ClientPageMessageInput): EmailDoc {
+  return {
+    subject: `${i.clientName} wrote on their page`,
+    lockup: orgLockup(i.org),
+    kicker: { text: "Message", tone: "neutral" },
+    headline: `${i.clientName} wrote to you`,
+    prose: [`“${truncate(i.body, 600)}”`, "Answer from the Inbox — by email or text."],
+    link: { label: "Open the Inbox", href: i.href },
+    footer: orgFooter(i.org),
+  };
+}
+
+export interface WeeklyReportInput {
+  org: OrgBrand;
+  /** Last week, read by lib/pulse/server readPulse — never a quiet one (a week with nothing in it sends no mail). */
+  pulse: Pulse;
+  /** The Office sheet, where the same numbers live. */
+  href: string;
+}
+
+/** The Monday report (2026-11-10, Smart CRM part 7): last week's leads, reply speed, win rate per salesperson,
+ *  best sources and money in — the company's own numbers, each against the week before. To owners and admins. */
+export function buildWeeklyReport(i: WeeklyReportInput): EmailDoc {
+  const p = i.pulse;
+  const stat = (key: string) => p.stats.find((s) => s.key === key);
+  const withDelta = (key: string, value: string) => {
+    const d = stat(key)?.delta;
+    return d ? `${value} · ${d.words}` : value;
+  };
+  const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+  const t = p.wins.total;
+  const waiting = p.speed.buckets.find((b) => b.key === "waiting")?.count ?? 0;
+
+  const box: BoxRow[] = [
+    { type: "field", label: "New leads", value: withDelta("leads", String(p.speed.leads)) },
+    { type: "field", label: "First reply", value: p.speed.medianMin === null ? "No reply on record" : withDelta("reply", `${waitWords(p.speed.medianMin)} (the middle lead)`) },
+  ];
+  if (waiting) box.push({ type: "field", label: "Still waiting", value: n(waiting, "lead") });
+  box.push({ type: "field", label: "Proposals sent", value: withDelta("sent", String(t.sent)) });
+  box.push({ type: "field", label: "Jobs won", value: withDelta("won", t.won ? `${t.won} · ${formatUSD(t.wonValue)}` : "0") });
+  if (t.rate !== null) box.push({ type: "field", label: "Win rate", value: withDelta("rate", `${t.rate}% (${t.won} of ${t.won + t.lost} decided)`) });
+  // Each salesperson who sent or closed anything: at most five, the biggest seller first (the pulse's order).
+  for (const r of p.wins.rows.filter((x) => x.userId).slice(0, 5)) {
+    const decided = r.won + r.lost;
+    const parts = [decided ? `${r.won} of ${decided} won (${r.rate}%)` : `${n(r.sent, "proposal")} sent`, r.wonValue > 0 ? formatUSD(r.wonValue) : null];
+    box.push({ type: "field", label: truncate(r.name, 28), value: parts.filter(Boolean).join(" · ") });
+  }
+  for (const s of p.sources.slice(0, 3)) {
+    box.push({ type: "field", label: truncate(`From ${s.label}`, 28), value: `${n(s.leads, "lead")} · ${s.won} won${s.wonValue > 0 ? ` (${formatUSD(s.wonValue)})` : ""}` });
+  }
+  box.push({ type: "anchor", label: "Collected", value: formatUSD(p.collected) });
+
+  const within = p.speed.medianMin === null ? null : waitWords(p.speed.medianMin);
+  const reply = within === null ? "" : ` Half of them heard back in ${within}${within.startsWith("under") ? "" : " or less"}.`;
+  const lead = p.speed.leads
+    ? `Last week brought ${n(p.speed.leads, "new lead")}.${reply}${waiting ? ` ${waiting === 1 ? "One is" : `${waiting} are`} still waiting for a first reply.` : ""}`
+    : "No new leads came in last week.";
+  const won = t.won ? `${n(t.won, "job")} won` : "no jobs won";
+  const headline = p.speed.leads || t.won ? `${n(p.speed.leads, "new lead")}, ${won}` : `${formatUSD(p.collected)} collected`;
+  return {
+    subject: `Your week at ${i.org.name} — ${n(p.speed.leads, "lead")}, ${won}${t.won ? ` (${formatUSD(t.wonValue)})` : ""}`,
+    lockup: orgLockup(i.org),
+    kicker: { text: `Weekly report · ${p.range}` },
+    headline,
+    // The waiting leads are already in the first paragraph; the other things worth a look follow, three at most.
+    prose: [lead, ...p.notes.filter((x) => x.key !== "waiting").slice(0, 3).map((x) => x.text)],
+    box,
+    cta: { label: "Open the company pulse", href: i.href },
+    fine: "Sent on Monday mornings to owners and admins. To stop it: Settings → Notifications → Weekly company report.",
     footer: orgFooter(i.org),
   };
 }

@@ -39,16 +39,25 @@ import { toast } from "@/components/ui/Toast";
 import { relative, shortDate } from "@/lib/format";
 import {
   manualAssignPlatformLead,
+  clearTestMessages,
   createTestLead,
+  expireTestOffer,
+  readTestMessage,
   refundLeadPurchase,
+  remindTestOffer,
   requeuePlatformLead,
   rotateLeadTestKey,
   routeAllWaitingLeads,
   setLeadRoutingMode,
+  setLeadAutoPrice,
+  setHouseOrg,
+  setLeadExclusive,
   setOrganizationInternal,
   setPlatformLeadPrice,
 } from "@/actions/adminLeadCenter";
+import { PRICED_TRADES, TRADE_NOUN, estimatorNameFor, suggestedLeadPriceCents, type LeadEstimate, type PricedTrade } from "@/lib/leadCenter/estimate";
 import type { RoutingMode } from "@/lib/leadCenter/routingMode";
+import { TRADE_TYPES } from "@/lib/tradeTypes";
 import { LeadMap, type MapFilter } from "./lead-map";
 import {
   Chip,
@@ -128,6 +137,8 @@ export interface PlatformLeadDTO {
    *  it, then CLAIMED / whatever their pipeline moved it to. Null when the lead
    *  has not been matched. */
   shopLeadStatus: string | null;
+  /** The follow-up reminders JobFlex sent the shop on this lead (lib/leadFollowUps): how many, the last one. */
+  nudges: { count: number; lastAt: string | null; stage: string | null } | null;
   createdAt: string;
   ranking: RankEntry[];
   /** The hand-send list in the cascade's order: every shop taking platform
@@ -149,6 +160,10 @@ export interface PlatformLeadDTO {
   source: { label: string; detail: string | null } | null;
   /** The TCPA consent it was sent with: the words, when, from which IP and page. Null before 2026-10-26. */
   consent: { at: string; ip: string | null; page: string | null; text: string } | null;
+  /** The range the homeowner priced on /price and the whole estimate under it (lib/leadCenter/estimate, 2026-10-27). */
+  estimate: LeadEstimate | null;
+  /** "Exclusive — nobody else gets this lead" (lib/leadCenter/autoPrice). */
+  exclusive: boolean;
   /** What the shop paid to open it (lib/leadCenter/purchase), when it did. */
   paid: {
     offerId: string;
@@ -171,7 +186,35 @@ export interface PlatformLeadDTO {
   } | null;
 }
 
+/** A test-environment run (lib/leadCenter/sandbox): who production would have offered it to, and every email and
+ *  text its path made — recorded, never sent. */
+export interface TestRunDTO {
+  createdAt: string;
+  /** The real ranking's first shops; null until it routed. */
+  wouldRank: { orgId: string; orgName: string; score: number; distanceMi: number | null }[] | null;
+  /** Newest first. */
+  messages: {
+    n: number;
+    at: string;
+    channel: "email" | "sms";
+    to: string;
+    subject?: string | null;
+    note?: string | null;
+    what?: string | null;
+    excerpt: string;
+  }[];
+}
+
 /** A CONTRACTOR — one of our shops, not a homeowner. */
+/** A range someone only asked to have emailed (a planned project on their dashboard): where and what, never who. */
+export interface SavedRangeDTO {
+  id: string;
+  at: string;
+  place: string | null;
+  /** "$14,200–$19,800 · architectural shingle · 21 sq · aerial read" */
+  words: string;
+}
+
 export interface OrgPickDTO {
   id: string;
   name: string;
@@ -283,9 +326,10 @@ function statusTone(l: PlatformLeadDTO): { tone: Tone; label: string } {
   }
 }
 
-type Tab = "ALL" | "OFFERED" | "MATCHED" | "QUEUE";
+type Tab = "ALL" | "OFFERED" | "MATCHED" | "QUEUE" | "PRICED";
 const TABS: { key: Tab; label: string; match: (l: PlatformLeadDTO) => boolean }[] = [
   { key: "ALL", label: "All", match: () => true },
+  { key: "PRICED", label: "Priced by the homeowner", match: (l) => !!l.estimate },
   { key: "OFFERED", label: "Open", match: (l) => l.status === "OFFERED" || l.status === "MATCHING" },
   { key: "MATCHED", label: "Routed", match: (l) => l.status === "MATCHED" },
   { key: "QUEUE", label: "Queue", match: (l) => l.status === "MANUAL_QUEUE" },
@@ -363,19 +407,34 @@ function eligibility(o: OrgPickDTO): string {
 
 type DetailHandle = { open: (lead: PlatformLeadDTO) => void };
 
+/** The switch's word for each priced trade. */
+const TRADE_WORD: Record<PricedTrade, string> = { roof: "Roof", deck: "Deck", fence: "Fence", hvac: "Heating & cooling", smart: "Any project" };
+
 export function AdminLeadCenterContent({
   leads,
   orgs,
   stats,
   routingMode,
+  autoPrice,
+  houseOrgId,
+  savedRanges,
   testLink,
+  testRuns,
 }: {
   leads: PlatformLeadDTO[];
   orgs: OrgPickDTO[];
   stats: StatsDTO;
   routingMode: RoutingMode;
+  /** "Charge the suggested price on automatic routing", per trade (lib/leadCenter/autoPrice). */
+  autoPrice: Record<PricedTrade, boolean>;
+  /** The internal org the house estimators run as (lib/publicEstimate/store), null until one is picked. */
+  houseOrgId: string | null;
+  /** "Priced, not asking yet": ranges people saved but did not ask quotes for — counts and ranges, nothing to route. */
+  savedRanges: SavedRangeDTO[];
   /** The /homeowner?test=<key> link, whole; null until one is created. */
   testLink: { link: string; createdAt: string } | null;
+  /** The test environment's runs, by lead id (lib/leadCenter/sandbox). */
+  testRuns: Record<string, TestRunDTO>;
 }) {
   const router = useRouter();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -391,6 +450,43 @@ export function AdminLeadCenterContent({
   const [placingId, setPlacingId] = useState<string | null>(null);
   const [mapFilter, setMapFilter] = useState<MapFilter>("leads");
   const [mode, setMode] = useState<RoutingMode>(routingMode);
+  const [auto, setAuto] = useState<Record<PricedTrade, boolean>>(autoPrice);
+  const [autoBusy, setAutoBusy] = useState(false);
+  async function switchAutoPrice(trade: PricedTrade, next: boolean) {
+    if (autoBusy) return;
+    setAutoBusy(true);
+    setAuto((a) => ({ ...a, [trade]: next }));
+    const noun = TRADE_WORD[trade];
+    try {
+      await setLeadAutoPrice(trade, next);
+      toast.success(next ? `${noun} leads priced on automatic routing` : `${noun} leads go out unpriced again`, next ? `An unpriced ${noun.toLowerCase()} lead the homeowner priced goes out at the suggested price, and keeps it.` : "New offers go out free unless you type a price; a lead already priced keeps its price.");
+      router.refresh();
+    } catch (err) {
+      setAuto((a) => ({ ...a, [trade]: !next }));
+      toast.error("Couldn't save the switch", actionError(err));
+    } finally {
+      setAutoBusy(false);
+    }
+  }
+  // THE HOUSE ORG (2026-10-28): which of JobFlex's own organizations the house estimators run as; none = closed.
+  const [house, setHouse] = useState<string>(houseOrgId ?? "");
+  const [houseBusy, setHouseBusy] = useState(false);
+  async function pickHouse(next: string) {
+    if (houseBusy) return;
+    setHouseBusy(true);
+    const before = house;
+    setHouse(next);
+    try {
+      await setHouseOrg(next || null);
+      toast.success(next ? "House estimators on" : "House estimators off", next ? "Deck, fence, heating & cooling and any project price themselves on /price and land here as leads." : "The /price cards describe and match again; the house pages are closed.");
+      router.refresh();
+    } catch (err) {
+      setHouse(before);
+      toast.error("Couldn't save the house org", actionError(err));
+    } finally {
+      setHouseBusy(false);
+    }
+  }
   const [modeBusy, setModeBusy] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
 
@@ -516,6 +612,23 @@ export function AdminLeadCenterContent({
               </button>
             ))}
           </div>
+          {/* THE SUGGESTED PRICE ON AUTOMATIC ROUTING (owner, 2026-10-27): per trade, off until turned on. */}
+          {PRICED_TRADES.map((t) => (
+            <label key={t} className={styles.autoPrice} data-lead-auto-price={t}>
+              <input type="checkbox" role="switch" aria-checked={auto[t]} checked={auto[t]} disabled={autoBusy} onChange={(e) => void switchAutoPrice(t, e.target.checked)} />
+              <span>Charge the suggested price on automatic routing · {TRADE_WORD[t].toLowerCase()}</span>
+            </label>
+          ))}
+          {/* THE HOUSE ORG (2026-10-28): the house estimators run as one of JobFlex's own organizations. */}
+          <label className={styles.autoPrice} data-lead-house-org>
+            <span>House estimators</span>
+            <select value={house} disabled={houseBusy} onChange={(e) => void pickHouse(e.target.value)} aria-label="The organization the house estimators run as">
+              <option value="">— off —</option>
+              {orgs.filter((o) => o.isInternal).map((o) => (
+                <option key={o.id} value={o.id}>{o.name}</option>
+              ))}
+            </select>
+          </label>
           {/* Who hears that a request came in, and when (2026-10-03). */}
           <Link className="btn btn-ghost" href={"/admin/lead-center/alerts" as Route}>
             <Ic name="bell" />
@@ -601,7 +714,26 @@ export function AdminLeadCenterContent({
         )}
       </section>
 
-      <TestLeadsCard testLink={testLink} />
+      {/* PRICED, NOT ASKING YET (owner, 2026-10-27): ranges people only asked to have emailed — a planned project on
+          their dashboard, not a lead. Counted and shown with the city, never with a name or an email; nothing here
+          routes, prices or opens. */}
+      {savedRanges.length ? (
+        <section className={cx("card rv", styles.ledgerCard)} data-lead-saved-ranges>
+          <div className={styles.dSec} style={{ padding: "12px 16px 0" }}>Priced, not asking yet · {savedRanges.length}</div>
+          <ul className={styles.savedList}>
+            {savedRanges.slice(0, 50).map((r) => (
+              <li key={r.id}>
+                <span>{r.place ?? "—"}</span>
+                <span>{r.words}</span>
+                <span className={styles.dim}>{new Date(r.at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span>
+              </li>
+            ))}
+          </ul>
+          <p className={cx(styles.dim, styles.savedNote)}>They saved a range and have not asked for quotes. Their dashboard and a nudge in two days offer it; nothing to route or sell here.</p>
+        </section>
+      ) : null}
+
+      <TestLeadsCard testLink={testLink} leads={leads} orgs={orgs} testRuns={testRuns} onOpenLead={openLead} />
 
       <div ref={mapRef}>
         <MapCard
@@ -1357,6 +1489,8 @@ function DetailSheet({
             </Field>
           </div>
 
+          {lead.estimate ? <PricedBlock estimate={lead.estimate} /> : null}
+
           {lead.description ? (
             <>
               <div className={styles.dSec}>What they asked for</div>
@@ -1495,12 +1629,67 @@ function DetailSheet({
    payment a shop made (lib/leadCenter/purchase)
    ============================================================ */
 
+/** THE RANGE THE HOMEOWNER PRICED (2026-10-27): what they saw and chose, the roof's size and where the number came
+ *  from, their budget. The whole estimate under it opens in the buyer's roof estimator, never here. */
+function PricedBlock({ estimate: e }: { estimate: LeadEstimate }) {
+  // A range in whole dollars, grouped — not a payment amount.
+  const money = (dollars: number) => "$" + Math.round(dollars).toLocaleString("en-US");
+  if (e.trade !== "roof") {
+    // A house estimate (2026-10-28): the website estimator's own record — the choice, the summary, the band.
+    return (
+      <>
+        <div className={styles.dSec}>Priced by the homeowner</div>
+        <div className={styles.dDesc} data-lead-priced>
+          <b>{money(e.range.low)}–{money(e.range.high)}</b> · {e.web.choice} · {TRADE_NOUN[e.trade]}
+          <br />
+          {e.web.summary}
+          {e.note ? <> · their note: &ldquo;{e.note}&rdquo;</> : null}
+          <br />
+          <span className={styles.dim}>Opens priced in the buyer&rsquo;s {estimatorNameFor(e.trade)}.</span>
+        </div>
+      </>
+    );
+  }
+  const basis = e.measurementId ? "measured" : e.basis === "solar" ? "aerial read" : "from home size";
+  return (
+    <>
+      <div className={styles.dSec}>Priced by the homeowner</div>
+      <div className={styles.dDesc} data-lead-priced>
+        <b>{money(e.range.low)}–{money(e.range.high)}</b> · {e.materialLabel.toLowerCase()} · {e.tearOffLayers === 0 ? "no tear-off" : `tear-off ${e.tearOffLayers} layer${e.tearOffLayers === 1 ? "" : "s"}`} · {e.storeys} floor{e.storeys === 1 ? "" : "s"}
+        <br />
+        {Math.round(e.squares)} squares · {e.pitchLabel} · {basis}
+        {e.budgetCents ? <> · budget about {money(e.budgetCents / 100)}</> : null}
+        {e.guideRange ? <> · the city guide says {money(e.guideRange.low)}–{money(e.guideRange.high)}</> : null}
+        <br />
+        <span className={styles.dim}>The whole estimate ({e.hidden.materials.length + e.hidden.labor.length} lines) opens in the buyer&rsquo;s roof estimator.</span>
+      </div>
+    </>
+  );
+}
+
 /** "Lead price, $" — optional; empty is free. Changes until a shop accepts. */
 function PriceBlock({ lead }: { lead: PlatformLeadDTO }) {
   const router = useRouter();
   const [saved, setSaved] = useState<number | null>(lead.priceCents);
   const [draft, setDraft] = useState(lead.priceCents ? String(lead.priceCents / 100) : "");
   const [busy, setBusy] = useState(false);
+  const [exclusive, setExclusiveOn] = useState(lead.exclusive);
+  const [exBusy, setExBusy] = useState(false);
+  const suggested = lead.estimate ? suggestedLeadPriceCents(lead.estimate, exclusive) : null;
+  async function flipExclusive(next: boolean) {
+    if (exBusy) return;
+    setExBusy(true);
+    setExclusiveOn(next);
+    try {
+      await setLeadExclusive(lead.id, next);
+      router.refresh();
+    } catch (err) {
+      setExclusiveOn(!next);
+      toast.error("Couldn't save", actionError(err));
+    } finally {
+      setExBusy(false);
+    }
+  }
   const id = `lcPrice-${lead.id}`;
 
   const trimmed = draft.trim();
@@ -1560,6 +1749,20 @@ function PriceBlock({ lead }: { lead: PlatformLeadDTO }) {
           {busy ? "Saving…" : "Save price"}
         </button>
       </div>
+      {suggested != null ? (
+        <div className={cx(ui.hint, styles.priceHint)} data-lead-suggested>
+          Suggested: {usd(suggested)} — priced by the homeowner{lead.estimate?.measurementId ? ", measured" : ""}{lead.estimate?.measurementId && lead.estimate?.budgetCents ? ", with a budget" : ""}{exclusive ? ", exclusive" : ""}.{" "}
+          <button type="button" className={cx("btn btn-ghost", ui.btnSm)} disabled={busy || parsed === suggested} onClick={() => setDraft(String(suggested / 100))} data-lead-use-suggested>
+            Use it
+          </button>
+        </div>
+      ) : null}
+      {lead.estimate ? (
+        <label className={styles.exclusive} data-lead-exclusive>
+          <input type="checkbox" checked={exclusive} disabled={exBusy} onChange={(e) => void flipExclusive(e.target.checked)} />
+          <span>Exclusive — nobody else gets this lead (doubles the suggestion, said on the offer)</span>
+        </label>
+      ) : null}
       <div className={cx(ui.hint, styles.priceHint, invalid && styles.hintBad)}>
         {invalid
           ? "A price is $1 to $1,000 — or leave it empty for a free lead."
@@ -1667,9 +1870,13 @@ function whereItStands(l: PlatformLeadDTO): string {
     case "MATCHED": {
       const shop = l.matchedOrgName ?? "a shop";
       const when = l.matchedAt ? ` on ${shortDate(l.matchedAt)}` : "";
-      return l.shopLeadStatus === "ROUTED"
-        ? `Sent to ${shop}${when} — waiting for them to accept it.`
-        : `${shop} accepted it${when}.`;
+      if (l.shopLeadStatus === "ROUTED") return `Sent to ${shop}${when} — waiting for them to accept it.`;
+      // The follow-up reminders the shop was sent (2026-11-07): a day in with no contact, three days with no
+      // proposal, a week. None once the shop quoted or won.
+      const n = l.nudges?.count ?? 0;
+      const stageWords = l.nudges?.stage === "contact" ? "to call the homeowner" : l.nudges?.stage === "final" ? "the last one — a week with no proposal" : "to send the proposal";
+      const nudged = n ? ` Reminded ${n === 1 ? "once" : n === 2 ? "twice" : `${n} times`} ${stageWords}${l.nudges?.lastAt ? `, last on ${shortDate(l.nudges.lastAt)}` : ""}; no proposal sent yet.` : "";
+      return `${shop} accepted it${when}.${nudged}`;
     }
     case "OFFERED":
       if (l.activeOffer?.manual) {
@@ -1935,12 +2142,27 @@ function InternalSwitch({ shop }: { shop: OrgPickDTO }) {
   );
 }
 
-function TestLeadsCard({ testLink }: { testLink: { link: string; createdAt: string } | null }) {
+function TestLeadsCard({
+  testLink,
+  leads,
+  orgs,
+  testRuns,
+  onOpenLead,
+}: {
+  testLink: { link: string; createdAt: string } | null;
+  leads: PlatformLeadDTO[];
+  orgs: OrgPickDTO[];
+  testRuns: Record<string, TestRunDTO>;
+  onOpenLead: (id: string) => void;
+}) {
   const router = useRouter();
   const [link, setLink] = useState(testLink);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: "", email: "", zip: "", description: "" });
+  // THE TEST ENVIRONMENT (owner, 2026-10-29): on by default — a run routes automatically to the internal
+  // organizations, and every email and text is recorded below instead of sent.
+  const blank = { name: "", email: "", zip: "", address: "", trade: "", description: "", auto: true };
+  const [form, setForm] = useState(blank);
 
   async function rotate() {
     if (busy) return;
@@ -1982,10 +2204,14 @@ function TestLeadsCard({ testLink }: { testLink: { link: string; createdAt: stri
         name: form.name.trim(),
         email: form.email.trim(),
         zip: form.zip.trim(),
+        address: form.address.trim() || undefined,
+        trade: form.trade || undefined,
         description: form.description.trim(),
+        auto: form.auto,
       });
-      toast.success("Test lead created", "It is in the queue, marked TEST — send it to an internal organization.");
-      setForm({ name: "", email: "", zip: "", description: "" });
+      if (form.auto) toast.success("Test run started", "It routes to your internal organizations. Nothing is sent — every message is listed under Test runs.");
+      else toast.success("Test lead created", "It is in the queue, marked TEST — send it to an internal organization.");
+      setForm({ ...blank, auto: form.auto });
       router.refresh();
     } catch (err) {
       toast.error("Couldn't create the test lead", actionError(err));
@@ -1994,7 +2220,7 @@ function TestLeadsCard({ testLink }: { testLink: { link: string; createdAt: stri
     }
   }
 
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+  const set = (k: Exclude<keyof typeof form, "auto">) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
 
   return (
@@ -2005,7 +2231,8 @@ function TestLeadsCard({ testLink }: { testLink: { link: string; createdAt: stri
             Test leads
           </div>
           <div className="card-sub">
-            Never cascade, internal organizations only, kept out of every number on this page.
+            Internal organizations only, kept out of every number on this page. In the test environment a lead routes
+            automatically and nothing is sent.
           </div>
         </div>
       </div>
@@ -2082,20 +2309,252 @@ function TestLeadsCard({ testLink }: { testLink: { link: string; createdAt: stri
               <input className={styles.tlIn} inputMode="numeric" maxLength={5} value={form.zip} onChange={set("zip")} autoComplete="off" />
             </label>
             <label className={cx(styles.tlField, styles.tlWide)}>
+              <span>Street · optional, for a closer pin</span>
+              <input className={styles.tlIn} value={form.address} onChange={set("address")} autoComplete="off" />
+            </label>
+            <label className={cx(styles.tlField, styles.tlWide)}>
+              <span>Trade</span>
+              <select className={styles.tlIn} value={form.trade} onChange={set("trade")}>
+                <option value="">Let the AI read it from the description</option>
+                {TRADE_TYPES.filter((t) => t !== "Other").map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className={cx(styles.tlField, styles.tlWide)}>
               <span>Description</span>
               <textarea className={cx(styles.tlIn, styles.tlArea)} rows={3} value={form.description} onChange={set("description")} />
             </label>
           </div>
+          <label className={cx(styles.tlAuto, form.auto && styles.tlAutoOn)}>
+            <input type="checkbox" checked={form.auto} onChange={(e) => setForm((f) => ({ ...f, auto: e.target.checked }))} />
+            <span>
+              <b>Test environment</b>
+              {form.auto
+                ? "Routes automatically, offer by offer, to internal organizations. Every email and text is recorded under Test runs, and nothing is sent."
+                : "Off: the lead parks in the queue for you to send by hand, and its emails go out for real."}
+            </span>
+          </label>
           <button
             className={cx("btn btn-primary", ui.btnSm, busy === "lead" && ui.btnBusy, styles.tlGen)}
             type="button"
             disabled={busy !== null || !formOk}
             onClick={() => void create()}
           >
-            {busy === "lead" ? "Creating…" : "Create test lead"}
+            {busy === "lead" ? "Creating…" : form.auto ? "Start test run" : "Create test lead"}
           </button>
         </div>
       </div>
+
+      <TestRuns leads={leads} orgs={orgs} testRuns={testRuns} onOpenLead={onOpenLead} />
     </section>
+  );
+}
+
+/* ============================================================
+   TEST RUNS (owner, 2026-10-29: "a testing environment where we can send out automatic leads without actually
+   sending, so we can test and debug") — lib/leadCenter/sandbox. Each run: where it stands now, the offers it made,
+   who production would have offered it to, and every email and text, recorded and readable whole. The clock is in
+   the admin's hands: an offer can lapse now, its reminder go now.
+   ============================================================ */
+
+function TestRuns({
+  leads,
+  orgs,
+  testRuns,
+  onOpenLead,
+}: {
+  leads: PlatformLeadDTO[];
+  orgs: OrgPickDTO[];
+  testRuns: Record<string, TestRunDTO>;
+  onOpenLead: (id: string) => void;
+}) {
+  const runs = leads.filter((l) => testRuns[l.id]).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const ready = orgs.filter((o) => o.isInternal && isMatchable(o));
+  return (
+    <div className={styles.trWrap} data-test-runs>
+      <div className={styles.tlLbl}>Test runs · {runs.length}</div>
+      {ready.length === 0 ? (
+        <p className={styles.trWarn}>
+          No internal organization can take a lead yet, so a run has nowhere to go. Open a shop such as QA Co below, turn
+          on Internal, and make sure it has lead offers on, an address and a trade.
+        </p>
+      ) : (
+        <p className={styles.tlNote}>Runs go to {ready.map((o) => o.name).join(", ")}, ranked the way production ranks.</p>
+      )}
+      {runs.length === 0 ? (
+        <p className={styles.tlNote}>No runs yet. Start one above with the test environment on.</p>
+      ) : (
+        <div className={styles.trList}>
+          {runs.map((l) => (
+            <TestRunItem key={l.id} lead={l} run={testRuns[l.id]} onOpenLead={onOpenLead} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const OFFER_WORD: Record<string, string> = { OFFERED: "Open", ACCEPTED: "Accepted", DECLINED: "Passed", EXPIRED: "Lapsed", CANCELLED: "Withdrawn" };
+
+function TestRunItem({ lead, run, onOpenLead }: { lead: PlatformLeadDTO; run: TestRunDTO; onOpenLead: (id: string) => void }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState<"lapse" | "remind" | "clear" | null>(null);
+  const [openN, setOpenN] = useState<number | null>(null);
+  const [bodies, setBodies] = useState<Record<number, string>>({});
+  const st = statusTone(lead);
+
+  async function act(kind: "lapse" | "remind" | "clear") {
+    if (busy) return;
+    setBusy(kind);
+    try {
+      if (kind === "lapse") await expireTestOffer(lead.id);
+      else if (kind === "remind") await remindTestOffer(lead.id);
+      else await clearTestMessages(lead.id);
+      toast.success(
+        kind === "lapse" ? "Offer lapsed" : kind === "remind" ? "Reminder recorded" : "Log cleared",
+        kind === "lapse" ? "The lead moved on, as it would after 24 hours." : kind === "remind" ? "The two-hours-left letter is in the log, not sent." : "The run keeps going; new messages land here.",
+      );
+      router.refresh();
+    } catch (err) {
+      toast.error("Couldn't do that", actionError(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function view(n: number) {
+    if (openN === n) {
+      setOpenN(null);
+      return;
+    }
+    setOpenN(n);
+    if (bodies[n] != null) return;
+    try {
+      const r = await readTestMessage(lead.id, n);
+      setBodies((b) => ({ ...b, [n]: r.body }));
+    } catch (err) {
+      setOpenN(null);
+      toast.error("Couldn't open the message", actionError(err));
+    }
+  }
+
+  const now =
+    lead.status === "OFFERED" && lead.activeOffer
+      ? `Offered to ${lead.activeOffer.orgName} · offer ${lead.activeOffer.attempt} of 3`
+      : lead.status === "MATCHED"
+        ? `Accepted by ${lead.matchedOrgName ?? "a shop"}`
+        : lead.status === "MANUAL_QUEUE"
+          ? `In the queue · ${destinationNote(lead)}`
+          : "Routing…";
+
+  return (
+    <article className={styles.trRun}>
+      <header className={styles.trHead}>
+        <span className={styles.testTag}>Test</span>
+        <button className={styles.trName} type="button" onClick={() => onOpenLead(lead.id)} title="Open the lead">
+          {lead.name} · {lead.detectedTrade ?? lead.projectType ?? "Trade unread"} · {place(lead)}
+        </button>
+        <Chip tone={st.tone}>{st.label}</Chip>
+        <span className={styles.trTime}>{relative(lead.createdAt)}</span>
+      </header>
+
+      <div className={styles.trNow}>
+        <span className={styles.trNowT}>{now}</span>
+        {lead.status === "OFFERED" && lead.activeOffer ? <Countdown until={lead.activeOffer.expiresAt} /> : null}
+        {lead.status === "OFFERED" ? (
+          <span className={styles.trActs}>
+            <button className={cx("btn btn-primary", ui.btnSm, busy === "lapse" && ui.btnBusy)} type="button" disabled={busy !== null} onClick={() => void act("lapse")}>
+              {busy === "lapse" ? "Lapsing…" : "Let it lapse now"}
+            </button>
+            <button className={cx("btn btn-ghost", ui.btnSm, busy === "remind" && ui.btnBusy)} type="button" disabled={busy !== null} onClick={() => void act("remind")}>
+              {busy === "remind" ? "Sending…" : "Send the reminder now"}
+            </button>
+          </span>
+        ) : null}
+      </div>
+
+      <div className={styles.trCols}>
+        <div>
+          <div className={styles.trSub}>Offers in this run</div>
+          {lead.offers.length ? (
+            <ol className={styles.trOffers}>
+              {lead.offers.map((o) => (
+                <li key={o.id}>
+                  <span>{o.attempt}</span>
+                  <b>{o.orgName}</b>
+                  <em>{OFFER_WORD[o.status] ?? o.status}</em>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className={styles.trDim}>None yet.</p>
+          )}
+        </div>
+        <div>
+          <div className={styles.trSub}>Production would offer it to</div>
+          {run.wouldRank == null ? (
+            <p className={styles.trDim}>Not ranked. The run stopped before routing.</p>
+          ) : run.wouldRank.length ? (
+            <ol className={styles.trOffers}>
+              {run.wouldRank.map((c, i) => (
+                <li key={c.orgId}>
+                  <span>{i + 1}</span>
+                  <b>{c.orgName}</b>
+                  <em>
+                    {Math.round(c.score * 100)}
+                    {c.distanceMi != null ? ` · ${c.distanceMi} mi` : ""}
+                  </em>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className={styles.trDim}>Nobody. No real shop covers this trade and area.</p>
+          )}
+        </div>
+      </div>
+
+      <div className={styles.trSubRow}>
+        <div className={styles.trSub}>Messages · recorded, not sent · {run.messages.length}</div>
+        {run.messages.length ? (
+          <button className={cx("btn btn-ghost", ui.btnSm, busy === "clear" && ui.btnBusy)} type="button" disabled={busy !== null} onClick={() => void act("clear")}>
+            {busy === "clear" ? "Clearing…" : "Clear log"}
+          </button>
+        ) : null}
+      </div>
+      {run.messages.length ? (
+        <ul className={styles.trMsgs}>
+          {run.messages.map((m) => (
+            <li key={m.n} className={styles.trMsg}>
+              <div className={styles.trMsgRow}>
+                <span className={cx(styles.trTag, m.channel === "sms" && styles.trTagSms)}>{m.channel === "sms" ? "Text" : "Email"}</span>
+                <div className={styles.trMsgMain}>
+                  <div className={styles.trMsgTo}>To {m.to}</div>
+                  <div className={styles.trMsgSubj}>{m.channel === "email" ? (m.subject ?? "(no subject)") : m.excerpt}</div>
+                  {m.note ? <div className={styles.trMsgNote}>{m.note}</div> : null}
+                </div>
+                <span className={styles.trTime}>{relative(m.at)}</span>
+                <button className={cx("btn btn-ghost", ui.btnSm)} type="button" aria-expanded={openN === m.n} onClick={() => void view(m.n)}>
+                  {openN === m.n ? "Hide" : "View"}
+                </button>
+              </div>
+              {openN === m.n ? (
+                bodies[m.n] == null ? (
+                  <p className={styles.trDim}>Opening…</p>
+                ) : m.channel === "email" ? (
+                  <iframe className={styles.trFrame} sandbox="" srcDoc={bodies[m.n]} title={`Recorded email: ${m.subject ?? ""}`} />
+                ) : (
+                  <p className={styles.trSms}>{bodies[m.n]}</p>
+                )
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className={styles.trDim}>Nothing yet. The homeowner&apos;s confirmation and each offer&apos;s letter land here.</p>
+      )}
+    </article>
   );
 }

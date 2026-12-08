@@ -32,6 +32,12 @@ import { MobileUpgradeContent } from "@/components/v3/mobile-upgrade/mobile-upgr
 import type { UpgradePlan } from "@/components/v3/upgrade-blueprint/upgrade-content";
 import { applyCheckoutReturn } from "@/lib/checkoutReturn";
 import { planTermState } from "@/lib/planChange";
+import { isToolsSlug } from "@/lib/toolPlans/shared";
+import { COME_BACK_HREF, comeBackState } from "@/lib/comeBack";
+import { compPlanOnSafe } from "@/lib/compPlan/server";
+import { COMP_PLAN_NAME } from "@/lib/compPlan/shared";
+import { toolsPlansOn } from "@/lib/toolPlans/server";
+import { TOOLS_SUBSCRIPTION_HREF } from "@/lib/toolPlans/billing";
 
 export const dynamic = "force-dynamic";
 
@@ -68,7 +74,18 @@ export default async function MobileUpgradeV1Page({
     redirect("/auth/login?next=%2Fmobile-upgrade-v1");
   }
 
+  /* A NEW-PLAN SHOP (Base + Tools, part 4 — owner, 2026-11-10) has no Classic plan cards to compare: its sizes and
+     tools live on the Subscription page's own section. A Classic shop goes on to this page exactly as before. */
+  const planRow = await db.subscription.findUnique({ where: { organizationId: ctx.organizationId }, select: { plan: true } }).catch(() => null);
+  if (isToolsSlug(planRow?.plan)) redirect(TOOLS_SUBSCRIPTION_HREF);
+  /* THE COMPLIMENTARY PLAN (owner, 2026-11-19 — lib/compPlan): with the new plans on sale its way up is the builder on
+     the Subscription page, never these Classic cards. With the Classic plans on sale this page serves it as it serves
+     the Free plan: every card a first plan. */
+  if ((await compPlanOnSafe(ctx.organizationId)) && (await toolsPlansOn().catch(() => false))) redirect("/dashboard/subscription#plans");
+
   const params = await searchParams;
+  // A plan that ended comes back on the new plans (lib/comeBack, owner 2026-11-20) — the builder, not these cards.
+  if (!params.session_id && (await comeBackState(ctx.organizationId)).back) redirect(COME_BACK_HREF);
   const upgradedTo = params.session_id
     ? await verifyReturn(ctx.organizationId, params.session_id)
     : null;
@@ -98,6 +115,7 @@ export default async function MobileUpgradeV1Page({
 
   // On the Free plan (lib/freePlan) no card is current: each one is paid at once.
   const onFree = onFreePlan(sub);
+  const onComp = onFree ? !!(await compPlanOnSafe(ctx.organizationId)) : false;
   // Booked: the date it switches, and the way back (lib/freePlan).
   const freeSwitch =
     sub && sub.provider !== "MANUAL" && freeSwitchBooked(sub)
@@ -121,7 +139,7 @@ export default async function MobileUpgradeV1Page({
   return (
     <MobileUpgradeContent
       plans={plans}
-      currentPlan={onFree ? FREE_PLAN_NAME : (sub?.plan ?? null)}
+      currentPlan={onComp ? COMP_PLAN_NAME : onFree ? FREE_PLAN_NAME : (sub?.plan ?? null)}
       currentInterval={onFree ? null : term.currentInterval}
       freeSwitch={freeSwitch}
       scheduledSwitch={term.scheduledSwitch}

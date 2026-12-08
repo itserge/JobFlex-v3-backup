@@ -22,9 +22,14 @@
 // why the link runs through the proposal's jobs and what that costs.
 
 import { notFound, redirect } from "next/navigation";
+import { after } from "next/server";
 import type { Metadata } from "next";
-import { requireOrg, NoOrgError, UnauthorizedError } from "@/lib/orgContext";
-import { loadProjectDetail } from "@/components/v3/project-detail-blueprint/project-detail-load";
+import { isOwnerOrManager, requireOrg, NoOrgError, UnauthorizedError } from "@/lib/orgContext";
+import { ROLE_ROUTE_GATES, isPathAllowed } from "@/lib/roleRoutes";
+import { loadProjectDetail, withoutProjectTools } from "@/components/v3/project-detail-blueprint/project-detail-load";
+import { isPageLocked } from "@/lib/customPageAccess";
+import { readSnoozes } from "@/lib/projectOverview/server";
+import { writeSummary } from "@/lib/projectOverview/summary";
 // The page renders the VIEWPORT SWITCH rather than the desktop content
 // directly: above 768px it is ProjectDetailContent, unchanged, and at or below
 // it the handheld rebuild in src/components/v3/mobile-project-detail/. Exactly
@@ -35,6 +40,9 @@ import { loadProjectDetail } from "@/components/v3/project-detail-blueprint/proj
 import { ProjectDetailViewportSwitch } from "@/components/v3/mobile-project-detail/project-detail-viewport-switch";
 
 export const dynamic = "force-dynamic";
+// A server action runs under the segment config of the page that calls it: "Ask the plan" on the Building plans
+// card reads a sheet with its close-ups, which can take a minute or more (2026-11-18).
+export const maxDuration = 300;
 
 export const metadata: Metadata = {
   title: "JobFlex · Project",
@@ -47,9 +55,13 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
   // The blueprint layout deliberately swallows an auth failure so the PAGE can
   // decide; the classic tree let requireOrg throw into its own boundary.
   let organizationId: string;
+  let role: string;
+  let userId: string;
   try {
     const ctx = await requireOrg();
     organizationId = ctx.organizationId;
+    role = ctx.role;
+    userId = ctx.user.id;
   } catch (err) {
     if (err instanceof UnauthorizedError) {
       redirect(`/auth/login?next=${encodeURIComponent(`/dashboard/projects/${id}`)}`);
@@ -58,8 +70,16 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
     throw err;
   }
 
-  const props = await loadProjectDetail(id, organizationId);
+  const [props, snoozes] = await Promise.all([loadProjectDetail(id, organizationId), readSnoozes(organizationId, userId, id).catch(() => ({}))]);
   if (!props) notFound();
+  // The Overview's sentence for today, written once the page has gone (part 3): the rules' stand-in shows until then.
+  // The project tools are a paid feature (owner, 2026-11-09): on the Free plan the page opens without them.
+  const toolsLocked = await isPageLocked(organizationId, "project-tools");
+  if (!toolsLocked && props.overview.summaryFresh === false) after(() => writeSummary(organizationId, props.project.id, props.timeline.today, props.project.name, props.overview).then(() => undefined));
 
-  return <ProjectDetailViewportSwitch {...props} />;
+  // What this role may open from the page — an estimator runs projects but has no client record or job page
+  // (lib/roleRoutes), so those read as plain text for them (2026-11-04).
+  const gate = ROLE_ROUTE_GATES[role];
+  const opens = (path: string) => !gate || isPathAllowed(gate, path);
+  return <ProjectDetailViewportSwitch {...(toolsLocked ? withoutProjectTools(props) : props)} toolsLocked={toolsLocked} isOwner={role === "OWNER"} snoozes={snoozes} canManage={isOwnerOrManager(role)} opens={{ client: opens("/dashboard/client-detail"), jobs: opens("/dashboard/jobs") }} />;
 }

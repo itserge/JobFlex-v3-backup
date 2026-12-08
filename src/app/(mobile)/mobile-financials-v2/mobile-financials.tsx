@@ -63,6 +63,7 @@ import { useSheetDrag } from "@/components/v3/mobile-shell/use-sheet-drag";
 import { lockScroll } from "@/lib/scrollLock";
 import { safeHref } from "@/lib/safeHref";
 import { loadFinancials } from "@/actions/financialsMobile";
+import { FinancialsProjects, type FinancialsProject } from "@/components/v3/financials-blueprint/financials-projects";
 import { JobCostCard, OfficeReview } from "@/components/v3/crew-board/office-review";
 import { EMPTY_OFFICE_MONEY, EXPENSE_STATUS_FILTERS, type OfficeMoney } from "@/components/v3/crew-board/office-review-data";
 import { loadFinancialsWho } from "./who-action";
@@ -271,6 +272,8 @@ export function MobileFinancials() {
   /** Contracts that still owe money — the invoice picker's list, read from the
    *  proposals by the snapshot, not derived from the book. */
   const [invoiceTargets, setInvoiceTargets] = useState<InvoiceTarget[]>([]);
+  // What each project makes (2026-11-04) — the desk's Projects card, from the same snapshot.
+  const [projects, setProjects] = useState<FinancialsProject[]>([]);
   /** WHO DID IT — the marks by row id, read beside the book. Empty until it
    *  lands and after a failed read: a missing mark is a blank, never an error. */
   const [whoBook, setWhoBook] = useState<FinancialsWho>(EMPTY_WHO);
@@ -361,6 +364,7 @@ export function MobileFinancials() {
     setOrders(snap.orders);
     setInvoices(snap.invoices);
     setInvoiceTargets(snap.invoiceTargets);
+    setProjects(snap.projects ?? []);
     setLoadErr(null);
     setReady(true);
   }, []);
@@ -669,17 +673,20 @@ export function MobileFinancials() {
   /* ---------- gauge --------------------------------------------------- */
   const gauge = useMemo(() => {
     const pct = marginPct;
-    const tone = pct >= 35 ? "ok" : pct >= 15 ? "warn" : "bad";
+    // No revenue in the 30 days: no margin to read (audit brief 08, MONEY-001 — as the desk's gauge); a dollar loss,
+    // when costs were booked, still reads as one.
+    const noRevenue = !(revenue30d > 0);
+    const tone = noRevenue ? (expenses30d > 0 ? "bad" : "none") : pct >= 35 ? "ok" : pct >= 15 ? "warn" : "bad";
     return {
       pct,
       tone,
-      color: tone === "ok" ? "var(--success)" : tone === "warn" ? "var(--warning)" : "var(--danger)",
-      label: tone === "ok" ? "Healthy" : tone === "warn" ? "Tight" : "Losing money",
-      badge: tone === "ok" ? styles.mtOk : tone === "warn" ? styles.mtWarn : styles.mtBad,
-      foot: tone === "ok" ? styles.toneOk : tone === "warn" ? styles.toneWarn : styles.toneBad,
+      color: tone === "ok" ? "var(--success)" : tone === "warn" ? "var(--warning)" : tone === "none" ? "var(--muted)" : "var(--danger)",
+      label: noRevenue ? (expenses30d > 0 ? "Costs, no revenue yet" : "No revenue in 30 days") : tone === "ok" ? "Healthy" : tone === "warn" ? "Tight" : "Losing money",
+      badge: tone === "ok" ? styles.mtOk : tone === "warn" ? styles.mtWarn : tone === "none" ? styles.mtNone : styles.mtBad,
+      foot: tone === "ok" ? styles.toneOk : tone === "warn" ? styles.toneWarn : tone === "none" ? styles.toneNone : styles.toneBad,
       off: GA_CIRC - (GA_CIRC * Math.max(0, Math.min(100, pct))) / 100,
     };
-  }, [marginPct]);
+  }, [marginPct, revenue30d, expenses30d]);
 
   const gaugeTicks = useMemo(() => {
     const at = (p: number, dist: number): [number, number] => {
@@ -1692,6 +1699,8 @@ export function MobileFinancials() {
               </ul>
             </div>
           )}
+
+          {tab === "overview" && ready && <FinancialsProjects projects={projects} />}
 
           {/* ============ EXPENSES: the office's side (stage D) ============
               The crew's receipts waiting for review and what is owed to

@@ -13,10 +13,42 @@
 // A button, not an input: the field never accepted typing, so presenting it as
 // something you type into was the lie. It opens the thing you type into.
 
-import { canOpen } from "./nav-map";
+import { useSyncExternalStore } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { canOpen, isLimitedRole } from "./nav-map";
 import { useNavIdentity, useNavLocked } from "./nav-role";
 import { ACTIVE_ENGINE_HREFS } from "@/components/v3/estimators-blueprint/estimators-data";
 import { NotificationBell } from "./notification-bell";
+import { CompPlanButton } from "@/components/v3/comp-welcome/comp-welcome";
+
+// TUTORIALS IN THE TOP BAR (owner, 2026-11-11: "move tutorial button … on the tab when I marked … different color, to
+// attract, to watch"). The sidebar's Learn row moved here (nav-map `topbar`); since owner, 2026-12-03 a neutral white
+// plate straight after the search (dashboard-blueprint/blueprint.module.css). Until this browser has played any
+// tutorial (the page's localStorage `jf_tutorials`, components/v3/tutorials) a small dot pulses on it; the page's
+// "jf-tutorials-changed" event takes the dot away the moment a film starts.
+const TUTORIALS = "/dashboard/tutorials";
+const SEEN_KEY = "jf_tutorials";
+function subscribeSeen(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  window.addEventListener("jf-tutorials-changed", onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener("jf-tutorials-changed", onChange);
+  };
+}
+function seenSnapshot(): boolean {
+  try {
+    const raw = window.localStorage.getItem(SEEN_KEY);
+    const v = raw ? (JSON.parse(raw) as unknown) : null;
+    return !!v && typeof v === "object" && Object.keys(v).length > 0;
+  } catch {
+    // No storage (a private window): no nagging dot either.
+    return true;
+  }
+}
+// The server and the first paint draw no dot, so it never flashes on someone who has watched.
+const seenServerSnapshot = () => true;
 
 export function Topbar() {
   const { role } = useNavIdentity();
@@ -27,6 +59,10 @@ export function Topbar() {
   // limited roles (components/layout/Topbar.tsx, `stripped`).
   const locked = useNavLocked();
   const canEstimate = ACTIVE_ENGINE_HREFS.some((href) => canOpen(role, href, locked));
+  const canLearn = canOpen(role, TUTORIALS, locked);
+  const pathname = usePathname();
+  const onTutorials = pathname === TUTORIALS || pathname?.startsWith(`${TUTORIALS}/`);
+  const seen = useSyncExternalStore(subscribeSeen, seenSnapshot, seenServerSnapshot);
 
   const openPalette = () => {
     document.dispatchEvent(new CustomEvent("jf:command-palette"));
@@ -51,8 +87,37 @@ export function Topbar() {
         <svg className="ic">
           <use href="#i-search" />
         </svg>
-        <span className="search-ph">Search clients, proposals, leads…</span>
+        {/* The palette searches records for the office roles only (command-palette, audit WORK-010) — the field
+            promises no more than it finds. */}
+        <span className="search-ph">{role && !isLimitedRole(role) ? "Search clients, proposals, leads…" : "Search pages and tools…"}</span>
       </button>
+
+      {/* Watch tutorials — straight after the search (owner, 2026-12-03), quiet like it (owner, 2026-12-05): the
+          search's paper and frame, muted words, no shadow; the right group's auto margin takes the free room.
+          "Tutorials" under 1000px, the glyph alone on a phone-width bar; the aria-label keeps the name. Lit (white,
+          ink) while the Tutorials page is open. */}
+      {canLearn && (
+        <Link
+          href={TUTORIALS}
+          className={`tut-cta${onTutorials ? " on" : ""}`}
+          aria-label="Watch tutorials"
+          aria-current={onTutorials ? "page" : undefined}
+          data-tour={`nav:${TUTORIALS}`}
+          data-tut-cta=""
+        >
+          <span className="tut-cta-ic" aria-hidden="true">
+            <svg className="ic">
+              <use href="#i-learn" />
+            </svg>
+          </span>
+          <span className="tut-cta-long">Watch tutorials</span>
+          <span className="tut-cta-short">Tutorials</span>
+          {!seen && !onTutorials && <span className="tut-cta-new" aria-hidden="true" data-tut-new="" />}
+        </Link>
+      )}
+      {/* What's included in my plan — the Complimentary plan's welcome film, beside the tutorials (components/v3/
+          comp-welcome; drawn on that plan only). */}
+      <CompPlanButton variant="desk" />
 
       <div className="topbar-right">
         {/* The app's most prominent CTA was a bare <button> with no onClick,

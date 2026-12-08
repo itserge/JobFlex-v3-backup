@@ -14,3 +14,27 @@
 @media (max-width: 760px) { :global(.jf-blueprint .content) .opens .btn, :global(.jf-blueprint .content) .area { width: 100%; } :global(.jf-blueprint .content) .opens .btn { min-height: 44px; } }
 /* The raise's first draft (2026-10-25): said so, until it is saved. */
 .draft { font: 700 11.5px/1.45 var(--font-mono, ui-monospace, monospace); color: var(--accent, #1854a0); }
+/* The deck as a PDF (2026-11-18): its two downloads, under the words they are made from. */
+:global(.jf-blueprint .content) .pdf { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-top: 14px; padding-top: 14px; border-top: 1.5px solid var(--hair, rgba(10, 10, 10, 0.14)); }
+:global(.jf-blueprint .content) .pdf > div:first-child { flex: 1 1 320px; min-width: 0; }
+:global(.jf-blueprint .content) .pdfTitle { margin: 0 0 4px; font-size: 14px; font-weight: 800; }
+/* The deck's own links (2026-11-18): one line to make a link, then a row a link. */
+:global(.jf-blueprint .content) .links { display: grid; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1.5px solid var(--hair, rgba(10, 10, 10, 0.14)); min-width: 0; }
+:global(.jf-blueprint .content) .links .pdfTitle { margin: 0; }
+:global(.jf-blueprint .content) .linkForm { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; }
+:global(.jf-blueprint .content) .linkName { display: grid; gap: 6px; flex: 1 1 300px; min-width: 0; }
+:global(.jf-blueprint .content) .linkName small { font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--muted, #555); }
+:global(.jf-blueprint .content) .input { width: 100%; min-height: 40px; padding: 8px 12px; border: 1.5px solid var(--ink); border-radius: var(--radius); background: #fff; font: 14px/1.4 inherit; color: var(--ink); }
+:global(.jf-blueprint .content) .input:focus-visible, :global(.jf-blueprint .content) .linkUrl:focus-visible { outline: 3px solid var(--accent, #1854a0); outline-offset: 1px; }
+:global(.jf-blueprint .content) .linkKind { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
+:global(.jf-blueprint .content) .linkKind legend { padding: 0; margin-bottom: 6px; }
+:global(.jf-blueprint .content) .linkKind label { display: flex; align-items: center; gap: 8px; font-size: 14px; min-height: 24px; cursor: pointer; }
+:global(.jf-blueprint .content) .warn { margin: 0; padding: 10px 12px; border-left: 3px solid #96691a; background: rgba(150, 105, 26, 0.09); font-size: 13.5px; line-height: 1.45; }
+:global(.jf-blueprint .content) .linkList { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+:global(.jf-blueprint .content) .linkRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1.5px solid var(--ink); background: #fff; min-width: 0; }
+:global(.jf-blueprint .content) .linkMain { display: grid; gap: 5px; flex: 1 1 340px; min-width: 0; font-size: 14px; }
+:global(.jf-blueprint .content) .linkUrl { width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--hair, rgba(10, 10, 10, 0.2)); border-radius: 2px; background: var(--paper, #f2f0eb); font: 12.5px/1.4 var(--font-mono, ui-monospace, monospace); color: var(--ink); text-overflow: ellipsis; }
+:global(.jf-blueprint .content) .tag { display: inline-block; margin-left: 6px; padding: 2px 7px; border: 1px solid var(--ink); font: 700 10.5px/1.4 var(--font-mono, ui-monospace, monospace); letter-spacing: .08em; text-transform: uppercase; vertical-align: 1px; }
+:global(.jf-blueprint .content) .tag[data-kind="figures"] { border-color: #96691a; color: #96691a; }
+@media (max-width: 760px) { :global(.jf-blueprint .content) .linkForm .btn, :global(.jf-blueprint .content) .linkRow .btn { min-height: 44px; } :global(.jf-blueprint .content) .linkForm > .btn { width: 100%; } }
+

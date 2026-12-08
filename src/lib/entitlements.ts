@@ -15,6 +15,8 @@ export const ALL_FEATURES = [
   "multi_org",
   "custom_domain",
   "white_label",
+  // Subcontractors plan, part 5a (2026-11-09): recording payments to subs, releasing retainage, paying through Ramp.
+  "sub_payments",
 ] as const;
 export type Feature = (typeof ALL_FEATURES)[number];
 
@@ -30,6 +32,7 @@ export const FEATURE_LABELS: Record<Feature, string> = {
   multi_org: "Multiple organizations",
   custom_domain: "Custom domain",
   white_label: "White-label client portal",
+  sub_payments: "Subcontractor payments",
 };
 
 // Minimum plan that unlocks each feature.
@@ -50,17 +53,19 @@ export const MINIMUM_PLAN_FOR: Record<Feature, Plan> = {
   multi_org: "FREE",
   custom_domain: "FREE",
   white_label: "FREE",
+  // The plan said paid plans; free with everything else under the 2026-08-14 call until the owner says otherwise.
+  sub_payments: "FREE",
 };
 
-/** Texts a company sends each month within its plan (2026-09-24); beyond it
- *  texts still go and are billed through at SMS_OVERAGE_CENTS each. */
+/** Texts a company sends each calendar month (UTC) within its plan (2026-09-24).
+ *  At the allowance texting stops until the next month — a soft stop, nothing
+ *  is billed (owner, 2026-10-26; lib/sms/send). */
 export const SMS_ALLOWANCE: Record<Plan, number> = {
   FREE: 50,
   STARTER: 250,
   PROFESSIONAL: 1000,
   ENTERPRISE: 4000,
 };
-export const SMS_OVERAGE_CENTS = 3;
 export function smsAllowanceFor(plan: Plan | string | null | undefined): number {
   // Subscription.plan as stored may be lower-case or "CUSTOM"; the custom plan
   // rides on Professional (lib/customPlan CUSTOM_PLAN_TIER).

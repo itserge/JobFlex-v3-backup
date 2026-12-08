@@ -51,10 +51,12 @@ import Link from "next/link";
 import { MobileNav } from "@/components/v3/mobile-shell/mobile-nav";
 import { PortalBar } from "@/components/v3/mobile-shell/portal-bar";
 import { CrewActions, CrewDays, CrewPendingBanner, CrewReceipts } from "@/components/v3/crew-board/crew-board";
+import { CrewField } from "@/components/v3/crew-board/crew-field";
 import {
   JD_ASSIGN,
   ST,
   STATUS_BUTTONS,
+  completeWords,
   fmt,
   type JobDetailRecord, KEY_TO_STATUS } from "@/components/v3/job-detail-blueprint/job-detail-data";
 import { useJobDetailActions } from "@/components/v3/job-detail-blueprint/use-job-detail-actions";
@@ -63,6 +65,9 @@ import { Who } from "@/components/v3/who/who";
 import { ChangeOrderSheet } from "@/components/changeOrders/ChangeOrderSheet";
 import { useRouter } from "next/navigation";
 import "./mobile-job-detail.css";
+import { openRepairSheet } from "@/components/v3/repairs/repair-sheet";
+import { openPaymentsPanel } from "@/components/v3/payments-panel/payments-sheet";
+import { BillingRecovery } from "@/components/v3/payment-ribbon/billing-recovery";
 
 const prefersReducedMotion = () =>
   typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -270,8 +275,37 @@ export function MobileJobDetail({ record }: { record: JobDetailRecord }) {
               owner's request. Status is still set and read on the Overview
               card's own picker, which is the control that owns it. */}
           <div className="mjd-head">
+            {/* A project's job leads back to its project (2026-11-04). */}
+            {record.project && (
+              <Link className="mjd-proj" href={`/dashboard/projects/${record.project.id}` as Route} data-job-project>
+                ← Project · {record.project.name}
+              </Link>
+            )}
             <h1 className="mjd-title">{record.title}</h1>
             <div className="mjd-dates">{record.dates}</div>
+            {record.callFirst ? (
+              <div className="mjd-callfirst" data-job-call-first>
+                {record.callFirst} — before starting
+              </div>
+            ) : null}
+            {/* A repair says what it's for (2026-11-09); the desk page lets the office change why it came back. */}
+            {record.repair ? (
+              <div className="mjd-repair" data-job-repair-banner>
+                <b>Repair</b>
+                {record.repair.of ? (
+                  <>
+                    {" of "}
+                    <Link href={`/dashboard/jobs/${record.repair.of.id}` as Route}>{record.repair.of.title}</Link>
+                  </>
+                ) : null}{" "}
+                · {record.repair.causeLabel.toLowerCase()} · {record.repair.whoPays}
+              </div>
+            ) : record.comebacks?.length ? (
+              <div className="mjd-repair" data-job-comebacks>
+                {record.comebacks.length} come-back{record.comebacks.length === 1 ? "" : "s"}
+                {record.money && record.money.repairs > 0 ? ` · ${fmt(record.money.repairs)} off the profit` : ""}
+              </div>
+            ) : null}
           </div>
 
           {/* THE CREW'S DAY (2026-10-01, after the owner's iPhone check): the
@@ -282,6 +316,9 @@ export function MobileJobDetail({ record }: { record: JobDetailRecord }) {
 
           {/* Days that passed without being closed — on top, whatever the tab. */}
           <CrewPendingBanner data={record.board} door={record.door} />
+
+          {/* On site (2026-11-05): the stage's tasks, deliveries due, problems from site, hours. */}
+          {record.field ? <CrewField data={record.field} jobId={record.id} door={record.door} office={!worker} canWork={record.board.canWork} /> : <BillingRecovery isOwner={!worker} pageLabel="Crew field tools" blocked />}
 
           {/* ============ SECTIONS ============
               Every section in sight at 390, no sideways scroll (owner,
@@ -371,6 +408,8 @@ export function MobileJobDetail({ record }: { record: JobDetailRecord }) {
                       {onSiteLine(record.progress, KEY_TO_STATUS[a.status]) ? (
                         <div className="mjd-onsite" data-onsite>{onSiteLine(record.progress, KEY_TO_STATUS[a.status])}</div>
                       ) : null}
+                      {/* What Completed also does (audit brief 07) — as the desk's job page. */}
+                      {a.status !== "done" ? <div className="mjd-onsite" data-complete-note>{completeWords(record.contact)}</div> : null}
                     </div>
                   )}
 
@@ -431,7 +470,7 @@ export function MobileJobDetail({ record }: { record: JobDetailRecord }) {
                   <div className="mjd-sec">
                     <div className="mjd-sec-l">Scope of work</div>
                     {record.scopeOfWork ? (
-                      <p>{record.scopeOfWork}</p>
+                      <p className="mjd-scope">{record.scopeOfWork}</p>
                     ) : (
                       <EmptyNote>No scope recorded on this job.</EmptyNote>
                     )}
@@ -807,15 +846,30 @@ export function MobileJobDetail({ record }: { record: JobDetailRecord }) {
           The proposal link, and ONLY when the job has one. With no linked
           proposal the row is not rendered at all — the shell's third grid
           track collapses to zero and the sheet runs to the bottom edge. */}
-      {record.proposal && (
-        <div className="mjd-bar">
-          <Link
-            className="mjd-btn mjd-btn-primary mjd-btn-block"
-            href={`/dashboard/manual-blueprint?proposal=${record.proposal.id}` as Route}
-          >
-            <Icon id="i-file" />
-            View proposal · {fmt(record.proposal.total)}
-          </Link>
+      {(record.proposal || record.canWrite) && (
+        <div className={`mjd-bar${record.proposal && record.canWrite ? " mjd-bar--three" : ""}`}>
+          {/* Send someone back (2026-11-09) — the office's; the sheet is in the shell. */}
+          {record.canWrite && (
+            <button type="button" className={`mjd-btn ${record.proposal ? "mjd-btn-ghost" : "mjd-btn-primary"} mjd-btn-block`} onClick={() => openRepairSheet({ jobId: record.id })} data-job-repair>
+              <Icon id="i-wrench" />
+              {record.repair ? "Another repair" : record.comebacks?.length ? `Repair · ${record.comebacks.length}` : "Repair"}
+            </button>
+          )}
+          {record.canWrite && record.proposal && (
+            <button type="button" className="mjd-btn mjd-btn-ghost mjd-btn-block" onClick={() => openPaymentsPanel({ proposalId: record.proposal!.id })} data-job-payments>
+              <Icon id="i-card" />
+              Payments
+            </button>
+          )}
+          {record.proposal && (
+            <Link
+              className="mjd-btn mjd-btn-primary mjd-btn-block"
+              href={`/dashboard/manual-blueprint?proposal=${record.proposal.id}` as Route}
+            >
+              <Icon id="i-file" />
+              View proposal · {fmt(record.proposal.total)}
+            </Link>
+          )}
         </div>
       )}
     </div>

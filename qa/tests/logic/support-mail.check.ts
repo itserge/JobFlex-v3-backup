@@ -1,8 +1,10 @@
 // Support replies through the Gmail box (2026-10-18, lib/supportMail): the plus-address, when the box may be read
 // at all (production only), and every decision the cron makes on a letter — run against a fake box and a fake
-// database, so it is pure: no IMAP, no Prisma, no mail. Plus the preview-deployment email guard.
+// database, so it is pure: no IMAP, no Prisma, no mail. Plus the letters to support@ and no-reply@ that become tickets,
+// the machines' and the bounces that don't (2026-11-22), and the preview-deployment email guard.
 //   NODE_PATH="" npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/support-mail.check.ts
-import { ATTACHMENT_NOTE, processInbox, wordsOf, type InboxDeps, type InboxLetter, type InboxPort } from "../../../src/lib/supportMail/core";
+import { readBounce } from "../../../src/lib/supportMail/bounce";
+import { ATTACHMENT_NOTE, isMachineLetter, nameIn, processInbox, wordsOf, type InboxDeps, type InboxLetter, type InboxPort } from "../../../src/lib/supportMail/core";
 import { mailEnvironmentAllowed, supportMailConfig } from "../../../src/lib/supportMail/config";
 import { isPlusTicketAddress, plusReplyAddress, refFromSubject, ticketFromPlusAddress, trimQuoted } from "../../../src/lib/supportInbound";
 import { allowedOnPreview, previewAllowList, previewRecipients } from "../../../src/lib/emailPreviewGuard";
@@ -84,6 +86,9 @@ const check = (name: string, ok: boolean, extra = "") => {
     source: async (uid) => raw[uid],
     done: async (uid) => void done.add(uid),
     unmatched: async (uid) => void unmatched.add(uid),
+    stopped: async (uid) => void done.add(uid),
+    machine: async (uid) => void done.add(uid),
+    bounced: async (uid) => void done.add(uid),
   };
   const deps: InboxDeps = {
     mailbox: box,
@@ -120,6 +125,103 @@ const check = (name: string, ok: boolean, extra = "") => {
   check("a second run adds nothing new (what was done is read; what was parked waits for a person)", again.added === 0 && posted.length === 6);
   const words = await wordsOf("Content-Type: text/plain\r\n\r\n" + "x".repeat(5000));
   check("a very long reply is clipped to the message limit", words.body.length === 4000 && words.body.endsWith("…"));
+
+  // ── Letters to support@ and no-reply@ ─────────────────────────────────────
+  {
+    const since = new Date("2026-11-22T00:00:00Z");
+    const after = new Date("2026-11-23T00:00:00Z");
+    const box2: InboxLetter[] = [];
+    const src: Record<number, string> = {};
+    let k = 0;
+    const put = (l: Partial<InboxLetter>, body: string, type = "text/plain; charset=utf-8") => {
+      const uid = ++k;
+      const letter: InboxLetter = { uid, from: "Dana Ray <dana@ray.test>", to: ["no-reply@jobflex.app"], cc: [], deliveredTo: [box], subject: "Re: Your trial ends soon", messageId: `<d${uid}@ray.test>`, inReplyTo: null, references: [], headers: {}, receivedAt: after, ...l };
+      box2.push(letter);
+      src[uid] = `From: ${letter.from}\r\nTo: ${letter.to.join(", ")}\r\nSubject: ${letter.subject}\r\nMessage-ID: ${letter.messageId}\r\nContent-Type: ${type}\r\n\r\n${body}`;
+      return uid;
+    };
+    const DSN = (status: string, why: string, action = "failed") =>
+      `--B\r\nContent-Type: text/plain\r\n\r\nYour message wasn't delivered.\r\n--B\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; googlemail.com\r\n\r\nFinal-Recipient: rfc822; gone@nowhere.test\r\nAction: ${action}\r\nStatus: ${status}\r\nDiagnostic-Code: smtp; ${why}\r\n--B--\r\n`;
+    const dsnType = 'multipart/report; report-type=delivery-status; boundary="B"';
+    const toNoReply = put({}, "How do I keep my price?\r\n\r\nOn Fri, Nov 20, 2026 at 9:14 AM JobFlex <no-reply@jobflex.app> wrote:\r\n> Your trial ends");
+    const toSupport = put({ to: ["support@jobflex.app"], subject: "Cannot log in" }, "The code never came.");
+    const both = put({ to: ["no-reply@jobflex.app"], cc: ["support@jobflex.app"] }, "Writing to both.");
+    const old = put({ to: ["support@jobflex.app"], receivedAt: new Date("2026-11-20T00:00:00Z") }, "Written before the door opened.");
+    const stop = put({}, "Unsubscribe\r\n\r\nOn Fri JobFlex wrote:\r\n> x");
+    const stopSup = put({ to: ["support@jobflex.app"] }, "Please stop emailing me");
+    const ooo = put({ subject: "Automatic reply: Your trial ends soon" }, "Back on Monday.");
+    const bulk = put({ headers: { precedence: "bulk" } }, "Newsletter");
+    const list = put({ to: ["support@jobflex.app"], headers: { "list-id": "<news.vendor.test>" } }, "Vendor news");
+    const nullPath = put({ headers: { "return-path": "<>" } }, "I am on vacation");
+    const dmarc = put({ from: "noreply-dmarc-support@google.com", to: ["support@jobflex.app"], subject: "Report domain: jobflex.app Submitter: google.com" }, "report");
+    const bounce = put({ from: "Mail Delivery Subsystem <mailer-daemon@googlemail.com>", subject: "Delivery Status Notification (Failure)", inReplyTo: "<our-letter-1@jobflex.app>" }, DSN("5.1.1", "550-5.1.1 The email account that you tried to reach does not exist."), dsnType);
+    const full = put({ from: "mailer-daemon@googlemail.com", subject: "Delivery Status Notification (Failure)" }, DSN("5.2.2", "552 5.2.2 mailbox full"), dsnType);
+    const notice = put({ from: "JobFlex <no-reply@jobflex.app>", to: ["support@jobflex.app"], subject: "[JobFlex XYZZY2] our own notice" }, "our own");
+    const team = put({ from: "Dmitriy <dmitriy@jobflex.app>", to: ["support@jobflex.app"] }, "Fwd for the team");
+    const teamOut = put({ from: "staff@gmail.test", to: ["support@jobflex.app"] }, "From my own mailbox");
+    const forged = put({ to: ["support@jobflex.app"], headers: { "authentication-results": "mx.google.com; spf=fail; dmarc=fail (p=NONE)" } }, "I am the owner");
+    const inTicket = put({ to: ["no-reply@jobflex.app"], inReplyTo: "<our-letter-1@jobflex.app>" }, "About my ticket.");
+    const otherPerson = put({ from: "Ann <ann@x.test>", to: ["support@jobflex.app"], subject: "Re: Roof [JobFlex XYZZY2]" }, "A new person on an old subject.");
+    const personal = put({ to: [box] }, "To the app box itself.");
+    const empty = put({}, "\r\nOn Fri, Oct 17, 2026 at 9:14 AM JobFlex <app@jobflex.app> wrote:\r\n> only the quote");
+
+    const state = { done: new Set<number>(), parked: new Set<number>(), stopped: new Set<number>(), machine: new Set<number>(), bounced: new Set<number>() };
+    const opened: Array<{ door: string; address: string; name: string | null; subject: string; body: string }> = [];
+    const acked: string[] = [];
+    const unsub: string[] = [];
+    const dead: string[] = [];
+    const post2: string[] = [];
+    const port2: InboxPort = {
+      unseen: async () => box2.filter((l) => ![state.done, state.stopped, state.machine, state.bounced].some((x) => x.has(l.uid))),
+      source: async (uid) => src[uid],
+      done: async (uid) => void state.done.add(uid),
+      unmatched: async (uid) => void state.parked.add(uid),
+      stopped: async (uid) => void state.stopped.add(uid),
+      machine: async (uid) => void state.machine.add(uid),
+      bounced: async (uid) => void state.bounced.add(uid),
+    };
+    const seen = new Set<string>();
+    const deps2: InboxDeps = {
+      ...deps,
+      sender: async (_t, a) => (a === "dana@ray.test" ? { from: "customer", authorUserId: "u1", authorName: "Dana Ray" } : null),
+      alreadyHave: async () => false,
+      post: async (i) => (post2.push(i.body), true),
+      checked: async (key) => seen.has(key),
+      markChecked: async (key) => void seen.add(key),
+      unsubscribe: async (a) => void unsub.push(a),
+      since,
+      isTeam: async (a) => a === "staff@gmail.test",
+      openTicket: async (i) => (opened.push(i), { ticketId: `t${opened.length}` }),
+      acknowledge: async (i) => (acked.includes(i.address) ? false : (acked.push(i.address), true)),
+      bounced: async (b) => (dead.push(b.email), true),
+    };
+    const r = await processInbox(port2, deps2, { limit: 100 });
+    const o = (uid: number) => r.letters.find((l) => l.uid === uid) as { outcome: string; why?: string; door?: string; told?: boolean } | undefined;
+    const made = (uid: number) => opened.find((x) => src[uid].includes(x.body));
+    check("a letter to no-reply@ becomes a ticket from its writer, the quote cut, the subject kept", o(toNoReply)?.outcome === "opened" && made(toNoReply)?.door === "no-reply" && made(toNoReply)?.address === "dana@ray.test" && made(toNoReply)?.name === "Dana Ray" && made(toNoReply)?.subject === "Re: Your trial ends soon" && made(toNoReply)?.body === "How do I keep my price?" && state.done.has(toNoReply));
+    check("…and one note goes back; a letter to support@ is a ticket with no note", o(toNoReply)?.told === true && acked.length === 1 && o(toSupport)?.outcome === "opened" && o(toSupport)?.door === "support" && o(toSupport)?.told === false);
+    check("written to both: support's", o(both)?.door === "support");
+    check("what lay in support@ before the door opened is a person's", o(old)?.outcome === "not-ours" && !state.done.has(old) && !state.parked.has(old));
+    check("'unsubscribe' to either address unsubscribes and makes no ticket", o(stop)?.outcome === "unsubscribed" && o(stopSup)?.outcome === "unsubscribed" && unsub.length === 2 && !opened.some((x) => /unsubscribe|stop emailing/i.test(x.body)));
+    check("machines make nothing and get no answer: out-of-office, bulk, null return-path (no-reply@ — filed)", [ooo, bulk, nullPath].every((u) => o(u)?.outcome === "machine" && state.machine.has(u)));
+    check("…a list and a DMARC report at support@ are left for a person", [list, dmarc].every((u) => o(u)?.outcome === "not-ours" && !state.done.has(u) && !state.parked.has(u)));
+    check("a bounce is never a ticket: the dead address is listed, the report filed", o(bounce)?.outcome === "bounce" && dead.join() === "gone@nowhere.test" && state.bounced.has(bounce));
+    check("a full mailbox lists nobody", o(full)?.outcome === "bounce" && state.bounced.has(full) && dead.length === 1);
+    check("our own notice to support@ (from no-reply@, with a ref) is not a letter to us", o(notice)?.outcome === "not-ours" && !state.parked.has(notice));
+    check("the team's own letters to support@ are the team's", o(team)?.outcome === "not-ours" && o(teamOut)?.outcome === "not-ours");
+    check("a letter Google says is forged is parked, never a ticket", o(forged)?.outcome === "unmatched" && o(forged)?.why === "forged" && state.parked.has(forged));
+    check("an answer in an existing ticket joins it, whatever address it came to", o(inTicket)?.outcome === "added" && post2.includes("About my ticket."));
+    check("another person on an old subject gets a ticket of their own", o(otherPerson)?.outcome === "opened" && opened.some((x) => x.address === "ann@x.test"));
+    check("the app@ box itself is as it was", o(personal)?.outcome === "not-ours" && !state.done.has(personal));
+    check("nothing but a quote is parked", o(empty)?.outcome === "unmatched" && o(empty)?.why === "empty");
+    check("counts", r.opened === 4 && r.unsubscribed === 2 && r.bounces === 2 && r.added === 1, JSON.stringify({ ...r, letters: undefined }));
+    const before = opened.length;
+    const r2 = await processInbox(port2, deps2, { limit: 100 });
+    check("a second run opens nothing", r2.opened === 0 && opened.length === before && acked.length === 1);
+    check("a group of our own (support@ as a Google Group) is not a machine", !isMachineLetter({ subject: "Help", from: "a@b.test", headers: { "list-id": "<support.jobflex.app>", precedence: "list" } }) && isMachineLetter({ subject: "Help", from: "a@b.test", headers: { precedence: "list" } }));
+    check("the writer's name", nameIn('"Dana Ray" <d@x.test>') === "Dana Ray" && nameIn("d@x.test") === null && nameIn("d@x.test <d@x.test>") === null);
+    check("bounces: gone / unknown listed; policy, quota, delay, 4.x not", readBounce({ status: "Final-Recipient: rfc822; a@b.test\nAction: failed\nStatus: 5.0.0\nDiagnostic-Code: smtp; 550 User unknown", text: "" }).dead.length === 1 && [["5.7.1", "blocked by policy"], ["5.2.2", "full"], ["4.4.1", "timeout"], ["5.1.1", "550 blocked for spam reputation"]].every(([st, why]) => readBounce({ status: `Final-Recipient: rfc822; a@b.test\nAction: failed\nStatus: ${st}\nDiagnostic-Code: smtp; ${why}`, text: "" }).dead.length === 0) && readBounce({ status: "Final-Recipient: rfc822; a@b.test\nAction: delayed\nStatus: 5.1.1", text: "" }).dead.length === 0);
+  }
 
   // ── Email from a preview deployment ───────────────────────────────────────
   check("production and local: no filtering", previewRecipients(["dana@ray.test"], { VERCEL_ENV: "production" }) === null && previewRecipients(["dana@ray.test"], {}) === null);

@@ -20,44 +20,32 @@
 // saved estimates (and an unsaved convert) are on the HVAC estimator's own
 // hvacEstimates meter (2026-09-25).
 
-import { revalidatePath } from "next/cache";
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { requireEstimatorOrManager } from "@/lib/orgContext";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { db } from "@/lib/db";
-import { recordInventoryLink } from "@/lib/inventoryPick";
-import { clearFilingContext, filedClientId, leadProposalText, readFilingContext } from "@/lib/filingContext";
-import { ProposalStatus } from "@/lib/prismaEnums";
+import { clearFilingContext, readFilingContext } from "@/lib/filingContext";
 import { checkPlanLimit, enforcePlanLimit } from "@/lib/limitsEngine";
 import { PLAN_LIMIT_MESSAGE, type LimitKey } from "@/lib/planLimits";
 import { enforceRateLimit, HOUR } from "@/lib/rateLimit";
-import { geocodePlace, isMapsEnabled } from "@/lib/maps";
-import { censusGeocode, countyAtPoint, nominatimGeocode } from "@/lib/hvac/publicGeo";
 import { coolCalcConfig, coolCalcCreateProject, coolCalcCreateSystem, isCoolCalcEnabled, splitAddress } from "@/lib/hvac/coolcalc";
 import { parseDirectoryCsv } from "@/lib/hvac/directory";
 import { calibrationStats, type CalibrationStats } from "@/lib/hvac/calibration";
-import { elevationForPoints } from "@/lib/elevationProfile";
 import { fetchPropertyBoundary } from "@/actions/fenceBoundary";
-import { lookupParcelByPoint } from "@/lib/parcelLookup";
-import { fetchRegridPoint, isRegridEnabled } from "@/lib/parcel";
-import { regridRecordOf } from "@/lib/hvac/regridRecord";
-import { assessorRecordAt } from "@/lib/hvac/assessors";
 import { runVisionJson } from "@/lib/sdk/openaiVision";
 import { isOpenAIEnabled } from "@/lib/sdk/openai";
-import { stateFromAddress, stateTaxRate } from "@/lib/pricing/salesTax";
+import { stateFromAddress } from "@/lib/pricing/salesTax";
 import type { CatalogItem } from "@/lib/hvac/types";
 import { catalogItemSchema } from "@/lib/hvac/catalogSchema";
-import { pickBuilding, ringGeometry, storeysFromHeight } from "@/lib/hvac/site";
 import type { SiteFacts, NameplateRead } from "@/lib/hvac/intake";
+import { lookupSiteFacts } from "@/lib/hvac/siteLookup";
 import { DEFAULT_RATE_CARD, STARTER_CATALOG, normalizeRateCard, parseCatalogCsv, type HvacRateCard } from "@/lib/hvac/ledger";
 import { JOBS, OUTDOOR_KINDS } from "@/lib/hvac/jobs";
 import { US_CATALOG, US_CATALOG_VERIFIED_ON } from "@/lib/hvac/data/usCatalog";
-import { applyMemberDiscount } from "@/lib/servicePlanBook";
-import { fileEquipmentFromModel } from "@/lib/visitBook";
 import { notePaidCall, takeTrialCap } from "@/lib/trialMeter";
 import { planEndedRefusal, takeHvacReportCap } from "@/lib/paidCaps";
 import { requirePage } from "@/lib/customPageAccess";
+import { hvacConvertSchema, hvacLineSchema, writeHvacProposal } from "@/lib/hvac/proposalWrite";
 
 type Fail = { ok: false; error: string; code?: "PLAN_LIMIT_REACHED"; resource?: LimitKey };
 
@@ -67,8 +55,12 @@ const missingTable = (err: unknown) => /does not exist|no such table|relation .*
 /** Log the real error on the server; the browser gets a sentence without table or column names. */
 const failed = (what: string, err: unknown): string => {
   console.error(`[hvacEstimator] ${what}:`, err instanceof Error ? err.message : err);
-  return `Couldn't ${what} — try again in a moment; the details are in the server log.`;
+  return `Couldn't ${what} — try again in a moment. If it keeps happening, contact support.`;
 };
+/** What a contractor is told when the HVAC tables are not in this database yet (the deploy note above). */
+const NOT_SET_UP = "This part isn't set up yet — contact support.";
+/** …and when photo and video reading is off on this server (no model key). */
+const AI_OFF = "Photo and video reading isn't turned on for this account yet — type the details in instead, or contact support.";
 
 /** A plan-limit failure for the first of these meters that is spent, or null. */
 async function limitBlocked(organizationId: string, keys: LimitKey[]): Promise<Fail | null> {
@@ -118,149 +110,7 @@ export async function hvacSiteFacts(raw: unknown): Promise<{ ok: true; facts: Si
   const trial = await takeTrialCap(organizationId, "hvacLookups", { dedupe: `hvac:${input.address.trim().toLowerCase().replace(/\s+/g, " ")}` });
   if (!trial.ok) return trial.failure;
 
-  const warnings: string[] = [];
-  const facts: SiteFacts = { address: input.address.trim(), state: (input.state ?? stateFromAddress(input.address) ?? "").toUpperCase(), county: input.county, lat: input.lat, lng: input.lng, sources: {} };
-
-  // 1 · county + point. Google first when the server has a key (rooftop
-  // precision), the Census Bureau geocoder otherwise or when Google refuses
-  // — it is free and keyless and answers the county in the same call. A pin
-  // without a county asks the FCC block API. The badge says which answered.
-  if (facts.county) facts.sources.county = "picked";
-  const needPoint = facts.lat === undefined || facts.lng === undefined;
-  if (needPoint || !facts.county || !facts.state) {
-    const g = isMapsEnabled() ? await geocodePlace(facts.address) : null;
-    if (g) {
-      if (needPoint) { facts.lat = g.lat; facts.lng = g.lng; }
-      if (!facts.county && g.county) { facts.county = g.county; facts.sources.county = "Google geocoder"; }
-      if (!facts.state && g.state) facts.state = g.state.toUpperCase();
-    }
-    if (facts.lat === undefined || facts.lng === undefined || !facts.county) {
-      const c = (await censusGeocode(facts.address)) ?? (await nominatimGeocode(facts.address));
-      if (c) {
-        const who = c.matched && /,/.test(c.matched) && !/^[0-9A-Z ,]+$/.test(c.matched) ? "OpenStreetMap geocoder" : "Census Bureau geocoder";
-        if (facts.lat === undefined || facts.lng === undefined) { facts.lat = c.lat; facts.lng = c.lng; facts.sources.point = who; }
-        if (!facts.county && c.county) { facts.county = c.county; facts.sources.county = who; }
-        if (!facts.state && c.state) facts.state = c.state.toUpperCase();
-      }
-    }
-    if (!facts.county && facts.lat !== undefined && facts.lng !== undefined) {
-      const f = await countyAtPoint(facts.lat, facts.lng);
-      if (f) { facts.county = f.county; facts.sources.county = "FCC census block"; if (!facts.state) facts.state = f.state; }
-    }
-    if (!facts.county) warnings.push("Couldn't resolve the county for this address — pick it so the design temperatures are the county's, not the state median.");
-  }
-  if (!facts.state) return { ok: false, error: "Couldn't tell the state from that address — add the state (e.g. TX)." };
-
-  if (facts.lat === undefined || facts.lng === undefined) {
-    warnings.push("No map point for this address — footprint and elevation skipped. Check the spelling, or pick it from the suggestions.");
-    return { ok: true, facts, warnings };
-  }
-
-  // 2 · the assessor's record for the lot the pin is in: living area, year
-  // built, storeys, county and the building polygons. First, so the footprint
-  // lookup below reads the cache instead of spending a second quota.
-  const parcel = await lookupParcelByPoint(facts.lat, facts.lng, { withRecord: true }).catch(() => null);
-  const rec = parcel && parcel.ok ? parcel.parcel : null;
-  const RECORD = "county parcel record";
-  if (rec) {
-    if (rec.bldgSqft && rec.bldgSqft >= 300 && rec.bldgSqft <= 20_000) { facts.livingSqft = rec.bldgSqft; facts.sources.living = RECORD; }
-    if (rec.yearBuilt) { facts.yearBuilt = rec.yearBuilt; facts.sources.yearBuilt = RECORD; }
-    if (rec.storeys) { facts.storeys = rec.storeys; facts.sources.storeys = `${RECORD}: ${rec.storeys} storeys`; }
-    if (rec.landUseClass) facts.landUse = rec.landUseClass;
-    if (!facts.county && rec.countyName) { facts.county = rec.countyName; facts.sources.county = RECORD; }
-    if (!facts.state && rec.stateAbbr) facts.state = rec.stateAbbr;
-    if (rec.landUseClass && !/residential/i.test(rec.landUseClass)) warnings.push(`The assessor classes this lot as ${rec.landUseClass} — the residential defaults may not fit.`);
-  }
-
-  // 2a · the county's own open-data layer, where one exists (free, keyless;
-  // src/lib/hvac/assessors.ts) — the assessor's figures at the source.
-  if (!facts.livingSqft || !facts.yearBuilt || !facts.storeys) {
-    const ca = await assessorRecordAt(facts.state, facts.county, facts.lat, facts.lng);
-    if (ca) {
-      if (!facts.livingSqft && ca.livingSqft) { facts.livingSqft = ca.livingSqft; facts.sources.living = ca.source; }
-      if (!facts.yearBuilt && ca.yearBuilt) { facts.yearBuilt = ca.yearBuilt; facts.sources.yearBuilt = ca.source; }
-      if (!facts.storeys && ca.storeys) { facts.storeys = ca.storeys; facts.sources.storeys = `${ca.source}: ${ca.storeys} storeys`; }
-      if (!facts.landUse && ca.landUse) facts.landUse = ca.landUse;
-    }
-  }
-
-  // 2b · Regrid's copy of the assessor's record fills what the first source
-  // lacks (Snohomish and King publish no year built or living area on any
-  // public service; Regrid licenses the assessor feed). One call per lookup,
-  // and the answer is written back onto the cached parcel row so the next
-  // lookup of this house costs nothing.
-  if ((!facts.livingSqft || !facts.yearBuilt || !facts.storeys) && isRegridEnabled()) {
-    const rg = await fetchRegridPoint(facts.lat, facts.lng).then((r) => regridRecordOf(r.data)).catch(() => null);
-    if (rg) {
-      const RG = "Regrid parcel record";
-      if (!facts.livingSqft && rg.livingSqft) { facts.livingSqft = rg.livingSqft; facts.sources.living = `${RG} (${rg.areaField === "recrdareno" ? "assessor's recorded area" : "total building area"})`; }
-      if (!facts.yearBuilt && rg.yearBuilt) { facts.yearBuilt = rg.yearBuilt; facts.sources.yearBuilt = RG; }
-      if (!facts.storeys && rg.storeys) { facts.storeys = rg.storeys; facts.sources.storeys = `${RG}: ${rg.storeys} storeys`; }
-      if (!facts.landUse && rg.useDesc) facts.landUse = rg.useDesc;
-      if (rec) {
-        db.parcelCache.update({ where: { robustId: rec.robustId }, data: { ...(rec.bldgSqft ? {} : { bldgSqft: rg.livingSqft ?? null }), ...(rec.yearBuilt ? {} : { yearBuilt: rg.yearBuilt ?? null }), ...(rec.storeys ? {} : { storeys: rg.storeys ?? null }) } }).catch(() => undefined);
-      }
-    }
-  }
-  if (rec) {
-    const missing = [!facts.livingSqft && "living area", !facts.yearBuilt && "year built", !facts.storeys && "storeys"].filter(Boolean);
-    if (rec.enriched && missing.length) warnings.push(`The county record here doesn't carry the ${missing.join(", ")} — ${isRegridEnabled() ? "" : "a Regrid key on the server would fill them for most counties; until then "}say ${missing.length === 1 ? "it" : "them"} on the walk or type ${missing.length === 1 ? "it" : "them"}.`);
-  }
-
-  // 3 · the footprint the pin is in — the assessor's polygons when the record
-  // carries them, else the parcel/OSM lookup — and 4 · elevation. Independent;
-  // a failure in one leaves the other alone.
-  const [site, elev] = await Promise.all([
-    rec && rec.buildings.length ? Promise.resolve({ ok: true as const, buildings: rec.buildings.map((ring) => ({ ring: ring.map(([la, ln]) => ({ lat: la, lng: ln })), heightFt: null })), error: undefined as string | undefined, fromRecord: true }) : fetchPropertyBoundary(facts.lat, facts.lng).then((s) => ({ ...s, fromRecord: false })).catch(() => null),
-    elevationForPoints([{ lat: facts.lat, lng: facts.lng }, { lat: facts.lat + 0.00002, lng: facts.lng }], organizationId).catch(() => null),
-  ]);
-  if (site) {
-    const pick = pickBuilding(site.buildings, facts.lat, facts.lng);
-    if (pick) {
-      const g = ringGeometry(pick.building.ring);
-      if (g.areaSqft >= 300 && g.areaSqft <= 20_000) {
-        facts.footprintSqft = g.areaSqft;
-        facts.perimeterFt = g.perimeterFt;
-        facts.footprintEdges = g.edges;
-        facts.sources.footprint = site.fromRecord ? (pick.inside ? "building outline on the parcel record" : "nearest building outline on the parcel record") : pick.inside ? "building footprint at the pin" : "nearest building footprint — confirm it is the house";
-        if (!pick.inside && !site.fromRecord) warnings.push("The pin is not inside a building footprint; the nearest one was used. Confirm the area.");
-        // A tagged height fills a storey count the record lacks; it never
-        // overrides the assessor, and an untagged footprint (the one-storey
-        // default every Regrid ring and most OSM rings carry) says nothing.
-        const storeys = pick.building.heightTagged ? storeysFromHeight(pick.building.heightFt) : undefined;
-        if (storeys && !facts.storeys) {
-          facts.storeys = storeys;
-          facts.sources.storeys = `building height ${Math.round(pick.building.heightFt ?? 0)} ft on the footprint record`;
-        }
-      }
-    } else if (!facts.livingSqft) {
-      warnings.push("No building footprint or living area on record here — say the square footage on the walk or type it.");
-    }
-    if (!site.ok && site.error && !/REPORTALL_CLIENT_KEY/.test(site.error)) warnings.push(site.error);
-  } else if (!facts.livingSqft) {
-    warnings.push("No building footprint or living area on record here — say the square footage on the walk or type it.");
-  }
-  if (elev && elev.ok && elev.elevFt.length) {
-    facts.elevationFt = Math.round(elev.elevFt[0]);
-    facts.sources.elevation = elev.source === "usgs-3dep" ? "USGS 3DEP" : "Google Elevation";
-  }
-
-  // 4 · a roof measurement on file for this address (EagleView Instant).
-  try {
-    const rm = await db.roofMeasurement.findFirst({
-      where: { organizationId, lat: { gte: facts.lat - 0.0003, lte: facts.lat + 0.0003 }, lng: { gte: facts.lng - 0.0004, lte: facts.lng + 0.0004 } },
-      orderBy: { createdAt: "desc" },
-      select: { areaSqft: true, predominantPitch: true },
-    });
-    if (rm) {
-      facts.roof = { areaSqft: rm.areaSqft ?? undefined, pitch: rm.predominantPitch ?? undefined };
-      facts.sources.roof = "roof measurement on file";
-    }
-  } catch {
-    /* column names differ on an older schema — the roof is optional */
-  }
-
-  return { ok: true, facts, warnings };
+  return lookupSiteFacts(input, organizationId, { boundary: fetchPropertyBoundary });
 }
 
 // ── nameplate reading ───────────────────────────────────────────────────────
@@ -276,8 +126,7 @@ const INLINE_IMG = /^data:image\/(jpe?g|png|webp);base64,[A-Za-z0-9+/=]+$/i;
  *  model number itself, so a misread capacity never goes unchecked. */
 export async function readHvacNameplate(raw: unknown): Promise<{ ok: true; read: NameplateRead } | Fail> {
   const parsed = z.object({ dataUrl: z.string().max(2_500_000), hint: z.enum(["outdoor", "indoor", "panel", "other"]).default("other") }).safeParse(raw);
-  if (!parsed.success) return { ok: false, error: "Invalid photo payload" };
-  if (!INLINE_IMG.test(parsed.data.dataUrl)) return { ok: false, error: "That photo isn't a JPEG/PNG the browser rendered." };
+  if (!parsed.success || !INLINE_IMG.test(parsed.data.dataUrl)) return { ok: false, error: "That photo couldn't be read — take it again or pick a JPG or PNG." };
   let organizationId: string;
   try {
     ({ organizationId } = await requireEstimatorOrManager());
@@ -290,7 +139,7 @@ export async function readHvacNameplate(raw: unknown): Promise<{ ok: true; read:
   // A paid vision read: closed once the plan has ended (lib/paidCaps).
   const ended = await planEndedRefusal(organizationId, "nameplate reading");
   if (ended) return ended;
-  if (!isOpenAIEnabled()) return { ok: false, error: "Nameplate reading needs OPENAI_API_KEY — type the plate's model number instead." };
+  if (!isOpenAIEnabled()) return { ok: false, error: AI_OFF };
   // The card-less trial's AI ceiling (lib/trialMeter): one plate, one use.
   const trial = await takeTrialCap(organizationId, "aiCalls");
   if (!trial.ok) return trial.failure;
@@ -339,7 +188,7 @@ export async function listHvacCatalog(): Promise<{ items: CatalogItem[]; own: bo
 export async function importHvacCatalogCsv(raw: unknown): Promise<{ ok: true; imported: number; errors: string[]; note?: string } | { ok: false; error: string }> {
   const { organizationId } = await requireEstimatorOrManager();
   const parsed = z.object({ csv: z.string().max(2_000_000), replace: z.boolean().default(false) }).safeParse(raw);
-  if (!parsed.success) return { ok: false, error: "Invalid import payload" };
+  if (!parsed.success) return { ok: false, error: "That file couldn't be read — save it as a CSV under 2 MB and try again." };
   // The shop template has a `kind` column; an AHRI or NEEP export does not,
   // and is read by meaning instead.
   const firstLine = parsed.data.csv.split(/\r?\n/)[0] ?? "";
@@ -361,7 +210,7 @@ export async function importHvacCatalogCsv(raw: unknown): Promise<{ ok: true; im
     ]);
     return { ok: true, imported: items.length, errors, note };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The catalog table isn't in this database yet — run `prisma db push`, then import again." : failed("import the catalog", err) };
+    return { ok: false, error: missingTable(err) ? NOT_SET_UP : failed("import the catalog", err) };
   }
 }
 
@@ -372,17 +221,34 @@ export async function loadUsCatalog(raw: unknown): Promise<{ ok: true; imported:
   const { organizationId } = await requireEstimatorOrManager();
   const parsed = z.object({ replace: z.boolean().default(false) }).safeParse(raw ?? {});
   const replace = parsed.success ? parsed.data.replace : false;
-  if (!US_CATALOG.length) return { ok: false, error: "The built-in catalog is empty in this build." };
+  if (!US_CATALOG.length) return { ok: false, error: "The US list isn't available right now — contact support." };
   try {
+    // WHAT THE SHOP PUT ON A US ROW STAYS (unless the whole catalog is being
+    // replaced): the rows this load rewrites are read first, and each one's
+    // cost, on/off switch, note and retyped brand or model number are carried
+    // onto the fresh row. Before this an "update" quietly dropped every cost
+    // the shop had typed on a US row. Rows that are not from the US list are
+    // never touched here.
+    const usIds = US_CATALOG.map((i) => i.id);
+    const kept = new Map<string, CatalogItem>();
+    if (!replace) {
+      const rows = await db.hvacCatalogItem.findMany({ where: { organizationId, itemId: { in: usIds } }, select: { itemId: true, itemJson: true } });
+      for (const r of rows) { const old = parseJson<CatalogItem>(r.itemJson); if (old) kept.set(r.itemId, old); }
+    }
+    const fresh = US_CATALOG.map((item): CatalogItem => {
+      const old = kept.get(item.id);
+      if (!old) return item;
+      return { ...item, brand: old.brand || item.brand, model: old.model || item.model, ...(old.cost && old.cost > 0 ? { cost: old.cost } : {}), ...(old.offList ? { offList: true } : {}), ...(old.shopNote ? { shopNote: old.shopNote } : {}) };
+    });
     // Two statements, not 475 upserts: drop the rows this load owns (or all of
     // them on replace), then write the set in one insert.
     await db.$transaction([
-      db.hvacCatalogItem.deleteMany({ where: replace ? { organizationId } : { organizationId, itemId: { in: US_CATALOG.map((i) => i.id) } } }),
-      db.hvacCatalogItem.createMany({ data: US_CATALOG.map((item) => ({ organizationId, itemId: item.id, kind: item.kind, brand: item.brand, model: item.model, itemJson: JSON.stringify(item) })) }),
+      db.hvacCatalogItem.deleteMany({ where: replace ? { organizationId } : { organizationId, itemId: { in: usIds } } }),
+      db.hvacCatalogItem.createMany({ data: fresh.map((item) => ({ organizationId, itemId: item.id, kind: item.kind, brand: item.brand, model: item.model, itemJson: JSON.stringify(item) })) }),
     ]);
     return { ok: true, imported: US_CATALOG.length, verifiedOn: US_CATALOG_VERIFIED_ON };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The catalog table isn't in this database yet — run `prisma db push`, then load again." : failed("load the US catalog", err) };
+    return { ok: false, error: missingTable(err) ? NOT_SET_UP : failed("load the US catalog", err) };
   }
 }
 
@@ -401,7 +267,7 @@ export async function saveHvacCatalogItem(raw: unknown): Promise<{ ok: true; ite
     });
     return { ok: true, item };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The catalog table isn't in this database yet — run `prisma db push`, then save again." : failed("save", err) };
+    return { ok: false, error: missingTable(err) ? NOT_SET_UP : failed("save", err) };
   }
 }
 
@@ -411,7 +277,7 @@ export async function clearHvacCatalog(): Promise<{ ok: true } | { ok: false; er
     await db.hvacCatalogItem.deleteMany({ where: { organizationId } });
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The catalog table isn't in this database yet." : "Couldn't clear the catalog." };
+    return { ok: false, error: missingTable(err) ? NOT_SET_UP : failed("clear the catalog", err) };
   }
 }
 
@@ -458,26 +324,26 @@ export async function saveHvacServiceTask(raw: unknown): Promise<{ ok: true; car
     await db.hvacSettings.upsert({ where: { organizationId }, create: { organizationId, rateCardJson }, update: { rateCardJson } });
     return { ok: true, card, id };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The settings table isn't in this database yet — run `prisma db push`, then save again." : failed("save", err) };
+    return { ok: false, error: missingTable(err) ? NOT_SET_UP : failed("save", err) };
   }
 }
 
 export async function saveHvacRateCard(raw: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
   const { organizationId } = await requireEstimatorOrManager();
   const parsed = rateCardSchema.safeParse(raw && typeof raw === "object" ? raw : {});
-  if (!parsed.success) return { ok: false, error: "The rate card didn't validate." };
+  if (!parsed.success) return { ok: false, error: "Those prices couldn't be saved — check the numbers and try again." };
   const rateCardJson = JSON.stringify(parsed.data);
   try {
     await db.hvacSettings.upsert({ where: { organizationId }, create: { organizationId, rateCardJson }, update: { rateCardJson } });
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The settings table isn't in this database yet — run `prisma db push`, then save again. Your card stays in this browser meanwhile." : failed("save", err) };
+    return { ok: false, error: missingTable(err) ? `${NOT_SET_UP} Your prices stay in this browser meanwhile.` : failed("save", err) };
   }
 }
 
 // ── the estimate ────────────────────────────────────────────────────────────
 
-const lineSchema = z.object({ /** The ledger's own line id, so a reopened estimate's rows stay editable. */ id: z.string().max(80).optional(), name: z.string().max(200), quantity: z.number().min(0), unitPrice: z.number().min(0), unit: z.string().max(40).optional(), basis: z.string().max(20).optional(), note: z.string().max(400).optional() });
+const lineSchema = hvacLineSchema;
 const jobInputSchema = z.object({
   zoneSqft: z.number().min(0).max(20000).optional(),
   heads: z.number().int().min(1).max(8).optional(),
@@ -550,11 +416,13 @@ export interface HvacEstimateSummary {
   actual: HvacActual | null;
   permit: "none" | "requested" | "attached";
   approvedReportUrl: string | null;
+  /** The proposal this estimate became, while it still exists (audit brief 03, 2026-11-30: the Recent row opens it). */
+  proposalId?: string | null;
 }
 
 export async function saveHvacEstimate(raw: unknown): Promise<{ ok: true; id: string } | Fail> {
   const parsed = saveSchema.safeParse(raw);
-  if (!parsed.success) return { ok: false, error: "Invalid estimate payload" };
+  if (!parsed.success) return { ok: false, error: "Something on this estimate is out of range — check the numbers and names you typed, then save again." };
   let organizationId: string;
   let userId: string;
   try {
@@ -609,7 +477,7 @@ export async function saveHvacEstimate(raw: unknown): Promise<{ ok: true; id: st
     await trail(row.id, false);
     return { ok: true, id: row.id };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The HVAC tables aren't in this database yet — run `prisma db push` to keep estimates." : failed("save", err) };
+    return { ok: false, error: missingTable(err) ? NOT_SET_UP : failed("save", err) };
   }
 }
 
@@ -617,11 +485,14 @@ export async function listHvacEstimates(): Promise<HvacEstimateSummary[]> {
   const { organizationId } = await requireEstimatorOrManager();
   await requirePage(organizationId, "hvac-estimator");
   try {
-    const rows = await db.hvacEstimate.findMany({ where: { organizationId }, orderBy: { createdAt: "desc" }, take: 12, select: { id: true, address: true, status: true, subtotal: true, createdAt: true, draftJson: true, sizedTons: true, jobKind: true, actualJson: true, permitJson: true, approvedReportUrl: true } });
+    const rows = await db.hvacEstimate.findMany({ where: { organizationId }, orderBy: { createdAt: "desc" }, take: 12, select: { id: true, address: true, status: true, subtotal: true, createdAt: true, draftJson: true, sizedTons: true, jobKind: true, actualJson: true, permitJson: true, approvedReportUrl: true, proposalId: true } });
+    // A deleted proposal leaves its id behind on the estimate: only the ones still in this company get a link.
+    const linked = rows.map((r) => r.proposalId).filter((x): x is string => !!x);
+    const alive = new Set(linked.length ? (await db.proposal.findMany({ where: { organizationId, id: { in: linked } }, select: { id: true } })).map((p) => p.id) : []);
     return rows.map((r) => {
       const title = String(parseJson<{ title?: string }>(r.draftJson)?.title ?? "");
       const permit = parseJson<HvacPermit>(r.permitJson);
-      return { id: r.id, address: r.address, status: r.status, subtotal: r.subtotal, createdAt: r.createdAt.toISOString(), title, sizedTons: r.sizedTons, jobKind: r.jobKind, actual: parseJson<HvacActual>(r.actualJson), permit: r.approvedReportUrl ? "attached" : permit ? "requested" : "none", approvedReportUrl: r.approvedReportUrl };
+      return { id: r.id, address: r.address, status: r.status, subtotal: r.subtotal, createdAt: r.createdAt.toISOString(), title, sizedTons: r.sizedTons, jobKind: r.jobKind, actual: parseJson<HvacActual>(r.actualJson), permit: r.approvedReportUrl ? "attached" : permit ? "requested" : "none", approvedReportUrl: r.approvedReportUrl, proposalId: r.proposalId && alive.has(r.proposalId) ? r.proposalId : null };
     });
   } catch {
     return [];
@@ -645,7 +516,7 @@ const actualSchema = z.object({ tons: z.number().min(0.5).max(40).optional(), pr
 /** Record what was actually quoted or installed for a saved estimate. */
 export async function recordHvacActual(raw: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
   const parsed = z.object({ estimateId: z.string(), actual: actualSchema }).safeParse(raw);
-  if (!parsed.success) return { ok: false, error: "Invalid actuals" };
+  if (!parsed.success) return { ok: false, error: "Check the size and the price you typed, then try again." };
   const { organizationId } = await requireEstimatorOrManager();
   await requirePage(organizationId, "hvac-estimator");
   const a = parsed.data.actual;
@@ -654,7 +525,7 @@ export async function recordHvacActual(raw: unknown): Promise<{ ok: true } | { o
     const n = await db.hvacEstimate.updateMany({ where: { id: parsed.data.estimateId, organizationId }, data: { actualJson: JSON.stringify({ ...a, recordedAt: new Date().toISOString() }) } });
     return n.count ? { ok: true } : { ok: false, error: "That estimate isn't here any more." };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The HVAC tables aren't in this database yet." : failed("record the actuals", err) };
+    return { ok: false, error: missingTable(err) ? NOT_SET_UP : failed("record what you quoted", err) };
   }
 }
 
@@ -668,18 +539,18 @@ export async function hvacPermitStatus(): Promise<{ enabled: boolean }> {
 /** Create the Cool Calc project and system for a saved estimate (once), so
  *  the contractor finishes the envelope in Cool Calc and the report can be
  *  pulled back. Idempotent: a second call answers the existing ids. */
-export async function requestHvacPermitReport(raw: unknown): Promise<{ ok: true; permit: HvacPermit; appUrl: string } | { ok: false; error: string }> {
+export async function requestHvacPermitReport(raw: unknown): Promise<{ ok: true; permit: HvacPermit; appUrl: string } | Fail> {
   const parsed = z.object({ estimateId: z.string() }).safeParse(raw);
   if (!parsed.success) return { ok: false, error: "Save the estimate first." };
   const { organizationId } = await requireEstimatorOrManager();
   await requirePage(organizationId, "hvac-estimator");
   const cfg = coolCalcConfig();
-  if (!cfg) return { ok: false, error: "Cool Calc isn't connected — set COOLCALC_CLIENT_ID, COOLCALC_API_KEY and COOLCALC_DEALER_ID on the server." };
+  if (!cfg) return { ok: false, error: "Ordering a Manual J report isn't turned on for this account yet — paste a report link instead, or contact support." };
   let row: { id: string; address: string; state: string | null; county: string | null; draftJson: string; permitJson: string | null; engineJson: string } | null;
   try {
     row = await db.hvacEstimate.findFirst({ where: { id: parsed.data.estimateId, organizationId }, select: { id: true, address: true, state: true, county: true, draftJson: true, permitJson: true, engineJson: true } });
   } catch {
-    return { ok: false, error: "The HVAC tables aren't in this database yet." };
+    return { ok: false, error: NOT_SET_UP };
   }
   if (!row) return { ok: false, error: "That estimate isn't here any more." };
   const existing = parseJson<HvacPermit>(row.permitJson);
@@ -688,6 +559,10 @@ export async function requestHvacPermitReport(raw: unknown): Promise<{ ok: true;
   // THE CEILINGS (lib/paidCaps, 2026-10-12): a new report is a paid credit —
   // 20 an hour and 30 a day per company; the answer above (a report already
   // made) is free and never counted. A refusal is said, not thrown.
+  // THE PLAN'S MONTH first (owner, 2026-10-26 — audit §1): a new report is one
+  // of the plan's manualJReports; the plan dialog says so.
+  const spent = await limitBlocked(organizationId, ["manualJReports"]);
+  if (spent) return spent;
   const cap = await takeHvacReportCap(organizationId);
   if (!cap.ok) return cap;
   // A new system is a Cool Calc report credit: the card-less trial's own
@@ -717,7 +592,7 @@ export async function requestHvacPermitReport(raw: unknown): Promise<{ ok: true;
  *  contractor pastes. */
 export async function attachHvacPermitReport(raw: unknown): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
   const parsed = z.object({ estimateId: z.string(), url: z.string().max(1000).optional() }).safeParse(raw);
-  if (!parsed.success) return { ok: false, error: "Invalid request" };
+  if (!parsed.success) return { ok: false, error: "That report link couldn't be attached — check it and try again." };
   const { organizationId } = await requireEstimatorOrManager();
   await requirePage(organizationId, "hvac-estimator");
   let url = parsed.data.url?.trim() ?? "";
@@ -733,7 +608,7 @@ export async function attachHvacPermitReport(raw: unknown): Promise<{ ok: true; 
     await db.hvacEstimate.update({ where: { id: row.id }, data: { approvedReportUrl: url, permitJson: permit ? JSON.stringify({ ...permit, attachedAt: new Date().toISOString() }) : row.permitJson } });
     return { ok: true, url };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The HVAC tables aren't in this database yet." : failed("attach the report", err) };
+    return { ok: false, error: missingTable(err) ? NOT_SET_UP : failed("attach the report", err) };
   }
 }
 
@@ -744,139 +619,32 @@ export async function getHvacEstimate(id: string): Promise<{ ok: true; row: { id
     const r = await db.hvacEstimate.findFirst({ where: { id, organizationId } });
     if (!r) return { ok: false, error: "That estimate isn't here any more." };
     const draft = draftSchema.safeParse(JSON.parse(r.draftJson));
-    if (!draft.success) return { ok: false, error: "That estimate's draft no longer validates." };
-    return { ok: true, row: { id: r.id, address: r.address, status: r.status, siteFacts: JSON.parse(r.siteFactsJson), model: JSON.parse(r.modelJson), engine: JSON.parse(r.engineJson), draft: draft.data, proposalId: r.proposalId, approvedReportUrl: r.approvedReportUrl, permit: parseJson<HvacPermit>(r.permitJson), actual: parseJson<HvacActual>(r.actualJson) } };
+    if (!draft.success) return { ok: false, error: "That estimate was saved in an older format and can't be reopened here — contact support if you need it." };
+    // The proposal this estimate was converted into, only while it still exists: the page offers "Open the
+    // proposal" on it, and a link to a proposal since deleted would open an empty builder.
+    const proposalId = r.proposalId ? ((await db.proposal.findFirst({ where: { id: r.proposalId, organizationId }, select: { id: true } }).catch(() => null))?.id ?? null) : null;
+    return { ok: true, row: { id: r.id, address: r.address, status: r.status, siteFacts: JSON.parse(r.siteFactsJson), model: JSON.parse(r.modelJson), engine: JSON.parse(r.engineJson), draft: draft.data, proposalId, approvedReportUrl: r.approvedReportUrl, permit: parseJson<HvacPermit>(r.permitJson), actual: parseJson<HvacActual>(r.actualJson) } };
   } catch {
-    return { ok: false, error: "The HVAC tables aren't in this database yet." };
+    return { ok: false, error: NOT_SET_UP };
   }
 }
 
 // ── convert ─────────────────────────────────────────────────────────────────
 
-function unitToType(unit: string | undefined): string {
-  const u = (unit ?? "").trim().toLowerCase();
-  if (!u) return "UNIT";
-  if (/sq\.?\s*ft|sqft|square\s*f(ee|oo)?t|\bsf\b/.test(u)) return "SQFT";
-  if (/lin|\bln\b|\blf\b|\bft\b|f(ee|oo)t/.test(u)) return "LINEAR_FT";
-  if (/hour|\bhrs?\b/.test(u)) return "HOUR";
-  if (/lot|lump|allowance|flat|fixed|\bjob\b/.test(u)) return "LUMP_SUM";
-  return "UNIT";
-}
 
-const convertSchema = z.object({
-  estimateId: z.string().optional().nullable(),
-  /** The job address; the saved estimate's own wins when there is one. */
-  address: z.string().max(300).optional(),
-  /** Set when the estimate carries an approved report; one sentence in the scope. */
-  permitNote: z.string().max(300).optional(),
-  title: z.string().min(1).max(200),
-  scope: z.string().max(6000).optional(),
-  materials: z.array(lineSchema).max(80),
-  labor: z.array(lineSchema).max(80),
-  clientId: z.string().optional().nullable(),
-  inventoryLinked: z.boolean().optional().nullable(),
-});
-
-/** The roof estimator's convert, line for line: proposal + line items + the
- *  30/70 schedule + the activity row. Assumptions stay on the estimate. */
+// The schema and the proposal itself live in lib/hvac/proposalWrite (2026-11-05), shared with the AI Operator.
 export async function convertHvacEstimateToProposal(raw: unknown): Promise<{ id: string }> {
   const { organizationId, user, role } = await requireEstimatorOrManager();
   await requirePage(organizationId, "hvac-estimator");
   await enforcePlanLimit(organizationId, "proposalsCreated");
-  const data = convertSchema.parse(raw);
+  const data = hvacConvertSchema.parse(raw);
   // Converted without a saved estimate, this is a new HVAC estimate all the
   // same — the plan's HVAC meter applies (the client saves first, so this is
   // the backstop).
   if (!data.estimateId) await enforcePlanLimit(organizationId, "hvacEstimates");
-
-  const named = data.clientId
-    ? ((await db.client.findFirst({ where: { id: data.clientId, organizationId }, select: { id: true } }))?.id ?? null)
-    : null;
-  // Started from a project or a client's page, the picker recorded where this
-  // estimate files (lib/filingContext); an explicit client still wins. Started
-  // from a lead, the filing carries the lead: its client, and its scope as the
-  // proposal's overview beside the HVAC scope written here.
+  // Started from a project, a client's page or a lead, the picker recorded where this estimate files (lib/filingContext).
   const filing = await readFilingContext(organizationId);
-  const clientId = named ?? (await filedClientId(organizationId, role, filing));
-  const projectId = filing?.projectId ?? null;
-  const text = leadProposalText(filing?.lead ?? null, [data.scope ?? "", data.permitNote ?? ""].filter(Boolean).join("\n\n"));
-
-  const lines = [
-    ...data.materials.map((l) => ({ name: l.name, measurementType: unitToType(l.unit), quantity: l.quantity, unitPrice: l.unitPrice, materialCost: l.unitPrice, laborCost: 0, total: l.quantity * l.unitPrice })),
-    ...data.labor.map((l) => ({ name: l.name, measurementType: unitToType(l.unit), quantity: l.quantity, unitPrice: l.unitPrice, materialCost: 0, laborCost: l.unitPrice, total: l.quantity * l.unitPrice })),
-  ];
-  const subtotal = lines.reduce((a, l) => a + l.total, 0);
-  // The job address and the state's sales tax, the way the other estimators'
-  // converts write them (review, 2026-09-17: the proposal used to land with
-  // no address and taxRate 0, so a Texas job carried no tax).
-  let address = data.address?.trim() || null;
-  let stateHint: string | null = null;
-  if (data.estimateId) {
-    const saved = await db.hvacEstimate.findFirst({ where: { id: data.estimateId, organizationId }, select: { address: true, state: true, modelJson: true } }).catch(() => null);
-    if (saved) { address = saved.address || address; stateHint = saved.state; }
-  }
-  const org = await db.organization.findUnique({ where: { id: organizationId }, select: { defaultTaxRate: true } });
-  const taxRate = stateTaxRate(stateFromAddress(address) ?? stateHint) ?? org?.defaultTaxRate ?? 0;
-  const taxTotal = subtotal * taxRate;
-
-  const proposal = await db.proposal.create({
-    data: {
-      // The trade board lists it and its materials count against the hvac stock (2026-09-20).
-      trade: "hvac",
-      publicId: randomUUID(),
-      organizationId,
-      ownerId: user.id,
-      clientId,
-      projectId,
-      title: data.title,
-      scopeOfWork: text.scopeOfWork,
-      description: text.overview,
-      address,
-      status: ProposalStatus.DRAFT,
-      subtotal,
-      taxRate,
-      taxTotal,
-      total: subtotal + taxTotal,
-      validUntil: new Date(Date.now() + 1000 * 60 * 60 * 24 * 14),
-      lineItems: { create: lines.map((l, i) => ({ ...l, position: i })) },
-      installments: {
-        create: [
-          { label: "Deposit", amount: 30, isPercent: true, position: 0 },
-          { label: "Completion", amount: 70, isPercent: true, position: 1 },
-        ],
-      },
-    },
-  });
-  // A member client (2026-09-22): the plan's discount rides on the new proposal (lib/servicePlanBook).
-  await applyMemberDiscount(proposal.id).catch(() => {});
-  // The estimate's existing system goes on the client's record (2026-09-23) —
-  // the next service visit and the tune-up report know what is there.
-  if (clientId && data.estimateId) {
-    try {
-      const row = await db.hvacEstimate.findFirst({ where: { id: data.estimateId, organizationId }, select: { modelJson: true } });
-      const existing = row ? (JSON.parse(row.modelJson) as { existing?: { kind?: string; tons?: number; fuel?: string; refrigerant?: string; yearMade?: number } }).existing : null;
-      await fileEquipmentFromModel(organizationId, clientId, existing);
-    } catch {
-      /* the proposal stands without the unit on file */
-    }
-  }
-  // The connect-or-not choice, when one was made (lib/inventoryPick; null = the company's default).
-  await recordInventoryLink(organizationId, proposal.id, data.inventoryLinked, user.id);
-
-  if (data.estimateId) {
-    try {
-      await db.hvacEstimate.updateMany({ where: { id: data.estimateId, organizationId }, data: { status: "converted", proposalId: proposal.id } });
-    } catch {
-      /* table not pushed yet */
-    }
-  }
-
-  await db.activityEvent.create({
-    data: { organizationId, actorId: user.id, proposalId: proposal.id, kind: "CREATED", summary: `Converted HVAC estimate to proposal "${proposal.title}"` },
-  });
-
+  const id = await writeHvacProposal({ organizationId, userId: user.id, role }, data, filing);
   if (filing) await clearFilingContext();
-  if (projectId) revalidatePath(`/dashboard/projects/${projectId}`);
-  revalidatePath("/dashboard/proposals");
-  return { id: proposal.id };
+  return { id };
 }

@@ -26,14 +26,19 @@ import { mediaOf } from "@/lib/jobMediaShared";
 import { storageMode } from "@/lib/media/privateStore";
 import { mediaHref } from "@/lib/media/signedLink";
 import { loadCrewBoard } from "@/components/v3/crew-board/crew-board-load";
-import { contractTotal } from "@/lib/contractTotal";
+import { contractRevenue, contractTotal } from "@/lib/contractTotal";
+import { projectMoney } from "@/lib/projectMoney";
 import { crewTotals, jobMoney } from "@/lib/jobCosting";
+import { repairFactsFor } from "@/lib/repairs/server";
+import { callFirstWords } from "@/lib/proposalRow/shared";
 import { jobCostOf, type JobCost } from "@/lib/jobCost";
 import { isTradeId, pickList } from "@/lib/inventory";
 import { inventoryLinkOf, linkedTradeOf } from "@/lib/inventoryPick";
 import { stockItemsOf } from "@/lib/inventoryPolicy";
 import { explodeLines } from "@/lib/inventoryBom";
+import { savedTakeoffsFor } from "@/lib/fence/savedTakeoffServer";
 import { actorsOf } from "@/lib/activityLog";
+import { fieldOf } from "@/lib/crewField/server";
 import {
   STATUS_TO_KEY,
   type JdAssignState,
@@ -51,55 +56,80 @@ import {
   type JdWorkerOption,
   type JobDetailRecord,
 } from "./job-detail-data";
+import { isPageLocked } from "@/lib/customPageAccess";
+import { wallInstant, wallParts, zoneName } from "@/lib/companyClock";
+import { DEFAULT_TIMEZONE } from "@/lib/usTimezone";
 
 const MONTHS = [
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/** "Aug 11" */
-function day(d: Date): string {
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+// ON THE COMPANY'S CLOCK (audit brief 05, CAL-001, 2026-11-30). These ran on the server's own clock — UTC on the
+// live site — so a roof dispatch the Calendar drew at 9:30 AM read 5:30 PM here, and a 5:15 PM deck install read
+// 1:15 AM the next day; "Add to schedule" on a job with no dates booked tomorrow 9:00–2:00 UTC (1:00–6:00 AM in
+// California). Every day and time on this page is now read on the company's clock (Organization.timezone), and the
+// dispatch lines say which clock that is. The stored instants never change.
+type Clock = { tz: string; zone: string; day(d: Date): string; dayYear(d: Date): string; clock(d: Date): string; sameDay(a: Date, b: Date): boolean; month(d: Date): number; date(d: Date): number };
+function clockOn(tz: string): Clock {
+  const at = (d: Date) => wallParts(d, tz);
+  const day = (d: Date) => {
+    const p = at(d);
+    return `${MONTHS[p.m - 1]} ${p.d}`;
+  };
+  return {
+    tz,
+    zone: zoneName(tz),
+    /** "Aug 11" */
+    day,
+    /** "Aug 11, 2026" */
+    dayYear: (d) => `${day(d)}, ${at(d).y}`,
+    /** "7:00 AM" */
+    clock: (d) => {
+      const { h, min } = at(d);
+      const ampm = h < 12 ? "AM" : "PM";
+      const h12 = h % 12 === 0 ? 12 : h % 12;
+      return `${h12}:${String(min).padStart(2, "0")} ${ampm}`;
+    },
+    sameDay: (a, b) => {
+      const x = at(a);
+      const y = at(b);
+      return x.y === y.y && x.m === y.m && x.d === y.d;
+    },
+    month: (d) => at(d).m,
+    date: (d) => at(d).d,
+  };
 }
-/** "Aug 11, 2026" */
-function dayYear(d: Date): string {
-  return `${day(d)}, ${d.getFullYear()}`;
-}
-/** "7:00 AM" */
-function clock(d: Date): string {
-  const h = d.getHours();
-  const m = d.getMinutes();
-  const ampm = h < 12 ? "AM" : "PM";
-  const h12 = h % 12 === 0 ? 12 : h % 12;
-  return `${h12}:${String(m).padStart(2, "0")} ${ampm}`;
-}
-function sameDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  );
+/** The company's zone; an unreadable one falls back to the zone every company starts on. */
+async function companyClock(organizationId: string): Promise<Clock> {
+  const org = await db.organization.findUnique({ where: { id: organizationId }, select: { timezone: true } }).catch(() => null);
+  const tz = org?.timezone?.trim() || DEFAULT_TIMEZONE;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return clockOn(tz);
+  } catch {
+    return clockOn(DEFAULT_TIMEZONE);
+  }
 }
 
 /** Page head: the job's own span. */
-function headDates(startsAt: Date | null, endsAt: Date | null): string {
-  if (!startsAt && !endsAt) return "Unscheduled";
-  if (startsAt && endsAt && !sameDay(startsAt, endsAt)) {
-    return `${day(startsAt)} → ${dayYear(endsAt)}`;
+function headDates(c: Clock, startsAt: Date | null, endsAt: Date | null): string {
+  if (!startsAt && !endsAt) return "No dates yet";
+  if (startsAt && endsAt && !c.sameDay(startsAt, endsAt)) {
+    return `${c.day(startsAt)} → ${c.dayYear(endsAt)}`;
   }
   const only = (startsAt ?? endsAt)!;
-  return dayYear(only);
+  return c.dayYear(only);
 }
 
 /** Overview's Dates cell — the same span, terser ("Aug 11 → 14"). */
-function fieldDates(startsAt: Date | null, endsAt: Date | null): string {
+function fieldDates(c: Clock, startsAt: Date | null, endsAt: Date | null): string {
   if (!startsAt && !endsAt) return "—";
-  if (startsAt && endsAt && !sameDay(startsAt, endsAt)) {
-    const tail =
-      startsAt.getMonth() === endsAt.getMonth() ? String(endsAt.getDate()) : day(endsAt);
-    return `${day(startsAt)} → ${tail}`;
+  if (startsAt && endsAt && !c.sameDay(startsAt, endsAt)) {
+    const tail = c.month(startsAt) === c.month(endsAt) ? String(c.date(endsAt)) : c.day(endsAt);
+    return `${c.day(startsAt)} → ${tail}`;
   }
-  return day((startsAt ?? endsAt)!);
+  return c.day((startsAt ?? endsAt)!);
 }
 
 /** WorkerProfile.specialties is a JSON array in a TEXT column. */
@@ -129,7 +159,7 @@ function telHref(phone: string | null): string | null {
  * 9:00–2:00, which is the span `scheduleJobFromTray` has always used for a job
  * dropped on the calendar with no time of its own.
  */
-function bookingWindow(startsAt: Date | null, endsAt: Date | null): JdBooking {
+function bookingWindow(c: Clock, startsAt: Date | null, endsAt: Date | null): JdBooking {
   const now = new Date();
   let start: Date;
   let end: Date;
@@ -140,30 +170,30 @@ function bookingWindow(startsAt: Date | null, endsAt: Date | null): JdBooking {
         ? new Date(endsAt)
         : new Date(start.getTime() + 4 * 60 * 60 * 1000);
   } else {
-    start = new Date(now);
-    start.setDate(start.getDate() + 1);
-    start.setHours(9, 0, 0, 0);
-    end = new Date(start);
-    end.setHours(14, 0, 0, 0);
+    // Tomorrow 9:00–2:00 on the company's clock (it was the server's: 9:00 UTC).
+    const today = wallParts(now, c.tz);
+    const tomorrow = new Date(Date.UTC(today.y, today.m - 1, today.d + 1));
+    const [y, m, d] = [tomorrow.getUTCFullYear(), tomorrow.getUTCMonth() + 1, tomorrow.getUTCDate()];
+    start = wallInstant(y, m, d, 9, 0, c.tz);
+    end = wallInstant(y, m, d, 14, 0, c.tz);
   }
-  const span = sameDay(start, end)
-    ? `${day(start)} · ${clock(start)} – ${clock(end)}`
-    : `${day(start)} ${clock(start)} → ${day(end)} ${clock(end)}`;
+  const span = c.sameDay(start, end)
+    ? `${c.day(start)} · ${c.clock(start)} – ${c.clock(end)}`
+    : `${c.day(start)} ${c.clock(start)} → ${c.day(end)} ${c.clock(end)}`;
   return { startsAtISO: start.toISOString(), endsAtISO: end.toISOString(), label: span };
 }
 
 /** One event's date line — "Aug 11 · 7:00 AM". */
-function eventWhen(startsAt: Date): string {
-  return `${day(startsAt)} · ${clock(startsAt)}`;
+function eventWhen(c: Clock, startsAt: Date): string {
+  return `${c.day(startsAt)} · ${c.clock(startsAt)}`;
 }
 
 /** Its second line: the author's note if there is one, else the span. */
-function eventMeta(startsAt: Date, endsAt: Date, notes: string | null): string | null {
+function eventMeta(c: Clock, startsAt: Date, endsAt: Date, notes: string | null): string | null {
   const trimmed = notes?.trim();
-  if (trimmed) return trimmed;
-  return sameDay(startsAt, endsAt)
-    ? `until ${clock(endsAt)}`
-    : `until ${day(endsAt)} · ${clock(endsAt)}`;
+  const until = c.sameDay(startsAt, endsAt) ? `until ${c.clock(endsAt)}` : `until ${c.day(endsAt)} · ${c.clock(endsAt)}`;
+  // The span and its clock, always: the note used to replace them, and the line named no zone at all.
+  return [`${until} ${c.zone}`, trimmed].filter(Boolean).join(" · ");
 }
 
 /**
@@ -177,11 +207,18 @@ function eventMeta(startsAt: Date, endsAt: Date, notes: string | null): string |
  * Also hands back who touched each photo / expense, when a row named one
  * (`meta.photoId` / `meta.expenseId`), so the lists can stamp "by <mark>".
  */
+/** Activity the crew's job page never shows: money, and the office's mail to the client. */
+const CREW_HIDDEN_KINDS = [
+  "EXPENSE", "PAY", "PAID", "EMAIL", "PAYMENT_RECEIVED", "PAYMENT_REFUNDED", "PAYMENT_MARKED", "PAYMENT_UNMARKED",
+  "PAYMENT_ALERT", "PAYMENT_CONNECTED", "PAYMENT_DISCONNECTED", "FINANCING_LOAN", "FINANCING_LEAD", "FINANCING_ACCOUNT",
+];
+
 async function trailFor(
   organizationId: string,
   jobId: string,
   proposalId: string | null,
   opts: { noMoney: boolean },
+  clk: Clock,
 ): Promise<{ rows: JdTrailRow[]; photoBy: Map<string, JdWho>; expenseBy: Map<string, JdWho> }> {
   const photoBy = new Map<string, JdWho>();
   const expenseBy = new Map<string, JdWho>();
@@ -191,7 +228,10 @@ async function trailFor(
         where: {
           organizationId,
           OR: [{ meta: { contains: `"jobId":"${jobId}"` } }, ...(proposalId ? [{ proposalId }] : [])],
-          ...(opts.noMoney ? { kind: { notIn: ["EXPENSE", "PAY"] } } : {}),
+          // The crew's copy carries no money (2026-11-06: the crew's job page listed "$10,872.68 received" and the
+          // invoice mail — only EXPENSE and PAY were held back): no payment, invoice-mail or financing row, and no
+          // row whose sentence names a dollar figure.
+          ...(opts.noMoney ? { kind: { notIn: CREW_HIDDEN_KINDS }, NOT: { summary: { contains: "$" } } } : {}),
         },
         orderBy: { createdAt: "desc" },
         take: 40,
@@ -210,7 +250,7 @@ async function trailFor(
           /* a row without readable meta is still a row */
         }
       }
-      return { id: e.id, kind: e.kind, summary: e.summary, at: eventWhen(e.createdAt), who };
+      return { id: e.id, kind: e.kind, summary: e.summary, at: eventWhen(clk, e.createdAt), who };
     });
     return { rows, photoBy, expenseBy };
   } catch {
@@ -270,6 +310,16 @@ const CHANGE_STATE: Record<string, JdChange["state"]> = {
   VOID: "void",
 };
 
+/** "Call Nelly first · (425) 555-0101" when the office set it on the job's proposal (2026-11-10, part 4): the crew
+ *  calls the rep before starting. Both the office's record and the crew's carry it. */
+async function callFirstOf(organizationId: string, proposalId: string | null): Promise<string | null> {
+  if (!proposalId) return null;
+  const p = await db.proposal.findFirst({ where: { id: proposalId, organizationId, callRepFirst: true }, select: { owner: { select: { id: true, name: true, phone: true } } } });
+  if (!p?.owner) return null;
+  const wp = await db.workerProfile.findFirst({ where: { organizationId, userId: p.owner.id }, select: { phone: true } });
+  return callFirstWords({ name: p.owner.name, phone: wp?.phone ?? p.owner.phone ?? null });
+}
+
 /**
  * The job behind `[id]`, scoped to the caller's org, shaped for the page.
  * Returns null when the id resolves to nothing this org owns — the page turns
@@ -294,17 +344,19 @@ export async function loadJobDetail(
     where: { id },
     include: {
       client: true,
+      project: { select: { id: true, name: true } },
       proposal: {
         select: {
           id: true,
           title: true,
           total: true,
-          // The job's money card: the estimate's own cost side and what the
-          // client has actually paid (lib/jobCosting).
+          taxTotal: true,
+          // The job's money card: the lines' material / labor split and what
+          // the client has actually paid, less refunds (lib/jobCosting).
           trade: true,
           description: true,
           lineItems: { select: { name: true, measurementType: true, quantity: true, materialCost: true, laborCost: true } },
-          payments: { where: { status: "PAID" }, select: { amount: true } },
+          payments: { where: { status: { in: ["PAID", "PARTIAL", "PARTIALLY_REFUNDED"] } }, select: { amount: true, refundedAmount: true } },
           changeOrders: { orderBy: { createdAt: "asc" } },
         },
       },
@@ -323,6 +375,7 @@ export async function loadJobDetail(
     },
   });
   if (!job || job.organizationId !== organizationId) return null;
+  const clk = await companyClock(organizationId);
 
   // The assign control's candidates: the org's roster minus whoever is already
   // on this job. A worker who DECLINED the org invite is not on the team, so
@@ -345,8 +398,8 @@ export async function loadJobDetail(
   const events: JdEvent[] = job.events.map((e) => ({
     id: e.id,
     title: e.title,
-    when: eventWhen(e.startsAt),
-    meta: eventMeta(e.startsAt, e.endsAt, e.notes),
+    when: eventWhen(clk, e.startsAt),
+    meta: eventMeta(clk, e.startsAt, e.endsAt, e.notes),
   }));
 
   const crew: JdCrew[] = job.assignments.map((a) => ({
@@ -365,24 +418,36 @@ export async function loadJobDetail(
   }));
 
   // THE JOB'S OWN MONEY (2026-09-20). Every figure is already on this record:
-  // the contract is the proposal plus its approved change orders, the planned
-  // cost is the estimate's material and labor COST columns, and the actual
-  // cost is the crew's pay plus the booked receipts (lib/jobCosting).
+  // the contract is the proposal plus its approved change orders, and the
+  // actual cost is the crew's pay plus the booked receipts (lib/jobCosting).
   // The booked cost is lib/jobCost's — the ONE function Financials' "Cost by
   // job" reads too (stage D), so the two agree to the cent: crew pay, approved
   // receipts, and stock issued to the job at the movements' prices.
+  // The profit is worked before sales tax, and the plan is NOT the lines'
+  // material / labor columns — the builder splits the price there, not the
+  // cost (2026-11-04). A project's job is planned at the project's own cost
+  // share (its cost budget ÷ what its proposals price — lib/projectMoney), so
+  // the job and its project tell one story; any other job has no plan.
   const cost = await jobCostOf(organizationId, job.id);
+  const revenue = job.proposal ? contractRevenue(job.proposal.total, job.proposal.taxTotal, job.proposal.changeOrders) : 0;
+  const share = job.projectId ? ((await projectMoney(organizationId, [job.projectId])).get(job.projectId)?.costShare ?? null) : null;
   const m = jobMoney({
     contract: job.proposal ? contractTotal(job.proposal.total, job.proposal.changeOrders) : 0,
-    collected: job.proposal ? job.proposal.payments.reduce((a, p) => a + p.amount, 0) : 0,
+    revenue,
+    collected: job.proposal ? job.proposal.payments.reduce((a, p) => a + Math.max(0, p.amount - (p.refundedAmount ?? 0)), 0) : 0,
     lines: job.proposal?.lineItems ?? [],
+    plannedCost: share != null ? revenue * share : 0,
     crewPay: [cost.crew],
     expenses: [cost.receipts],
     pendingExpenses: [cost.receiptsPending],
     stock: cost.stock,
+    repairs: cost.repairs,
   });
   const money: JdMoney = {
     contract: m.contract,
+    revenue: m.revenue,
+    salesTax: m.salesTax,
+    planFrom: share != null ? "project" : null,
     collected: m.collected,
     outstanding: m.outstanding,
     plannedCost: m.planned.total,
@@ -391,9 +456,12 @@ export async function loadJobDetail(
     expenses: m.expenses,
     expensesPending: m.expensesPending,
     stock: m.stock,
+    repairs: m.repairs,
+    repairsCount: cost.repairsCount,
     stockUnpriced: cost.unpriced,
     cost: m.cost,
     costIsPlanned: m.costIsPlanned,
+    costKnown: m.costKnown,
     profit: m.profit,
     marginPct: m.marginPct,
     plannedProfit: m.plannedProfit,
@@ -403,7 +471,7 @@ export async function loadJobDetail(
   // proposal is placed by its materials or title (lib/inventoryPick).
   const linkChoice = job.proposalId ? ((await inventoryLinkOf(organizationId, [job.proposalId])).get(job.proposalId) ?? null) : null;
   const pickTrade = job.proposal ? linkedTradeOf({ ...job.proposal, inventoryLinked: linkChoice, lineItems: job.proposal.lineItems.filter((l) => l.materialCost > 0) }) : null;
-  const pick = await pickFor(organizationId, pickTrade, job.proposal?.lineItems.filter((l) => l.materialCost > 0) ?? []);
+  const pick = await pickFor(organizationId, pickTrade, job.proposal?.lineItems.filter((l) => l.materialCost > 0) ?? [], job.proposalId);
 
   // A change order amends the proposal (the contract) or, legacy, the job
   // itself; the job page shows both sets as one list, oldest first.
@@ -417,14 +485,14 @@ export async function loadJobDetail(
     title: c.title,
     meta:
       (c.reason ?? c.description)?.trim() ||
-      (c.status === "APPROVED" && c.approvedName ? `approved by ${c.approvedName}` : `logged ${day(c.createdAt)}`),
+      (c.status === "APPROVED" && c.approvedName ? `approved by ${c.approvedName}` : `logged ${clk.day(c.createdAt)}`),
     // Tax-inclusive when itemized; the legacy signed amount otherwise.
     amount: c.total ?? c.amount,
     state: CHANGE_STATE[c.status] ?? "draft",
     publicToken: c.publicToken,
   }));
 
-  const trail = await trailFor(organizationId, job.id, job.proposalId, { noMoney: false });
+  const trail = await trailFor(organizationId, job.id, job.proposalId, { noMoney: false }, clk);
 
   const photos: JdPhoto[] = job.photos.map((p) => ({
     id: p.id,
@@ -432,14 +500,14 @@ export async function loadJobDetail(
     url: mediaHref(p.url) ?? p.url,
     kind: p.kind ? p.kind.charAt(0) + p.kind.slice(1).toLowerCase() : "Photo",
     media: mediaOf(p).media,
-    caption: p.caption?.trim() || `Added ${day(p.createdAt)}`,
+    caption: p.caption?.trim() || `Added ${clk.day(p.createdAt)}`,
     by: trail.photoBy.get(p.id) ?? null,
   }));
 
   const expenses: JdExpense[] = job.expenses.map((e) => ({
     id: e.id,
     vendor: e.category,
-    meta: e.note?.trim() || `logged ${day(e.createdAt)}`,
+    meta: e.note?.trim() || `logged ${clk.day(e.createdAt)}`,
     amount: e.amount,
     status: e.status,
     paidBy: e.paidBy,
@@ -457,8 +525,9 @@ export async function loadJobDetail(
     id: job.id,
     title: job.title,
     status: STATUS_TO_KEY[job.status] ?? "sch",
-    dates: headDates(job.startsAt, job.endsAt),
-    fieldDates: fieldDates(job.startsAt, job.endsAt),
+    dates: headDates(clk, job.startsAt, job.endsAt),
+    undated: !job.startsAt && !job.endsAt,
+    fieldDates: fieldDates(clk, job.startsAt, job.endsAt),
     clientName: job.client?.name ?? null,
     scopeOfWork: job.scopeOfWork?.trim() || null,
     notes: job.notes?.trim() || null,
@@ -474,9 +543,12 @@ export async function loadJobDetail(
     // `Job.proposalId` decides the whole proposal section. The include above
     // resolves it to a row; a dangling id (proposal deleted) reads as no
     // proposal, which is the honest answer — there is nothing to open.
+    // The button shows what the client owes now — with the approved change
+    // orders, as the money card does (2026-11-04).
     proposal: job.proposal
-      ? { id: job.proposal.id, title: job.proposal.title, total: job.proposal.total }
+      ? { id: job.proposal.id, title: job.proposal.title, total: contractTotal(job.proposal.total, job.proposal.changeOrders) }
       : null,
+    project: job.project ? { id: job.project.id, name: job.project.name } : null,
     // Both worker-edition affordances. The office record is unchanged: it has
     // "Add to schedule", which books the CREW, and a desk.
     directionsUrl: null,
@@ -495,7 +567,7 @@ export async function loadJobDetail(
     loadedAt: job.materialsLoadedAt ? job.materialsLoadedAt.toISOString() : null,
     picked: pickedRows(cost),
     roster,
-    booking: bookingWindow(job.startsAt, job.endsAt),
+    booking: bookingWindow(clk, job.startsAt, job.endsAt),
     canWrite: isOwnerOrManager(role),
     canPhotos: isOwnerOrManager(role),
     viewer: "manager",
@@ -507,6 +579,10 @@ export async function loadJobDetail(
     door: { kind: "session" },
     chrome: "dashboard",
     portal: null,
+    field: (await isPageLocked(organizationId, "crew-field")) ? null : await fieldOf(organizationId, job.id, { workerId: null, office: !isLimitedRole(role) }),
+    callFirst: await callFirstOf(organizationId, job.proposalId),
+    // What this repair is, and this job's come-backs (2026-11-09) — the office's; a sales seat reads no money.
+    ...(isOwnerOrManager(role) ? await repairFactsFor(organizationId, job.id) : {}),
   };
 }
 
@@ -557,6 +633,7 @@ async function loadWorkerScoped(
     },
   });
   if (!job) return null;
+  const clk = await companyClock(organizationId);
 
   const addressLine =
     [job.client?.address, job.client?.city, job.client?.state, job.client?.zip]
@@ -567,8 +644,8 @@ async function loadWorkerScoped(
   const events: JdEvent[] = job.events.map((e) => ({
     id: e.id,
     title: e.title,
-    when: eventWhen(e.startsAt),
-    meta: eventMeta(e.startsAt, e.endsAt, e.notes),
+    when: eventWhen(clk, e.startsAt),
+    meta: eventMeta(clk, e.startsAt, e.endsAt, e.notes),
   }));
 
   const crew: JdCrew[] = job.assignments.map((a) => ({
@@ -585,7 +662,7 @@ async function loadWorkerScoped(
   }));
 
   // The crew's trail: who did what on the job, minus the rows that name money.
-  const trail = await trailFor(organizationId, job.id, job.proposalId, { noMoney: true });
+  const trail = await trailFor(organizationId, job.id, job.proposalId, { noMoney: true }, clk);
   const pickTrade = job.proposal ? linkedTradeOf({ ...job.proposal, inventoryLinked: job.proposalId ? ((await inventoryLinkOf(organizationId, [job.proposalId])).get(job.proposalId) ?? null) : null }) : null;
 
   const photos: JdPhoto[] = job.photos.map((p) => ({
@@ -594,7 +671,7 @@ async function loadWorkerScoped(
     url: mediaHref(p.url) ?? p.url,
     kind: p.kind ? p.kind.charAt(0) + p.kind.slice(1).toLowerCase() : "Photo",
     media: mediaOf(p).media,
-    caption: p.caption?.trim() || `Added ${day(p.createdAt)}`,
+    caption: p.caption?.trim() || `Added ${clk.day(p.createdAt)}`,
     by: trail.photoBy.get(p.id) ?? null,
   }));
 
@@ -604,9 +681,12 @@ async function loadWorkerScoped(
   return {
     id: job.id,
     title: job.title,
+    // The crew calls the rep first (2026-11-10) — the one office line the crew must read before starting.
+    callFirst: await callFirstOf(organizationId, job.proposalId),
     status: STATUS_TO_KEY[job.status] ?? "sch",
-    dates: headDates(job.startsAt, job.endsAt),
-    fieldDates: fieldDates(job.startsAt, job.endsAt),
+    dates: headDates(clk, job.startsAt, job.endsAt),
+    undated: !job.startsAt && !job.endsAt,
+    fieldDates: fieldDates(clk, job.startsAt, job.endsAt),
     clientName: job.client?.name ?? null,
     scopeOfWork: job.scopeOfWork?.trim() || null,
     notes: job.notes?.trim() || null,
@@ -620,6 +700,7 @@ async function loadWorkerScoped(
         }
       : null,
     proposal: null,
+    project: null,
     directionsUrl: addressLine ? directionsUrl(addressLine) : null,
     calendarUrl: job.startsAt
       ? calendarUrl(job.title, job.startsAt, job.endsAt, addressLine)
@@ -633,14 +714,14 @@ async function loadWorkerScoped(
     progress: await jobProgressInfo(organizationId, job.id),
     blobEnabled: storageMode() !== "inline",
     money: null,
-    pick: await pickFor(organizationId, pickTrade, job.proposal?.lineItems ?? []),
+    pick: await pickFor(organizationId, pickTrade, job.proposal?.lineItems ?? [], job.proposalId),
     pickTrade,
     loadedAt: job.materialsLoadedAt ? job.materialsLoadedAt.toISOString() : null,
     picked: pickedRows(await jobCostOf(organizationId, job.id)),
     roster: [],
     // Never read — `canWrite` is false, so nothing on this edition books
     // anything — but the shape is the shape.
-    booking: bookingWindow(job.startsAt, job.endsAt),
+    booking: bookingWindow(clk, job.startsAt, job.endsAt),
     canWrite: false,
     // A worker only reaches this loader through their own assignment, and the
     // crew documents the work: photos are theirs to add (upload re-checks the
@@ -654,6 +735,7 @@ async function loadWorkerScoped(
     door: { kind: "session" },
     chrome: "dashboard",
     portal: null,
+    field: (await isPageLocked(organizationId, "crew-field", { as: null })) ? null : await fieldOf(organizationId, job.id, { workerId: wp.id, office: false }),
   };
 }
 
@@ -683,11 +765,13 @@ export async function loadJobDetailForPortal(token: string, assignmentId: string
  * warehouse's items for that trade. A job with no trade still lists its
  * materials — the crew still brings them — with nothing on the shelf to check.
  */
-async function pickFor(organizationId: string, trade: string | null, lines: Array<{ name: string; measurementType: string; quantity: number }>): Promise<JdPick[]> {
+async function pickFor(organizationId: string, trade: string | null, lines: Array<{ name: string; measurementType: string; quantity: number }>, proposalId?: string | null): Promise<JdPick[]> {
   if (!lines.length) return [];
   // The stock policy rides along (lib/inventoryPolicy): a per-job item is "ordered for this job", not "short".
   const items = isTradeId(trade) ? await stockItemsOf(organizationId, trade) : [];
-  return pickList(items, explodeLines(trade, lines.map((l) => ({ name: l.name, quantity: l.quantity, unit: l.measurementType.toLowerCase().replace("_", " ") })))).map((r) => ({
+  // A fence's own material list, kept at convert (lib/fence/savedTakeoff), while the proposal still fits it.
+  const saved = trade === "fence" && proposalId ? (await savedTakeoffsFor(organizationId, [proposalId])).get(proposalId) : null;
+  return pickList(items, explodeLines(trade, lines.map((l) => ({ name: l.name, quantity: l.quantity, unit: l.measurementType.toLowerCase().replace("_", " ") })), saved)).map((r) => ({
     name: r.name,
     unit: r.unit,
     quantity: r.quantity,

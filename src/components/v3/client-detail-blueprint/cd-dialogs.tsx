@@ -24,6 +24,8 @@ import type { Route } from "next";
 import { useRouter } from "next/navigation";
 import { updateClient } from "@/actions/clients";
 import { clientChannels, messageClient, type ClientChannel } from "@/actions/clientMessage";
+import { isPlanLimitFailure } from "@/lib/planLimits";
+import { reportPlanLimitResult } from "@/stores/usePlanLimitStore";
 import { closeMdl, openMdl } from "@/components/v3/blueprint-shell/mdl-motion";
 import { joinAddress } from "./client-detail-data";
 import { ClampedName, Ic, cx } from "./cd-ui";
@@ -31,7 +33,7 @@ import styles from "./client-detail.module.css";
 import { ensureCompanyName } from "@/components/company-name/company-name-gate";
 
 /** Where the two gates send the reader. Both are real routes. */
-const PHONE_ROUTE = "/dashboard/phone" as Route;
+const TEXTING_ROUTE = "/dashboard/texting" as Route;
 const GMAIL_ROUTE = "/dashboard/settings/gmail" as Route;
 
 /** Server actions reject with text written for the reader ("Name is required",
@@ -509,6 +511,11 @@ export function ClientMessageDialog({
     setError(null);
     try {
       const res = await messageClient({ clientId, channel, subject, body });
+      // The month's texts are used: the plan dialog says so (lib/sms/send).
+      if (isPlanLimitFailure(res)) {
+        reportPlanLimitResult(res);
+        return;
+      }
       // `delivered: false` means the transport is switched off in this
       // environment and the message went to a server log. Saying "Sent" there
       // would be a lie the contractor only discovers from the client.
@@ -652,9 +659,9 @@ export function ClientMessageDialog({
 
               {channel === "sms" && reach?.phone && !reach.smsConfigured ? (
                 <div className="mf-note">
-                  Texting needs a Twilio number set up —{" "}
-                  <Link className={styles.noteLink} href={PHONE_ROUTE}>
-                    set one up on the Phone page
+                  Texting is not switched on yet —{" "}
+                  <Link className={styles.noteLink} href={TEXTING_ROUTE}>
+                    see the Texting page
                   </Link>
                   {handheld ? ". Meanwhile, Open in Messages hands this to your phone." : "."}
                 </div>

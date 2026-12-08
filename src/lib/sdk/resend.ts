@@ -5,6 +5,9 @@ import { withEmailRetry, recipientLabel } from "./emailRetry";
 import { isQaEmail } from "@/lib/qaEmail";
 import { previewRecipients } from "@/lib/emailPreviewGuard";
 import type { EmailLogEntry, EmailKind } from "@/lib/emailLog";
+import type { MailClass } from "@/lib/mailBlockShared";
+import { activeCapture } from "@/lib/leadCenter/outboxContext";
+import { resolveSender, withHelpLine } from "@/lib/email/senders";
 
 let client: Resend | null = null;
 
@@ -20,10 +23,27 @@ export function getResend() {
   return client;
 }
 
-// Unified default sender. EMAIL_FROM wins; FROM_EMAIL is the SMTP-style alias
-// some environments set; otherwise the platform address.
-export const EMAIL_FROM =
-  process.env.EMAIL_FROM ?? process.env.FROM_EMAIL ?? "JobFlex <app@jobflex.app>";
+// INBOUND MAIL (2026-11-08, the subcontractors plan, part 2, lib/subInbound). Reading a received letter and its
+// attachments needs a Resend API key too — but `isResendEnabled()` above moves EVERY outgoing letter onto Resend
+// the moment RESEND_API_KEY is set, and production sends through Gmail SMTP (docs/email-dns.md). So the inbound side
+// reads its own key, RESEND_INBOUND_API_KEY (a key with receiving permissions), falling back to RESEND_API_KEY only
+// where that is already the sending transport. Sending stays exactly as it was.
+let inboundClient: Resend | null = null;
+export function inboundApiKey(): string | null {
+  return process.env.RESEND_INBOUND_API_KEY?.trim() || process.env.RESEND_API_KEY?.trim() || null;
+}
+export function isResendInboundEnabled() {
+  return Boolean(inboundApiKey());
+}
+export function getResendInbound() {
+  const key = inboundApiKey();
+  if (!key) throw new IntegrationDisabledError("Resend inbound", "RESEND_INBOUND_API_KEY");
+  if (!inboundClient) inboundClient = new Resend(key);
+  return inboundClient;
+}
+
+// Who a letter is from and where its answer goes: lib/email/senders (2026-11-22), the one place. A caller passes
+// `from` / `replyTo` only when the letter is not JobFlex's own (a company's, or a person of the team's).
 
 // True when ANY transport is configured (Resend in prod, SMTP locally).
 export function isEmailEnabled() {
@@ -37,7 +57,8 @@ export function isEmailEnabled() {
  * a Gmail app password in .env.local) → no-op stub when neither is set.
  *
  * `replyTo` lets customer-facing mail send from the platform address while
- * routing replies back to the contractor.
+ * routing replies back to the contractor. Without it the answer goes to
+ * support@jobflex.app (lib/email/senders).
  */
 /** The last message this deployment got out, for the integrations-health
  *  panel (lib/integrationsHealth). Best-effort: bookkeeping never fails a send. */
@@ -66,6 +87,60 @@ async function logEmail(entry: Omit<EmailLogEntry, "durationMs">, started: numbe
   }
 }
 
+/** The recipients not on the do-not-email list. A transactional letter never reads the list (a failed read must not
+ *  stop a code or an invoice); a marketing one — and one with no class — throws when the list can't be read.
+ *  THE UNPROVEN ADDRESS (2026-11-12, lib/emailProof): a stand-in (…@unproven.jobflex.invalid) gets no letter at all;
+ *  an address an account holds without having proven it gets the transactional ones (bills, payments, codes) and no
+ *  marketing — the welcome included, which is sent once the code comes back. */
+export async function withoutBlocked(recipients: readonly string[], mailClass?: MailClass | null): Promise<string[]> {
+  recipients = recipients.filter((r) => !/@unproven\.jobflex\.invalid\s*$/i.test(r));
+  if (mailClass === "transactional" || !recipients.length) return [...recipients];
+  {
+    const { unprovenAmong } = await import("@/lib/emailProof");
+    const unproven = await unprovenAmong(recipients).catch(() => new Set<string>());
+    if (unproven.size) recipients = recipients.filter((r) => !unproven.has(r.trim().toLowerCase()));
+    if (!recipients.length) return [];
+  }
+  const { blockedAmong } = await import("@/lib/mailBlock");
+  const { normalizeEmail } = await import("@/lib/mailBlockShared");
+  let blocked: Set<string>;
+  try {
+    blocked = await blockedAmong(recipients);
+  } catch (err) {
+    throw new Error(`The do-not-email list could not be read, so the letter was not sent: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return recipients.filter((r) => !blocked.has(normalizeEmail(r) ?? r.trim().toLowerCase()));
+}
+
+/** THE UNDELIVERABLE LIST (lib/mailBounce, 2026-12-02): the recipients whose address is known not to exist are left
+ *  out of every letter but one the person asked for (a code, a password reset — lib/mailBounceShared REQUESTED_KINDS).
+ *  Transactional letters too: a bill to an address that does not exist only comes back. A list that cannot be read
+ *  stops nothing (the letter goes as it would have). */
+export async function withoutBounced(recipients: readonly string[], kind?: EmailKind | null): Promise<string[]> {
+  const held = await heldAmong(recipients, kind);
+  return held.size ? recipients.filter((r) => !held.has(r)) : [...recipients];
+}
+
+/** The recipients (as given) this letter may not go to: their address does not exist (lib/mailBounce). A letter the
+ *  person asked for (a code, a password reset) and an invite are never held. An address that is only UNCONFIRMED is not
+ *  held (owner, 2026-12-02, the correction the same day): trial, payment and receipt letters keep reaching people who
+ *  have not opened the app since signing up; a dead one is caught by its first bounce. A list that cannot be read
+ *  holds nothing. */
+export async function heldAmong(recipients: readonly string[], kind?: EmailKind | null): Promise<Map<string, "bounce">> {
+  const out = new Map<string, "bounce">();
+  const { deliverableAmong, isRequestedKind } = await import("@/lib/mailBounceShared");
+  if (!recipients.length || isRequestedKind(kind)) return out;
+  try {
+    const { bouncedAmong } = await import("@/lib/mailBounce");
+    const bounced = await bouncedAmong(recipients);
+    const kept = new Set(deliverableAmong(recipients, new Set(bounced.keys()), kind));
+    for (const r of recipients) if (!kept.has(r)) out.set(r, "bounce");
+  } catch (err) {
+    console.warn("[email] the undeliverable list could not be read; sending as before:", err instanceof Error ? err.message : err);
+  }
+  return out;
+}
+
 export async function sendEmail(opts: {
   to: string | string[];
   subject: string;
@@ -78,6 +153,9 @@ export async function sendEmail(opts: {
   headers?: Record<string, string>;
   /** What the letter is, for the mail log (/admin/mail/log). Default "other". */
   kind?: EmailKind;
+  /** Marketing (stopped for an address on the do-not-email list) or transactional (always goes). Absent = marketing
+   *  (lib/mailBlockShared). */
+  mailClass?: MailClass;
   /** The company it is for, when the caller knows and the request does not
    *  (a cron). Otherwise the request's organization (requireOrg). */
   organizationId?: string | null;
@@ -90,22 +168,62 @@ export async function sendEmail(opts: {
   // automated checks' @qa.jobflex.test addresses. Same gate as qaTestModeOn,
   // read here without the database so this module stays importable anywhere.
   const recipients = Array.isArray(opts.to) ? opts.to : [opts.to];
+
+  // THE LEAD CENTER TEST ENVIRONMENT (lib/leadCenter/sandbox, 2026-10-29): a test-environment lead's letters are
+  // recorded on the Lead Center, whole, and never sent. The mail log still gets its row, marked skipped.
+  const capture = activeCapture();
+  if (capture && recipients.length > 0) {
+    await capture.record({ channel: "email", to: recipients.join(", "), subject: opts.subject, body: opts.html, what: opts.kind ?? null });
+    await log(recipients, { transport: "skipped", status: "skipped", providerId: "lead-test:captured" });
+    return { id: "lead-test:captured", skipped: true as const };
+  }
   if (process.env.QA_TEST_MODE === "1" && !!process.env.QA_SECRET && process.env.VERCEL_ENV !== "production" && recipients.length > 0 && recipients.every((r) => isQaEmail(r))) {
     await log(recipients, { transport: "skipped", status: "skipped", providerId: "qa-test-mode:skipped" });
     return { id: "qa-test-mode:skipped", skipped: true as const };
   }
 
+  // THE UNDELIVERABLE LIST (lib/mailBounce, 2026-12-02): an address that does not exist gets nothing it did not ask for.
+  // An unconfirmed address is NOT held (owner's correction, 2026-12-02): its first bounce puts it here.
+  const held = await heldAmong(recipients, opts.kind);
+  const deliverable = recipients.filter((r) => !held.has(r));
+  if (held.size) {
+    const gone = recipients.filter((r) => held.has(r));
+    console.info(`[email] not sent to ${gone.length} undeliverable address(es): "${opts.subject}" (${opts.kind ?? "other"})`);
+    await log(gone, { transport: "skipped", status: "skipped", providerId: "mail-bounce:skipped" });
+    if (!deliverable.length) return { id: "mail-bounce:skipped", skipped: true as const };
+    opts = { ...opts, to: deliverable };
+  }
+
+  // THE DO-NOT-EMAIL LIST (lib/mailBlock, 2026-11-11): a listed address is left out of every marketing letter
+  // (lib/mailBlockShared). A letter left with nobody is logged as skipped and returns a skip, never an error. A list
+  // that cannot be read stops a marketing letter (it throws); a transactional one never reads it.
+  const kept = await withoutBlocked(deliverable, opts.mailClass);
+  if (kept.length < deliverable.length) {
+    if (!kept.length) {
+      await log(deliverable, { transport: "skipped", status: "skipped", providerId: "mail-block:skipped" });
+      return { id: "mail-block:skipped", skipped: true as const };
+    }
+    await log(deliverable.filter((r) => !kept.includes(r)), { transport: "skipped", status: "skipped", providerId: "mail-block:skipped" });
+    opts = { ...opts, to: kept };
+  }
+  // From, Reply-To and the help line (lib/email/senders): JobFlex's own letters leave from no-reply@, their answers go
+  // to support@ — read by /api/cron/support-mail, a "stop" included.
+  const sender = resolveSender(opts);
+  opts = { ...opts, from: sender.from, replyTo: sender.replyTo, ...(sender.help ? withHelpLine({ html: opts.html, text: opts.text }) : {}) };
+
   // A PREVIEW DEPLOYMENT (2026-10-18, lib/emailPreviewGuard): the same Gmail
   // box as production, so only our own addresses (PREVIEW_EMAIL_ALLOW) get a
   // letter; anyone else is dropped, and a letter left with nobody is logged.
-  const previewTo = previewRecipients(recipients);
+  // Of the addresses still on the letter: the two lists above may have taken some off.
+  const remaining = Array.isArray(opts.to) ? opts.to : [opts.to];
+  const previewTo = previewRecipients(remaining);
   if (previewTo) {
     if (!previewTo.length) {
-      console.info(`[email] preview: not sent — "${opts.subject}" to ${recipients.length} address(es) outside PREVIEW_EMAIL_ALLOW`);
-      await log(recipients, { transport: "skipped", status: "skipped", providerId: "preview:skipped" });
+      console.info(`[email] preview: not sent — "${opts.subject}" to ${remaining.length} address(es) outside PREVIEW_EMAIL_ALLOW`);
+      await log(remaining, { transport: "skipped", status: "skipped", providerId: "preview:skipped" });
       return { id: "preview:skipped", skipped: true as const };
     }
-    if (previewTo.length < recipients.length) console.info(`[email] preview: "${opts.subject}" sent to ${previewTo.length} of ${recipients.length} address(es)`);
+    if (previewTo.length < remaining.length) console.info(`[email] preview: "${opts.subject}" sent to ${previewTo.length} of ${remaining.length} address(es)`);
     opts = { ...opts, to: previewTo };
   }
 
@@ -143,7 +261,7 @@ export async function sendEmail(opts: {
     try {
       const sent = await withEmailRetry(`resend → ${recipientLabel(to)}`, async () => {
         const r = await getResend().emails.send({
-          from: opts.from ?? EMAIL_FROM,
+          from: sender.from,
           to,
           subject,
           html: opts.html,
@@ -172,7 +290,7 @@ export async function sendEmail(opts: {
   }
   if (isSmtpEnabled()) {
     try {
-      const sent = await sendViaSmtp({ ...opts, to, subject, from: opts.from ?? EMAIL_FROM });
+      const sent = await sendViaSmtp({ ...opts, to, subject, from: sender.from });
       await log(opts.to, { transport: "smtp", status: "sent", providerId: sent.id });
       return sent;
     } catch (err) {

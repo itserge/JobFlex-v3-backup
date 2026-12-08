@@ -113,6 +113,14 @@ export async function recordJobProgress(input: {
     const opened = await openWorkDay({ organizationId, jobId, actorUserId: actor.userId, source });
     workDayId = opened.day.id;
     day = opened.day.dayNumber;
+    // The weather on a new day on site, noted by itself after the press is answered (the crew build, 2026-11-05).
+    if (opened.created) {
+      const dayId = opened.day.id;
+      afterResponse(async () => {
+        const { noteWeather } = await import("@/lib/crewField/server");
+        await noteWeather(organizationId, dayId);
+      });
+    }
   }
 
   if (job.status !== nextStatus) await db.job.update({ where: { id: jobId }, data: { status: nextStatus } });
@@ -121,6 +129,12 @@ export async function recordJobProgress(input: {
     // COMPLETED, the review request goes out.
     if (job.proposalId) {
       await db.proposal.updateMany({ where: { id: job.proposalId, organizationId, status: "ACCEPTED" }, data: { status: "COMPLETED" } });
+      // A client paying with a Wisetack loan is asked to confirm the job is done — the contractor's payout follows.
+      const financedId = job.proposalId;
+      afterResponse(async () => {
+        const { askClientDone } = await import("@/lib/financing/service");
+        await askClientDone(organizationId, financedId);
+      });
     }
     try {
       const { createReviewRequestInternal } = await import("@/lib/reviewRequestInternal");

@@ -25,6 +25,9 @@ import { db } from "@/lib/db";
 import { countNewForSurface } from "@/lib/badgeCounts";
 import { aptSourceKey, bookedLine, parseAptSource, visitVia } from "@/lib/calendar/visitVia";
 import { deskHoursKey, expandWindows, parseDeskHours } from "@/lib/deskHours";
+import { companyClockView } from "@/lib/companyClockServer";
+import { DEFAULT_REPAIR_HOURS } from "@/lib/repairs/shared";
+import { otherTradeOfVisit } from "@/lib/equipment";
 import type {
   CalEvent,
   CalKind,
@@ -166,9 +169,11 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
         job: {
           select: {
             status: true,
+            projectId: true,
+            kind: true,
             client: { select: { name: true, phone: true, address: true, city: true, state: true } },
-            proposal: { select: { scopeOfWork: true } },
-            assignments: { select: { id: true, workerId: true, status: true } },
+            proposal: { select: { scopeOfWork: true, total: true } },
+            assignments: { select: { id: true, workerId: true, status: true, pay: true } },
           },
         },
       },
@@ -179,7 +184,8 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
       include: {
         lead: { select: { name: true, projectType: true, phone: true, address: true, city: true, state: true } },
         client: { select: { name: true, phone: true, address: true, city: true, state: true } },
-        proposal: { select: { title: true } },
+        proposal: { select: { id: true, title: true, trade: true } },
+        report: { select: { id: true } },
         assignments: { select: { workerId: true } },
         // How the visit was booked (lib/calendar/visitVia): the booking page or
         // the AI desk leave a Booking, a service plan a ServicePlanVisit.
@@ -207,6 +213,9 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
     db.syncState.findUnique({ where: { key: deskHoursKey(organizationId) }, select: { cursor: true } }),
     db.organization.findUnique({ where: { id: organizationId }, select: { timezone: true } }),
   ]).catch(() => [null, null] as const);
+  // The company's clock against the device that is looking (2026-11-25, lib/companyClock): the calendar draws on the
+  // device's clock, the AI desk tells callers the company's.
+  const clockP = companyClockView(organizationId).catch(() => null);
 
   // Who booked each visit — the AI desk and the booking page leave a marker
   // beside the appointment. Started now and awaited after the picker reads, so
@@ -230,6 +239,8 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
           include: {
             client: { select: { name: true, city: true, address: true } },
             proposal: { select: { total: true } },
+            // A repair waiting for its time is booked on whoever the office already sent (2026-11-09).
+            assignments: { select: { workerId: true }, take: 1 },
           },
           take: 30,
         }),
@@ -248,6 +259,26 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
         }),
       ])
     : [[], []];
+
+  // Leads waiting for a visit (calendar part 1): open, no visit booked yet, from the last 60 days. The office sees
+  // every one; a sales rep their own and the unclaimed (the leads page's rule). Field workers and estimators none.
+  const visitLeadsP =
+    canManage || sales
+      ? db.lead
+          .findMany({
+            where: {
+              organizationId,
+              status: { in: ["NEW", "ROUTED", "CLAIMED", "CONTACTED"] },
+              appointments: { none: {} },
+              createdAt: { gte: new Date(Date.now() - 60 * 86_400_000) },
+              ...(sales ? { OR: [{ assignedToId: userId }, { claimedById: userId }, { status: "NEW" }] } : {}),
+            },
+            orderBy: { createdAt: "desc" },
+            select: { id: true, name: true, projectType: true, city: true, address: true, assignedToId: true, claimedById: true },
+            take: 20,
+          })
+          .catch(() => [] as Array<{ id: string; name: string; projectType: string | null; city: string | null; address: string | null; assignedToId: string | null; claimedById: string | null }>)
+      : Promise.resolve([] as Array<{ id: string; name: string; projectType: string | null; city: string | null; address: string | null; assignedToId: string | null; claimedById: string | null }>);
 
   // ── Link picker sources ──────────────────────────────────────────────────
   const [pickerJobs, pickerProposals, pickerLeads, pickerClients] = await Promise.all([
@@ -320,7 +351,9 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
     id: e.id,
     rid: e.id,
     jobId: e.jobId,
+    projectId: e.job?.projectId ?? null,
     kind: "job" as const,
+    ...(e.job?.kind === "REPAIR" ? { repair: true } : {}),
     title: e.title,
     start: e.startsAt,
     end: e.endsAt,
@@ -340,6 +373,13 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
     scope: scopeOnly(e.job?.proposal?.scopeOfWork) ?? undefined,
     notes: e.notes ?? undefined,
     allDay: isAllDay(e.startsAt, e.endsAt) || undefined,
+    // Money on the chip is the office's: the job's value and its crew's pay, never sent to a limited role.
+    ...(canManage && e.job
+      ? {
+          value: e.job.proposal?.total ? Math.round(e.job.proposal.total) : null,
+          crewPay: e.job.assignments.reduce((a, x) => a + (x.pay || 0), 0) || null,
+        }
+      : {}),
   }));
 
   const markerById = new Map((await aptMarkers).map((r) => [r.key.slice(aptSourceKey("").length), parseAptSource(r.cursor)]));
@@ -355,6 +395,9 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
       end: a.endsAt,
       status: a.status,
       workers: a.assignments.map((x) => x.workerId),
+      // Booked by the desk or SmartBook in the hours of someone who isn't on the Workers list: lib/bookingBook keeps
+      // them as createdById (an assignment needs a worker profile) — the visit is theirs, so it says so.
+      forName: !a.assignments.length && (via === "ai-desk" || via === "smartbook" || via === "online") ? a.createdBy?.name ?? undefined : undefined,
       client: a.lead?.name ?? a.client?.name ?? a.proposal?.title ?? undefined,
       // A lead's visit used to show no phone and no address: only the client's
       // were read. The booking carries what the caller or the form gave.
@@ -368,6 +411,10 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
       member: a.booking?.member || undefined,
       leadId: a.leadId ?? undefined,
       clientId: a.clientId ?? undefined,
+      // The proposal it was booked from, by its own link (audit brief 05) — and whether it is another trade's visit,
+      // so the sheet does not offer the HVAC visit page for a lawn job.
+      proposalId: a.proposal?.id ?? undefined,
+      otherTrade: otherTradeOfVisit({ title: a.title, proposalTrade: a.proposal?.trade ?? null, planVisit: !!a.planVisit, report: !!a.report }) ?? undefined,
       callSid: marker?.callSid ?? undefined,
     };
   });
@@ -390,13 +437,39 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
     };
   });
 
-  const tray: TrayJob[] = unscheduledJobs.map((j) => ({
-    id: j.id,
-    title: j.title,
-    client: j.client?.name ?? "No client",
-    city: j.client?.city ?? j.client?.address ?? "—",
-    duration: durLabel(j.startsAt, j.endsAt),
-  }));
+  // THE "TO PLACE" LIST (calendar part 1, 2026-11-09): sold work waiting for a day, then leads waiting for a visit.
+  const jobTray: TrayJob[] = unscheduledJobs.map((j) => {
+    const span = j.startsAt && j.endsAt ? Math.round((j.endsAt.getTime() - j.startsAt.getTime()) / 60_000) : null;
+    return {
+      id: j.id,
+      kind: "job" as const,
+      title: j.title,
+      client: j.client?.name ?? "No client",
+      city: j.client?.city ?? j.client?.address ?? "—",
+      duration: durLabel(j.startsAt, j.endsAt),
+      // A repair left without a time has no length of its own: the sheet's two hours, not an install's four.
+      durationMin: span && span > 0 ? span : j.kind === "REPAIR" ? DEFAULT_REPAIR_HOURS * 60 : null,
+      value: j.proposal?.total ? Math.round(j.proposal.total) : null,
+      clientKey: j.clientId ?? null,
+      ...(j.kind === "REPAIR" ? { repair: true, ownerWorkerId: j.assignments[0]?.workerId ?? null } : {}),
+    };
+  });
+  const visitTray: TrayJob[] = (await visitLeadsP).map((l) => {
+    const ownerUser = l.assignedToId ?? l.claimedById;
+    return {
+      id: `lead:${l.id}`,
+      kind: "visit" as const,
+      leadId: l.id,
+      title: l.projectType ? `Visit — ${l.projectType}` : "Site visit",
+      client: l.name,
+      city: l.city ?? l.address ?? "—",
+      duration: "1h",
+      durationMin: 60,
+      clientKey: `lead:${l.id}`,
+      ownerWorkerId: ownerUser ? (workerIdByUserId.get(ownerUser) ?? null) : null,
+    };
+  });
+  const tray: TrayJob[] = [...jobTray, ...visitTray];
 
   const inbox: InboxItem[] = pendingAssignments.map((a) => ({
     id: a.id,
@@ -491,6 +564,7 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
       end: sp.endsAt,
       status: "SCHEDULED",
       workers: wid ? [wid] : [],
+      forName: wid ? undefined : sp.userId ? (nameByUser.get(sp.userId) ?? undefined) : "anyone",
       deskUserId: sp.userId ?? undefined,
       deskWeekly: sp.weekly || undefined,
     };
@@ -500,10 +574,24 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
     ? memberships.filter((m) => !isWorkerRole(m.role)).map((m) => ({ userId: m.userId, name: nameByUser.get(m.userId) ?? "Team member" }))
     : [{ userId, name: nameByUser.get(userId) ?? "Me" }];
 
+  // THE PROJECTS ON THE CALENDAR (owner, 2026-11-04: "if it's a project running, above the calendar you can mark the
+  // projects, each a different colour with the name of the project"). A project's colour slot is its place in the
+  // order the company made its projects, so it never moves when another project starts or is archived. Six slots
+  // (globals.css --proj-*): the first three tell apart in every pairing (the categorical palette's all-pairs set), and
+  // past three the project's NAME rides on every chip, so the colour is never the only thing telling them apart.
+  const onCalendar = new Set(jobEvents.map((e) => e.projectId).filter((x): x is string => !!x));
+  const projectOrder = onCalendar.size
+    ? await db.project.findMany({ where: { organizationId }, orderBy: { createdAt: "asc" }, select: { id: true, name: true } })
+    : [];
+  const projects = projectOrder
+    .map((p, i) => ({ id: p.id, name: p.name, tone: i % 6 }))
+    .filter((p) => onCalendar.has(p.id));
+
   return {
     today: new Date().toISOString(),
     events: [...jobEvents, ...appointmentEvents, ...blockedEvents, ...deskEvents],
     desk: { mode: deskHours.mode, timeZone: deskTz, me: userId, people: deskPeople },
+    clock: (await clockP) ?? undefined,
     workers,
     tray,
     inbox,
@@ -511,5 +599,7 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
     links,
     createKinds,
     canManage,
+    canSmartBook: canManage || sales,
+    projects,
   };
 }

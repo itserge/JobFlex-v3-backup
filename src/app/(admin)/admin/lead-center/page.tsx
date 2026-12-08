@@ -10,22 +10,32 @@ import { getRoutingMode } from "@/lib/leadCenter/routingMode";
 import { loadRankingInputs, rankWith } from "@/lib/leadCenter/matching";
 import { purchasesByPlatformLead } from "@/lib/leadCenter/purchase";
 import { readTestKey } from "@/lib/leadCenter/testLeads";
+import { readSandboxRuns } from "@/lib/leadCenter/sandbox";
 import { appBaseUrl } from "@/lib/appUrl";
 import { orgRatingsByIds } from "@/lib/reviews/publicSummary";
 import { SEO_SOURCE_RE } from "@/lib/seo/links";
 import { seoTrade } from "@/lib/seo/trades";
 import { seoCity } from "@/lib/seo/cities";
+import { PRICE_PLAN_TAG, PRICED_TRADES, estimateShort, parsePlanEstimate, parsePlanSite, type PricedTrade } from "@/lib/leadCenter/estimate";
+import { readLeadEstimates } from "@/lib/leadCenter/estimateStore";
+import { autoPriceOn, exclusivesOf } from "@/lib/leadCenter/autoPrice";
+import { leadNudgesFor } from "@/lib/leadFollowUps";
+import { houseOrgId } from "@/lib/publicEstimate/store";
 import {
   AdminLeadCenterContent,
+  type SavedRangeDTO,
   type PlatformLeadDTO,
   type OrgPickDTO,
   type RankEntry,
   type StatsDTO,
+  type TestRunDTO,
 } from "@/components/v3/admin-lead-center/lead-center-content";
 
 /** The Source column: a cost guide by its work and city, any other start by the page it was sent from. */
 function sourceOf(row: { source: string | null; consentPage: string | null } | undefined): PlatformLeadDTO["source"] {
   if (!row) return null;
+  // Priced on /price (2026-10-27): the homeowner's own estimator.
+  if (row.source === "price:roof") return { label: "Priced by the homeowner", detail: "Price my roof" };
   if (row.source && SEO_SOURCE_RE.test(row.source)) {
     const [, work, city] = row.source.split(":");
     const t = seoTrade(work);
@@ -127,6 +137,26 @@ export default async function AdminLeadCenterPage() {
   const tradesByOrg = new Map(rankingInputs.orgs.map((o) => [o.id, parseTradeTypes(o.tradeTypesJson)]));
   // What shops paid for their leads (lib/leadCenter/purchase) — the Paid column.
   const purchases = await purchasesByPlatformLead(platformLeads.map((p) => p.id));
+  // The estimate a homeowner priced on /price rides beside its lead (lib/leadCenter/estimate, 2026-10-27), with
+  // "exclusive" and the per-trade auto-price switch (lib/leadCenter/autoPrice).
+  const [estimates, exclusives, autoPriceAll, houseOrg, savedPlans] = await Promise.all([
+    readLeadEstimates(platformLeads.map((p) => p.id)),
+    exclusivesOf(platformLeads.map((p) => p.id)),
+    Promise.all(PRICED_TRADES.map((t) => autoPriceOn(t))),
+    houseOrgId(),
+    // "Priced, not asking yet" (owner, 2026-10-27): ranges people only asked to have emailed — counted and shown with
+    // their city, never their name or email, never routed or priced.
+    db.homePlan
+      .findMany({ where: { status: "PLANNED", notes: { startsWith: PRICE_PLAN_TAG } }, orderBy: { createdAt: "desc" }, take: 200, select: { id: true, createdAt: true, notes: true, home: { select: { city: true, state: true } } } })
+      .catch(() => [] as Array<{ id: string; createdAt: Date; notes: string | null; home: { city: string | null; state: string | null } }>),
+  ]);
+  const savedRanges: SavedRangeDTO[] = savedPlans
+    .map((p) => {
+      const e = parsePlanEstimate(p.notes);
+      const site = parsePlanSite(p.notes);
+      return e ? { id: p.id, at: p.createdAt.toISOString(), place: [site?.city ?? p.home.city, site?.state ?? p.home.state].filter(Boolean).join(", ") || null, words: estimateShort(e) } : null;
+    })
+    .filter((r): r is SavedRangeDTO => !!r);
   // Where each request started and the consent it was sent with (LeadSource,
   // 2026-10-26) — the Source column and the sheet's consent line. A database
   // without the table yet reads as no rows.
@@ -166,6 +196,8 @@ export default async function AdminLeadCenterPage() {
     });
     for (const r of rows) shopLeadStatus.set(r.id, r.status);
   }
+  // The follow-up reminders sent to the shops on these leads (lib/leadFollowUps, 2026-11-07).
+  const nudges = await leadNudgesFor(matchedLeadIds);
 
   const leads: PlatformLeadDTO[] = platformLeads.map((p) => {
     let ranking: RankEntry[] = [];
@@ -221,11 +253,14 @@ export default async function AdminLeadCenterPage() {
       // legacy ROUTED match has no accepted offer and reads the admin stamp.
       manuallyAssigned: accepted ? isManualOffer(accepted) : p.assignedByAdminId != null,
       shopLeadStatus: p.matchedLeadId ? (shopLeadStatus.get(p.matchedLeadId) ?? null) : null,
+      nudges: p.matchedLeadId ? (nudges.get(p.matchedLeadId) ?? null) : null,
       createdAt: p.createdAt.toISOString(),
       ranking,
       shopOrder,
       priceCents: p.priceCents && p.priceCents > 0 ? p.priceCents : null,
       source: sourceOf(leadSources.get(p.id)),
+      estimate: estimates.get(p.id) ?? null,
+      exclusive: exclusives.has(p.id),
       consent: (() => {
         const r = leadSources.get(p.id);
         return r?.consentAt && r.consentText ? { at: r.consentAt.toISOString(), ip: r.consentIp, page: r.consentPage, text: r.consentText } : null;
@@ -348,6 +383,12 @@ export default async function AdminLeadCenterPage() {
   // The test link, whole (the admin copies it): /homeowner?test=<key>.
   const testKey = await readTestKey();
   const testLink = testKey ? { link: `${await appBaseUrl()}/homeowner?test=${testKey.key}`, createdAt: testKey.createdAt } : null;
+  // The test environment's runs (lib/leadCenter/sandbox): which test leads route automatically, who production
+  // would have offered each to, and every email and text recorded instead of sent.
+  const runs = await readSandboxRuns(platformLeads.filter((p) => p.isTest).map((p) => p.id));
+  const testRuns: Record<string, TestRunDTO> = Object.fromEntries(
+    [...runs].map(([id, r]) => [id, { createdAt: r.createdAt, wouldRank: r.wouldRank, messages: [...r.messages].reverse() }]),
+  );
 
   return (
     <AdminLeadCenterContent
@@ -355,7 +396,11 @@ export default async function AdminLeadCenterPage() {
       orgs={orgPicks}
       stats={stats}
       routingMode={routingMode}
+      autoPrice={Object.fromEntries(PRICED_TRADES.map((t, i) => [t, autoPriceAll[i]])) as Record<PricedTrade, boolean>}
+      houseOrgId={houseOrg}
+      savedRanges={savedRanges}
       testLink={testLink}
+      testRuns={testRuns}
     />
   );
 }

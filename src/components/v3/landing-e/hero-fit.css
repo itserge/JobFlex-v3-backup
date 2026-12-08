@@ -29,9 +29,9 @@
   padding-top: 20px;
 }
 .jf-lp .lp-fold-gap { flex: none; min-height: 20px; height: calc(20px + var(--lp-fold-gap-extra, 0px)); }
-@media (max-width: 639px) and (max-height: 700px) {
-  .jf-lp .lp-fold-gap { min-height: 16px; height: calc(16px + var(--lp-fold-gap-extra, 0px)); }
-}
+/* A short phone (≤639px wide, ≤700px tall as the page arrived): html[data-lp-short], set by hero.tsx's script with
+   the height it read once — not a height media query, which flips as an in-app browser folds its bar. */
+html[data-lp-short] .jf-lp .lp-fold-gap { min-height: 16px; height: calc(16px + var(--lp-fold-gap-extra, 0px)); }
 .jf-lp .lp-fold-h1 {
   margin: 0 auto;
   max-width: 24ch;
@@ -41,9 +41,19 @@
   letter-spacing: -0.025em;
   text-wrap: balance;
 }
+/* The variant's line under the title (decking, owner 2026-11-15). */
+.jf-lp .lp-fold-sub {
+  margin: 12px auto 0;
+  max-width: 40rem;
+  font-size: 15px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.74);
+  text-wrap: pretty;
+}
 @media (min-width: 640px) {
   .jf-lp .lp-fold-screen { --lp-fold-foot: 24px; --lp-fold-gap-max: 120px; padding-top: 28px; }
   .jf-lp .lp-fold-h1 { max-width: none; font-size: clamp(32px, 3.5vw, 54px); line-height: 1.04; }
+  .jf-lp .lp-fold-sub { margin-top: 16px; font-size: 18px; }
 }
 
 /* The film's line over it, a size down from the line under the button. */
@@ -57,18 +67,20 @@
    gap under it at its minimum, the button and the foot margin (hero.tsx
    measures both as the page loads). The frame is as wide as lets the
    picture — 4:5 on a phone, 16:9 from 640 px — and that row fit the screen,
-   and never wider than the column. svh: the screen with the browser's bars
-   showing, Safari's and Facebook's in-app alike. The fallbacks are a
-   two-line headline's, for a page whose script never ran. */
+   and never wider than the column. --lp-fit-h: the screen's height in
+   px as the page arrived, which the script leaves alone while a phone is
+   scrolled (an in-app browser folding its bar resizes the web view, and svh
+   with it — the picture grew and shrank). svh and vh are for a page whose
+   script never ran, with a two-line headline's fallbacks. */
 .jf-lp .lp-fold .lp-film-fig .lp-mock-frame {
   margin-inline: auto;
   max-width: max(240px, calc((100vh - var(--lp-fit-top, 200px) - var(--lp-fold-rest, 80px)) * 4 / 5));
-  max-width: max(240px, calc((100svh - var(--lp-fit-top, 200px) - var(--lp-fold-rest, 80px)) * 4 / 5));
+  max-width: max(240px, calc((var(--lp-fit-h, 100svh) -var(--lp-fit-top, 200px) - var(--lp-fold-rest, 80px)) * 4 / 5));
 }
 @media (min-width: 640px) {
   .jf-lp .lp-fold .lp-film-fig .lp-mock-frame {
     max-width: max(360px, calc((100vh - var(--lp-fit-top, 240px) - var(--lp-fold-rest, 92px)) * 16 / 9));
-    max-width: max(360px, calc((100svh - var(--lp-fit-top, 240px) - var(--lp-fold-rest, 92px)) * 16 / 9));
+    max-width: max(360px, calc((var(--lp-fit-h, 100svh) -var(--lp-fit-top, 240px) - var(--lp-fold-rest, 92px)) * 16 / 9));
   }
 }
 
@@ -96,9 +108,10 @@
    foot, the page's container. The kicker, pitch and line centred; then the
    three steps in equal columns (24 px apart) from 768 px, a column on a
    phone (28 px apart). Each step: a real 4:3 frame in a hair border, its
-   figure on a plate in the tool's colour (--lp-tool) at the lower-left
-   corner, then the number and the line, then the figure's words. Square
-   corners, no shadow, no hover, no motion. */
+   figure on a plate in the blueprint blue (--accent; every trade the same,
+   the tool's colour only elsewhere on the page) at the lower-left corner,
+   then the number and the line, then the figure's words. Square corners,
+   no shadow, no hover, no motion. */
 .jf-lp .lp-how {
   padding: 48px 20px 56px;
   background: #fff;
@@ -116,7 +129,7 @@
   line-height: 1.3;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--lp-tool, var(--accent, #1854a0));
+  color: var(--accent, #1854a0);
 }
 /* The pitch may run wider than the kicker and the line, so a sentence-long
    one stays two lines on a desk. */
@@ -158,13 +171,13 @@
   max-width: 72%;
   padding: 10px 12px;
   color: #fff;
-  background: var(--lp-tool, var(--accent, #1854a0));
+  background: var(--accent, #1854a0);
   border-radius: 0;
 }
 .jf-lp .lp-how-val { font-size: 24px; font-weight: 600; line-height: 1.05; letter-spacing: -0.015em; }
 .jf-lp .lp-how-plate-l { font-size: 11px; line-height: 1.3; color: rgba(255, 255, 255, 0.8); }
 .jf-lp .lp-how-title { display: flex; align-items: baseline; gap: 10px; margin: 16px 0 0; font-size: 17px; font-weight: 600; line-height: 1.3; }
-.jf-lp .lp-how-num { flex: none; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--lp-tool, var(--accent, #1854a0)); }
+.jf-lp .lp-how-num { flex: none; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--accent, #1854a0); }
 .jf-lp .lp-how-label { margin: 6px 0 0; font-size: 14px; line-height: 1.45; color: var(--ink-muted, #555); }
 
 /* THE REVIEWS (landing-reviews.tsx): white cards with a hair frame, one

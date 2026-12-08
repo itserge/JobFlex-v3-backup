@@ -15,14 +15,15 @@
 // admin-shell. Folded, each row's name shows as a hover plate beside the rail.
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 import { unreadSupportCount } from "@/actions/support";
-import Image from "next/image";
 import Link from "next/link";
 import type { Route } from "next";
 import { usePathname } from "next/navigation";
 import { useNavBadges } from "@/components/v3/blueprint-shell/nav-role";
 import { foldShortcutLabel } from "@/components/v3/blueprint-shell/sidebar-fold";
-import { ADMIN_NAV_SECTIONS, activeAdminHref } from "./admin-nav";
+import { ADMIN_KINDS, ADMIN_KIND_LABEL, ADMIN_NAV_SECTIONS, activeAdminHref } from "./admin-nav";
+import styles from "./admin-shell.module.css";
 
 /** Initials for the avatar plate — the same rule the dashboard sidebar uses. */
 function monogram(name: string): string {
@@ -113,13 +114,7 @@ export function AdminSidebar({
   return (
     <aside className="sb" ref={sbRef}>
       <div className="sb-head">
-        <span className="sb-mark-box">
-          <Image className="sb-mark-img" src="/jobflex-mark.png" alt="" width={108} height={108} priority />
-        </span>
-        <div className="sb-head-txt">
-          <div className="sb-head-name">JOBFLEX</div>
-          <div className="sb-head-sub">Platform admin</div>
-        </div>
+        <BrandLockup tone="paper" name="JOBFLEX" sub="Platform admin" markClassName="sb-mark-box" textClassName="sb-head-txt" nameClassName="sb-head-name" subClassName="sb-head-sub" />
       </div>
 
       <nav className="sb-scroll">
@@ -135,11 +130,15 @@ export function AdminSidebar({
                 key={item.href}
                 className={`sb-link${item.href === active ? " active" : ""}`}
                 href={item.href as Route}
+                data-kind={item.kind}
                 {...tipProps(item.label)}
               >
-                <svg className="ic">
-                  <use href={`#${item.icon}`} />
-                </svg>
+                {/* The icon on a square in the colour of the row's kind (admin-nav ADMIN_KINDS). */}
+                <span className={styles.tile}>
+                  <svg className="ic">
+                    <use href={`#${item.icon}`} />
+                  </svg>
+                </span>
                 {/* The name in its own span so the folded rail can hide it. */}
                 <span className="sb-lbl">{item.label}</span>
                 {(badges[item.href] ?? 0) > 0 && (
@@ -151,6 +150,19 @@ export function AdminSidebar({
             ))}
           </Fragment>
         ))}
+        {/* THE KEY — what each colour stands for, under the last row. Not rows: nothing here is a link, the plate
+            and the opening cascade pass it by. The folded rail has no room for it and hides it. */}
+        <div className={styles.key} aria-label="What the colors mean">
+          <div className={styles.keyHead}>Color key</div>
+          <ul className={styles.keyList}>
+            {ADMIN_KINDS.map((kind) => (
+              <li key={kind} data-kind={kind}>
+                <span className={styles.swatch} aria-hidden="true" />
+                {ADMIN_KIND_LABEL[kind]}
+              </li>
+            ))}
+          </ul>
+        </div>
       </nav>
 
       {/* Identity plate only — no link behind it, there is no admin account

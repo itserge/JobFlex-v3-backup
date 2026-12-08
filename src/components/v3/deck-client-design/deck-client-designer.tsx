@@ -20,8 +20,11 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
-import { deckingProduct, railType, treatedDecking, type RailTypeId } from "@/lib/deck/catalog";
+import { deckingProduct, railColorOf, railColors, railType, treatedDecking, type RailTypeId } from "@/lib/deck/catalog";
+import { deckingColors } from "@/lib/deck/deckingColors";
 import { applyDeckPatch } from "@/lib/deck/checks";
+import { LEAD_CONSENT_TEXT } from "@/lib/leadConsent";
+import { PRO } from "@/lib/home/jobflexPro";
 import {
   DECK_LIMITS,
   LOWER_LIMITS,
@@ -271,11 +274,24 @@ export interface DeckClientDesignerProps {
   expired: boolean;
   /** The proposal this design became, once the contractor has sent it (2026-10-13): the client's own page. */
   proposal?: { url: string; status: string; sentAt: string | null; acceptedAt: string | null } | null;
+  /** ON THE SHOP'S OWN WEBSITE (2026-10-28, actions/webEstimator): nobody knows the visitor yet. The last step shows
+   *  the price at the end — the shop's book on what they designed — and "Get my full quote" sends the design and
+   *  makes the lead. Null/absent = the contractor's client link, as before. */
+  website?: {
+    askEmail: boolean;
+    leadId: string | null;
+    /** The house (2026-10-28): JobFlex's own page — the Lead Center's consent, the email required, the request page after. */
+    house?: boolean;
+    price: (design: DeckDesign) => Promise<{ ok: true; words: string; summary: string; show: "range" | "exact"; basis: string } | { ok: false; error: string }>;
+    send: (input: { design: DeckDesign; note: string; name: string; phone: string; email: string; consent: boolean; company: string }) => Promise<{ ok: true; at: string; leadId: string; next?: string } | { ok: false; error: string }>;
+  } | null;
 }
 
 export function DeckClientDesigner(props: DeckClientDesignerProps) {
   const { token, shop, base, start, expired } = props;
   const shopName = shop.name || "your contractor";
+  // The house (the homeowner portal, /homeowner/price/deck, owner 2026-10-28): JobFlex passes the design on — a local JobFlex pro measures, quotes, builds.
+  const pro = props.website?.house ? PRO : shopName;
   const first = props.clientName.trim().split(/\s+/)[0] || "";
   const [design, setDesign] = React.useState<DeckDesign>(() => props.work ?? base);
   const dirty = React.useRef(false);
@@ -494,7 +510,37 @@ export function DeckClientDesigner(props: DeckClientDesignerProps) {
   const [sending, setSending] = React.useState(false);
   const [sendError, setSendError] = React.useState<string | null>(null);
   const changedSinceSent = !!sent && sent.design !== design;
+  /* ── the website's last step: the price at the end, then the full quote ── */
+  const [email, setEmail] = React.useState("");
+  const [consent, setConsent] = React.useState(false);
+  const [company, setCompany] = React.useState("");
+  const [pricing, setPricing] = React.useState(false);
+  const [priceError, setPriceError] = React.useState<string | null>(null);
+  const [priced, setPriced] = React.useState<{ for: DeckDesign; words: string; summary: string; show: "range" | "exact"; basis: string } | null>(null);
+  const [sentLeadId, setSentLeadId] = React.useState<string | null>(null);
+  const seePrice = async () => {
+    if (!props.website) return;
+    setPricing(true);
+    setPriceError(null);
+    const r = await props.website.price(design);
+    setPricing(false);
+    if (r.ok) setPriced({ for: design, words: r.words, summary: r.summary, show: r.show, basis: r.basis });
+    else setPriceError(r.error);
+  };
   const send = async () => {
+    if (props.website) {
+      if (!name.trim()) { setSendError("Your name, please."); document.getElementById("client-name")?.focus(); return; }
+      if (phone.replace(/\D/g, "").length < 10) { setSendError(`A phone number ${pro} can reach you at, please.`); return; }
+      if (props.website.house && !email.trim()) { setSendError("Your email, please — your request page and your dashboard are sent there."); return; }
+      if (!consent) { setSendError(props.website.house ? `Tick the box so ${PRO} may contact you.` : `Tick the box so ${shopName} may contact you.`); return; }
+      setSending(true);
+      setSendError(null);
+      const res = await props.website.send({ design, note, name, phone, email, consent, company });
+      setSending(false);
+      if (res.ok && res.next) { window.location.assign(res.next); return; }   // the house: the homeowner's own request page
+      if (res.ok) { setSent({ at: res.at, design }); setSentLeadId(res.leadId); setSaveState("saved"); } else setSendError(res.error);
+      return;
+    }
     if (!name.trim()) {
       setSendError("Type your name so " + shopName + " knows whose design it is.");
       document.getElementById("client-name")?.focus();
@@ -574,25 +620,34 @@ export function DeckClientDesigner(props: DeckClientDesignerProps) {
   return (
     <main className={cx(s.page, "jf-blueprint")} data-deck-client>
       <div className={cx("content", s.content)}>
-        <header className={s.top}>
-          <div className={s.brand}>
-            {shop.logoUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element -- the shop's own logo, any host.
-              <img src={shop.logoUrl} alt="" className={s.logo} />
-            ) : (
-              <span className={s.mark} aria-hidden="true">{shopName.slice(0, 1).toUpperCase()}</span>
-            )}
-            <span>{shopName}</span>
+        <header className={`${s.top} ${props.website && !props.website.house ? s.topWeb : ""}`}>
+          {/* The house (2026-10-28): in the homeowner portal, under the portal's own bar — no second brand row. */}
+          {props.website?.house ? (
+            <span className={s.byJf}><b>Deck Studio</b></span>
+          ) : (
+            <div className={`${s.brand} ${props.website ? s.brandWeb : ""}`}>
+              {shop.logoUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element -- the shop's own logo, any host.
+                <img src={shop.logoUrl} alt={shopName} className={props.website ? s.logoWeb : s.logo} />
+              ) : (
+                <span className={s.mark} aria-hidden="true">{shopName.slice(0, 1).toUpperCase()}</span>
+              )}
+              <span>{shopName}</span>
+            </div>
+          )}
+          <div className={s.topRight}>
+            {/* The shop's brand leads on its own website; JobFlex is the small mark under it (owner, 2026-10-28). */}
+            {props.website && !props.website.house ? <span className={s.byJf} aria-label="Deck Studio by JobFlex"><b>Deck Studio</b> by JobFlex</span> : null}
+            <span className={s.saveState} data-client-save={saveState} aria-live="polite">
+              {saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved ✓" : saveState === "failed" ? "Not saved — will retry" : "Saves as you go"}
+            </span>
           </div>
-          <span className={s.saveState} data-client-save={saveState} aria-live="polite">
-            {saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved ✓" : saveState === "failed" ? "Not saved — will retry" : "Saves as you go"}
-          </span>
         </header>
 
         <div className={s.intro}>
           <h1 className={s.h1}>{first ? `${first}, design your ${hasRoof(design) && !withDeck ? design.structure : "deck"}` : "Design your deck"}</h1>
           <p className={s.lead}>
-            {start === "mine" ? <>This is the design {shopName} drew{props.address ? <> for <b>{props.address}</b></> : null}. Change anything you like — the size, the stairs, the railing, the boards — and press <b>Send</b> when it looks right.</> : <>Pick what you&apos;d like, set its size, stairs, railing and boards{props.address ? <> for <b>{props.address}</b></> : null}, and press <b>Send</b>. {shopName} checks it against the building code and sends you the price.</>}
+            {props.website ? <>Design it here in 3D — the size, the stairs, the railing, the boards, a roof if you like. See the price at the end, and {pro} sends the full quote.</> : start === "mine" ? <>This is the design {shopName} drew{props.address ? <> for <b>{props.address}</b></> : null}. Change anything you like — the size, the stairs, the railing, the boards — and press <b>Send</b> when it looks right.</> : <>Pick what you&apos;d like, set its size, stairs, railing and boards{props.address ? <> for <b>{props.address}</b></> : null}, and press <b>Send</b>. {shopName} checks it against the building code and sends you the price.</>}
           </p>
         </div>
 
@@ -662,7 +717,7 @@ export function DeckClientDesigner(props: DeckClientDesignerProps) {
             {design.placement !== "detached" ? (
               <Section n={next()} id="step-house" title="Your house's back wall" sub={<>Build it from a photo of the wall, or pick its shape and how your house looks. Measuring it is optional — the deck fits itself around the corners you add.</>}>
                 <ClientHousePhoto token={token} design={design} patch={patch} />
-                <ClientHouse shape={design.shape} house={design.house} shopName={shopName} onChange={(n2) => change(applyDeckPatch(design, { ...(n2.house ? { house: n2.house } : {}), ...(n2.shape ? { shape: n2.shape } : {}) }))} />
+                <ClientHouse shape={design.shape} house={design.house} shopName={pro}onChange={(n2) => change(applyDeckPatch(design, { ...(n2.house ? { house: n2.house } : {}), ...(n2.shape ? { shape: n2.shape } : {}) }))} />
               </Section>
             ) : null}
 
@@ -709,7 +764,7 @@ export function DeckClientDesigner(props: DeckClientDesignerProps) {
                 </div>
                 <label className={s.check}>
                   <input type="checkbox" checked={unsureHeight} onChange={(e) => setUnsureHeight(e.target.checked)} />
-                  <span>I&apos;m not sure — {shopName} will measure it</span>
+                  <span>I&apos;m not sure — {pro} will measure it</span>
                 </label>
               </Section>
             ) : null}
@@ -804,6 +859,12 @@ export function DeckClientDesigner(props: DeckClientDesignerProps) {
                   disabled={(v) => v === "none" && railsRequired}
                   onChange={(v) => patch({ rail: { type: v, infill: "auto" } })}
                 />
+                {railColors(design.rail.type).length ? (
+                  <>
+                    <div className={s.lbl}>{design.rail.type === "cable" || design.rail.type === "glass" ? "Frame colour" : "Rail colour"}</div>
+                    <Chips label="Rail colour" value={railColorOf(design.rail.type, design.rail.color)?.id ?? ""} options={railColors(design.rail.type).map((c) => ({ value: c.id, name: c.name, swatch: c.hex }))} onChange={(v) => patch({ rail: { color: v } })} />
+                  </>
+                ) : null}
               </Section>
             ) : null}
 
@@ -824,6 +885,23 @@ export function DeckClientDesigner(props: DeckClientDesignerProps) {
                   })}
                 </div>
                 {boardNow === null ? <p className={s.hint}>Now: {deckingProduct(design.decking.product).label} — {shopName}&apos;s pick.</p> : null}
+                {/* The line's own colours (2026-11-09): the one picked is the one drawn, priced and ordered. */}
+                {deckingColors(design.decking.product).length && !design.custom.decking ? (
+                  <>
+                    <div className={s.lbl}>Colour — {deckingProduct(design.decking.product).label}</div>
+                    <div className={s.boards} role="radiogroup" aria-label="Board colour">
+                      {deckingColors(design.decking.product).map((c) => {
+                        const on = !design.decking.ownColor && design.decking.color === c.id;
+                        return (
+                          <button key={c.id} type="button" role="radio" aria-checked={on} className={cx(s.board, on && s.boardOn)} onClick={() => patch({ decking: { color: c.id } })} data-client-color={c.id}>
+                            <span className={s.swatch} style={{ "--wood": c.hex } as React.CSSProperties} aria-hidden="true" />
+                            <span className={s.boardName}>{c.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                ) : null}
                 <div className={s.lbl}>Pattern</div>
                 <Chips label="Board pattern" value={design.decking.pattern} options={PATTERNS.map((p) => ({ value: p.id, name: p.name }))} onChange={(v) => patch({ decking: { pattern: v, diagonal: v === "diagonal" } })} />
                 <div className={s.lbl}>Border</div>
@@ -846,6 +924,67 @@ export function DeckClientDesigner(props: DeckClientDesignerProps) {
               </Section>
             ) : null}
 
+            {props.website ? (
+              <Section n={next()} id="step-send" title="Your price, then the full quote" sub={`See the price for what you designed, then leave your details — ${pro} sends the full, line-by-line quote.`}>
+                <ul className={s.summary} data-client-summary>
+                  {pickedLines(design).map((l) => (
+                    <li key={l}>{l}</li>
+                  ))}
+                </ul>
+                {priced && priced.for === design ? (
+                  <div className={s.webPrice} data-web-band>
+                    <div className={s.webPriceKicker}>{priced.show === "exact" ? "Your estimated price" : "Your estimated price range"}</div>
+                    <div className={s.webPriceBig}>{priced.words}</div>
+                    <div className={s.webPriceBasis}>{priced.basis}</div>
+                    <p className={s.webPriceSum}>{priced.summary}</p>
+                  </div>
+                ) : (
+                  <button type="button" className={s.sendBtn} onClick={() => void seePrice()} disabled={pricing} data-web-run>
+                    {pricing ? "Pricing…" : priced ? "The design changed — price it again" : "See my price"}
+                  </button>
+                )}
+                {priceError ? <p className={s.error} role="alert">{priceError}</p> : null}
+                {priced && priced.for === design ? (
+                  <>
+                    <div className={s.grid2}>
+                      <label className={s.field}>
+                        <span className={s.lbl}>Your name</span>
+                        <input id="client-name" className={s.in} value={name} autoComplete="name" onChange={(e) => setName(e.target.value)} data-web-name />
+                      </label>
+                      <label className={s.field}>
+                        <span className={s.lbl}>Phone</span>
+                        <input className={s.in} value={phone} inputMode="tel" autoComplete="tel" onChange={(e) => setPhone(e.target.value)} data-web-phone />
+                      </label>
+                    </div>
+                    {props.website.askEmail ? (
+                      <label className={s.field}>
+                        <span className={s.lbl}>{props.website.house ? "Email" : "Email — for your copy of the price"}</span>
+                        <input className={s.in} type="email" required={!!props.website.house} value={email} autoComplete="email" onChange={(e) => setEmail(e.target.value)} data-web-email />
+                      </label>
+                    ) : null}
+                    <label className={s.field}>
+                      <span className={s.lbl}>Anything else?</span>
+                      <textarea className={s.area} rows={3} maxLength={1500} value={note} placeholder="Lights, a hot tub, built-in benches, when you'd like it built…" onChange={(e) => setNote(e.target.value)} data-web-note />
+                    </label>
+                    <label className={s.consent}>
+                      <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} data-web-consent />
+                      <span>{props.website?.house ? LEAD_CONSENT_TEXT : `${shopName} may call, text or email me about this deck.`}</span>
+                    </label>
+                    <input className={s.hp} tabIndex={-1} autoComplete="off" value={company} onChange={(e) => setCompany(e.target.value)} aria-hidden="true" name="company" />
+                    {sendError ? <p className={s.error} role="alert">{sendError}</p> : null}
+                    {sent && !changedSinceSent ? (
+                      <div className={s.sentBox} data-client-sent data-web-lead={sentLeadId ?? props.website.leadId ?? ""}>
+                        <b>Sent ✓</b> {shopName} has your design and the price you saw, and will send the full quote{phone ? ` — ${phone}` : ""}.
+                      </div>
+                    ) : null}
+                    <button type="button" className={s.sendBtn} onClick={() => void send()} disabled={sending} data-web-send>
+                      {sending ? "Sending…" : sent ? (changedSinceSent ? "Send the changes" : "Send again") : "Get my full quote"}
+                    </button>
+                    <p className={s.fine}>No account, no payment. {shopName} sees your design only when you send it.</p>
+                  </>
+                ) : null}
+              </Section>
+            ) : (
             <Section n={next()} id="step-send" title={`Send it to ${shopName}`} sub="Look it over, add anything we should know, and send. You can change it and send again later.">
               <ul className={s.summary} data-client-summary>
                 {pickedLines(design).map((l) => (
@@ -899,12 +1038,13 @@ export function DeckClientDesigner(props: DeckClientDesignerProps) {
               </button>
               <p className={s.fine}>No prices on this page — {shopName} prices your design and sends it to you.</p>
             </Section>
+            )}
           </div>
         </div>
 
         <div className={s.dock} data-client-dock>
           <span className={s.dockWhat}>{sent && !changedSinceSent ? `Sent to ${shopName} ✓` : what}</span>
-          <button type="button" className={s.dockBtn} onClick={toSend}>{sent && !changedSinceSent ? "Review" : "Review & send →"}</button>
+          <button type="button" className={s.dockBtn} onClick={toSend}>{sent && !changedSinceSent ? "Review" : props.website ? "See my price →" : "Review & send →"}</button>
         </div>
       </div>
     </main>

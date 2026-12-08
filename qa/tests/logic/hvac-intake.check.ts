@@ -198,5 +198,29 @@ ok("Panel flagged for a 150 A house with electric dryer + 5-ton unit?", res.chec
 ok("TX incentive rows present", res.notes.some((n) => n.kind === "incentive"));
 ok("Engine version stamped", typeof res.engineVersion === "string" && res.engineVersion.length > 0);
 
+// ── the 2026-11-17 audit: labels that were read as something else, and county names written another way ──
+{
+  // (A footprint, not a county record: the walk's figure is free to replace an estimated area.)
+  const base = () => modelFromSite({ address: "x", state: "TX", county: "Travis", footprintSqft: 2000, storeys: 1, yearBuilt: 1998, sources: {} });
+  const walk = (label: string, value: string) => { const mm = base(); applyWalkthrough(mm, { ...analysis, measurements: [{ label, value, confidence: "high", source: "spoken" }], observations: [], transcriptHighlights: [] }); return mm; };
+  ok("'Garage square feet: 480' is not the size of the house", walk("Garage square feet", "480").conditionedSqft === 2000, String(walk("Garage square feet", "480").conditionedSqft));
+  ok("'Unconditioned basement sq ft: 900' is not the size of the house", walk("Unconditioned basement sq ft", "900").conditionedSqft === 2000);
+  ok("'Lot square feet: 7,500' is not the size of the house", walk("Lot square feet", "7,500").conditionedSqft === 2000);
+  ok("'Windows sq ft: 320' is the glass, not the house", walk("Windows sq ft", "320").conditionedSqft === 2000 && walk("Windows sq ft", "320").windowSqft === 320, `${walk("Windows sq ft", "320").conditionedSqft} / ${walk("Windows sq ft", "320").windowSqft}`);
+  ok("'Square footage: 2,400' and 'Conditioned area: 2,400' still are the house", walk("Square footage", "2,400").conditionedSqft === 2400 && walk("Conditioned area", "2,400").conditionedSqft === 2400);
+  ok("'Ceiling insulation: R19' is the attic's R-value, not a 19 ft ceiling", walk("Ceiling insulation", "R19").ceilingHeightFt !== 19 && walk("Ceiling insulation", "R19").ceilingInsulation === "r19", `${walk("Ceiling insulation", "R19").ceilingHeightFt} ft / ${walk("Ceiling insulation", "R19").ceilingInsulation}`);
+  ok("'Ceiling: R-30' sets no height either", walk("Ceiling", "R-30").ceilingHeightFt === base().ceilingHeightFt);
+  ok("'Ceiling height: 9 ft' still is the height", walk("Ceiling height", "9 ft").ceilingHeightFt === 9 && walk("Ceilings", "10").ceilingHeightFt === 10);
+  ok("'Bedrooms: 3' is four people (Manual J: bedrooms + 1); 'Occupants: 3' is three", walk("Bedrooms", "3").occupants === 4 && walk("Occupants", "3").occupants === 3 && walk("People in the house", "5").occupants === 5, `${walk("Bedrooms", "3").occupants} / ${walk("Occupants", "3").occupants}`);
+  const names: Array<[string, string, string]> = [["MD", "Prince Georges County", "Prince George's"], ["GA", "De Kalb County", "DeKalb"], ["IL", "LaSalle", "La Salle"], ["PA", "Mc Kean County", "McKean"], ["MD", "Queen Annes", "Queen Anne's"]];
+  for (const [st, typed, want] of names) {
+    const hit = designConditionsFor(st, typed);
+    const has = countiesFor(st).some((c) => c === want);
+    // Only where the table carries the county under that spelling is the case a test of the matcher.
+    ok(`${typed}, ${st} finds its county row${has ? "" : " (the table spells it another way — the lookup still must not throw)"}`, has ? hit.match === "county" && hit.conditions.county === want : !!hit.conditions, `${hit.match} → ${hit.conditions.county}`);
+  }
+  ok("…and a made-up county is still the state median", designConditionsFor("GA", "Nowhere County").match === "state");
+}
+
 console.log(`\n${passes} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

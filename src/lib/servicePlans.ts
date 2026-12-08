@@ -183,6 +183,67 @@ export function planTermsLine(t: { visitsPerYear: number; termMonths: number; pr
   return `${visits} · ${term} · ${price}${off}`;
 }
 
+/** How many bills a term brings: one a month, or one a year (at least one). */
+export function billsInTerm(termMonths: number, billing: string): number {
+  return billing === "YEARLY" ? Math.max(1, Math.round(termMonths / 12)) : Math.max(1, Math.round(termMonths));
+}
+
+export interface AgreementLine {
+  key: "pay" | "term" | "renewal" | "covers" | "cancel";
+  label: string;
+  text: string;
+}
+
+/**
+ * WHAT THE CLIENT AGREES TO, IN PLAIN WORDS (2026-11-17 — owner: "check if very understandable service plans … and
+ * see if everything complies"). One list, read on the accept page (beside the signature), in the welcome email (the
+ * client's copy) and by the contractor on the Plans tab, so all three say the same:
+ *   · what they pay — each bill, how many, the term's total, when the first is due;
+ *   · how long it runs;
+ *   · renewal — that it renews (or does not), at what price, for how long, when they hear, and how to stop it;
+ *   · what it covers — maintenance and the listed benefits; repairs and parts are NOT included (a plan that promised
+ *     them would be a service contract, which many states regulate — this one is a maintenance plan and says so);
+ *   · how to cancel — and what canceling does (lib/servicePlanBook cancelPlan: no more bills, visits ahead removed).
+ * States that the system does; nothing here is a promise the code does not keep.
+ */
+export function planAgreement(
+  t: { visitsPerYear: number; termMonths: number; priceCents: number; billing: string; discountPct: number; autoRenew: boolean; trade?: string | null },
+  who: { org: string; phone?: string | null; email?: string | null; startsAt?: Date | null; endsAt?: Date | null },
+): AgreementLine[] {
+  const yearly = t.billing === "YEARLY";
+  const bills = billsInTerm(t.termMonths, t.billing);
+  const total = t.priceCents * bills;
+  const months = `${t.termMonths} month${t.termMonths === 1 ? "" : "s"}`;
+  const f = (d: Date) => d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+  const each = yearly ? `${money(t.priceCents)} a year` : `${money(t.priceCents)} a month`;
+  const pay =
+    bills === 1
+      ? `${each} — one bill for the ${months}.`
+      : `${each} — ${bills} ${yearly ? "yearly" : "monthly"} bills, ${money(total)} for the ${months}.`;
+  const reach = [who.phone ? `call ${who.phone}` : "", who.email ? `email ${who.email}` : ""].filter(Boolean).join(" or ");
+  const contact = reach || `contact ${who.org}`;
+  return [
+    { key: "pay", label: "What you pay", text: `${pay} The first bill comes by email when the plan starts and is due in 7 days.` },
+    { key: "term", label: "How long", text: who.startsAt && who.endsAt ? `${months}: ${f(who.startsAt)} – ${f(who.endsAt)}.` : `${months}, starting the day you accept.` },
+    {
+      key: "renewal",
+      label: "Renewal",
+      text: t.autoRenew
+        ? `Renews for another ${months} at the same price when the term ends, unless you turn renewal off first. We email you about 30 days before, and you can turn it off any time on this page.`
+        : "Does not renew on its own. It ends when the term ends; we will ask before then if you want another.",
+    },
+    {
+      key: "covers",
+      label: "What it covers",
+      text:
+        t.trade === "lawn"
+          ? `The ${t.visitsPerYear} visit${t.visitsPerYear === 1 ? "" : "s"} a year and what is listed. Anything extra is quoted before we do it${t.discountPct > 0 ? ` and billed at your ${t.discountPct}% member discount` : ""}.`
+          : `The ${t.visitsPerYear} maintenance visit${t.visitsPerYear === 1 ? "" : "s"} a year and the benefits listed. Repairs and parts are not included — they are quoted first${t.discountPct > 0 ? ` and billed at your ${t.discountPct}% member discount` : ""}.`,
+    },
+    { key: "cancel", label: "To cancel", text: `Any time: use the button on this page, reply to any plan email, or ${contact}. After a plan is canceled no more bills go out and the visits still ahead come off the calendar.` },
+  ];
+}
+
 export function parseBenefits(json: string | null | undefined): string[] {
   try {
     const v = JSON.parse(json ?? "[]");

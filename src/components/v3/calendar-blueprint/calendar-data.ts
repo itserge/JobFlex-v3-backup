@@ -5,6 +5,8 @@
 // runtime mutations (drag-to-reschedule, create, delete, confirm) start from
 // the same state on every navigation.
 
+import type { CompanyClockView } from "@/lib/companyClock";
+
 /** "desk": hours reserved for the AI desk to book into (2026-10-16). */
 export type CalKind = "job" | "appointment" | "blocked" | "desk";
 
@@ -22,6 +24,8 @@ export type CalEvent = {
   /** JobEvent only: the Job that owns the status and the crew roster. A jobless
    *  event (the optional-job path in createJobEvent) has null here. */
   jobId?: string | null;
+  /** JobEvent only: the project its job belongs to (2026-11-04) — the project chips, the Projects lane and the tag. */
+  projectId?: string | null;
   /** JobAssignment row id per worker id. Removing crew needs the ASSIGNMENT id
    *  (unassignWorker takes that, not the worker), so the mapping ships with the
    *  event instead of being re-queried on save. */
@@ -33,6 +37,10 @@ export type CalEvent = {
   end: Date;
   status: string;
   workers: string[];
+  /** Whose it is when no worker is on it (2026-11-11): a visit the AI desk or SmartBook booked in someone's reserved
+   *  hours who isn't on the Workers list, or a desk-hours block ("anyone" for the company's). The card and the sheet
+   *  name them instead of "Unassigned"; it counts as someone on it. */
+  forName?: string;
   client?: string;
   phone?: string;
   addr?: string;
@@ -50,7 +58,7 @@ export type CalEvent = {
   /** Appointment only — how the visit was booked (lib/calendar/visitVia):
    *  the AI desk on a call, the customer online, a service plan, or the team.
    *  The card wears it as a tag; the sheet says it in words. */
-  via?: "ai-desk" | "online" | "plan" | "team";
+  via?: "ai-desk" | "online" | "plan" | "team" | "smartbook";
   /** "By the AI desk, on a phone call · Oct 16". */
   booked?: string;
   /** What the visit is for: the booked service, the plan visit, the lead's project. */
@@ -59,6 +67,12 @@ export type CalEvent = {
   member?: boolean;
   leadId?: string;
   clientId?: string;
+  /** Appointment only — the proposal it was booked from (its own `proposalId`, never matched by name): the sheet
+   *  opens it (audit brief 05, 2026-11-30). */
+  proposalId?: string;
+  /** Appointment only — another trade's visit (lib/equipment otherTradeOfVisit: "Lawn", "Roofing"…): the HVAC
+   *  visit page (equipment and tune-up readings) is not offered for it. */
+  otherTrade?: string;
   /** The AI desk call that booked it. */
   callSid?: string;
   /**
@@ -72,15 +86,44 @@ export type CalEvent = {
    * what keeps a stale hint harmless.
    */
   lane?: number;
+  /** Job events, managers only (calendar part 1, 2026-11-09): the job's value (its proposal's total) and what its
+   *  crew is paid — the chip reads "$14k → $2.1k". */
+  value?: number | null;
+  crewPay?: number | null;
+  /** A repair job (kind REPAIR, 2026-11-09) — the Repairs lane and the chip's wrench. */
+  repair?: boolean;
 };
 
 /** `userId`: the login behind the crew profile — reserved AI desk hours are kept by user (lib/deskHours). */
 export type CalWorker = { id: string; name: string; role: string; userId?: string };
+/** A project on the calendar (2026-11-04): its name and its colour slot (globals.css `--proj-0`…`--proj-5`), fixed
+ *  by the order the company made its projects in, so a project keeps its colour whatever else is on the calendar. */
+export type CalProject = { id: string; name: string; tone: number };
 /** Per-worker JobAssignment response for a job event's crew, keyed by
  *  workerId — PENDING | ACCEPTED | DECLINED | COMPLETED. Absent on fixture
  *  rows and non-job events. */
 export type CalAssignmentStatus = Record<string, string>;
-export type TrayJob = { id: string; title: string; client: string; city: string; duration: string };
+export type TrayJob = {
+  id: string;
+  title: string;
+  client: string;
+  city: string;
+  duration: string;
+  /** THE "TO PLACE" LIST (calendar part 1, 2026-11-09): "job" = sold work waiting for a day (the default); "visit" = a
+   *  lead waiting for a visit — `id` is then "lead:<leadId>" and a drop books an appointment, not a job. */
+  kind?: "job" | "visit";
+  /** A repair (a come-back, 2026-11-09): its own "Repairs to book" group, booked on whoever is already on it. */
+  repair?: boolean;
+  /** How long the booking takes, in minutes: the job's planned span, a visit's hour. Absent = 4 hours. */
+  durationMin?: number | null;
+  /** The job's value (its proposal's total) — managers only; the card and "First open times" show it. */
+  value?: number | null;
+  /** Who the work is for — two of one client's jobs sit together on the list. */
+  clientKey?: string | null;
+  leadId?: string;
+  /** The person a lead is already with (assigned / claimed) — their own calendar is offered first. */
+  ownerWorkerId?: string | null;
+};
 export type InboxItem = {
   id: string;
   title: string;
@@ -213,8 +256,15 @@ export type CalendarSeed = {
    * field worker gets them read-only rather than a server rejection per click.
    */
   canManage: boolean;
+  /** The projects whose jobs are on the calendar — the chips above it (2026-11-04). */
+  projects?: CalProject[];
+  /** SmartBook's Requests card (2026-10-31): the office and the sales reps answer customers' own times. */
+  canSmartBook?: boolean;
   /** The AI desk's reserved hours: where it books from, the shop's clock, who I am, who hours can be reserved for. */
   desk?: { mode: "open-hours" | "reserved"; timeZone: string; me: string; people: Array<{ userId: string; name: string }> };
+  /** The company's clock against this device's (2026-11-25, lib/companyClock): every time on this calendar is drawn
+   *  on the device's clock — the notice above it says so when the two differ, and asks when nobody chose the zone. */
+  clock?: CompanyClockView;
 };
 
 /** Which tabs each event kind offers, in order. `all` is prepended by the UI. */

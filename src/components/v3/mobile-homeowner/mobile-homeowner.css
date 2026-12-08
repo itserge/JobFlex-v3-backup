@@ -310,6 +310,8 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
   color: var(--paper);
 }
 .jf-mobile-homeowner .brand {
+  /* The lockup's text (components/brand/BrandLockup sizes the mark from it). */
+  --lk-name: calc(15px * var(--s)); --lk-sub: calc(7.6px * var(--s)); --lk-lines: calc(2px * var(--s));
   display: flex;
   align-items: center;
   gap: calc(8px * var(--s));
@@ -317,38 +319,18 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
   flex: 1 1 auto;
   padding: calc(6px * var(--s)) calc(10px * var(--s)) calc(6px * var(--s)) 0;
 }
-.jf-mobile-homeowner .brand-mark {
-  flex-shrink: 0;
-  width: calc(24px * var(--s));
-  height: calc(24px * var(--s));
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius);
-  background: var(--paper);
-  color: var(--ink);
-  font-size: calc(12px * var(--s));
-  font-weight: 900;
-  letter-spacing: -0.04em;
-}
 .jf-mobile-homeowner .nav-txt { min-width: 0; overflow: hidden; }
 .jf-mobile-homeowner .brand-txt {
-  display: block;
-  font-size: calc(15px * var(--s));
   font-weight: 900;
   letter-spacing: -0.02em;
-  line-height: 1.1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .jf-mobile-homeowner .nav-tag {
-  display: block;
-  margin-top: calc(2px * var(--s));
   font-family: var(--font-mono);
-  font-size: calc(7.6px * var(--s));
   font-weight: 600;
   letter-spacing: 0.2em;
-  line-height: 1.1;
   text-transform: uppercase;
   color: var(--sky);
   white-space: nowrap;
@@ -376,6 +358,8 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
    the exit both have to survive intact. */
 @media (max-width: 359px) {
   .jf-mobile-homeowner .nav-tag { display: none; }
+  .jf-mobile-homeowner .brand { --lk-one: 1; }
+  .jf-mobile-homeowner .brand .jf-lockup { align-items: flex-start; }
   .jf-mobile-homeowner .nav-cta { padding: 0 calc(11px * var(--s)); letter-spacing: 0.06em; }
 }
 
@@ -384,7 +368,7 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
    ============================================================ */
 .jf-mobile-homeowner .hero {
   position: relative;
-  padding: calc(26px * var(--s)) var(--gutter) calc(24px * var(--s));
+  padding: 24px var(--gutter) calc(24px * var(--s));
   border-bottom: var(--border);
 }
 .jf-mobile-homeowner .hero-in { width: var(--col); margin: 0 auto; }
@@ -412,8 +396,10 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
    viewport by ~calc(14px * var(--s)) once the inverse plate's padding is counted. Dropped, and
    the plate's horizontal padding trimmed calc(13px * var(--s)) → calc(9px * var(--s)), so the line wraps
    naturally instead of pushing the document sideways. */
+/* First screen (2026-10-31), true px: badge 24 under the bar → 16 → H1 → 16 → four-line lead (15/1.5) → 20 → the
+   tiles' kicker → tiles → 12 → the box, whose head starts by y=560 at 390×844. */
 .jf-mobile-homeowner .h1 {
-  margin-top: calc(20px * var(--s));
+  margin-top: 16px;
   font-size: clamp(calc(29px * var(--s)), 8.6vw, calc(46px * var(--s)));
   font-weight: 900;
   letter-spacing: -0.045em;
@@ -429,11 +415,11 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
   color: var(--paper);
 }
 .jf-mobile-homeowner .h1-sub {
-  margin-top: calc(14px * var(--s));
+  margin-top: 16px;
   max-width: 42ch;
-  font-size: calc(14.5px * var(--s));
+  font-size: 15px;
   font-weight: 500;
-  line-height: 1.6;
+  line-height: 1.5;
   color: var(--ink-soft);
 }
 
@@ -444,7 +430,7 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
    house treatment here rather than carried across, at the standardised calc(3px * var(--s))
    depth against the deeper --shadow-deep alpha so it still reads as the one
    elevated object on the page.                                             */
-.jf-mobile-homeowner .win-wrap { width: var(--col); margin: calc(24px * var(--s)) auto 0; }
+.jf-mobile-homeowner .win-wrap { width: var(--col); margin: 20px auto 0; }
 .jf-mobile-homeowner .win {
   position: relative;
   border: var(--border);
@@ -546,10 +532,14 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
 
 /* calc(16px * var(--s)) is a hard floor on every text control: below it iOS Safari zooms the
    viewport on focus and the visitor has to pinch back out. */
+/* Three lines at rest (2026-10-31: the box's head and first lines in the first screen); the old height once the
+   visitor is in it, and longer with the words where the browser sizes a field to its content (never to the
+   typewriter's placeholder, so the field stays still). */
 .jf-mobile-homeowner .desc {
   display: block;
   width: 100%;
-  min-height: calc(132px * var(--s));
+  min-height: calc(3lh + 19px * var(--s));
+  max-height: calc(12lh + 19px * var(--s));
   resize: none;
   border: none;
   background: transparent;
@@ -559,6 +549,8 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
   line-height: 1.6;
   color: var(--ink);
 }
+.jf-mobile-homeowner .desc:focus { min-height: calc(132px * var(--s)); }
+.jf-mobile-homeowner .desc:focus, .jf-mobile-homeowner .desc:not(:placeholder-shown) { field-sizing: content; }
 .jf-mobile-homeowner .desc::placeholder { color: var(--muted); }
 /* The typewriter's fades (use-placeholder-cycle.ts): opacity only, so the
    field never moves; still under reduced motion. */
@@ -1177,6 +1169,8 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
     border-color 0.3s var(--ease);
 }
 .jf-mobile-homeowner .v-chip.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+/* The price on the roof card (2026-10-28): the range for the house, re-priced as the material changes. */
+.jf-mobile-homeowner .v-price { margin-top: calc(6px * var(--s)); font-family: var(--font-mono); font-size: calc(19px * var(--s)); font-weight: 700; letter-spacing: -0.02em; color: var(--blueprint); font-variant-numeric: tabular-nums; }
 /* vignette 3 — the raw sentence turning into an estimate */
 .jf-mobile-homeowner .v-s { display: flex; flex-direction: column; align-items: flex-start; padding: calc(14px * var(--s)); }
 .jf-mobile-homeowner .v-raw { font-size: calc(10.5px * var(--s)); line-height: 1.45; font-style: italic; color: var(--muted-faint); }
@@ -1598,8 +1592,8 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
   padding: 22px var(--gutter) calc(26px + env(safe-area-inset-bottom, 0px));
   background: var(--ink);
 }
-.jf-mobile-homeowner .foot-b { display: flex; align-items: center; gap: calc(10px * var(--s)); }
-.jf-mobile-homeowner .foot-b span:not(.brand-mark) {
+.jf-mobile-homeowner .foot-b { --lk-name: calc(10.5px * var(--s)); --mk: calc(72px * var(--s)); display: flex; align-items: center; min-height: calc(var(--mk) * 0.4253 + 1px); gap: calc(10px * var(--s)); }
+.jf-mobile-homeowner .foot-b span {
   font-size: calc(10.5px * var(--s));
   font-weight: 700;
   letter-spacing: 0.18em;
@@ -1708,30 +1702,7 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
 .jf-mobile-homeowner .consent-box:checked { background: var(--blueprint); border-color: var(--blueprint); }
 .jf-mobile-homeowner .consent-box:checked::after { opacity: 1; }
 
-/* ── Brand mark: the shared house asset (/jobflex-mark.png), replacing the
-   donor's "JF" plate — same clip geometry as landing-d.css .lp-mark-box.
-   Inverted to paper: the sticky nav and the footer band are both ink. */
-.jf-mobile-homeowner .brand-mark {
-  --mk: calc(72px * var(--s)); /* the lockup box — the nav plate keeps its original size */
-  --mki: calc(52px * var(--s)); /* the mark itself, scaled down independently */
-  width: calc(var(--mk) * 0.3462 + 1px);
-  height: calc(var(--mk) * 0.4253 + 1px);
-  position: relative;
-  overflow: hidden;
-  display: block;
-  background: transparent;
-  border-radius: 0;
-}
-.jf-mobile-homeowner .brand-mark-img {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: var(--mki);
-  height: var(--mki);
-  transform: translate(-50%, -50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
-}
+/* ── Brand mark: the JobFlex lockup (components/brand/BrandLockup) in .brand and .foot-b. */
 
 /* Press and speak, under the description (2026-09-21): a thumb-sized microphone. Hidden where the browser cannot listen. */
 .jf-mobile-homeowner .dictate { display: flex; align-items: center; flex-wrap: wrap; gap: calc(8px * var(--s)) calc(12px * var(--s)); margin: calc(6px * var(--s)) calc(16px * var(--s)) calc(10px * var(--s)); }

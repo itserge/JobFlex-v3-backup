@@ -19,13 +19,40 @@
 // "items newer than the last time this person opened the bell", kept in
 // localStorage: honest without a read-state column, and it never advertises
 // unread mail that does not exist, which is exactly what the old static dot did.
+//
+// ON A PHONE (owner, 2026-12-03) the panel is a modal: the page behind darkens
+// and blurs, the head carries a 44px ×, the page under it is locked, and ×, a
+// tap on the dim or Escape closes it and hands focus back to the bell. The desk
+// keeps the anchored dropdown (no dim, no ×). The panel is therefore portalled,
+// never drawn inside the host's header: every host bar is a z-index 30 stacking
+// context, and a scrim painted there sat UNDER the support plate, the
+// Operator's dial and the drawer (overlay-layer.tsx has the history).
+//   · desk → <OverlayPortal>, the shell's layer, so it stays under FLUID SCALE
+//     at the same coordinates it had in the header;
+//   · phone → <body>. Zoom is 1 at that width (shell-behavior READABLE_SCALE),
+//     and the handheld frames are their own z-index 20 stacking contexts, so a
+//     layer inside one would still paint under what floats outside it (the
+//     Advisor's button). On <body> the dim covers the whole screen.
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { notificationFeed, type NotificationItem } from "@/actions/notifications";
 import { Who } from "@/components/v3/who/who";
+import { OverlayPortal } from "./overlay-layer";
 import "./notification-bell.css";
 
 const SEEN_KEY = "jf.bell.seenAt";
+
+/** The handheld width — the same ≤768px line as the viewport switch and the stylesheet. */
+const PHONE = "(max-width: 768px)";
+/** What Tab can reach inside the phone panel (the × and the rows). */
+const BELL_FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Where the open panel renders: <body> on a phone, the shell's overlay layer on a desk. */
+function BellPortal({ phone, children }: { phone: boolean; children: React.ReactNode }) {
+  if (phone) return typeof document === "undefined" ? null : createPortal(children, document.body);
+  return <OverlayPortal>{children}</OverlayPortal>;
+}
 
 function readSeenAt(): number {
   if (typeof localStorage === "undefined") return 0;
@@ -71,7 +98,21 @@ export function NotificationBell({
   const [seenAt, setSeenAt] = React.useState(0);
   const [popTop, setPopTop] = React.useState(72);
   const [popRight, setPopRight] = React.useState(16);
+  // Read once at open: a phone gets the modal (dim, ×, scroll lock, <body>).
+  const [phone, setPhone] = React.useState(false);
   const rootRef = React.useRef<HTMLDivElement>(null);
+  // The portalled layer (dim + panel): outside the bell's wrapper in the DOM,
+  // so a press inside it must not count as "outside".
+  const layerRef = React.useRef<HTMLDivElement>(null);
+  const popRef = React.useRef<HTMLDivElement>(null);
+  const btnRef = React.useRef<HTMLButtonElement>(null);
+  const titleId = React.useId();
+
+  // ×, the dim and Escape: shut, and give the keyboard back to the bell.
+  const close = React.useCallback(() => {
+    setOpen(false);
+    btnRef.current?.focus({ preventScroll: true });
+  }, []);
 
   const load = React.useCallback(async (showSpinner: boolean) => {
     if (showSpinner) setLoading(true);
@@ -112,14 +153,18 @@ export function NotificationBell({
     };
   }, []);
 
-  // Outside click + Escape.
+  // Outside click + Escape. "Outside" is outside BOTH the bell and the
+  // portalled layer. The phone's dim is inside the layer, so a tap on it
+  // closes through its own click — the tap's last event — and never on
+  // mousedown, which would let the tap land on the link under the dim.
   React.useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (!rootRef.current?.contains(t) && !layerRef.current?.contains(t)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") close();
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -127,7 +172,51 @@ export function NotificationBell({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, close]);
+
+  // While open: the keyboard and a screen reader land in the panel. On a phone
+  // the page under the dim is held still, as under the house sheets
+  // (BlueprintSheet's CentredSheet), and the panel keeps its aria-modal
+  // promise in code (as the support composer does): Tab wraps between its
+  // first and last control, and focus that lands under the dim is pulled back.
+  React.useEffect(() => {
+    if (!open) return;
+    popRef.current?.focus({ preventScroll: true });
+    if (!phone) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const controls = (): HTMLElement[] =>
+      Array.from(popRef.current?.querySelectorAll<HTMLElement>(BELL_FOCUSABLE) ?? []).filter(
+        (el) => el.getClientRects().length > 0,
+      );
+    const onFocusIn = (e: FocusEvent) => {
+      const panel = popRef.current;
+      if (!panel || panel.contains(e.target as Node | null)) return;
+      (controls()[0] ?? panel).focus({ preventScroll: true });
+    };
+    const onTab = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      const list = controls();
+      if (!list.length) return;
+      const first = list[0];
+      const last = list[list.length - 1];
+      const at = document.activeElement;
+      if (e.shiftKey && (at === first || at === popRef.current)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && at === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("keydown", onTab);
+    return () => {
+      document.body.style.overflow = prev;
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("keydown", onTab);
+    };
+  }, [open, phone]);
 
   // How many rows arrived since this viewer last opened the panel. The badge
   // shows the number rather than a dot (owner call, 2026-09-03) — "something
@@ -143,6 +232,7 @@ export function NotificationBell({
     const next = !open;
     setOpen(next);
     if (!next) return;
+    setPhone(window.matchMedia(PHONE).matches);
     // Anchor the panel to the REAL bar edge, measured at open time. The old
     // stylesheet hardcoded the offsets (top: 62px on handhelds; the button's
     // bottom + 10 on desktop) and both landed 1–2px inside the bar — worse on
@@ -182,8 +272,9 @@ export function NotificationBell({
             : "Notifications"
         }
         aria-expanded={open}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         onClick={toggle}
+        ref={btnRef}
       >
         <svg
           className={iconClassName}
@@ -206,42 +297,64 @@ export function NotificationBell({
       </button>
 
       {open && (
-        <div
-          className="bell-pop"
-          role="menu"
-          aria-label="Notifications"
-          style={{ "--bell-top": `${popTop}px`, "--bell-right": `${popRight}px` } as React.CSSProperties}
-        >
-          <div className="bell-head">Notifications</div>
-          <div className="bell-body">
-            {loading && items === null ? (
-              <div className="bell-empty">Loading…</div>
-            ) : !items || items.length === 0 ? (
-              <div className="bell-empty">Nothing yet. New work lands here.</div>
-            ) : (
-              items.map((n) => {
-                const at = new Date(n.createdAt);
-                const row = (
-                  <>
-                    <span className="bell-kind">{n.kind.replace(/_/g, " ").toLowerCase()}</span>
-                    <span className="bell-sum">{n.summary}</span>
-                    {n.actor ? <Who who={n.actor} compact className="bell-who" /> : null}
-                    <span className="bell-when">{ago(at)}</span>
-                  </>
-                );
-                return n.href ? (
-                  <a className="bell-row" key={n.id} href={n.href} role="menuitem">
-                    {row}
-                  </a>
+        <BellPortal phone={phone}>
+          {/* `display: contents` — on a handheld frame the host is a grid, and
+              a box here would become a grid item. `data-nest` steps the page
+              roots' margin/padding reset around it (CLAUDE.md, prod build). */}
+          <div className="bell-layer" data-nest="" ref={layerRef}>
+            {/* The phone's dim (hidden on a desk). A tap on it is a close. */}
+            <div className="bell-scrim" aria-hidden="true" onClick={close} />
+            <div
+              ref={popRef}
+              className="bell-pop"
+              role="dialog"
+              aria-modal={phone ? true : undefined}
+              aria-labelledby={titleId}
+              tabIndex={-1}
+              style={{ "--bell-top": `${popTop}px`, "--bell-right": `${popRight}px` } as React.CSSProperties}
+            >
+              <div className="bell-head">
+                <h2 className="bell-title" id={titleId}>
+                  Notifications
+                </h2>
+                {/* Phone only (the stylesheet hides it on a desk); the path is BlueprintSheet's. */}
+                <button type="button" className="bell-x" aria-label="Close notifications" onClick={close}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 6l12 12M18 6L6 18" />
+                  </svg>
+                </button>
+              </div>
+              <div className="bell-body">
+                {loading && items === null ? (
+                  <div className="bell-empty">Loading…</div>
+                ) : !items || items.length === 0 ? (
+                  <div className="bell-empty">Nothing yet. New work lands here.</div>
                 ) : (
-                  <div className="bell-row" key={n.id}>
-                    {row}
-                  </div>
-                );
-              })
-            )}
+                  items.map((n) => {
+                    const at = new Date(n.createdAt);
+                    const row = (
+                      <>
+                        <span className="bell-kind">{n.kind.replace(/_/g, " ").toLowerCase()}</span>
+                        <span className="bell-sum">{n.summary}</span>
+                        {n.actor ? <Who who={n.actor} compact className="bell-who" /> : null}
+                        <span className="bell-when">{ago(at)}</span>
+                      </>
+                    );
+                    return n.href ? (
+                      <a className="bell-row" key={n.id} href={n.href}>
+                        {row}
+                      </a>
+                    ) : (
+                      <div className="bell-row" key={n.id}>
+                        {row}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
           </div>
-        </div>
+        </BellPortal>
       )}
     </div>
   );

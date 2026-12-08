@@ -2,7 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { InstallmentStatus, MEASUREMENT_TYPES } from "@/lib/prismaEnums";
-import { diffUnpaid, resolveSchedule } from "@/lib/paymentSchedule";
+import { diffUnpaid, fromMinor, resolveSchedule, toMinor } from "@/lib/paymentSchedule";
 import { expireOpenCheckoutsForProposal } from "@/lib/payments/checkouts";
 import { repriceOpenInvoices } from "@/lib/payments/invoiceRecord";
 import { contractSchedule } from "@/lib/contractTotal";
@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 // Proposal actions use requireProposalStaff: managers operate on any org
 // proposal; SALES / ESTIMATOR callers get `proposalScope` ({ ownerId }) which is
 // AND-ed into every lookup so they can only touch proposals they own.
-import { requireProposalStaff } from "@/lib/orgContext";
+import { requireManager, requireProposalStaff } from "@/lib/orgContext";
 import { db } from "@/lib/db";
 import { recordInventoryLink } from "@/lib/inventoryPick";
 import { ProposalStatus } from "@/lib/prismaEnums";
@@ -22,10 +22,14 @@ import { IMAGE_DATA_URL, safeFilename } from "@/lib/safeHref";
 import { priceLinesForClient } from "@/lib/pricing/markup";
 import { parseProposalPhotos } from "@/components/v3/proposals-c/types";
 import { trackActivation, trackProposalCreated } from "@/lib/activation-events";
-import { logServerError } from "@/lib/server-events";
 import { applyMemberDiscount } from "@/lib/servicePlanBook";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
-import { findClientForLead } from "@/lib/leadClient";
+import { sendOptsInput, sendPlan, sendProposalAs, sendToInput } from "@/lib/proposals/sendCore";
+import type { SendChangeKind } from "@/lib/proposals/sendChange";
+import { MESSAGE_MAX, proposalMessages, type ReadyMessage } from "@/lib/proposals/sendMessages";
+import { toE164 } from "@/lib/phone";
+import { prettyPhone } from "@/lib/aiDesk/shared";
+import { snapshotProposal } from "@/lib/proposals/snapshot";
 
 const lineItemSchema = z.object({
   name: z.string().min(1),
@@ -467,143 +471,89 @@ export async function saveProposal(raw: unknown) {
   return { id: created.id, publicId: created.publicId };
 }
 
-/** Who a send goes to, typed at the send (owner, 2026-10-13). Both optional: a
- *  send with neither mails the client record's address, as it always did. */
-const sendToInput = z
+/** `rawOpts` (2026-11-28): the Send box's message and its "ask them to accept again" — lib/proposals/sendCore. */
+export async function sendProposal(id: string, rawTo?: unknown, rawOpts?: unknown) {
+  const { organizationId, user, proposalScope } = await requireProposalStaff();
+  // The send itself lives in lib/proposals/sendCore (2026-11-04), shared with the JobFlex Assistant.
+  return sendProposalAs({ organizationId, userId: user.id, proposalScope }, id, sendToInput.parse(rawTo), sendOptsInput.parse(rawOpts));
+}
+
+const previewSendInput = z
   .object({
+    message: z.string().max(MESSAGE_MAX).optional(),
+    reaccept: z.boolean().optional(),
     email: z.string().trim().max(200).optional(),
     name: z.string().trim().max(120).optional(),
   })
   .optional();
 
-/**
- * THE ADDRESS TYPED AT THE SEND BECOMES THE CLIENT'S (owner, 2026-10-13: a roof
- * proposal had the email typed in, and Send said "no email on the client record"
- * with the box locked). The proposal email reads the CLIENT RECORD, so the typed
- * address is written there first:
- *   · a client on the proposal → its email is set (or corrected) to this one;
- *   · no client ("Unassigned") → the client the shop already has under this email,
- *     or a new one by the typed name — and the proposal is filed under it.
- * Returns the address the send now goes to.
- */
-async function settleRecipient(
-  ctx: { organizationId: string; userId: string },
-  p: { id: string; title: string; address: string | null; client: { id: string; name: string; email: string | null; deletedAt: Date | null } | null },
-  to: { email: string; name: string },
-): Promise<{ clientId: string; name: string }> {
-  const email = to.email.trim();
-  if (!z.string().email().safeParse(email).success) {
-    throw new Error("That email address doesn't look right — check it and send again.");
-  }
-  if (p.client && !p.client.deletedAt) {
-    if ((p.client.email ?? "").trim().toLowerCase() !== email.toLowerCase()) {
-      await db.client.update({ where: { id: p.client.id }, data: { email } });
-      await logActivity({
-        organizationId: ctx.organizationId,
-        actorId: ctx.userId,
-        kind: TRAIL_KINDS.CLIENT,
-        summary: `Set ${p.client.name}'s email to ${email} (sending "${p.title}")`,
-        clientId: p.client.id,
-        meta: { field: "email", from: "proposal-send" },
-      });
-    }
-    return { clientId: p.client.id, name: p.client.name };
-  }
-  const known = await findClientForLead(ctx.organizationId, { email, phone: null });
-  let client: { id: string; name: string };
-  if (known) {
-    client = { id: known.id, name: known.name };
-  } else {
-    const name = to.name.trim();
-    if (!name) throw new Error("Add the client's name — this proposal has no client yet.");
-    await enforcePlanLimit(ctx.organizationId, "clients");
-    client = await db.client.create({
-      data: { organizationId: ctx.organizationId, name, email, address: p.address?.trim() || null },
-      select: { id: true, name: true },
-    });
-    await logActivity({
-      organizationId: ctx.organizationId,
-      actorId: ctx.userId,
-      kind: TRAIL_KINDS.CLIENT,
-      summary: `Added client ${client.name} (${email}) while sending "${p.title}"`,
-      clientId: client.id,
-      meta: { from: "proposal-send" },
-    });
-  }
-  await db.proposal.update({ where: { id: p.id }, data: { clientId: client.id } });
-  return { clientId: client.id, name: client.name };
+/** What the Send box shows before anything goes (owner, 2026-11-28). */
+export interface ProposalSendPreview {
+  subject: string;
+  html: string;
+  to: string | null;
+  change: { kind: SendChangeKind; was: number | null; now: number; off: number; seenOn: string | null };
+  /** "no" — not accepted; "accepted" — accepted, and an update asks them again; "done" — finished or paid. */
+  signed: "no" | "accepted" | "done";
+  /** Accepted and changed: the box offers "ask them to accept the update". */
+  canReopen: boolean;
+  reaccept: boolean;
+  acceptedOn: string | null;
+  messages: ReadyMessage[];
+  suggested: string;
+  /** The words the preview used — the suggested ready message when the box sent none. */
+  message: string;
+  /** "A text with the link also goes to …" — null when no text goes. */
+  text: string | null;
 }
 
-export async function sendProposal(id: string, rawTo?: unknown) {
-  const { organizationId, user, proposalScope } = await requireProposalStaff();
-  const to = sendToInput.parse(rawTo);
-  let p = await db.proposal.findFirst({
+/**
+ * THE SEND BOX'S PREVIEW — read only. What changed since the client last saw it, the ready messages that fit, and
+ * the email exactly as the send would build it (lib/notify proposalEmail) with the words in the box. Nothing is sent
+ * and nothing is written.
+ */
+export async function previewProposalSend(id: string, raw?: unknown): Promise<ProposalSendPreview> {
+  const { organizationId, proposalScope } = await requireProposalStaff();
+  const o = previewSendInput.parse(raw) ?? {};
+  const p = await db.proposal.findFirst({
     where: { id, organizationId, ...proposalScope },
-    include: { client: true },
+    include: { client: true, organization: { select: { name: true, smsClientsOn: true } } },
   });
   if (!p) throw new Error("Not found");
-  if (to?.email?.trim()) {
-    await settleRecipient({ organizationId, userId: user.id }, p, { email: to.email, name: to.name ?? "" });
-    p = await db.proposal.findFirst({ where: { id, organizationId }, include: { client: true } });
-    if (!p) throw new Error("Not found");
-  }
-
-  // Send the client email FIRST — only record the proposal as SENT if it
-  // actually went out (with the transport retry from emailRetry.ts). If the
-  // provider fails after retries, notifyProposalSent throws: we surface a clear
-  // error to the contractor and never write a false "Sent" status/activity.
-  // Note: when email is not configured, or the client has no email on file,
-  // notifyProposalSent returns { skipped } instead of throwing, so dev/no-email
-  // setups still mark the proposal SENT exactly as before.
-  try {
-    const { notifyProposalSent } = await import("@/lib/notify");
-    await notifyProposalSent({ proposalId: id });
-  } catch (err) {
-    // Not marking SENT. The contractor gets the friendly line; the cause goes to the log.
-    logServerError("proposals.sendProposal:email", err, { kind: "action", organizationId });
-    throw new Error(
-      "Couldn't send the proposal email. Please check the client's email address and try again.",
-    );
-  }
-
-  // A send again never undoes what the client did (2026-10-23): one they have opened stays VIEWED, and a signed
-  // contract keeps its status — the menu's Send to client used to turn an accepted proposal back into SENT.
-  const signed = p.status === "ACCEPTED" || p.status === "COMPLETED" || p.status === "PAID";
-  const keep = signed || p.status === "VIEWED";
-  await db.proposal.update({
-    where: { id },
-    data: keep ? { sentAt: new Date() } : { status: "SENT", sentAt: new Date() },
+  const { change, signed, canReopen } = await sendPlan(p);
+  const reaccept = canReopen && o.reaccept !== false;
+  const copy = signed && !reaccept;
+  const told = copy ? { ...change, kind: "same" as const } : change;
+  const clientName = o.name?.trim() || p.client?.name || "";
+  const { previewProposalEmail, ownProposalTemplate, formatUSD } = await import("@/lib/notify");
+  const { appBaseUrl } = await import("@/lib/appUrl");
+  const template = await ownProposalTemplate(organizationId, {
+    client_name: clientName || "there",
+    total: formatUSD(p.total),
+    link: `${await appBaseUrl()}/portal/q/${p.publicId}`,
+    org: p.organization.name,
+    title: p.title,
   });
-  await snapshotProposal(id, "sent");
-  // A re-send of an already sent proposal is not a second activation.
-  if (!p.sentAt) trackActivation("proposal_sent", organizationId);
-  await db.activityEvent.create({
-    data: {
-      organizationId,
-      actorId: user.id,
-      proposalId: id,
-      clientId: p.clientId,
-      kind: "SENT",
-      summary: `Sent "${p.title}" to ${p.client?.name ?? p.client?.email ?? "client"}`,
-    },
-  });
-
-  // Follow-up scheduling stays best-effort — it must never undo a confirmed send. A signed contract sent
-  // again is a copy for the client's records, not an offer to chase.
-  if (!signed) {
-    try {
-      const { scheduleFollowUpsFor } = await import("@/lib/followUps/engine");
-      await scheduleFollowUpsFor(id, "SENT");
-    } catch (err) {
-      console.warn("[sendProposal] schedule failed:", err);
-    }
-  }
-
-  revalidatePath("/dashboard/proposals");
-  revalidatePath(`/dashboard/proposals/${id}`);
-  if (p.clientId) revalidatePath(`/dashboard/clients/${p.clientId}`);
-  // Where it went, so the screen can say it: null = marked sent, nothing mailed.
-  return { ok: true, to: p.client?.email ?? null, clientId: p.clientId, client: p.client?.name ?? null };
+  const set = proposalMessages({ clientName, org: p.organization.name, title: p.title, change: told, reaccept, copy, template });
+  const message = o.message ?? set.messages.find((m) => m.id === set.suggested)?.body ?? "";
+  const mail = await previewProposalEmail({ proposalId: id, message, change: told, reaccept, acceptedOn: p.acceptedAt, copy, as: { email: o.email, name: o.name } });
+  if (!mail) throw new Error("Not found");
+  const day = (d: Date | null) => (d ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(d) : null);
+  const phone = toE164(p.client?.phone);
+  return {
+    subject: mail.subject,
+    html: mail.html,
+    to: mail.to,
+    change: { kind: told.kind, was: told.was, now: told.now, off: told.off, seenOn: day(told.seenAt) },
+    signed: !signed ? "no" : p.status === "ACCEPTED" ? "accepted" : "done",
+    canReopen,
+    reaccept,
+    acceptedOn: day(p.acceptedAt),
+    messages: set.messages,
+    suggested: set.suggested,
+    message,
+    text: phone && p.organization.smsClientsOn ? `A text with the link also goes to ${prettyPhone(phone)}, if they agreed to texts.` : null,
+  };
 }
 
 export type StatusResult =
@@ -662,6 +612,9 @@ export async function updateProposalStatus(id: string, status: ProposalStatus): 
   // COMPLETED back to ACCEPTED is not an approval.
   if (status === "ACCEPTED" && (p.status === "DRAFT" || p.status === "SENT" || p.status === "VIEWED" || p.status === "DECLINED")) {
     trackActivation("proposal_approved", organizationId, { via: "office" });
+    // Automatic projects (2026-11-05): the office's "mark accepted" sells it too. Never throws.
+    const { projectForSoldProposal } = await import("@/lib/projectStages/server");
+    await projectForSoldProposal(id, user.id);
   }
   // Work is done → the client gets their review link (once per proposal,
   // whichever door completed it — see lib/reviews/requestForProposal.ts).
@@ -699,38 +652,7 @@ export async function updateProposalStatus(id: string, status: ProposalStatus): 
 }
 
 // ── Pricing snapshots ──────────────────────────────────────
-
-type SnapshotReason = "manual" | "sent" | "accepted" | "edited";
-
-async function snapshotProposal(proposalId: string, reason: SnapshotReason) {
-  const p = await db.proposal.findUnique({
-    where: { id: proposalId },
-    include: { lineItems: { orderBy: { position: "asc" } } },
-  });
-  if (!p) return;
-  await db.pricingSnapshot.create({
-    data: {
-      proposalId: p.id,
-      organizationId: p.organizationId,
-      reason,
-      subtotal: p.subtotal,
-      discountTotal: p.discountTotal,
-      taxRate: p.taxRate,
-      taxTotal: p.taxTotal,
-      total: p.total,
-      currency: p.currency,
-      lineItemsJson: JSON.stringify(
-        p.lineItems.map((l) => ({
-          name: l.name,
-          quantity: l.quantity,
-          unitPrice: l.unitPrice,
-          total: l.total,
-          measurementType: l.measurementType,
-        })),
-      ),
-    },
-  });
-}
+// The writer is lib/proposals/snapshot (shared with the send core).
 
 export async function saveSnapshotManual(proposalId: string) {
   const { organizationId, proposalScope } = await requireProposalStaff();
@@ -946,4 +868,71 @@ export async function removeProposalPhoto(
     });
   }
   revalidatePath("/dashboard/proposals");
+}
+
+const paymentRequestInput = z.object({
+  proposalId: z.string().min(1),
+  label: z.string().trim().min(1).max(60),
+  amount: z.number().positive(),
+  isPercent: z.boolean(),
+});
+
+/**
+ * REQUEST A PAYMENT (owner, 2026-11-04: "in the projects get the payments as
+ * well, where you can send to the client like for deposits or for that job
+ * done, request a payment"). Adds one stage to a SOLD proposal's schedule,
+ * next in line after what is paid or being paid, through upsertInstallments —
+ * the builder's own write — so paid stages stay frozen, a checkout whose money
+ * changed is expired and the open invoices are re-priced. What it asks for
+ * comes out of the end of the schedule: the remaining balance is authoritative
+ * and the last stages clamp (lib/paymentSchedule). Returns the new stage, for
+ * the caller to invoice.
+ */
+export async function addPaymentRequest(raw: unknown): Promise<{ installmentId: string }> {
+  const { organizationId, user } = await requireManager();
+  const data = paymentRequestInput.parse(raw);
+  const prev = await db.proposal.findFirst({
+    where: { id: data.proposalId, organizationId },
+    select: { id: true, title: true, status: true, total: true, currency: true, clientId: true, projectId: true, installments: { orderBy: { position: "asc" } } },
+  });
+  if (!prev) throw new Error("Not found");
+  if (prev.status !== ProposalStatus.ACCEPTED && prev.status !== ProposalStatus.COMPLETED) {
+    throw new Error("A payment is requested on an accepted proposal");
+  }
+  if (data.isPercent && data.amount > 100) throw new Error("A percentage is 100 at most");
+  const cos = await approvedChangeOrders(prev.id);
+  const schedule = resolveSchedule({ ...contractSchedule(prev.total, cos), currency: prev.currency, installments: prev.installments });
+  if (schedule.remainingMinor <= 0) throw new Error("Nothing is owed on this proposal");
+  const askMinor = data.isPercent ? Math.round((toMinor(prev.total) * data.amount) / 100) : toMinor(data.amount);
+  if (askMinor > schedule.remainingMinor) {
+    throw new Error(`Only $${fromMinor(schedule.remainingMinor).toLocaleString("en-US", { minimumFractionDigits: 2 })} is still owed`);
+  }
+
+  const own = prev.installments.filter((st) => !st.changeOrderId);
+  const now = Date.now();
+  let at = 0;
+  own.forEach((st, i) => {
+    if (isLockedStage(st, now)) at = i + 1;
+  });
+  const incoming: StageInput[] = own.map((st) => ({ id: st.id, label: st.label, amount: st.amount, isPercent: st.isPercent }));
+  incoming.splice(at, 0, { label: data.label, amount: data.amount, isPercent: data.isPercent });
+  await upsertInstallments(organizationId, prev.id, prev, { total: prev.total, currency: prev.currency }, incoming);
+
+  const made = await db.installment.findFirst({
+    where: { proposalId: prev.id, position: at, label: data.label, changeOrderId: null, status: InstallmentStatus.UNPAID },
+    select: { id: true },
+  });
+  if (!made) throw new Error("Could not add the payment");
+  await logActivity({
+    organizationId,
+    actorId: user.id,
+    kind: TRAIL_KINDS.PAY,
+    summary: `Asked for ${data.label} (${data.isPercent ? `${data.amount}%` : `$${data.amount.toLocaleString("en-US")}`}) on ${prev.title}`,
+    proposalId: prev.id,
+    clientId: prev.clientId,
+    meta: { installmentId: made.id, projectId: prev.projectId ?? undefined },
+  });
+  revalidatePath("/dashboard/proposals");
+  if (prev.projectId) revalidatePath(`/dashboard/projects/${prev.projectId}`);
+  return { installmentId: made.id };
 }

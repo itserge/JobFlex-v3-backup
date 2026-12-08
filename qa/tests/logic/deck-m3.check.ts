@@ -81,8 +81,11 @@ console.log("── stairs");
   // Box steps.
   const box = buildStructure(base({ heightIn: 20, placement: "detached", shape: { kind: "rect", widthFt: 12, depthFt: 12 }, stairs: [{ ...defaultStair("s1", "front", 6), wrap: true, wrapSides: 4 }] })).stairs[0];
   check("a 20-in. deck wrapped on four sides: 3 risers, 2 levels of 2x6 box frames, blocks over gravel, no rail", box.kind === "box" && box.risers === 3 && box.treads === 2 && box.members.filter((m) => m.role === "box-frame").length === 8 && box.boxBlocks > 8 && box.gravelSqFt > 20 && box.rail.sides === 0 && box.footprint.length === 4 && box.footprint[0].x < 0);
-  const tooTall = buildStructure(base({ heightIn: 40, stairs: [{ ...defaultStair("s1", "front", 8), wrap: true, wrapSides: 1 }] }));
-  check("box steps asked for on a 40-in. deck are framed as a flight and the strip says why, with the fix", tooTall.stairs[0].kind === "flight" && tooTall.stairs[0].flags.tooTallForBox && deckChecks(tooTall).some((c) => c.id === "stair-s1-box" && c.level === "fail" && !!c.fix));
+  // (2026-11-14: past three risers steps that wrap the deck stand on stringers — to seven risers; see deck-steps-around.check.ts.)
+  const wide = buildStructure(base({ heightIn: 40, stairs: [{ ...defaultStair("s1", "front", 8), wrap: true, wrapSides: 1 }] }));
+  check("steps wrapping a 40-in. deck are wide steps on stringers — six risers, no box frames", wide.stairs[0].kind === "box" && !!wide.stairs[0].wide && wide.stairs[0].risers === 6 && wide.stairs[0].stringers.count > 10 && wide.stairs[0].boxFrameLf === 0 && !wide.stairs[0].flags.tooTallForBox);
+  const tooTall = buildStructure(base({ heightIn: 60, stairs: [{ ...defaultStair("s1", "front", 8), wrap: true, wrapSides: 1 }] }));
+  check("asked for on a 60-in. deck (eight risers) they are framed as a flight and the strip says why, with the fix", tooTall.stairs[0].kind === "flight" && tooTall.stairs[0].flags.tooTallForBox && deckChecks(tooTall).some((c) => c.id === "stair-s1-box" && c.level === "fail" && !!c.fix));
   const words = deckScope(pkg, "118 Cedar Ln");
   check("the scope says the stair in the client's words", words.some((w) => /4-ft-wide stair down the front: 13 risers of 7\.\d\d in\./.test(w)));
 }
@@ -134,7 +137,7 @@ console.log("── a lower level, a bowed front, clipped corners, patterns");
   const clip = buildStructure(base({ heightIn: 36, shape: { kind: "rect", widthFt: 16, depthFt: 12, front: { kind: "clipped", bulgeFt: 2, clipFt: 3 } }, rail: { type: "treated" } }));
   check("clipped corners: 9 sq ft off, the rim turns on 45° pieces (doubled), the rail follows the five open sides", near(clip.frame!.areaSqFt, 192 - 9, 0.01) && clip.frame!.sticks.filter((st) => st.role === "rim" && st.yaw && Math.abs(Math.abs(Math.sin(2 * st.yaw)) - 1) < 0.01).length === 4 && clip.rails.segments.length === 5, `${clip.frame!.sticks.filter((st) => st.role === "rim" && st.yaw).length} turned rims, ${clip.rails.segments.length} rail segments`);
   const border = buildStructure(base({ decking: { product: "composite-better", border: 2, pattern: "straight" } })).surface!;
-  check("a double picture-frame border: border boards along the three open edges, the field inside them, 3 points more waste", border.border === 2 && border.pieces.filter((p) => p.border).length === 6 && near(border.borderLf, 80, 0.02) && border.wastePct === 13);
+  check("a double picture-frame border: border boards along the three open edges, the field inside them, 3 points more waste", border.border === 2 && border.pieces.filter((p) => p.border).length + (border.shaped.length - border.shapedBorderFrom) === 6 && near(border.borderLf, 80, 0.02) && border.wastePct === 13);
   const herring = buildStructure(base({ decking: { product: "composite-better", pattern: "herringbone" } })).surface!;
   check("herringbone: bought by the foot like a diagonal, 10 points more waste, drawn as two fields", herring.pattern === "herringbone" && herring.wastePct === 20 && deckScene(buildStructure(base({ decking: { product: "composite-better", pattern: "herringbone" } }))).diagonal!.boards.length > 20);
 }

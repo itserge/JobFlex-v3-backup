@@ -19,6 +19,7 @@
 import { closeMdl, openMdl } from "@/components/v3/blueprint-shell/mdl-motion";
 import { staggerIn } from "@/components/v3/blueprint-shell/list-motion";
 import { toCsv } from "@/lib/csv";
+import { deskReportNotes, deskReportRows } from "@/lib/aiDesk/callsReport";
 import {
   FIXTURE_ROLLUP,
   FORMATS,
@@ -114,6 +115,28 @@ export function initReportsContent(
   // Only the two selections are per mount, which is what the donor's
   // module-level `rp` amounted to on a fresh page load.
   const rp: { range: RangeKey; format: string } = { range: "q", format: "csv" };
+  // THE PERIOD SURVIVES BACK (audit brief 08, AUTO-002, 2026-11-30): This month → AI desk → browser Back came back on
+  // the default quarter. The period rides in the address (`?range=mtd`, replaceState), so Back lands on it — the
+  // heading's dates, the chart, the conversion, the pipeline and the crew together. A fresh Reports opens on the quarter.
+  const RANGE_KEYS: readonly RangeKey[] = ["mtd", "q", "ytd", "12m"];
+  try {
+    const want = new URLSearchParams(window.location.search).get("range") as RangeKey | null;
+    if (want && RANGE_KEYS.includes(want)) rp.range = want;
+  } catch {
+    /* the address is a convenience */
+  }
+  function keepRangeInAddress() {
+    try {
+      const url = new URL(window.location.href);
+      if (url.pathname !== "/dashboard/reports" && url.pathname !== "/dashboard/reports/") return;
+      if (rp.range === "q") url.searchParams.delete("range");
+      else url.searchParams.set("range", rp.range);
+      const next = url.pathname + url.search + url.hash;
+      if (next !== window.location.pathname + window.location.search + window.location.hash) window.history.replaceState(window.history.state, "", next);
+    } catch {
+      /* the address is a convenience */
+    }
+  }
 
   function money(n: number) {
     return "$" + Math.round(n).toLocaleString("en-US");
@@ -398,6 +421,52 @@ export function initReportsContent(
       });
     });
   }
+  /** AI DESK CALLS (2026-11-26): the calls the desk answered in the range, a bar per result — each a share of the
+   *  calls answered — then one line of notes: the leads they are on, the desk's own calls, the minutes, and how many
+   *  test calls were left out. No rollup for the desk (the fixture): no card. */
+  function renderDesk() {
+    const card = $("#deskCard");
+    const host = $("#deskCalls");
+    const notes = $("#deskNotes");
+    const total = $("#deskTotal");
+    if (!card || !host || !notes || !total) return;
+    const d = data.desk ? data.desk[rp.range] : undefined;
+    card.classList.toggle("is-hidden", !d);
+    if (!d) return;
+    total.textContent = d.calls + (d.calls === 1 ? " call answered" : " calls answered");
+    host.innerHTML = d.calls
+      ? deskReportRows(d)
+          .map(function (row) {
+            const pct = (row.count / d.calls) * 100;
+            return (
+              '<div class="fn-row" data-desk-row="' +
+              row.key +
+              '"><div class="fn-top"><span class="fn-l">' +
+              esc(row.label) +
+              '</span><span class="fn-v">' +
+              row.count +
+              " · " +
+              pct.toFixed(0) +
+              '%</span></div><div class="fn-track"><span class="dk-fill' +
+              (row.key === "booked" ? " ok" : row.key === "wanted" ? " warn" : "") +
+              '" data-w="' +
+              pct.toFixed(1) +
+              '"></span></div></div>'
+            );
+          })
+          .join("")
+      : '<div class="rp-desk-none">The AI desk answered no calls in this range.</div>';
+    notes.innerHTML = deskReportNotes(d)
+      .map(function (n) {
+        return "<span>" + esc(n) + "</span>";
+      })
+      .join("");
+    raf(function () {
+      host.querySelectorAll<HTMLElement>(".dk-fill").forEach(function (el) {
+        el.style.width = String(el.dataset.w) + "%";
+      });
+    });
+  }
   function renderConversion() {
     const host = $("#convBody");
     if (!host) return;
@@ -511,6 +580,7 @@ export function initReportsContent(
     renderSummary();
     renderChart();
     renderFunnel();
+    renderDesk();
     renderConversion();
     renderCrew();
     if (arriving) {
@@ -602,6 +672,26 @@ export function initReportsContent(
     sections.push(
       "Pipeline\n" + toCsv(f.map((s) => ({ stage: s[0], count: s[1] })), ["stage", "count"]),
     );
+    const desk = data.desk ? data.desk[rp.range] : undefined;
+    if (desk) {
+      sections.push(
+        "AI desk calls (test calls left out)\n" +
+          toCsv(
+            [
+              { result: "Calls answered", count: desk.calls },
+              ...deskReportRows(desk).map((r) => ({ result: r.label, count: r.count })),
+              { result: "Leads from these calls", count: desk.leads },
+              { result: "Calls the desk placed", count: desk.placed },
+              { result: "Of those, reached", count: desk.reached },
+              { result: "Minutes on the line", count: desk.minutes },
+              { result: "Calls with a quality check", count: desk.checked },
+              { result: "Of those, missed something", count: desk.flagged },
+              { result: "Test calls left out", count: desk.tests },
+            ],
+            ["result", "count"],
+          ),
+      );
+    }
     sections.push(
       "Crew performance\n" +
         toCsv(
@@ -646,6 +736,7 @@ export function initReportsContent(
       if (next === rp.range) return;
       rp.range = next;
       renderReports(true);
+      keepRangeInAddress();
       return;
     }
     // The dialog's enter AND exit both come from mdl-motion / blueprint-global.

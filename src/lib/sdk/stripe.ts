@@ -31,10 +31,15 @@ export const STRIPE_API_VERSION = "2025-11-17.clover" as Stripe.LatestApiVersion
 // contractor keys (including invalid submissions) must never accumulate here.
 const clients = new Map<string, Stripe>();
 
+// No latency telemetry to Stripe (2026-11-27): the admin Revenue / Subscribers pages make hundreds of calls in one
+// request, and the SDK's metrics buffer filled and printed "Request metrics buffer is full" into the error log
+// hundreds of times. The headers only told Stripe our latencies; nothing of ours reads them.
+const STRIPE_OPTIONS: Stripe.StripeConfig = { apiVersion: STRIPE_API_VERSION, telemetry: false };
+
 function clientFor(key: string): Stripe {
   let c = clients.get(key);
   if (!c) {
-    c = new Stripe(key, { apiVersion: STRIPE_API_VERSION });
+    c = new Stripe(key, STRIPE_OPTIONS);
     if (clients.size >= 2) clients.delete(clients.keys().next().value!);
     clients.set(key, c);
   }
@@ -85,7 +90,7 @@ export function stripeClientForMode(mode: StripeMode): Stripe | null {
  * or replacing a stored key must not leave a copy in a global client cache.
  */
 export function stripeClientForKey(key: string): Stripe {
-  return new Stripe(key, { apiVersion: STRIPE_API_VERSION });
+  return new Stripe(key, STRIPE_OPTIONS);
 }
 
 /**

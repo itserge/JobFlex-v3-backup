@@ -1,0 +1,73 @@
+/* A plan in a table cell (plan-stack.tsx). Every rule carries the admin's
+   `.jf-blueprint .content` scope plus this module's own class — at least three
+   classes — so it beats both the dashboard's `.bp :global(.chip)` (white-space:
+   nowrap, flex-shrink: 0) and the `.bp :global(.content *)` resets (0,2,0) in
+   the production CSS order too. Colours are the sheet's own tokens. */
+
+:global(.jf-blueprint .content) .stack {
+  display: flex; flex-direction: column; align-items: flex-start;
+  gap: 5px;
+  min-width: 0; max-width: 100%;
+}
+:global(.jf-blueprint .content) .stack .head {
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: 4px 6px;
+  min-width: 0; max-width: 100%;
+}
+/* Every chip here is capped at its cell and ends in "…" — the row grows in
+   height, the cell never grows sideways. */
+:global(.jf-blueprint .content) .stack .name,
+:global(.jf-blueprint .content) .tools .tool {
+  display: inline-block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+  flex-shrink: 1;
+}
+:global(.jf-blueprint .content) .stack .name {
+  color: var(--ink);
+  background: transparent;
+}
+:global(.jf-blueprint .content) .stack .tag {
+  font-family: var(--font-mono);
+  font-size: 10px; font-weight: 600;
+  letter-spacing: 0.08em; text-transform: uppercase;
+  line-height: 1.35;
+  color: var(--muted);
+  min-width: 0; max-width: 100%;
+  overflow-wrap: anywhere;
+}
+:global(.jf-blueprint .content) .stack .tools,
+:global(.jf-blueprint .content) .tools {
+  display: flex; flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0; max-width: 100%;
+}
+:global(.jf-blueprint .content) .tools .tool {
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-width: 1px;
+  color: var(--ink-soft);
+  border-color: var(--muted-faint);
+  background: transparent;
+}
+/* A tool with its state ("main tool", "on the bill") breaks between the two
+   instead of losing the state to "…". */
+:global(.jf-blueprint .content) .tools .noted { white-space: normal; text-overflow: clip; }
+:global(.jf-blueprint .content) .noted .word { white-space: nowrap; }
+:global(.jf-blueprint .content) .tools .note { color: var(--muted); }
+:global(.jf-blueprint .content) .tools .more {
+  font-family: var(--font-mono);
+  color: var(--blueprint);
+  border-color: var(--sky);
+  flex-shrink: 0;
+}
+:global(.jf-blueprint .content) .tools .extra {
+  font-family: var(--font-mono);
+  color: var(--muted);
+  border-style: dashed;
+}

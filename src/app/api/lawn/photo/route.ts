@@ -1,9 +1,9 @@
 // The USDA aerial photo's crop for the lawn estimator's map (2026-10-18): the same crop the property was read from,
-// fetched from the Planetary Computer and passed through, so the browser shows exactly what was measured. Signed-in
-// preview users only — this is not an open image proxy.
+// fetched from the Planetary Computer and passed through, so the browser shows exactly what was measured. Only for a
+// signed-in account that holds Yard and Lawn Works (lib/lawn/access) — this is not an open image proxy.
 import { NextResponse } from "next/server";
 import { requireOrg } from "@/lib/orgContext";
-import { canUseLawnEstimator } from "@/lib/lawn/access";
+import { lawnOpenFor } from "@/lib/lawn/access";
 import { photoCropUrl } from "@/lib/lawn/aerial";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   try {
     const ctx = await requireOrg();
-    if (!(await canUseLawnEstimator(ctx.user))) return new NextResponse("Not found", { status: 404 });
+    if (!(await lawnOpenFor(ctx.user, ctx.organizationId))) return new NextResponse("Not found", { status: 404 });
   } catch {
     return new NextResponse("Sign in", { status: 401 });
   }

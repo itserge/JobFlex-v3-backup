@@ -454,6 +454,10 @@ body:has(.jf-blueprint) {
   padding: 22px 12px; text-align: center;
   font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted);
 }
+/* A record's hint is its own words (an email, a city, a client's name) — kept as written, not upper-cased. */
+.jf-blueprint .cmdk-item-h--rec { font-family: var(--font-sans), sans-serif; font-size: 11.5px; letter-spacing: 0; text-transform: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* "Searching…" under the page matches while the record search is out. */
+.jf-blueprint .cmdk-empty--soft { padding: 12px; color: var(--ink-faint); }
 
 /* The topbar field is a button now — keep it looking like the field it was. */
 .jf-blueprint .search-ph { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-faint); }
@@ -553,6 +557,16 @@ body:has(.jf-blueprint) {
 
   .jf-blueprint[data-sb="fold"] .sb-head { justify-content: center; padding: 0; }
   .jf-blueprint[data-sb="fold"] .sb-head-txt { display: none; }
+  /* The mark alone on the rail keeps the box and the top it had before the
+     lockup (BrandLockup) sized it from the text: the old ink's 0.3462 × 0.4253
+     of --mark-size, its top at --mark-top. */
+  .jf-blueprint[data-sb="fold"] .sb-head .jf-lockup { align-self: stretch; }
+  .jf-blueprint[data-sb="fold"] .sb-head .jf-lockup-mark.sb-mark-box {
+    align-self: flex-start;
+    margin-top: calc(var(--mark-top) - 0.5px);
+    width: calc(var(--mark-size) * 0.3462 + 1px);
+    height: calc(var(--mark-size) * 0.4253 + 1px);
+  }
 
   /* Section names become the rule between groups. */
   .jf-blueprint[data-sb="fold"] .sb-sec-label {
@@ -596,7 +610,6 @@ body:has(.jf-blueprint) {
 .jf-blueprint .sb-parent { position: relative; }
 /* Submenu controls are separate from navigation, with a full touch target. */
 .jf-blueprint .sb-parent .sb-link { min-height: 44px; padding-right: 48px; }
-.jf-blueprint .sb-parent .sb-slot-c { display: none; }
 .jf-blueprint .sb-parent .sb-slot-b:empty { display: none; }
 /* An empty badge slot gives its room back to the name (2026-10-16: "Blueprint estimator" was cut off). Badges
    that do draw still stand in one column: the slot holding one keeps its width. */
@@ -700,6 +713,18 @@ body:has(.jf-blueprint) {
 .jf-blueprint .sb .sb-sub .sb-link.sb-sub-on, .jf-blueprint .sb .sb-sub .sb-link.sb-sub-on:hover { color: var(--blueprint); background: var(--accent-soft); font-weight: 700; }
 .jf-blueprint .sb .sb-sub .sb-link.sb-sub-on .ic { color: var(--blueprint); }
 .jf-blueprint .sb .sb-sub .sb-link.sb-sub-on::before { content: ""; position: absolute; left: -13px; top: 7px; bottom: 7px; width: 3px; border-radius: 2px; background: var(--blueprint); }
+/* An inventory row with low stock (audit CON-003, 2026-11-30): the count is a link of its own, laid where the
+   row's badge sat — the name still opens the price book, the count opens Stock on what needs ordering. The pill
+   keeps its 18px plate; an invisible frame around it makes the target 44px tall. */
+.jf-blueprint .sb .sb-subrow { position: relative; }
+.jf-blueprint .sb .sb-subrow > .sb-link { padding-right: 38px; }
+.jf-blueprint .sb .sb-subrow > .sb-badge-link {
+  position: absolute; right: 20px; top: 50%; transform: translateY(-50%); z-index: 2;
+  text-decoration: none; cursor: pointer;
+}
+.jf-blueprint .sb .sb-subrow > .sb-badge-link::after { content: ""; position: absolute; inset: -13px -10px; }
+.jf-blueprint .sb .sb-subrow > .sb-badge-link:hover { background: var(--ink); border-color: var(--ink); }
+.jf-blueprint .sb .sb-subrow > .sb-badge-link:focus-visible { outline: 2px solid var(--blueprint); outline-offset: 3px; }
 
 /* ── THE TOOL BAY (owner, 2026-10-12: "make it look advanced … so it doesn't
    look like all the buttons in a sidebar"; rows redrawn 2026-10-16; restored
@@ -721,6 +746,9 @@ body:has(.jf-blueprint) {
 .jf-blueprint .sb [data-tone="teal"] { --tone: var(--tool-hvac); }
 .jf-blueprint .sb [data-tone="cedar"] { --tone: var(--tool-deck); }
 .jf-blueprint .sb [data-tone="olive"] { --tone: var(--tool-design); }
+.jf-blueprint .sb [data-tone="walnut"] { --tone: var(--tool-wood); }
+.jf-blueprint .sb [data-tone="lawn"] { --tone: var(--tool-lawn); }
+.jf-blueprint .sb [data-tone="gold"] { --tone: var(--tool-project); }
 
 /* The bay. Not positioned on purpose: the plate sums offsets up through
    positioned wrappers and a positioned bay's frame would sit between them. */
@@ -747,7 +775,7 @@ body:has(.jf-blueprint) {
 .jf-blueprint .sb .sb-bay .sb-parent .sb-link.sb-tool { padding-right: 34px; }
 .jf-blueprint .sb .sb-bay .sb-parent .sb-link.sb-tool .sb-slot-b { margin-right: 11px; }
 .jf-blueprint .sb .sb-bay .sb-tool .sb-slot-b { min-width: 0; margin-left: 0; padding-left: 0; }
-.jf-blueprint .sb .sb-bay .sb-tool .sb-slot-b:empty, .jf-blueprint .sb .sb-bay .sb-tool .sb-slot-c { display: none; }
+.jf-blueprint .sb .sb-bay .sb-tool .sb-slot-b:empty { display: none; }
 
 .jf-blueprint .sb .sb-bay .sb-tile {
   width: var(--nav-tool-size); height: var(--nav-tool-size);

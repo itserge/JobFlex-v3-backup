@@ -14,6 +14,7 @@
 // everything under `.content`, which flattened the sheet's own layout when it
 // rendered in place (2026-09-13, live screenshot).
 import * as React from "react";
+import { photoDataUrlForAction } from "@/lib/imageShrink";
 import { createPortal } from "react-dom";
 import { Camera, Check, ChevronDown, Copy, ExternalLink, Link2, Pencil, Plus, Send, Trash2, Undo2 } from "lucide-react";
 import { BlueprintSheet } from "@/components/ui/BlueprintSheet";
@@ -207,12 +208,8 @@ export function ChangeOrderSheet({
     setUploading(true);
     try {
       for (const f of Array.from(files).slice(0, 6)) {
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const r = new FileReader();
-          r.onload = () => resolve(String(r.result));
-          r.onerror = () => reject(new Error("Couldn't read the photo"));
-          r.readAsDataURL(f);
-        });
+        // Redrawn small first (lib/imageShrink): a raw iPhone photo as a data URL is over Vercel's 4.5 MB limit.
+        const dataUrl = await photoDataUrlForAction(f);
         const up = await uploadChangeOrderPhoto(dataUrl, f.name);
         setPhotos((p) => [...p, up]);
       }
@@ -356,7 +353,7 @@ export function ChangeOrderSheet({
                   return (
                     <div key={l.id} className="bps-plate space-y-1.5">
                       <div className="flex items-center gap-1.5">
-                        <Input value={l.name} onChange={(e) => setFree((rows) => rows.map((r) => (r.id === l.id ? { ...r, name: e.target.value } : r)))} placeholder={l.kind === "labor" ? "Extra labor — e.g. demo old fence" : "Item — e.g. 6 ft cedar panel"} />
+                        <Input value={l.name} onChange={(e) => setFree((rows) => rows.map((r) => (r.id === l.id ? { ...r, name: e.target.value } : r)))} placeholder={l.kind === "labor" ? "Extra labor — e.g. remove the old tile" : "Item — e.g. upgraded vanity"} />
                         <div className="bps-seg">
                           {(["material", "labor"] as const).map((k) => (
                             <button
@@ -612,7 +609,7 @@ export function ChangeOrderSheet({
                             </Button>
                           )}
                           {!ctx.invoice.card && !ctx.invoice.bank && (
-                            <span className="text-[12px] text-rose-700">No way to pay is set up — connect a processor or add bank-transfer details in Settings → Payments.</span>
+                            <span className="text-[12px] text-rose-700">No way to pay is set up — connect a processor or add bank-transfer details in Settings → Integrations / Payments.</span>
                           )}
                           <Button size="sm" variant="ghost" onClick={() => setInvoiceFor(null)}>Cancel</Button>
                         </div>
@@ -660,7 +657,7 @@ export function ChangeOrderSheet({
           )}
           {type.intro && <p className="text-[12px] text-[color:var(--ink-muted)] -mt-2">{type.intro}</p>}
 
-          <Input label="Title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={type.key === "custom" ? "e.g. Extra 20 ft of fence, west side" : undefined} />
+          <Input label="Title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={type.key === "custom" ? "e.g. Move the kitchen outlet, add two pot lights" : undefined} />
 
           {type.areas ? (
             <>

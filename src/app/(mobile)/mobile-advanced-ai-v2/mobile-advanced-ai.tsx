@@ -103,6 +103,7 @@ import { SAME_BRIEF_NOTE, type ClarifyQuestion, type GeneratedEstimate, type Pri
 import { InventoryLinkChoice } from "@/components/v3/inventory-link/inventory-link-choice";
 import { isTradeId } from "@/lib/inventory";
 import { takePlanEstimate, type PlanEstimateDone } from "@/lib/plans/handoff";
+import { blobToDataUrl, looksLikePhoto, PhotoUnreadableError, REQUEST_PHOTO_BUDGET, shrinkPhoto } from "@/lib/imageShrink";
 
 const prefersReducedMotion = () =>
   typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -135,40 +136,16 @@ const MAX_URL_CHARS = 7_500_000;
 
 type Photo = { id: string; name: string; url: string; bytes: number };
 
-async function fileToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const fr = new FileReader();
-    fr.onload = () => resolve(String(fr.result ?? ""));
-    fr.onerror = () => reject(new Error("Could not read that file"));
-    fr.readAsDataURL(file);
-  });
-}
-
 /**
  * Downscale to a 1600px long edge and re-encode as JPEG. Keeps a whole camera
  * roll comfortably under the server's per-photo ceiling and cuts the token cost
- * of the vision call by an order of magnitude. Formats the canvas cannot decode
- * (HEIC on most browsers) fall through to the raw data URL.
+ * of the vision call by an order of magnitude.
  */
 async function readPhoto(file: File): Promise<string> {
-  try {
-    const bmp = await createImageBitmap(file);
-    const scale = Math.min(1, MAX_EDGE / Math.max(bmp.width, bmp.height));
-    const w = Math.max(1, Math.round(bmp.width * scale));
-    const h = Math.max(1, Math.round(bmp.height * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("no 2d context");
-    ctx.drawImage(bmp, 0, 0, w, h);
-    bmp.close?.();
-    const url = canvas.toDataURL("image/jpeg", 0.82);
-    if (!url.startsWith("data:image/jpeg;base64,")) throw new Error("encode failed");
-    return url;
-  } catch {
-    return fileToDataUrl(file);
-  }
+  // lib/imageShrink (2026-11-20): ≤ 1600 px JPEG ≤ 400 KB. A photo the browser can't open (HEIC outside Safari) is
+  // refused with its own words — the raw file was over Vercel's 4.5 MB body limit and unreadable to the model.
+  const small = await shrinkPhoto(file, { maxSide: MAX_EDGE, maxBytes: 400 * 1024 });
+  return blobToDataUrl(small.blob);
 }
 
 function Icon({ id, className }: { id: string; className?: string }) {
@@ -591,7 +568,7 @@ export function MobileSmartProposal() {
       setPhotoErr("");
       const picked = Array.from(files);
       if (!picked.length) return;
-      const images = picked.filter((f) => f.type.startsWith("image/"));
+      const images = picked.filter(looksLikePhoto);
       if (images.length !== picked.length) {
         setPhotoErr("Images only — the rest of what you picked was skipped.");
       }
@@ -612,6 +589,12 @@ export function MobileSmartProposal() {
             setPhotoErr(`“${file.name}” is too large to send and was skipped.`);
             continue;
           }
+          // All photos travel in ONE action body; keep their sum under what Vercel lets through.
+          const sent = photos.reduce((n, p) => n + p.url.length, 0) + accepted.reduce((n, p) => n + p.url.length, 0);
+          if (sent + url.length > REQUEST_PHOTO_BUDGET) {
+            setPhotoErr("That is more than the estimator can read in one run — drop a few.");
+            break;
+          }
           accepted.push({
             id: newLineId("ph"),
             name: file.name || "Photo",
@@ -620,8 +603,8 @@ export function MobileSmartProposal() {
             bytes: Math.round((url.length * 3) / 4),
           });
           room -= 1;
-        } catch {
-          setPhotoErr(`Couldn't read “${file.name}”.`);
+        } catch (e) {
+          setPhotoErr(e instanceof PhotoUnreadableError ? e.message : `Couldn't read “${file.name}”.`);
         }
       }
       if (accepted.length) setPhotos((prev) => prev.concat(accepted));

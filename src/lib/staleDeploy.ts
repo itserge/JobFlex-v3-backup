@@ -8,11 +8,19 @@
 // Reload beside them.
 //
 // Safe to import from client components: no server modules, no React.
+//
+// Since 2026-11-20 lib/actionGuard catches these at window.fetch for every action and rejects with an
+// ActionHaltError that already carries words for a person (stale build, expired sign-in, a body over Vercel's
+// limit); clientErrorText passes those through. Next 16 says "Server Action "…" was not found on the server" for the
+// stale case — the old pattern below missed it.
 
-const STALE_RE = /Minified React error #441|Server Components render|Failed to find Server Action|older or newer deployment/i;
+import { isActionHalt } from "@/lib/actionGuard";
+
+const STALE_RE = /Minified React error #441|Server Components render|Failed to find Server Action|older or newer deployment|was not found on the server/i;
 
 /** True when an action failed because the page is from an older deployment. */
 export function isStaleDeployError(err: unknown): boolean {
+  if (isActionHalt(err)) return (err as { kind?: string } | null)?.kind === "deploy_skew";
   const msg =
     typeof err === "string" ? err : ((err as { message?: unknown } | null)?.message as string | undefined) ?? "";
   return typeof msg === "string" && STALE_RE.test(msg);
@@ -23,6 +31,10 @@ export const STALE_DEPLOY_TEXT =
 
 /** The error's own words, unless it is the stale-page error, which gets ours. */
 export function clientErrorText(err: unknown, fallback = "Something went wrong. Try again."): string {
+  if (isActionHalt(err)) {
+    const m = (err as { message?: unknown } | null)?.message;
+    if (typeof m === "string" && m) return m;
+  }
   if (isStaleDeployError(err)) return STALE_DEPLOY_TEXT;
   const msg = typeof err === "string" ? err : (err as { message?: unknown } | null)?.message;
   return typeof msg === "string" && msg.trim() ? msg.trim() : fallback;

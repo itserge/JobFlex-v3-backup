@@ -39,11 +39,13 @@ import { runEngine } from "@/lib/hvac/engine";
 import { glassBySide } from "@/lib/hvac/load";
 import { nextSteps, planFor, type FixAction } from "@/lib/hvac/fixes";
 import { countiesFor } from "@/lib/hvac/designConditions";
-import { CATALOG_CSV_COLUMNS, DEFAULT_RATE_CARD, buildLedger, normalizeRateCard, tiersFor, waterHeaterOptions, type HvacRateCard, type LedgerLine } from "@/lib/hvac/ledger";
+import { CATALOG_CSV_COLUMNS, DEFAULT_RATE_CARD, betterBase, buildLedger, normalizeRateCard, tiersFor, waterHeaterOptions, type HvacRateCard, type LedgerLine } from "@/lib/hvac/ledger";
+import { customerCards, whatWeChecked } from "@/lib/hvac/customerView";
 import { offForState, stateName } from "@/lib/hvac/catalogView";
 import { fixFieldSpec } from "@/lib/hvac/fieldSpecs";
 import { addMissingUsRows } from "@/actions/hvacCatalog";
 import { DEFAULT_JOB, JOBS, jobDef, type JobInput, type JobKind , type OutdoorKind } from "@/lib/hvac/jobs";
+import type { WebHvacSeed } from "@/lib/webHandoff";
 import { applyNameplate, applyStated, applyStatedNested, applyTypedModelNumber, applyWalkthrough, fillEnvelopeDefaults, modelFromSite, type NameplateRead, type SiteFacts } from "@/lib/hvac/intake";
 import { designConditionsFor } from "@/lib/hvac/designConditions";
 import {
@@ -84,6 +86,7 @@ import { setHvacServiceOverride } from "@/actions/hvacServices";
 import { US_CATALOG } from "@/lib/hvac/data/usCatalog";
 import { ultraLowNoxNeeded } from "@/lib/hvac/data/rules";
 import { CapacityChart } from "./capacity-chart";
+import { CustomerView } from "./customer-view";
 import { BlueprintSheet } from "@/components/ui/BlueprintSheet";
 import s from "./hvac-estimator.module.css";
 // The estimate rows ride on the manual builder's line block — its grid, its
@@ -103,8 +106,33 @@ const money = (n: number) => "$" + Math.round(n).toLocaleString("en-US");
 /** The estimate's own format: two places and separators, everywhere on the sheet. */
 const money2 = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** A call to the server that threw, in the contractor's words. What comes back is the framework's or a developer's
+ *  sentence, so it is not shown: offline is said as offline, anything else as ours to fix. */
+const plainFail = (e: unknown): string => {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return "You're offline — reconnect and try again.";
+  return /fetch|network|load failed/i.test(errMsg(e)) ? "The connection dropped — check your signal and try again." : "Something went wrong on our side — try again in a moment. If it keeps happening, contact support.";
+};
+/** A number the way a contractor types it: "2,400", "2400 sq ft", "$1,200", "0.5 in", "3-ton" — the commas, the dollar
+ *  sign and a unit word after the figure are dropped. "80k" is 80,000 only where the field is in BTU. null = not a number. */
+function parseTypedNumber(text: string, opts: { btu?: boolean } = {}): number | null {
+  const m = /^(-?(?:\d+\.?\d*|\.\d+))\s*([-a-z%°"'][-a-z%°"'./ ]*)?$/i.exec(text.trim().replace(/[,$]/g, ""));
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n)) return null;
+  const unit = (m[2] ?? "").trim().toLowerCase();
+  if (/^(k|mbh)\b/.test(unit) || /^k\s*btu/.test(unit)) return opts.btu ? n * 1000 : null;
+  return n;
+}
+/** An upload zone is a label over a hidden file input: Enter or Space opens the picker, as a click does. */
+const zoneKeys = (e: React.KeyboardEvent<HTMLLabelElement>) => {
+  if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+  e.preventDefault();
+  e.currentTarget.querySelector<HTMLInputElement>('input[type="file"]')?.click();
+};
 const dateShort = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 const RATE_CARD_KEY = "jf.hvac.rateCard.v1";
+/** The by-hand house's one instruction; taken back off the note once the county is picked. */
+const PICK_COUNTY = " Pick the county for the local design temperatures, then Continue.";
 
 /** The two-letter state an address ends with ("…, TX 75034" / "…, WA"), or "". */
 function stateOfAddress(addr: string): string {
@@ -196,10 +224,12 @@ function LineSheet({ line, isNew, onDone, onRemove, onClose }: { line: LedgerLin
       }
     >
       <div className="bps-form">
-        <label className="bps-fld bps-fld--wide"><span>Item</span><textarea className={`bps-in ${cx("ls-ta")}`} rows={3} value={name} onChange={(e) => setName(e.target.value)} /></label>
-        <label className={`bps-fld ${cx("ls-half")}`}><span>Qty</span><input className={`bps-in ${cx("ls-num")}`} inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} /></label>
-        <label className={`bps-fld ${cx("ls-half")}`}><span>Unit</span><input className="bps-in" value={unit} onChange={(e) => setUnit(e.target.value)} /></label>
-        <label className="bps-fld bps-fld--wide"><span>Unit price</span><input className={`bps-in ${cx("ls-num")}`} inputMode="decimal" placeholder="0.00" value={price} onChange={(e) => setPrice(e.target.value)} onBlur={() => { if (price.trim() !== "" && Number.isFinite(p)) setPrice(p.toFixed(2)); }} /></label>
+        <label className="bps-fld bps-fld--wide"><span>Item</span><textarea className={`bps-in ${cx("ls-ta", "ls-in")}`} rows={3} value={name} onChange={(e) => setName(e.target.value)} /></label>
+        {/* What the line assumes ("10 ft assumed — measure to the termination"): a hover title cannot be seen on a phone. */}
+        {line.note && <div className={cx("ls-note")}>{line.note}</div>}
+        <label className={`bps-fld ${cx("ls-half")}`}><span>Qty</span><input className={`bps-in ${cx("ls-num", "ls-in")}`} inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} /></label>
+        <label className={`bps-fld ${cx("ls-half")}`}><span>Unit</span><input className={`bps-in ${cx("ls-in")}`} value={unit} onChange={(e) => setUnit(e.target.value)} /></label>
+        <label className="bps-fld bps-fld--wide"><span>Unit price</span><input className={`bps-in ${cx("ls-num", "ls-in")}`} inputMode="decimal" placeholder="0.00" value={price} onChange={(e) => setPrice(e.target.value)} onBlur={() => { if (price.trim() !== "" && Number.isFinite(p)) setPrice(p.toFixed(2)); }} /></label>
         <div className={cx("ls-total")}><span>Line total</span><b>{money2(Number.isFinite(q) && Number.isFinite(p) ? q * p : 0)}</b></div>
       </div>
     </BlueprintSheet>
@@ -274,29 +304,46 @@ function Rail({ steps, cur, onGo }: { steps: Array<[StepKey, StepMeta]>; cur: St
 
 // ── small parts ─────────────────────────────────────────────────────────────
 
+/** The badge word for where a figure came from, in the contractor's words. The stored source is the engine's
+ *  ("read" covers a plate photo, the video and a county record alike), so the note decides which word is true. */
+function sourceWord(p: Provenance): string {
+  if (p.source === "stated") return "you";
+  if (p.source === "default") return "assumed";
+  if (p.source === "measured") return "record";
+  if (p.source === "read") return /walk/i.test(p.note ?? "") ? "video" : /photo/i.test(p.note ?? "") ? "photo" : /model number/i.test(p.note ?? "") ? "model no." : "record";
+  return p.source;
+}
 function Chip({ p }: { p?: Provenance }) {
   if (!p) return null;
-  return <span className={cx("chip", `chip-${p.source}`)} title={p.note}>{p.source}</span>;
+  return <span className={cx("chip", `chip-${p.source}`)} title={p.note}>{sourceWord(p)}</span>;
 }
 
 type FieldKind = "num" | "text" | "select" | "bool";
-function Field({ label, path, model, kind, options, onChange, placeholder, step, area, idPrefix = "hv-" }: {
+function Field({ label, path, model, kind, options, onChange, placeholder, step, area, btu, idPrefix = "hv-" }: {
   label: string; path: string; model: BuildingModel; kind: FieldKind;
   options?: Array<[string, string]>; onChange: (path: string, v: unknown) => void; placeholder?: string; step?: string;
   /** An area in square inches: "20x25" / "20 × 25" typed here is multiplied out (2026-10-08 — it used to be dropped as not a number). */
   area?: boolean;
+  /** A figure in BTU/h: "80k" typed here is 80,000. */
+  btu?: boolean;
   /** The same field drawn inside a check row (2026-10-10) carries its own id — the hidden intake step keeps the "hv-" one. */
   idPrefix?: string;
 }) {
+  // What was typed is not a number: said under the box, and the text stays there to be fixed.
+  const [bad, setBad] = React.useState(false);
   const raw = getPath(model, path);
   const p = model.provenance[path];
   const id = `${idPrefix}${path.replace(/\./g, "-")}`;
+  // A 0 somebody gave ("0 open slots", "0 exterior doors") is a value and shows as 0; a 0 that only means "not set
+  // yet" (the square footage before the record or the walk) still shows the empty box and its placeholder.
+  const shows = raw !== undefined && raw !== null && (raw !== 0 || (!!p && p.source !== "default"));
+  const eg = /^\d[\d,.]*$/.test(placeholder ?? "") ? (placeholder ?? "").replace(/,/g, "") : "";
   if (kind === "bool") {
     return (
       <label className={cx("field")} htmlFor={id}>
         <span className={cx("lbl")}><span>{label}</span><Chip p={p} /></span>
         <span className={cx("bp-sel", "hvsel")}><select id={id} className={cx("bp-sel-in", "sel")} value={raw === true ? "yes" : raw === false ? "no" : ""} onChange={(e) => onChange(path, e.target.value === "yes" ? true : e.target.value === "no" ? false : undefined)}>
-          <option value="">not seen</option>
+          <option value="">don&rsquo;t know yet</option>
           <option value="yes">Yes</option>
           <option value="no">No</option>
         </select></span>
@@ -318,22 +365,68 @@ function Field({ label, path, model, kind, options, onChange, placeholder, step,
           inputMode={kind === "num" ? "decimal" : undefined}
           step={step}
           placeholder={placeholder}
-          defaultValue={raw === undefined || raw === null || raw === 0 ? "" : String(raw)}
+          defaultValue={shows ? String(raw) : ""}
           key={`${id}:${String(raw ?? "")}:${p?.source ?? ""}`}
+          aria-invalid={bad || undefined}
+          onChange={() => { if (bad) setBad(false); }}
           onBlur={(e) => {
             const v = e.target.value.trim();
             if (kind === "num") {
+              // Blank clears a typed answer (the plate or the record shows again).
+              if (v === "") { setBad(false); if (raw !== undefined && raw !== null) onChange(path, undefined); return; }
               const wh = area ? v.match(/^(\d+(?:\.\d+)?)\s*(?:x|×|\*|by)\s*(\d+(?:\.\d+)?)$/i) : null;
-              const n = wh ? Math.round(Number(wh[1]) * Number(wh[2])) : Number(v.replace(/,/g, ""));
-              // Blank clears a typed answer (the plate or the record shows again); a
-              // negative count, size or amperage is a typo, not a fact.
-              if (v === "") { if (raw !== undefined && raw !== null) onChange(path, undefined); return; }
-              if (Number.isFinite(n) && n >= 0 && n !== raw) onChange(path, n);
+              // "2,400", "2400 sq ft" and (in a BTU field) "80k" are read as the numbers they mean.
+              const n = wh ? Math.round(Number(wh[1]) * Number(wh[2])) : parseTypedNumber(v, { btu });
+              // Not a number, or a negative count, size or amperage (a typo, not a fact): said, not dropped in silence.
+              if (n === null || n < 0) { setBad(true); return; }
+              setBad(false);
+              // A typed 0 is an answer: it is kept even where the box stood empty over a 0 that meant "not set".
+              if (n !== raw || (n === 0 && !shows)) onChange(path, n);
+              else e.target.value = String(n);
             } else if (v !== (raw ?? "")) onChange(path, v || undefined);
           }}
         />
       )}
+      {bad && <span className={cx("field-err")} role="alert">{area ? "Type a number, or width × height like 20×25" : eg ? `Type a number, e.g. ${eg}` : "Type a number only, no words"}</span>}
     </label>
+  );
+}
+
+/** A number box that is not a house fact (the zone, the gallons, the pounds, the line set, the design temperatures).
+ *  Read as leniently as Field reads; what is not a number, or is outside the range, is said under the box and the text
+ *  stays to be fixed; an empty box clears. Keyed by its value, so "Start over" and a reopened estimate show the number
+ *  the estimate is using — not the last house's, which an unkeyed box kept on screen. */
+function NumBox({ id, value, onCommit, ok, hint, placeholder, inputMode = "decimal" }: {
+  id: string; value: number | undefined; onCommit: (n: number | undefined) => void;
+  /** The range the figure must sit in. */
+  ok: (n: number) => boolean;
+  /** What to say when it does not: "Type a number, e.g. 420". */
+  hint: string; placeholder?: string; inputMode?: "decimal" | "numeric" | "text";
+}) {
+  const [bad, setBad] = React.useState(false);
+  return (
+    <>
+      <input
+        id={id}
+        key={`${id}:${value ?? ""}`}
+        className={cx("in", "num")}
+        inputMode={inputMode}
+        placeholder={placeholder}
+        defaultValue={value ?? ""}
+        aria-invalid={bad || undefined}
+        onChange={() => { if (bad) setBad(false); }}
+        onBlur={(e) => {
+          const v = e.target.value.trim();
+          if (v === "") { setBad(false); if (value !== undefined) onCommit(undefined); return; }
+          const n = parseTypedNumber(v);
+          if (n === null || !ok(n)) { setBad(true); return; }
+          setBad(false);
+          if (n !== value) onCommit(n);
+          else e.target.value = String(n);
+        }}
+      />
+      {bad && <span className={cx("field-err")} role="alert">{hint}</span>}
+    </>
   );
 }
 
@@ -341,8 +434,9 @@ function Field({ label, path, model, kind, options, onChange, placeholder, step,
    is TEXT — name, qty · unit, unit price and total in mono on the right, a
    hairline between rows. A click puts that one row into the builder's 36px
    fields; the kill sits at the row's end and shows on hover or in edit. One
-   legend per section says where the prices came from; the row-by-row basis
-   notes moved to "How this is priced". */
+   legend per section says where the prices came from. A line's own note —
+   what it assumes ("10 ft assumed — measure to the termination") — is small
+   text under its name: as a hover title it could not be read on a phone. */
 function LinesBlock({ title, rows, editing, onEdit, onChange, phone, onAddPhone }: { title: string; rows: LedgerLine[]; editing: string | null; onEdit: (id: string | null) => void; onChange: (rows: LedgerLine[]) => void; phone?: boolean; onAddPhone?: () => void }) {
   const sum = rows.reduce((a, r) => a + r.quantity * r.unitPrice, 0);
   const estimated = rows.some((r) => r.basis === "estimated");
@@ -374,8 +468,8 @@ function LinesBlock({ title, rows, editing, onEdit, onChange, phone, onAddPhone 
           );
         }
         return (
-          <div key={r.id} className={cx("lines-grid", "line-txt")} role="button" tabIndex={0} title={r.note ?? undefined} onClick={() => onEdit(r.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onEdit(r.id); } }}>
-            <span className={cx("line-name")}>{r.name || <i>Unnamed line</i>}</span>
+          <div key={r.id} className={cx("lines-grid", "line-txt")} role="button" tabIndex={0} onClick={() => onEdit(r.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onEdit(r.id); } }}>
+            <span className={cx("line-name")} title={r.note && shownNote(r.note) !== r.note ? r.note : undefined}>{r.name || <i>Unnamed line</i>}{shownNote(r.note) && <span className={cx("line-note")}>{shownNote(r.note)}</span>}</span>
             <span className={cx("line-num")}>{r.quantity.toLocaleString("en-US")}</span>
             <span className={cx("line-unit")}>{r.unit}</span>
             <span className={cx("line-num")}>{money2(r.unitPrice)}</span>
@@ -385,7 +479,7 @@ function LinesBlock({ title, rows, editing, onEdit, onChange, phone, onAddPhone 
         );
       })}
       <button type="button" className={`${lv.add} ${cx("line-add")}`} onClick={() => { if (phone) { onAddPhone?.(); return; } const id = nanoid(6); onChange([...rows, { id, name: "", quantity: 1, unitPrice: 0, unit: "each", basis: "entered" }]); onEdit(id); }}><span className={lv.addMark} aria-hidden="true">+</span>Add line</button>
-      {estimated && <div className={cx("lines-legend")}>Prices estimated from the rate card — import your catalog for shop costs.</div>}
+      {estimated && <div className={cx("lines-legend")}>Some prices are typical figures, not yours — add your costs under Catalog.</div>}
     </div>
   );
 }
@@ -407,7 +501,7 @@ function envelopeSummary(m: BuildingModel): string {
   return parts.join(" · ");
 }
 
-function NumCell({ value, onCommit, ariaLabel, className }: { value: number; onCommit: (n: number) => void; ariaLabel: string; className?: string }) {
+function NumCell({ value, onCommit, ariaLabel, className, id }: { value: number; onCommit: (n: number) => void; ariaLabel?: string; className?: string; id?: string }) {
   const [txt, setTxt] = React.useState(String(value));
   const [seen, setSeen] = React.useState(value);
   if (value !== seen) {
@@ -416,6 +510,7 @@ function NumCell({ value, onCommit, ariaLabel, className }: { value: number; onC
   }
   return (
     <input
+      id={id}
       className={className ?? cx("bo-in", "num")}
       inputMode="decimal"
       value={txt}
@@ -431,9 +526,76 @@ function NumCell({ value, onCommit, ariaLabel, className }: { value: number; onC
   );
 }
 
+/** The load-report line on the customer's proposal (2026-11-17). Only a report ordered through Cool Calc — whose
+ *  software ACCA approves — and attached from that project is called ACCA-approved. A link the contractor pasted
+ *  is a report from whatever tool made it: said as a report on file, with no approval claimed for it. */
+function loadReportNote(reportUrl: string | null, permit: { projectId: string } | null, needsLoad: boolean): string | undefined {
+  if (!reportUrl || !needsLoad) return undefined;
+  // Cool Calc's own report is served through this app (/api/hvac/permit-report/<estimate>); anything else was pasted.
+  const fromCoolCalc = !!permit && reportUrl.startsWith("/api/hvac/permit-report/");
+  return fromCoolCalc
+    ? `Manual J load calculation: report from ACCA-approved software attached (Cool Calc project ${permit?.projectId ?? ""}).`
+    : "Manual J load calculation: the contractor's load report is on file for this job.";
+}
+
+/** A line's note as it shows under the line: what the price was built on, without the shop's cost or markup — the
+ *  estimate step is a screen a customer may be looking at (those parts stay in the hover text and in the line's own
+ *  sheet). The ledger writes a note as " · " parts, the money parts on their own. */
+function shownNote(note: string | undefined): string {
+  if (!note) return "";
+  return note.split(" · ").filter((part) => !/\$\s?\d|\+\s?\d+(\.\d+)?%|markup/i.test(part)).join(" · ");
+}
+
+/** One section of the estimate rebuilt after a change upstream, with the contractor's own line edits carried over.
+ *  `base` is what the ledger wrote last time, `mine` what the contractor made of it, `next` what the ledger writes now;
+ *  lines are matched by id.
+ *    · a line he added stays;
+ *    · a line he changed keeps his name and unit, and keeps his quantity or price where the ledger's own figure did
+ *      not move — but only while the ledger's line is still the same item (same name). Where the item itself changed
+ *      (another unit, another size) his figure belonged to the old item, so the ledger's new line stands;
+ *    · a line he removed stays removed on the same terms.
+ *  `lost` counts the edits that could not be carried, so the page can say so and offer the old lines back. */
+function carryLineEdits(base: LedgerLine[], mine: LedgerLine[], next: LedgerLine[]): { rows: LedgerLine[]; lost: number } {
+  const was = new Map(base.map((l) => [l.id, l]));
+  const now = new Map(mine.map((l) => [l.id, l]));
+  let lost = 0;
+  const rows: LedgerLine[] = [];
+  for (const n of next) {
+    const b = was.get(n.id);
+    const e = now.get(n.id);
+    // A line the ledger did not write before: nothing of his to carry.
+    if (!b) { rows.push(n); continue; }
+    const sameItem = b.name === n.name;
+    if (!e) { if (sameItem) continue; lost++; rows.push(n); continue; }
+    const qty = e.quantity !== b.quantity, price = e.unitPrice !== b.unitPrice;
+    if (!qty && !price && e.name === b.name && e.unit === b.unit) { rows.push(n); continue; }
+    if (!sameItem) { lost++; rows.push(n); continue; }
+    const keepQty = qty && n.quantity === b.quantity, keepPrice = price && n.unitPrice === b.unitPrice;
+    if ((qty && !keepQty) || (price && !keepPrice)) lost++;
+    rows.push({ ...n, name: e.name, unit: e.unit, quantity: keepQty ? e.quantity : n.quantity, unitPrice: keepPrice ? e.unitPrice : n.unitPrice });
+  }
+  for (const e of mine) if (!was.has(e.id)) rows.push(e);
+  return { rows, lost };
+}
+
+/* The figures on "Your prices" are labelled from their own names ("gasPipePerFt" → "gas pipe / ft"); these are the
+   ones that came out as shop-floor shorthand, said in full. */
+const RATE_WORDS: Record<string, string> = {
+  "labor.ductTrunkLot": "Duct trunks, install",
+  "materials.ductTrunkLot": "Duct trunk materials",
+  "materials.tpDrainKit": "Relief-valve drain kit",
+  "materials.hpwhCondensateKit": "Heat-pump water heater drain kit",
+  "materials.a2lSensorKit": "Refrigerant leak sensor kit",
+  "materials.isoValveKit": "Tankless service-valve kit",
+  "materials.neutralizer": "Condensate neutralizer",
+  "materials.bVentKit": "B-vent kit",
+  "materials.coAlarm": "Carbon-monoxide alarm",
+  "materials.refrigerantR22PerLb": "R-22 refrigerant / lb",
+};
+
 // ── the form ────────────────────────────────────────────────────────────────
 
-export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { aiEnabled: boolean; initialAddress?: string; leads?: WaitingLead[] }) {
+export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], webHvac = null }: { aiEnabled: boolean; initialAddress?: string; leads?: WaitingLead[]; webHvac?: WebHvacSeed | null }) {
   const router = useRouter();
 
   // The stepper: which step is open. A client's record hands the page an
@@ -500,12 +662,17 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
     const t = svcDraftTask();
     if (!t) { setSvcMsg("A name and a labor price, at least."); return; }
     setSvcMsg("Saving…");
-    const res = await saveHvacServiceTask({ title: t.name, laborUsd: t.laborUsd, partName: t.partName, partCost: t.partCost });
-    if (!res.ok) { setSvcMsg(res.error); return; }
-    setCard({ card: res.card, own: true });
-    setSvc({ tasks: [...(jobInput.service?.tasks ?? []).filter((x) => x !== res.id), res.id] });
-    setSvcDraft({});
-    setSvcMsg(`${t.name} is on your menu now, and on this estimate.`);
+    try {
+      const res = await saveHvacServiceTask({ title: t.name, laborUsd: t.laborUsd, partName: t.partName, partCost: t.partCost });
+      if (!res.ok) { setSvcMsg(res.error); return; }
+      setCard({ card: res.card, own: true });
+      setSvc({ tasks: [...(jobInput.service?.tasks ?? []).filter((x) => x !== res.id), res.id] });
+      setSvcDraft({});
+      setSvcMsg(`${t.name} is on your menu now, and on this estimate.`);
+    } catch (err) {
+      // The call itself failed: say so, so "Saving…" never stays on screen.
+      setSvcMsg(`Couldn't save the task. ${plainFail(err)}`);
+    }
   };
 
   // 1 · site
@@ -561,12 +728,29 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
   const [cardDraft, setCardDraft] = React.useState<HvacRateCard | null>(null);
   const [cardMsg, setCardMsg] = React.useState("");
   const [catMsg, setCatMsg] = React.useState("");
-  const [replaceCat, setReplaceCat] = React.useState(true);
+  // The CSV import's own choice, off until ticked: a tick replaces the whole catalog with the file. Loading or
+  // updating the US list never reads it — that action never deletes a row of the shop's.
+  const [replaceCat, setReplaceCat] = React.useState(false);
+  // "Clear" asks before it deletes: the first click arms it, the second does it.
+  const [clearSure, setClearSure] = React.useState(false);
 
   // 4 · ledger
   const [title, setTitle] = React.useState<string | null>(null);
-  const [lines, setLines] = React.useState<{ key: string; materials: LedgerLine[]; labor: LedgerLine[] } | null>(null);
+  // `base` is the ledger's own lines these were made from — what a later rebuild compares against to tell the
+  // contractor's edits from the ledger's figures (carryLineEdits).
+  const [lines, setLines] = React.useState<{ key: string; materials: LedgerLine[]; labor: LedgerLine[]; base: { materials: LedgerLine[]; labor: LedgerLine[] } } | null>(null);
+  // Edits a rebuild could not carry over: how many, and the lines as they stood, for "Undo".
+  const [linesLost, setLinesLost] = React.useState<{ n: number; materials: LedgerLine[]; labor: LedgerLine[] } | null>(null);
   const [savedId, setSavedId] = React.useState<string | null>(null);
+  // What the last save wrote (see saveSig): the estimate has unsaved changes when it differs. null on a reopened
+  // estimate until its lines are in — the state it reopens in is the saved one.
+  const [savedSig, setSavedSig] = React.useState<string | null>(null);
+  // The proposal a saved estimate was already converted into, so the page offers it instead of a duplicate.
+  const [proposalId, setProposalId] = React.useState<string | null>(null);
+  // The picked unit was let go because the house's numbers changed: said beside the unit card until dismissed.
+  const [letGo, setLetGo] = React.useState(false);
+  // "Show the customer" (customer-view.tsx): the design step turned round for the homeowner, full screen.
+  const [showCustomer, setShowCustomer] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [converting, setConverting] = React.useState(false);
   // Connected to the warehouse or an estimate only — null until the choice decides its default (2026-09-20).
@@ -667,8 +851,8 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
       const r0 = runEngine(model, { catalog: catalogItems, job, input: jobInput, outdoorKind: kind });
       // The engine fell back to the other kind: this one is not on offer.
       if (!r0.selection.chosen || r0.selection.chosen.item.kind !== kind) return [];
-      const fits = r0.selection.candidates.filter((c) => !c.disqualified && c.item.kind === kind);
-      const base = fits.filter((c) => c.item.tier === "mid").sort((a, b) => b.score - a.score)[0] ?? r0.selection.chosen;
+      // The unit the estimate would open on (lib/hvac/ledger betterBase): Better when it is this pick in another grade.
+      const base = betterBase(r0, model) ?? r0.selection.chosen;
       const r = base.item.id === r0.selection.chosen.item.id ? r0 : runEngine(model, { catalog: catalogItems, job, input: jobInput, outdoorKind: kind, pick: base.item.id });
       const l = buildLedger(r, model, card.card, catalogItems, { job, input: jobInput, linesetFt });
       const furnace = l.materials.some((x) => x.id === "eq-furnace");
@@ -690,12 +874,18 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
   // the old design is dropped, and the panel says so, rather than the old unit
   // quietly staying on the estimate as the "Best" it no longer is.
   const pickDesign = engineRaw ? `${engineRaw.selection.targetTons}|${engineRaw.selection.systems}|${engineRaw.selection.chosen?.item.kind ?? ""}` : "";
+  // No pick, no design to hold one to. The design of a pick since taken back used to stay in the ref, so the next
+  // unit picked after the load had changed was dropped the moment it was picked, with the note below.
+  if (!pickId) pickDesignRef.current = "";
   if (def.needs.load && pickId && pickDesignRef.current && pickDesignRef.current !== pickDesign) {
     pickDesignRef.current = "";
     setPickId(null);
-    setSwapMsg("The load changed, so the unit you had picked was let go — the engine's pick is back on the estimate; pick again if you want another.");
+    // Said beside the unit card, where the contractor is looking — it used to print only inside the closed "Change the unit" fold.
+    setLetGo(true);
   }
   if (pickId && !pickDesignRef.current) pickDesignRef.current = pickDesign;
+  // A unit picked again answers the note.
+  if (letGo && pickId) setLetGo(false);
   const engine = React.useMemo<EngineResult | null>(() => {
     if (!engineRaw || !model) return engineRaw;
     const rerun = (id: string) => runEngine(model, { catalog: catalogItems, job, input: jobInput, outdoorKind: outdoorKind ?? undefined, custom: custom ?? undefined, pick: id });
@@ -703,10 +893,11 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
       if (engineRaw.selection.chosen?.item.id === pickId) return engineRaw;
       return engineRaw.selection.candidates.some((c) => c.item.id === pickId) ? rerun(pickId) : engineRaw;
     }
-    const chosen = engineRaw.selection.chosen;
-    if (!chosen) return engineRaw;
-    const mid = engineRaw.selection.candidates.filter((c) => !c.disqualified && c.item.kind === chosen.item.kind && c.item.tier === "mid").sort((a, b) => b.score - a.score)[0];
-    return mid && mid.item.id !== chosen.item.id ? rerun(mid.item.id) : engineRaw;
+    // Better as the base quote only when it is the engine's pick in another grade — the same size, the same kind
+    // of heat (lib/hvac/ledger betterBase, 2026-11-17). "The best-scoring mid-tier unit" used to open the estimate
+    // on a heat-pump pack where a gas pack stood, or an ordinary heat pump where a cold-climate one was chosen.
+    const mid = betterBase(engineRaw, model);
+    return mid ? rerun(mid.item.id) : engineRaw;
   }, [engineRaw, pickId, model, catalogItems, custom, job, jobInput, outdoorKind]);
   const ledger = React.useMemo(() => (engine && model && catalog ? buildLedger(engine, model, card.card, catalogItems, { job, input: jobInput, linesetFt, pick: pickId ?? undefined }) : null), [engine, model, catalog, catalogItems, card, job, jobInput, linesetFt, pickId]);
   // The service lines priced away from the menu on THIS estimate: a labor line
@@ -728,11 +919,14 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
   const learnPrice = async (d: { lineId: string; kind: "l" | "m"; taskId: string; name: string; price: number }) => {
     setLearnBusy(d.lineId);
     setLearnMsg("");
-    const res = await setHvacServiceOverride(d.kind === "l" ? { id: d.taskId, laborUsd: Math.round(d.price) } : { id: d.taskId, partCostUsd: Math.round(d.price / (1 + card.card.materialsMarkupPct / 100)) });
-    setLearnBusy(null);
-    if (!res.ok) { setLearnMsg(res.error); return; }
-    setCard({ card: res.card, own: true });
-    setLearnMsg(`${d.name} is ${money(d.price)} on your menu now.`);
+    try {
+      const res = await setHvacServiceOverride(d.kind === "l" ? { id: d.taskId, laborUsd: Math.round(d.price) } : { id: d.taskId, partCostUsd: Math.round(d.price / (1 + card.card.materialsMarkupPct / 100)) });
+      if (!res.ok) { setLearnMsg(res.error); return; }
+      setCard({ card: res.card, own: true });
+      setLearnMsg(`${d.name} is ${money(d.price)} on your menu now.`);
+    } catch (err) {
+      setLearnMsg(`Couldn't save that price. ${plainFail(err)}`);
+    } finally { setLearnBusy(null); }
   };
 
   // A service visit's other number (2026-09-22): what replacing the system
@@ -788,65 +982,86 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
   // "no cost" is worth saying only when the shop has priced some of its rows.
   const someCost = swapRows.some((r) => r.item.cost);
 
+  // THE TYPED UNIT, BY KIND. What the "type the unit" form is describing — and, for a water heater, its type, fuel
+  // and vent — decide which boxes the form shows and what buildTypedUnit stores; both read these. A water heater
+  // starts as the one this job is sized for, so a heat-pump or tankless job is no longer stored as a gas tank (the
+  // form had no boxes for any of it).
+  const uKind = (unitDraft.kind || engine?.selection.chosen?.item.kind || (def.id === "water-heater" ? "water-heater" : def.kinds[0]) || "air-conditioner") as CatalogItem["kind"];
+  const uCooling = uKind === "air-conditioner" || uKind === "heat-pump" || uKind === "ductless" || uKind === "package";
+  const uGasHeat = uKind === "furnace" || uKind === "package";
+  const uHeatPump = uKind === "heat-pump" || uKind === "ductless";
+  const uWh = uKind === "water-heater";
+  const uWhType = (unitDraft.whType || engine?.waterHeater?.type || "tank") as NonNullable<CatalogItem["whType"]>;
+  const uWhFuel = (uWhType === "heat-pump" ? "electric" : unitDraft.fuel || engine?.waterHeater?.fuel || "gas") as NonNullable<CatalogItem["fuel"]>;
+  const uWhVent = (uWhFuel === "electric" ? "none" : unitDraft.vent || (engine?.waterHeater?.vent && engine.waterHeater.vent !== "none" ? engine.waterHeater.vent : "")) as NonNullable<CatalogItem["vent"]> | "";
+
   /** The unit the contractor typed, as a catalog row. */
   const buildTypedUnit = (): CatalogItem | null => {
     const brand = (unitDraft.brand ?? "").trim();
     const modelNo = (unitDraft.model ?? "").trim();
     if (!brand || !modelNo) return null;
-    const kind = (unitDraft.kind || engine?.selection.chosen?.item.kind || (def.id === "water-heater" ? "water-heater" : def.kinds[0]) || "air-conditioner") as CatalogItem["kind"];
-    const n = (k: string) => { const v = Number(unitDraft[k]); return Number.isFinite(v) && v > 0 ? v : undefined; };
+    const kind = uKind;
+    const n = (k: string) => { const v = parseTypedNumber(unitDraft[k] ?? ""); return v !== null && v > 0 ? v : undefined; };
+    // A box in thousands of BTU/h; a full figure typed into it (80000) is taken as BTU/h, not as 80 million.
+    const kBtu = (k: string) => { const v = n(k); return v === undefined ? undefined : Math.round(v > 1000 ? v : v * 1000); };
     const tons = n("tons");
     const kbtu = n("kbtu");
+    const kbtuK = kbtu !== undefined && kbtu > 1000 ? kbtu / 1000 : kbtu;
     const afue = n("afue");
     const cold = unitDraft.coldClimate === "yes";
     const item: CatalogItem = {
       id: `custom-${kind}-${brand}-${modelNo}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-+$/, ""),
       kind, brand, model: modelNo, typed: true, source: "shop",
-      tons: kind === "furnace" || kind === "water-heater" ? undefined : tons,
-      coolingBtuh: tons && !["furnace", "water-heater", "air-handler", "coil"].includes(kind) ? Math.round(tons * 12000) : undefined,
-      btuInput: kbtu ? Math.round(kbtu * 1000) : undefined,
-      afue: afue ? (afue > 1 ? afue / 100 : afue) : undefined,
-      seer2: n("seer2"), hspf2: n("hspf2"), eer2: n("eer2"),
-      refrigerant: (unitDraft.refrigerant || undefined) as CatalogItem["refrigerant"],
-      staging: (unitDraft.staging || undefined) as CatalogItem["staging"],
-      mcaAmps: n("mca"),
+      // Only what the form shows for this kind is stored: a figure typed under another kind does not ride along.
+      tons: kind === "furnace" || uWh ? undefined : tons,
+      coolingBtuh: tons && uCooling ? Math.round(tons * 12000) : undefined,
+      btuInput: kbtu && (uGasHeat || (uWh && uWhFuel !== "electric")) ? kBtu("kbtu") : undefined,
+      afue: afue && uGasHeat ? (afue > 1 ? afue / 100 : afue) : undefined,
+      seer2: uCooling ? n("seer2") : undefined, hspf2: uHeatPump ? n("hspf2") : undefined, eer2: uCooling ? n("eer2") : undefined,
+      refrigerant: uCooling || kind === "coil" ? ((unitDraft.refrigerant || undefined) as CatalogItem["refrigerant"]) : undefined,
+      staging: uCooling || kind === "furnace" ? ((unitDraft.staging || undefined) as CatalogItem["staging"]) : undefined,
+      mcaAmps: uCooling ? n("mca") : undefined,
       cost: n("cost"),
       ahriRef: (unitDraft.ahri ?? "").trim() || undefined,
       ratedStaticInWc: kind === "furnace" || kind === "air-handler" || kind === "coil" ? 0.5 : undefined,
-      maxTons: kind === "furnace" || kind === "air-handler" ? n("maxTons") ?? (kbtu ? (kbtu <= 45 ? 3 : kbtu <= 70 ? 4 : 5) : tons) : undefined,
+      maxTons: kind === "furnace" || kind === "air-handler" ? n("maxTons") ?? (kbtuK ? (kbtuK <= 45 ? 3 : kbtuK <= 70 ? 4 : 5) : tons) : undefined,
       noxNgJ: kind === "furnace" || kind === "package" ? (unitDraft.nox === "14" ? 14 : 40) : undefined,
-      gallons: kind === "water-heater" ? n("gallons") : undefined,
-      whType: kind === "water-heater" ? ((unitDraft.whType || "tank") as CatalogItem["whType"]) : undefined,
-      fuel: kind === "water-heater" ? ((unitDraft.fuel || "gas") as CatalogItem["fuel"]) : undefined,
-      uef: kind === "water-heater" ? n("uef") : undefined,
-      vent: kind === "water-heater" ? ((unitDraft.vent || undefined) as CatalogItem["vent"]) : undefined,
+      gallons: uWh && uWhType !== "tankless" ? n("gallons") : undefined,
+      whType: uWh ? uWhType : undefined,
+      fuel: uWh ? uWhFuel : undefined,
+      uef: uWh ? n("uef") : undefined,
+      vent: uWh ? uWhVent || undefined : undefined,
     };
-    if ((kind === "heat-pump" || kind === "ductless") && tons) {
+    if (uHeatPump && tons) {
       const rated = Math.round(tons * 12000);
       item.coldClimate = cold || undefined;
-      item.heat47Btuh = n("h47") ? Math.round((n("h47") ?? 0) * 1000) : rated;
-      item.heat17Btuh = n("h17") ? Math.round((n("h17") ?? 0) * 1000) : Math.round(rated * (cold ? 0.85 : 0.62));
-      item.heat5Btuh = n("h5") ? Math.round((n("h5") ?? 0) * 1000) : Math.round(rated * (cold ? 0.7 : 0.48));
+      item.heat47Btuh = kBtu("h47") ?? rated;
+      item.heat17Btuh = kBtu("h17") ?? Math.round(rated * (cold ? 0.85 : 0.62));
+      item.heat5Btuh = kBtu("h5") ?? Math.round(rated * (cold ? 0.7 : 0.48));
     }
     return item;
   };
   const useTypedUnit = () => {
     const item = buildTypedUnit();
-    if (!item) { setSwapMsg("Brand and model, at least — the rest can follow from the submittal."); return; }
+    if (!item) { setSwapMsg("Brand and model, at least — the rest can follow from the spec sheet."); return; }
     setCustom(item);
     setPickId(item.id);
-    setSwapMsg(`${item.brand} ${item.model} is on the estimate. It is typed in, not a catalog row, so the checks say to confirm it against the submittal${item.cost ? "" : " and the price is a rate-card default until you add the cost"}.`);
+    setSwapMsg(`${item.brand} ${item.model} is on the estimate. It is typed in, not a unit from your catalog, so the checks say to confirm it against the spec sheet${item.cost ? "" : " and the price is a typical figure until you add your cost"}.`);
   };
   const saveTypedUnit = async () => {
     const item = buildTypedUnit();
-    if (!item) { setSwapMsg("Brand and model, at least — the rest can follow from the submittal."); return; }
+    if (!item) { setSwapMsg("Brand and model, at least — the rest can follow from the spec sheet."); return; }
     setSwapMsg("Saving…");
-    const res = await saveHvacCatalogItem({ ...item, typed: undefined });
-    if (!res.ok) { setSwapMsg(res.error); return; }
-    setCatalog(await listHvacCatalog());
-    setCustom(null);
-    setPickId(res.item.id);
-    setSwapMsg(`${res.item.brand} ${res.item.model} is in your catalog now, and on this estimate.`);
+    try {
+      const res = await saveHvacCatalogItem({ ...item, typed: undefined });
+      if (!res.ok) { setSwapMsg(res.error); return; }
+      setCatalog(await listHvacCatalog());
+      setCustom(null);
+      setPickId(res.item.id);
+      setSwapMsg(`${res.item.brand} ${res.item.model} is in your catalog now, and on this estimate.`);
+    } catch (err) {
+      setSwapMsg(`Couldn't save the unit. ${plainFail(err)}`);
+    }
   };
 
   // Water heater: one tank per maker that fits the sized plan, each priced as
@@ -866,6 +1081,8 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
     const noNox = fromUs.some((c) => (c.kind === "furnace" || (c.kind === "package" && c.heatKind === "gas")) && c.noxNgJ === undefined);
     return missing.length || noNox ? { missing: missing.length, noNox, uln: missing.filter((c) => (c.noxNgJ ?? 40) <= 14).length } : null;
   }, [catalog]);
+  // The shop has units from the US list and none is missing: said in the Catalog panel instead of an "Add 0" button.
+  const usComplete = !!catalog?.own && catalog.items.some((c) => c.id.startsWith("us-")) && !usStale?.missing;
   // No fit because every gas unit on the list is the 40 ng/J class in a
   // district that takes only 14: the catalog, not the house, is the wall.
   const noxWall = !!engine && !!model && !engine.selection.chosen && ultraLowNoxNeeded(model.state, model.county) === "required" && engine.selection.candidates.length > 0 && engine.selection.candidates.every((x) => (x.item.kind === "furnace" || (x.item.kind === "package" && x.item.heatKind === "gas")) && (x.item.noxNgJ ?? 40) > 14);
@@ -876,31 +1093,74 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
   // The names are part of the key: a catalog swap that keeps the size and
   // the price still renames the unit, and the lines must follow.
   const ledgerKey = ledger ? `${ledger.subtotal}|${ledger.materials.map((l) => l.id + l.name + l.quantity).join(",")}|${ledger.labor.map((l) => l.id + l.name + l.quantity).join(",")}` : "";
-  if (ledger && lines?.key !== ledgerKey) {
+  // THE CONTRACTOR'S LINE EDITS SURVIVE A REBUILD. A change upstream (a typed fact, another unit, a new price) used
+  // to throw the edited lines away without a word. Now the rebuilt lines take his edits with them, matched line by
+  // line (carryLineEdits): a line he added, a price or quantity he typed on a line that is still the same item, a
+  // line he removed. An edit that cannot be carried — the item under it changed — is counted, and the estimate step
+  // says so with an Undo that puts his lines back. A new estimate (another job, another house, a reopened one) has
+  // no lines to carry: those paths set `lines` to null first.
+  if (ledger && (lines?.key !== ledgerKey || savedLinesRef.current)) {
     const saved = savedLinesRef.current;
     savedLinesRef.current = null;
-    setLines(saved ? { key: ledgerKey, materials: saved.materials, labor: saved.labor } : { key: ledgerKey, materials: ledger.materials, labor: ledger.labor });
+    const base = { materials: ledger.materials, labor: ledger.labor };
+    if (saved) setLines({ key: ledgerKey, materials: saved.materials, labor: saved.labor, base });
+    else if (lines) {
+      const m = carryLineEdits(lines.base.materials, lines.materials, ledger.materials);
+      const l = carryLineEdits(lines.base.labor, lines.labor, ledger.labor);
+      setLines({ key: ledgerKey, materials: m.rows, labor: l.rows, base });
+      // The oldest lines not yet answered for are the ones Undo gives back.
+      if (m.lost + l.lost > 0) setLinesLost({ n: (linesLost?.n ?? 0) + m.lost + l.lost, materials: linesLost?.materials ?? lines.materials, labor: linesLost?.labor ?? lines.labor });
+    } else setLines({ key: ledgerKey, ...base, base });
   }
+  // WHAT A SAVE WOULD WRITE, as one string. A saved estimate whose string has moved on has unsaved changes: the
+  // button reads "Save changes" and Convert saves first. ("Saved" used to stay "Saved" whatever was edited after.)
+  const saveSig = React.useMemo(() => JSON.stringify([job, jobInput, outdoorKind, pickId, custom, linesetFt ?? null, (title ?? "").trim(), lines?.materials ?? null, lines?.labor ?? null, model]), [job, jobInput, outdoorKind, pickId, custom, linesetFt, title, lines, model]);
+  // A reopened estimate is saved as it reopens: its string is taken once its lines are in.
+  if (savedId && savedSig === null && lines && lines.key === ledgerKey && !savedLinesRef.current) setSavedSig(saveSig);
+  const dirty = !!savedId && savedSig !== null && savedSig !== saveSig;
 
   const onTyped = React.useCallback((path: string, v: unknown) => setTyped((t) => ({ ...t, [path]: v })), []);
+  /** A new estimate begins (another job, another house): the pick, the title, the saved id and what hangs on it —
+   *  the report, the proposal — are the last one's and go. */
+  const resetEstimate = React.useCallback(() => {
+    setPickId(null); setOutdoorKind(null); setCustom(null); setSwapMsg(""); setLetGo(false);
+    setSavedId(null); setSavedSig(null); setProposalId(null); setPermit(null); setReportUrl(null); setPermitMsg(""); setTitle(null);
+  }, []);
+  /** Another job is a NEW estimate, whichever button asks for it: a job tile, a check's "price it as a … job", or
+   *  "Quote the replacement". The buttons that only changed the job left the saved id in place, and the next Save
+   *  wrote a different job over the saved estimate. */
+  const switchJob = React.useCallback((id: JobKind) => {
+    const j = jobDef(id);
+    setJob(j.id);
+    resetEstimate();
+    // Another job's lines are not this job's to carry edits from.
+    if (j.id !== job) { setLines(null); setLinesLost(null); }
+    // A job that sizes the house needs the house looked up; one that does not starts on the address alone.
+    if (!site) { if (!j.needs.load) setTimeout(() => { go("house"); addrRef.current?.focus(); }, 30); }
+    else if (siteLocal && j.needs.load) { setSite(null); setSiteLocal(false); setTimeout(() => { go("house"); addrRef.current?.focus(); }, 30); }
+  }, [job, site, siteLocal, go, resetEstimate]);
+  /** Open step 3 on one of its fields: the fold it sits in opened, the field scrolled to and (unless told not to) focused. */
+  const focusIntake = React.useCallback((id: string, focus = true) => {
+    go("intake");
+    window.setTimeout(() => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      let d: HTMLElement | null = el.parentElement;
+      while (d) { if (d instanceof HTMLDetailsElement) d.open = true; d = d.parentElement; }
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (focus) el.focus();
+    }, 120);
+  }, [go]);
   /** A check's fix, done (2026-10-08): the field opened and focused (or set),
    *  the unit picked, the job switched, or the permit panel shown. */
   const runFix = React.useCallback((a: FixAction) => {
     if (a.kind === "field") {
       if (a.value !== undefined) onTyped(a.path, a.value);
-      go("intake");
-      window.setTimeout(() => {
-        const el = document.getElementById(`hv-${a.path.replace(/\./g, "-")}`);
-        if (!el) return;
-        let d: HTMLElement | null = el.parentElement;
-        while (d) { if (d instanceof HTMLDetailsElement) d.open = true; d = d.parentElement; }
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
-        if (a.value === undefined) el.focus();
-      }, 120);
+      focusIntake(`hv-${a.path.replace(/\./g, "-")}`, a.value === undefined);
     } else if (a.kind === "pick") { setPickId(a.candidateId); setSwapMsg(""); }
-    else if (a.kind === "job") { setJob(a.job); setPickId(null); setOutdoorKind(null); setCustom(null); setSwapMsg(""); setTitle(null); }
+    else if (a.kind === "job") switchJob(a.job);
     else if (a.kind === "permit") { go("design"); window.setTimeout(() => document.getElementById("hv-permit")?.scrollIntoView({ behavior: "smooth", block: "center" }), 120); }
-  }, [onTyped, go]);
+  }, [onTyped, go, focusIntake, switchJob]);
   /** Arrow keys walk a radio strip and pick as they go (the APG radiogroup pattern). */
   const radioKeys = (e: React.KeyboardEvent<HTMLElement>) => {
     const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
@@ -919,6 +1179,12 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
   /** The state a job runs under: the one picked for this address, else the
    *  one the address carries ("…, Frisco, TX 75034"), else the select. */
   const stateFor = (addr: string) => (statePicked && stateCode ? stateCode : stateOfAddress(addr) || stateCode);
+  /** Another house: what was gathered about the last one goes — the typed answers, the walk's reading AND its video
+   *  (it used to stay loaded for the next house), the plans, the plates, the job's own numbers — and its lines. */
+  const clearHouse = () => {
+    setTyped({}); setAnalysis(null); if (site) { plans.remove(); walk.removeFile(); } setPlates({}); setJobInput({}); setLinesetFt(undefined);
+    setLines(null); setLinesLost(null);
+  };
   const lookupSite = async (): Promise<boolean> => {
     const text = (addrRef.current?.value ?? "").trim();
     const full = picked?.formatted && picked.typed !== true ? picked.formatted : text;
@@ -934,8 +1200,8 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
       const isSameHouse = site?.address === full;
       if (hadIntake && !isSameHouse && !window.confirm("Start over? The answers, plates and service picks for this house will be cleared.")) return false;
       setSiteError("");
-      setRestored(null); setPickId(null); setOutdoorKind(null); setCustom(null); setSwapMsg(""); setSavedId(null); setPermit(null); setReportUrl(null); setPermitMsg(""); setTitle(null);
-      if (!isSameHouse) { setTyped({}); setAnalysis(null); if (site) plans.remove(); setPlates({}); setJobInput({}); setLinesetFt(undefined); }
+      setRestored(null); resetEstimate();
+      if (!isSameHouse) clearHouse();
       setSite({ address: full, state: st, county: sameState && countyPicked && county ? county : undefined, sources: {} });
       setSiteLocal(true);
       setStateCode(st);
@@ -964,7 +1230,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
         setCountyPicked(false);
         setSiteWarnings(res.warnings);
       } catch (err) {
-        setSiteWarnings([`House record not reached (${errMsg(err)}) — the job runs on the address and the state.`]);
+        setSiteWarnings([`House record not reached — the job runs on the address and the state. ${plainFail(err)}`]);
       } finally {
         setSiteBusy(false);
       }
@@ -981,13 +1247,8 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
       const res = await hvacSiteFacts({ address: full, state: st || undefined, county: st === stateCode && countyPicked && county ? county : undefined, lat: picked?.lat, lng: picked?.lng });
       if (!res.ok) { setSiteError(res.error); reportPlanLimitResult(res); return false; }
       setRestored(null);
-      setPickId(null); setOutdoorKind(null); setCustom(null); setSwapMsg("");
-      setSavedId(null);
-      setPermit(null);
-      setReportUrl(null);
-      setPermitMsg("");
-      setTitle(null);
-      if (!sameHouse) { setTyped({}); setAnalysis(null); if (site) plans.remove(); setPlates({}); setJobInput({}); setLinesetFt(undefined); }
+      resetEstimate();
+      if (!sameHouse) clearHouse();
       setSite(res.facts);
       setSiteLocal(false);
       setStateCode(res.facts.state);
@@ -1000,7 +1261,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
       setTimeout(() => go("intake"), 60);
       return true;
     } catch (err) {
-      setSiteError(errMsg(err));
+      setSiteError(`Couldn't look up the house. ${plainFail(err)}`);
       return false;
     } finally {
       setSiteBusy(false);
@@ -1016,24 +1277,24 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
     const text = (addrRef.current?.value ?? "").trim();
     if (!text) { setSiteError("Type the address first — street, city, state."); return; }
     const st = stateFor(text);
-    if (!st) { setSiteError("Pick the state (or end the address with it, e.g. WA) — the design day and the code rules come from it."); return; }
+    if (!st) { setSiteError("Pick the state (or end the address with it, e.g. WA) — the local design temperatures and the code rules come from it."); return; }
     const hadIntake = analysis || Object.keys(plates).length > 0 || Object.keys(typed).length > 0 || !!restored || !!pickId || !!custom || outdoorKind !== null || (!!site && plans.status !== "idle");
     const sameHouse = site?.address === text;
     if (hadIntake && !sameHouse && !window.confirm("Start over? The answers, plates and picks for this house will be cleared.")) return;
     const sameState = st === stateCode;
     const hasCounty = sameState && countyPicked && !!county;
     setSiteError("");
-    setRestored(null); setPickId(null); setOutdoorKind(null); setCustom(null); setSwapMsg(""); setSavedId(null); setPermit(null); setReportUrl(null); setPermitMsg(""); setTitle(null);
-    if (!sameHouse) { setTyped({}); setAnalysis(null); if (site) plans.remove(); setPlates({}); setJobInput({}); setLinesetFt(undefined); }
+    setRestored(null); resetEstimate();
+    if (!sameHouse) clearHouse();
     setSite({ address: text, state: st, county: hasCounty ? county : undefined, sources: {} });
     setSiteLocal(true);
     setStateCode(st);
     if (!sameState) { setCounty(""); setCountyPicked(false); }
-    const rest = def.needs.load ? " The next step takes the square footage and the year built; the era table fills the rest until you say otherwise." : "";
+    const rest = def.needs.load ? " Type the square footage and the year built under What is there; typical values for a house that age fill the rest until you change them." : "";
     if (def.needs.load && !hasCounty) {
       // No record means no county: it is picked here, where the select is,
       // and the step waits — a note on a step the contractor has left is no note.
-      setSiteWarnings([`Entered by hand — no house record. Pick the county for the design day, then Continue.${rest}`]);
+      setSiteWarnings([`Entered by hand — no house record.${PICK_COUNTY}${rest}`]);
       window.setTimeout(() => document.getElementById("hv-county")?.focus(), 60);
       return;
     }
@@ -1051,7 +1312,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
       const read = probe ? applyWalkthrough(probe, a) : { applied: [], conflicts: [] };
       const applied = read.applied;
       const kept = read.conflicts.length ? ` Kept the record on ${read.conflicts.map((c) => `${c.path.replace(/^existing\./, "")} (the walk said ${c.walk})`).join(", ")} — confirm on the card.` : "";
-      toast.success("Walk read", (applied.length ? `Filled: ${applied.slice(0, 6).join(", ")}${applied.length > 6 ? ` +${applied.length - 6}` : ""}.` : `${a.measurements.length} figures, ${a.observations.length} observations — nothing new for the model.`) + kept);
+      toast.success("Walk read", (applied.length ? `Filled: ${applied.slice(0, 6).join(", ")}${applied.length > 6 ? ` +${applied.length - 6}` : ""}.` : `${a.measurements.length} figures, ${a.observations.length} observations — nothing new to fill in.`) + kept);
     }
   };
   const onPlanFiles = async (files: File[]) => {
@@ -1109,7 +1370,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
       const applied = probe ? (key === "panel" ? (res.read.mcaAmps ? ["main breaker"] : []) : applyNameplate(probe, res.read).applied.map((x) => x.replace(/^existing\./, ""))) : [];
       toast.success(`${SLOTS.find((s) => s.key === key)?.title ?? "Plate"} read`, applied.length ? `Filled: ${applied.join(", ")}` : "Nothing readable — type the figures.");
     } catch (err) {
-      setPlates((p) => ({ ...p, [key]: { thumb: dataUrl, error: errMsg(err) } }));
+      setPlates((p) => ({ ...p, [key]: { thumb: dataUrl, error: `Couldn't read the photo. ${plainFail(err)}` } }));
     }
   };
 
@@ -1121,23 +1382,30 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
       const csv = await f.text();
       const res = await importHvacCatalogCsv({ csv, replace: replaceCat });
       if (!res.ok) { setCatMsg(res.error); return; }
-      setCatMsg(`${res.imported} rows imported${res.errors.length ? ` · ${res.errors.length} not: ${res.errors[0]}` : ""}.${res.note ? ` ${res.note}.` : ""}`);
+      setCatMsg(`${res.imported} unit${res.imported === 1 ? "" : "s"} imported${res.errors.length ? ` · ${res.errors.length} not: ${res.errors[0]}` : ""}.${res.note ? ` ${res.note}.` : ""}`);
       setCatalog(await listHvacCatalog());
-    } catch (err) { setCatMsg(errMsg(err)); }
+    } catch (err) { setCatMsg(`Couldn't import the file. ${plainFail(err)}`); }
   };
-  // The rows are the shop's: a newer US list adds only what is missing (Load would rewrite the US rows and drop costs and switches).
+  // The units are the shop's: a newer US list adds only what is missing, and rewrites nothing.
   const onAddUsRows = async () => {
     setCatMsg("Adding…");
-    const res = await addMissingUsRows();
-    setCatMsg(res.ok ? `${res.added} row${res.added === 1 ? "" : "s"} added from the current US list — your rows, costs and switches untouched.` : res.error);
-    setCatalog(await listHvacCatalog());
+    try {
+      const res = await addMissingUsRows();
+      setCatMsg(res.ok ? `${res.added} unit${res.added === 1 ? "" : "s"} added from the current US list — your units, costs and on/off choices are untouched.` : res.error);
+      setCatalog(await listHvacCatalog());
+    } catch (err) { setCatMsg(`Couldn't add the units. ${plainFail(err)}`); }
   };
+  // Loading or updating the US list NEVER deletes a unit of the shop's: replace is false whatever the CSV checkbox
+  // says (it used to ride along, ticked by default, and wipe the shop's own catalog), and the server carries each
+  // US unit's cost, on/off choice and note across the update.
   const onLoadUs = async () => {
     setCatMsg("Loading the US catalog…");
-    const res = await loadUsCatalog({ replace: replaceCat });
-    if (!res.ok) { setCatMsg(res.error); return; }
-    setCatMsg(`${res.imported} rows loaded — the popular US families, ratings as published ${res.verifiedOn}. Add your costs to price from them.`);
-    setCatalog(await listHvacCatalog());
+    try {
+      const res = await loadUsCatalog({ replace: false });
+      if (!res.ok) { setCatMsg(res.error); return; }
+      setCatMsg(`${res.imported} units loaded — the most-sold US brands, ratings as published ${res.verifiedOn}. Add your costs to price from them.`);
+      setCatalog(await listHvacCatalog());
+    } catch (err) { setCatMsg(`Couldn't load the US catalog. ${plainFail(err)}`); }
   };
   // The current catalog as the import sheet: add costs in a spreadsheet, import it back.
   const onDownloadCatalog = () => {
@@ -1155,17 +1423,22 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   const onClearCatalog = async () => {
-    const res = await clearHvacCatalog();
-    setCatMsg(res.ok ? "Catalog cleared — the built-in US list is back." : res.error);
-    setCatalog(await listHvacCatalog());
+    setClearSure(false);
+    try {
+      const res = await clearHvacCatalog();
+      setCatMsg(res.ok ? "Catalog cleared — the built-in US list is back." : res.error);
+      setCatalog(await listHvacCatalog());
+    } catch (err) { setCatMsg(`Couldn't clear the catalog. ${plainFail(err)}`); }
   };
   const saveCard = async () => {
     if (!cardDraft) return;
     setCardMsg("Saving…");
-    const res = await saveHvacRateCard(cardDraft);
-    try { window.localStorage.setItem(RATE_CARD_KEY, JSON.stringify(cardDraft)); } catch { /* blocked storage */ }
-    setCard({ card: cardDraft, own: res.ok });
-    setCardMsg(res.ok ? "Rate card saved for the whole shop." : res.error);
+    try {
+      const res = await saveHvacRateCard(cardDraft);
+      try { window.localStorage.setItem(RATE_CARD_KEY, JSON.stringify(cardDraft)); } catch { /* blocked storage */ }
+      setCard({ card: cardDraft, own: res.ok });
+      setCardMsg(res.ok ? "Your prices are saved for the whole shop." : res.error);
+    } catch (err) { setCardMsg(`Couldn't save your prices. ${plainFail(err)}`); }
   };
   const templateHref = React.useMemo(() => {
     const rows = [CATALOG_CSV_COLUMNS.join(","), "heat pump,Brand,MODEL-036,3,36000,38000,30000,25000,,,18,12.5,10,R-454B,variable,yes,,25,,3450", "AC,Brand,MODEL-036,3,36000,,,,,,14.3,11.7,,R-454B,single,,,20,,1150", "furnace,Brand,MODEL-080,,,,,,80000,96,,,,,,,,,0.5,1290", "coil,Brand,MODEL-C36,3,,,,,,,,,,,,,,,,310", "air handler,Brand,MODEL-AH36,3,,,,,,,,,,,,,,,0.5,890"];
@@ -1196,9 +1469,14 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
       // A spent HVAC meter raises the upgrade dialog on its own; any other failure is a toast.
       if (!res.ok) { if (!reportPlanLimitResult(res)) toast.error("Couldn't save", res.error); return null; }
       setSavedId(res.id);
+      setSavedSig(saveSig);
       toast.success("Estimate saved");
       refreshRecent();
       return res.id;
+    } catch (err) {
+      // The call itself failed (no signal, a dropped connection): said, since save() is fired without anyone waiting on it.
+      toast.error("Couldn't save", plainFail(err));
+      return null;
     } finally { setSaving(false); }
   };
   const convert = async () => {
@@ -1208,22 +1486,73 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
     if (!savedId && !(await ensureWithinLimit("hvacEstimates"))) return;
     setConverting(true);
     try {
-      const id = savedId ?? (await save());
+      // Saved first when it is new or has changed since its save, so the estimate on file is the one the proposal is
+      // made from. A save that failed has said why — the convert stops there, never on with no estimate behind it.
+      const id = savedId && !dirty ? savedId : await save();
+      if (!id) return;
       const d = draft();
-      const res = await convertHvacEstimateToProposal({ estimateId: id, title: d.title, scope: d.scope, materials: d.materials, labor: d.labor, inventoryLinked: invLink, permitNote: reportUrl && def.needs.load ? `Manual J load calculation: ACCA-approved report attached (Cool Calc${permit ? ` project ${permit.projectId}` : ""}).` : undefined });
+      const res = await convertHvacEstimateToProposal({ estimateId: id, title: d.title, scope: d.scope, materials: d.materials, labor: d.labor, inventoryLinked: invLink, permitNote: loadReportNote(reportUrl, permit, def.needs.load) });
+      setProposalId(res.id);
       router.push(`/dashboard/manual-blueprint?proposal=${res.id}`);
     } catch (err) {
-      if (!reportPlanLimit(err)) toast.error("Couldn't convert", errMsg(err));
+      if (!reportPlanLimit(err)) toast.error("Couldn't convert", plainFail(err));
     } finally { setConverting(false); }
   };
+  // A WEBSITE OR HOUSE LEAD (lib/webHandoff, 2026-10-28): the house the homeowner confirmed, the job, what is there,
+  // the gas and the outdoor kind land as `reopen` lands a saved estimate — on the design step — and the unit they were
+  // priced on is picked once the shop's catalog is in (their id when the shop lists it, else that tier's). Applied on
+  // the first tick after mount; the effects themselves set nothing.
+  // The prop as it was at mount: the seed strip spends the seed a moment later and the page re-renders without it.
+  const [web] = React.useState(() => webHvac);
+  // Applied once — the mark is set when the timer fires, not when it is armed, so StrictMode's second mount (which
+  // cancels the first timer) still applies it.
+  const webApplied = React.useRef(false);
+  React.useEffect(() => {
+    if (!web || webApplied.current) return;
+    const t = setTimeout(() => {
+      if (webApplied.current) return;
+      webApplied.current = true;
+      const facts = web.site;
+      setSite(facts);
+      setStateCode(facts.state);
+      {
+        const raw = facts.county ?? "";
+        const hit = raw ? designConditionsFor(facts.state, raw) : null;
+        setCounty(hit && (hit.match === "county" || hit.match === "fuzzy") ? hit.conditions.county : raw);
+      }
+      setJob("replace-system");
+      setTyped({ "existing.kind": web.existing, "gas.available": web.gas !== "no" });
+      setOutdoorKind(web.outdoorKind);
+      if (addrRef.current) addrRef.current.value = facts.address;
+      go("design");
+    }, 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [web]);
+  const webPicked = React.useRef(false);
+  React.useEffect(() => {
+    if (!web || webPicked.current || !catalog || !tiers.length) return;
+    const own = web.itemId && catalogItems.some((c) => c.id === web.itemId) ? web.itemId : null;
+    const pick = own ?? tiers.find((x) => x.tier === web.tier)?.candidate.item.id ?? null;
+    const t = setTimeout(() => {
+      if (webPicked.current) return;
+      webPicked.current = true;
+      setPickId(pick);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [web, catalog, tiers, catalogItems]);
+
   const reopen = async (id: string) => {
-    const res = await getHvacEstimate(id);
+    let res: Awaited<ReturnType<typeof getHvacEstimate>>;
+    try { res = await getHvacEstimate(id); } catch (err) { toast.error("Couldn't open", plainFail(err)); return; }
     if (!res.ok) { toast.error("Couldn't open", res.error); return; }
     const facts = res.row.siteFacts as SiteFacts;
     const m = res.row.model as BuildingModel;
-    if (!facts?.address || !m?.provenance) { toast.error("Couldn't open", "That estimate is missing its site facts."); return; }
+    if (!facts?.address || !m?.provenance) { toast.error("Couldn't open", "That estimate is missing its house details and can't be reopened."); return; }
     setAnalysis(null);
     plans.remove();
+    // The last house's video goes with its reading.
+    walk.removeFile();
     setPlates({});
     setTyped({});
     setSite(facts);
@@ -1240,7 +1569,10 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
     setOutdoorKind((res.row.draft as { outdoorKind?: OutdoorKind }).outdoorKind ?? null);
     const d = res.row.draft as { pick?: string; custom?: CatalogItem };
     setCustom(d.custom ?? null);
+    // The saved pick belongs to the saved design, not to whatever was on the page before.
+    pickDesignRef.current = "";
     setPickId(d.pick ?? null);
+    setLetGo(false);
     setLinesetFt((res.row.draft as { linesetFt?: number }).linesetFt);
     // The ledger the contractor edited and saved is what reopens — not a
     // fresh rebuild that forgets the price they typed and the line they cut.
@@ -1249,8 +1581,14 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
     const asLines = (rows: SavedLine[] | undefined, prefix: string): LedgerLine[] =>
       (rows ?? []).map((l, i) => ({ id: l.id ?? `${prefix}-saved-${i}`, name: l.name, quantity: l.quantity, unitPrice: l.unitPrice, unit: l.unit ?? "each", basis: (l.basis === "measured" || l.basis === "estimated" || l.basis === "entered" ? l.basis : "entered"), note: l.note }));
     savedLinesRef.current = dl.materials?.length || dl.labor?.length ? { materials: asLines(dl.materials, "m"), labor: asLines(dl.labor, "l") } : null;
+    // The lines on the page are the last estimate's: nothing of theirs is carried into this one.
+    setLines(null);
+    setLinesLost(null);
     setPicked(null);
     setSavedId(res.row.id);
+    // Saved as it reopens (the signature is taken once its lines are in), and already converted when it carries a proposal.
+    setSavedSig(null);
+    setProposalId(res.row.proposalId);
     setPermit(res.row.permit);
     setReportUrl(res.row.approvedReportUrl);
     setPermitMsg("");
@@ -1268,10 +1606,12 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
     setPermitMsg("");
     try {
       const res = await requestHvacPermitReport({ estimateId: id });
-      if (!res.ok) { setPermitMsg(res.error); return; }
+      if (!res.ok) { if (!reportPlanLimitResult(res)) setPermitMsg(res.error); return; }
       setPermit(res.permit);
-      setPermitMsg(`Project ${res.permit.projectId} created in Cool Calc — finish the envelope there, then pull the report.`);
+      setPermitMsg(`Started in Cool Calc (project ${res.permit.projectId}) — finish the house details there, then pull the report.`);
       window.open(res.appUrl, "_blank", "noopener");
+    } catch (err) {
+      setPermitMsg(`Couldn't order the report. ${plainFail(err)}`);
     } finally { setPermitBusy(false); }
   };
   const attachPermit = async (url?: string) => {
@@ -1286,13 +1626,18 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
       setLinkDraft("");
       setPermitMsg("Report attached — the proposal will say so.");
       refreshRecent();
+    } catch (err) {
+      setPermitMsg(`Couldn't attach the report. ${plainFail(err)}`);
     } finally { setPermitBusy(false); }
   };
   const saveActual = async (id: string) => {
     const tons = Number(actualDraft.tons);
     const price = Number(actualDraft.price.replace(/[$,]/g, ""));
-    const res = await recordHvacActual({ estimateId: id, actual: { tons: actualDraft.tons.trim() && Number.isFinite(tons) ? tons : undefined, price: actualDraft.price.trim() && Number.isFinite(price) ? price : undefined, notes: actualDraft.notes.trim() || undefined } });
-    if (!res.ok) { toast.error("Couldn't record", res.error); return; }
+    let res: Awaited<ReturnType<typeof recordHvacActual>>;
+    try {
+      res = await recordHvacActual({ estimateId: id, actual: { tons: actualDraft.tons.trim() && Number.isFinite(tons) ? tons : undefined, price: actualDraft.price.trim() && Number.isFinite(price) ? price : undefined, notes: actualDraft.notes.trim() || undefined } });
+    } catch (err) { toast.error("Couldn't save that", plainFail(err)); return; }
+    if (!res.ok) { toast.error("Couldn't save that", res.error); return; }
     setActualFor(null);
     setActualDraft({ tons: "", price: "", notes: "" });
     refreshRecent();
@@ -1312,6 +1657,16 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
   const chosen = engine?.selection.chosen ?? null;
   const counties = stateCode ? countiesFor(stateCode) : [];
   const subtotal = lines ? [...lines.materials, ...lines.labor].reduce((a, l) => a + l.quantity * l.unitPrice, 0) : 0;
+  // The homeowner's cards (lib/hvac/customerView): the priced tiers in plain words. The card that is on the estimate
+  // shows the estimate's OWN price — the lines as edited — so the number the customer reads is the number on the
+  // proposal, not the ledger's first draft of it.
+  const customer = React.useMemo(() => {
+    if (!engineRaw || !engine || !model || !tiers.length || def.selection === "none") return null;
+    const onId = engine.selection.chosen?.item.id ?? null;
+    const recommendedId = betterBase(engineRaw, model)?.item.id ?? engineRaw.selection.chosen?.item.id ?? null;
+    const cards = customerCards(tiers, { state: model.state, onId, recommendedId }).map((c) => (c.on && lines ? { ...c, price: subtotal } : c));
+    return { cards, checked: whatWeChecked(engine, model) };
+  }, [engineRaw, engine, model, tiers, def.selection, lines, subtotal]);
   const defaultedCount = engine ? engine.notes.filter((n) => n.kind === "assumption").length : 0;
 
   // ── the stepper's state, derived every render ─────────────────────────
@@ -1328,7 +1683,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
     job: { n: 1, title: "The job", lead: def.needs.load ? "Pick the job. It sets what we ask for and what goes on the estimate. Building from plans? Upload them here." : "Pick the job. It sets what we ask for and what goes on the estimate.", summary: def.needs.load && plans.status === "done" ? `${def.title} · from the plans` : def.title, done: true, locked: false, reason: "" },
     house: { n: 2, title: "The house", lead: "Tell us the address — we'll pull the house size and the local climate.", summary: site ? [addrShort, sqftText].filter(Boolean).join(" · ") : "", done: !!site, locked: false, reason: "" },
     intake: { n: 3, title: "What is there", lead: def.needs.load ? "Walk it on video, photograph the plates, upload the plans, or type what you know — every figure shows where it came from." : "Walk it on video, photograph the plates, or type what you know — every figure shows where it came from.", summary: site && model ? [analysis ? "walk read" : "no walk", plans.envelope ? "plans read" : "", `${Object.keys(plates).length} plate${Object.keys(plates).length === 1 ? "" : "s"}`, `${Object.keys(typed).length} typed`, sqftText].filter(Boolean).join(" · ") : "", done: !!(site && model && ready), locked: !site, reason: "Look up the house first" },
-    design: { n: 4, title: def.needs.load ? "The design" : "The checks", lead: def.needs.load ? "The load on the design day, the unit that fits it, and the checks an inspector would ask about." : engine?.waterHeater ? "The tank sized from the household, and the checks an inspector would ask about." : "What the visit needs, and the rule that applies.", summary: engine ? [def.selection !== "none" ? (chosen ? `${chosen.item.brand} ${chosen.item.model}` : "no catalog fit") : "", sizeText, defaultedCount ? `${defaultedCount} assumption${defaultedCount === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ") : "", done: !!engine, locked: !site || needSqft, reason: !site ? "Look up the house first" : def.needs.zone ? "Type the zone's square footage" : "Type the conditioned square footage" },
+    design: { n: 4, title: def.needs.load ? "The design" : "The checks", lead: def.needs.load ? "How much heating and cooling the house needs, the unit that fits it, and the checks an inspector would ask about." : engine?.waterHeater ? "The tank sized from the household, and the checks an inspector would ask about." : "What the visit needs, and the rule that applies.", summary: engine ? [def.selection !== "none" ? (chosen ? `${chosen.item.brand} ${chosen.item.model}` : "no unit fits") : "", sizeText, defaultedCount ? `${defaultedCount} assumption${defaultedCount === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ") : "", done: !!engine, locked: !site || needSqft, reason: !site ? "Look up the house first" : def.needs.zone ? "Type the zone's square footage" : "Type the conditioned square footage" },
     estimate: { n: 5, title: "The estimate", lead: "Every line is editable. Convert when it reads right.", summary: lines ? money(subtotal) : "", done: !!(engine && ledger && lines), locked: !engine, reason: !site ? "Look up the house first" : needSqft ? (def.needs.zone ? "Type the zone's square footage" : "Type the conditioned square footage") : "Finish the design first" },
   };
   const STEP_ORDER: StepKey[] = ["job", "house", "intake", "design", "estimate"];
@@ -1347,14 +1702,16 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only when a lock opens
   }, [hashLockKey]);
   const sourceRows: Array<{ k: string; v: string; state: "busy" | "found" | "default" }> = site || siteBusy ? [
-    { k: "Parcel", state: siteBusy && (siteLocal || !site) ? "busy" : site && (site.sources.living || site.sources.yearBuilt || site.sources.storeys) ? "found" : "default", v: siteBusy && (siteLocal || !site) ? "looking up the record…" : site && (site.sources.living || site.sources.yearBuilt || site.sources.storeys) ? `${[site.sources.living && "area", site.sources.yearBuilt && "year built", site.sources.storeys && "storeys"].filter(Boolean).join(", ")} — ${site.sources.living ?? site.sources.yearBuilt ?? site.sources.storeys}` : "not on record — era defaults, type over them" },
+    { k: "County record", state: siteBusy && (siteLocal || !site) ? "busy" : site && (site.sources.living || site.sources.yearBuilt || site.sources.storeys) ? "found" : "default", v: siteBusy && (siteLocal || !site) ? "looking up the record…" : site && (site.sources.living || site.sources.yearBuilt || site.sources.storeys) ? `${[site.sources.living && "area", site.sources.yearBuilt && "year built", site.sources.storeys && "stories"].filter(Boolean).join(", ")} — ${site.sources.living ?? site.sources.yearBuilt ?? site.sources.storeys}` : "not on record — using typical values, change them" },
     ...(def.needs.load ? [
-      { k: "Footprint", state: siteBusy && !site ? "busy" as const : site?.sources.footprint ? "found" as const : "default" as const, v: siteBusy && !site ? "measuring…" : site?.sources.footprint ? `${site.footprintSqft ? num(site.footprintSqft) + " sq ft — " : ""}${site.sources.footprint}` : "none — the area comes from the record or what you type" },
+      { k: "Building outline", state: siteBusy && !site ? "busy" as const : site?.sources.footprint ? "found" as const : "default" as const, v: siteBusy && !site ? "measuring…" : site?.sources.footprint ? `${site.footprintSqft ? num(site.footprintSqft) + " sq ft — " : ""}${site.sources.footprint}` : "none — the area comes from the record or what you type" },
       { k: "Elevation", state: siteBusy && !site ? "busy" as const : site?.sources.elevation ? "found" as const : "default" as const, v: siteBusy && !site ? "sampling…" : site?.sources.elevation ? `${site.elevationFt !== undefined ? num(site.elevationFt) + " ft — " : ""}${site.sources.elevation}` : "not sampled — sea level assumed" },
     ] : []),
-    { k: "County design day", state: siteBusy && !site ? "busy" : conditions && (conditions.match === "county" || conditions.match === "fuzzy") ? "found" : "default", v: siteBusy && !site ? "finding the county…" : conditions && (conditions.match === "county" || conditions.match === "fuzzy") ? `${conditions.conditions.county} County — ${jobInput.designCoolingF ?? conditions.conditions.coolingF}° / ${jobInput.designHeatingF ?? conditions.conditions.heatingF}°` : conditions?.match === "state" ? "state median — pick the county above" : "no table — pick the state and county" },
+    { k: "Local design temperatures", state: siteBusy && !site ? "busy" : conditions && (conditions.match === "county" || conditions.match === "fuzzy") ? "found" : "default", v: siteBusy && !site ? "finding the county…" : conditions && (conditions.match === "county" || conditions.match === "fuzzy") ? `${conditions.conditions.county} County — ${jobInput.designCoolingF ?? conditions.conditions.coolingF}° summer / ${jobInput.designHeatingF ?? conditions.conditions.heatingF}° winter` : conditions?.match === "state" ? "state-wide figure — pick the county above" : "not found — pick the state and county" },
   ] : [];
 
+  // The save button's word: "Saved" only while nothing has changed since the save.
+  const saveWord = saving ? "Saving…" : savedId ? (dirty ? "Save changes" : "Saved") : "Save";
   const summary = (
     <aside className={cx("sum")} aria-label="Estimate summary">
       <div className={cx("sum-k")}>Estimate</div>
@@ -1365,8 +1722,16 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
         <div className={cx("sum-r", "sum-p")}><dt>Price</dt><dd>{lines ? money(subtotal) : "—"}</dd></div>
       </dl>
       <div className={cx("sum-a")}>
-        <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!S.estimate.done || saving} onClick={() => void save()}>{saving ? "Saving…" : savedId ? "Saved" : "Save"}</button>
-        <button type="button" className={cx("btn", "btn-primary", "btn-sm")} data-tour="hvac-convert" disabled={!S.estimate.done || converting || !(lines && (lines.materials.length || lines.labor.length))} onClick={() => void convert()}><svg className={cx("ic")}><use href="#i-doc" /></svg>{converting ? "Converting…" : "Convert to proposal"}</button>
+        <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!S.estimate.done || saving} onClick={() => void save()}>{saveWord}</button>
+        {proposalId ? (
+          <>
+            {/* Already a proposal: open it. Making a second one is a choice said out loud, not the main button. */}
+            <Link className={cx("btn", "btn-primary", "btn-sm")} data-tour="hvac-convert" href={`/dashboard/manual-blueprint?proposal=${proposalId}` as Route}><svg className={cx("ic")}><use href="#i-doc" /></svg>Open the proposal</Link>
+            <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!S.estimate.done || converting || !(lines && (lines.materials.length || lines.labor.length))} onClick={() => void convert()}>{converting ? "Converting…" : "Make another proposal"}</button>
+          </>
+        ) : (
+          <button type="button" className={cx("btn", "btn-primary", "btn-sm")} data-tour="hvac-convert" disabled={!S.estimate.done || converting || !(lines && (lines.materials.length || lines.labor.length))} onClick={() => void convert()}><svg className={cx("ic")}><use href="#i-doc" /></svg>{converting ? "Converting…" : "Convert to proposal"}</button>
+        )}
       </div>
     </aside>
   );
@@ -1376,7 +1741,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
   const planPanel = (onFiles: (files: File[]) => void, where: "job" | "intake") => (
     <>
       {plans.status === "idle" ? (
-        <label className={cx("zone")} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void onFiles(Array.from(e.dataTransfer.files ?? [])); }}>
+        <label className={cx("zone")} role="button" tabIndex={0} onKeyDown={zoneKeys} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void onFiles(Array.from(e.dataTransfer.files ?? [])); }}>
           <input type="file" accept={PLAN_ACCEPT} multiple onChange={(e) => { const list = Array.from(e.target.files ?? []); e.target.value = ""; void onFiles(list); }} />
           <svg className={cx("ic")}><use href="#i-plans" /></svg>
           <span className={cx("zone-t")}>Upload the plan set</span>
@@ -1399,7 +1764,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
       {plans.envelope && (
         <div className={cx("call", "info")} style={{ marginTop: 12 }} {...(where === "intake" ? { "data-hvac-plans-read": true } : {})}>
           <span className={cx("stamp")}>plan</span>
-          <span><b>{planFacts(plans.envelope).join(" · ")}</b> — {where === "intake" ? "the house below now runs on the plans" : "the next steps run on the plans"}: every figure they gave says <i>plan</i>; where they say nothing, a new house built to the energy code is assumed and marked <i>default</i>. What you type still wins.</span>
+          <span><b>{planFacts(plans.envelope).join(" · ")}</b> — {where === "intake" ? "the house below now runs on the plans" : "the next steps run on the plans"}: every figure they gave says <i>plan</i>; where they say nothing, a new house built to the energy code is assumed and marked <i>assumed</i>. What you type still wins.</span>
         </div>
       )}
       {plans.envelope && (plans.envelope.stated.systems ?? 0) > 1 && (
@@ -1426,9 +1791,11 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                 <div className={cx("jg-k")}>{g.k}</div>
                 <div className={cx("jobs")} role="radiogroup" aria-label={g.k} onKeyDown={radioKeys}>
                   {g.ids.map((id) => { const j = jobDef(id); return (
-                    <button key={j.id} type="button" role="radio" aria-checked={job === j.id} className={cx("job", job === j.id && "on")} title={j.sub} onClick={() => { setJob(j.id); setTitle(null); setSavedId(null); setPermit(null); setReportUrl(null); setPermitMsg(""); setPickId(null); setOutdoorKind(null); setCustom(null); setSwapMsg(""); if (!site) { if (!j.needs.load) setTimeout(() => { go("house"); addrRef.current?.focus(); }, 30); } else if (siteLocal && j.needs.load) { setSite(null); setSiteLocal(false); setTimeout(() => { go("house"); addrRef.current?.focus(); }, 30); } }}>
+                    <button key={j.id} type="button" role="radio" aria-checked={job === j.id} className={cx("job", job === j.id && "on")} onClick={() => switchJob(j.id)}>
                       <span className={cx("job-ic")} aria-hidden="true"><svg className={cx("ic")}><use href={`#${JOB_ICONS[j.id]}`} /></svg></span>
                       <span className={cx("job-t")}>{j.title}</span>
+                      {/* What the job covers, in a line — as a hover title it was never seen on a phone. */}
+                      <span className={cx("job-s")}>{j.sub}</span>
                       <span className={cx("job-stamp")} aria-hidden="true"><svg className={cx("ic")}><use href="#i-check" /></svg></span>
                     </button>
                   ); })}
@@ -1470,31 +1837,33 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
             </label>}
             {site && def.needs.load && <label className={cx("field")} htmlFor="hv-county">
               <span className={cx("lbl")}>County <span className={cx("mono")} style={{ textTransform: "none", letterSpacing: 0 }}>{site?.sources.county ?? "auto"}</span></span>
-              <span className={cx("bp-sel", "hvsel")}><select id="hv-county" className={cx("bp-sel-in", "sel")} value={county} onChange={(e) => { setCounty(e.target.value); setCountyPicked(true); }} disabled={!stateCode}>
+              <span className={cx("bp-sel", "hvsel")}><select id="hv-county" className={cx("bp-sel-in", "sel")} value={county} onChange={(e) => { setCounty(e.target.value); setCountyPicked(true); if (e.target.value) setSiteWarnings((ws) => ws.map((w) => w.replace(PICK_COUNTY, ""))); }} disabled={!stateCode}>
                 <option value="">{stateCode ? "auto from the address" : "pick the state first"}</option>
                 {counties.map((c) => <option key={c} value={c}>{c}</option>)}
               </select></span>
             </label>}
             {site && def.needs.load && <label className={cx("field")} htmlFor="hv-design-cool">
-              <span className={cx("lbl")}>Design °F cooling <span className={cx("mono")} style={{ textTransform: "none", letterSpacing: 0 }}>1% · county {conditions?.conditions.coolingF ?? "—"}</span></span>
-              <input id="hv-design-cool" className={cx("in", "num")} inputMode="numeric" placeholder={conditions ? String(conditions.conditions.coolingF) : ""} defaultValue={jobInput.designCoolingF ?? ""} key={`dc-${jobInput.designCoolingF ?? ""}`} onBlur={(e) => { const v = e.target.value.trim(); const n = Number(v); setJobInput((i) => ({ ...i, designCoolingF: v && Number.isFinite(n) && n >= 60 && n <= 125 ? n : undefined })); }} />
+              <span className={cx("lbl")}><span>Summer design temp °F</span><span className={cx("mono")} style={{ textTransform: "none", letterSpacing: 0 }}>(county: {conditions?.conditions.coolingF ?? "—"})</span></span>
+              <NumBox id="hv-design-cool" inputMode="numeric" placeholder={conditions ? String(conditions.conditions.coolingF) : ""} value={jobInput.designCoolingF} onCommit={(n) => setJobInput((i) => ({ ...i, designCoolingF: n }))} ok={(n) => n >= 60 && n <= 125} hint="Type a temperature from 60 to 125" />
             </label>}
             {site && def.needs.load && <label className={cx("field")} htmlFor="hv-design-heat">
-              <span className={cx("lbl")}>Design °F heating <span className={cx("mono")} style={{ textTransform: "none", letterSpacing: 0 }}>99% · county {conditions?.conditions.heatingF ?? "—"}</span></span>
-              <input id="hv-design-heat" className={cx("in", "num")} inputMode="numeric" placeholder={conditions ? String(conditions.conditions.heatingF) : ""} defaultValue={jobInput.designHeatingF ?? ""} key={`dh-${jobInput.designHeatingF ?? ""}`} onBlur={(e) => { const v = e.target.value.trim(); const n = Number(v); setJobInput((i) => ({ ...i, designHeatingF: v && Number.isFinite(n) && n >= -60 && n <= 70 ? n : undefined })); }} />
+              <span className={cx("lbl")}><span>Winter design temp °F</span><span className={cx("mono")} style={{ textTransform: "none", letterSpacing: 0 }}>(county: {conditions?.conditions.heatingF ?? "—"})</span></span>
+              {/* The full keyboard here: a phone's number pad has no minus sign, and a northern winter is below zero. */}
+              <NumBox id="hv-design-heat" inputMode="text" placeholder={conditions ? String(conditions.conditions.heatingF) : ""} value={jobInput.designHeatingF} onCommit={(n) => setJobInput((i) => ({ ...i, designHeatingF: n }))} ok={(n) => n >= -60 && n <= 70} hint="Type a temperature from -60 to 70" />
             </label>}
           </div>
-          {site && def.needs.load && conditions && /metro station|ENERGY STAR/.test(conditions.conditions.source) && <div className={cx("note")} style={{ marginTop: 8 }}>{/metro station/.test(conditions.conditions.source) ? "The county's figure is the most extreme station within 40 miles; the design runs on the metro station instead. " : "The county's figure is the most extreme station within 40 miles of the county centre — conservative for a house in the valley. "}Set the address&apos;s own Manual J design temperatures above if your permit office or your Manual J table gives different ones.</div>}
+          {site && def.needs.load && conditions && /metro station|ENERGY STAR/.test(conditions.conditions.source) && <div className={cx("note")} style={{ marginTop: 8 }}>{/metro station/.test(conditions.conditions.source) ? "The county's figure is the most extreme station within 40 miles; the design runs on the metro station instead. " : "The county's figure is the most extreme station within 40 miles of the county center — conservative for a house in the valley. "}Set the address&apos;s own Manual J design temperatures above if your permit office or your Manual J table gives different ones.</div>}
           {siteError && <div className={cx("call", "bad")} style={{ marginTop: 12 }}>{siteError}{!/address first|Pick the state|Add the state/.test(siteError) && <> Not on the map? <b>Enter it by hand</b> — the form takes the square footage, the year built and the rest.</>}</div>}
           <div className={cx("acts")}>
-            {site && siteLocal && !siteBusy && (
+            {/* A house on file — looked up or typed by hand — has a way on; a looked-up one used to have none here. */}
+            {site && !siteBusy && (
               <button type="button" id="hv-hand-continue" className={cx("btn", "btn-primary")} disabled={S.intake.locked} title={S.intake.locked ? S.intake.reason : undefined} onClick={() => go("intake")}>Continue<svg className={cx("ic")}><use href="#i-arrow" /></svg></button>
             )}
-            <button type="button" className={cx("btn", site && siteLocal ? "btn-ghost" : "btn-primary")} disabled={siteBusy} onClick={() => void lookupSite()}>
+            <button type="button" className={cx("btn", site ? "btn-ghost" : "btn-primary")} disabled={siteBusy} onClick={() => void lookupSite()}>
               <svg className={cx("ic")}><use href="#i-pin" /></svg>{siteBusy ? "Looking up…" : site ? "Look up another" : "Look up the house"}
             </button>
             <button type="button" id="hv-by-hand" className={cx("btn", "btn-ghost")} disabled={siteBusy} onClick={startByHand} title="No lookup: the address and the state start the job; you type the house">Enter it by hand</button>
-            <span className={cx("acts-note")}>{siteBusy ? "Looking up the record" : site ? (siteLocal ? "Running on the address and the state" : sourceRows.some((r) => r.state === "found") ? `${sourceRows.filter((r) => r.state === "found").length} of ${sourceRows.length} sources found` : "Nothing on record — running on defaults") : def.needs.load ? "Parcel · footprint · elevation · county design day" : "Parcel · county · year built"}</span>
+            <span className={cx("acts-note")}>{siteBusy ? "Looking up the record" : site ? (siteLocal ? "Running on the address and the state" : sourceRows.some((r) => r.state === "found") ? `${sourceRows.filter((r) => r.state === "found").length} of ${sourceRows.length} found` : "Nothing on record — using typical values") : def.needs.load ? "We look up: house size · year built · local weather" : "We look up: county · year built"}</span>
           </div>
           {sourceRows.length > 0 && (
             <ul className={cx("src")} aria-label="What the lookup found">
@@ -1503,14 +1872,14 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                   <span className={cx("src-i")} aria-hidden="true">{r.state === "found" ? <svg className={cx("ic")}><use href="#i-check" /></svg> : r.state === "busy" ? "" : "—"}</span>
                   <span className={cx("src-k")}>{r.k}</span>
                   <span className={cx("src-v")}>{r.v}</span>
-                  <span className={cx("src-s")}>{r.state === "found" ? "found" : r.state === "busy" ? "looking" : "default"}</span>
+                  <span className={cx("src-s")}>{r.state === "found" ? "found" : r.state === "busy" ? "looking" : "not found"}</span>
                 </li>
               ))}
             </ul>
           )}
           <details className={cx("how")}>
             <summary>How this is calculated</summary>
-            <div className={cx("how-b")}>The county sets the design day (the ENERGY STAR 2019 design-temperature table, 1% cooling / 99% heating), the building footprint or the assessor&rsquo;s record sets the area, and the records fill storeys and year built where they can. Everything they cannot fill starts as an era default for that year of construction — each figure carries a badge saying which, and anything you type wins.</div>
+            <div className={cx("how-b")}>The county sets the design temperatures (the ENERGY STAR 2019 design-temperature table, 1% cooling / 99% heating), the building outline or the county record sets the area, and the records fill stories and year built where they can. Everything they cannot fill starts as a typical value for a house built that year — each figure carries a badge saying where it came from, and anything you type wins.</div>
           </details>
         </div>
         {site && model && !def.needs.load && (
@@ -1523,7 +1892,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
             <div className={cx("hero-cell")}>
               <div className={cx("kpi-lbl")}>Existing</div>
               <div className={cx("hero-v")}>{model.existing.tons ? `${model.existing.tons}` : "—"}<small>ton</small></div>
-              <div className={cx("hero-h")}>{model.existing.kind.replace(/-/g, " ")}{model.existing.yearMade ? ` · ${model.existing.yearMade}` : ""}{model.existing.refrigerant ? ` · ${model.existing.refrigerant}` : ""}</div>
+              <div className={cx("hero-h")}>{EXISTING_WORDS[model.existing.kind] ?? model.existing.kind.replace(/-/g, " ")}{model.existing.yearMade ? ` · ${model.existing.yearMade}` : ""}{model.existing.refrigerant ? ` · ${model.existing.refrigerant}` : ""}</div>
             </div>
             <div className={cx("hero-cell")}>
               <div className={cx("kpi-lbl")}>State</div>
@@ -1536,17 +1905,17 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
           <>
             <div className={cx("hero")}>
               <div className={cx("hero-cell")}>
-                <div className={cx("kpi-lbl")}>Design day</div>
-                <div className={cx("hero-v", "accent")}>{conditions ? `${jobInput.designCoolingF ?? conditions.conditions.coolingF}° / ${jobInput.designHeatingF ?? conditions.conditions.heatingF}°` : "—"}</div>
-                <div className={cx("hero-h")} title={conditions?.conditions.source}>{conditions?.match === "county" || conditions?.match === "fuzzy" ? `${conditions.conditions.county} County` : conditions?.match === "state" ? "state median — pick the county" : "no table"} · {conditions?.conditions.state}{conditions?.approx ? " · approx" : ""}</div>
+                <div className={cx("kpi-lbl")}>Sized for</div>
+                <div className={cx("hero-v", "accent", "hero-wrap")}>{conditions ? <>{jobInput.designCoolingF ?? conditions.conditions.coolingF}°<small>summer</small> / {jobInput.designHeatingF ?? conditions.conditions.heatingF}°<small>winter</small></> : "—"}</div>
+                <div className={cx("hero-h")} title={conditions?.conditions.source}>{conditions?.match === "county" || conditions?.match === "fuzzy" ? `${conditions.conditions.county} County` : conditions?.match === "state" ? "state-wide figure — pick the county" : "not found"} · {conditions?.conditions.state}{conditions?.approx ? " · approx" : ""}</div>
               </div>
               <div className={cx("hero-cell")}>
                 <div className={cx("kpi-lbl")}>Conditioned area</div>
                 <div className={cx("hero-v")}>{model.conditionedSqft ? num(model.conditionedSqft) : "—"}<small>sq ft</small></div>
-                <div className={cx("hero-h")} title={model.provenance.conditionedSqft?.note}>{model.conditionedSqft ? <><Chip p={model.provenance.conditionedSqft} /> {model.provenance.conditionedSqft?.note}</> : <button type="button" className={cx("link")} onClick={() => document.getElementById("hv-conditionedSqft")?.focus()}>not on record — type it below</button>}</div>
+                <div className={cx("hero-h")} title={model.provenance.conditionedSqft?.note}>{model.conditionedSqft ? <><Chip p={model.provenance.conditionedSqft} /> {model.provenance.conditionedSqft?.note}</> : <button type="button" className={cx("link")} onClick={() => focusIntake(def.needs.zone ? "hv-zone-sqft" : "hv-conditionedSqft")}>not on record — type it in</button>}</div>
               </div>
               <div className={cx("hero-cell")}>
-                <div className={cx("kpi-lbl")}>Storeys · built</div>
+                <div className={cx("kpi-lbl")}>Stories · built</div>
                 <div className={cx("hero-v")}>{model.storeys}<small>·</small>{model.yearBuilt ?? "—"}</div>
                 <div className={cx("hero-h")} title={`${model.provenance.storeys?.note ?? ""} · ${model.provenance.yearBuilt?.note ?? ""}`}><Chip p={model.provenance.storeys} /> <Chip p={model.provenance.yearBuilt} /></div>
               </div>
@@ -1558,7 +1927,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
               <div className={cx("hero-cell")}>
                 <div className={cx("kpi-lbl")}>Existing</div>
                 <div className={cx("hero-v")}>{model.existing.tons ? `${model.existing.tons}` : "—"}<small>ton</small></div>
-                <div className={cx("hero-h")}>{model.existing.kind.replace(/-/g, " ")}{model.existing.yearMade ? ` · ${model.existing.yearMade}` : ""}{model.existing.refrigerant ? ` · ${model.existing.refrigerant}` : ""}</div>
+                <div className={cx("hero-h")}>{EXISTING_WORDS[model.existing.kind] ?? model.existing.kind.replace(/-/g, " ")}{model.existing.yearMade ? ` · ${model.existing.yearMade}` : ""}{model.existing.refrigerant ? ` · ${model.existing.refrigerant}` : ""}</div>
               </div>
             </div>
             {siteWarnings.length > 0 && (
@@ -1574,7 +1943,10 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
       <Step k="intake" meta={S.intake} open={cur === "intake"}>
       {site && model && (
         <>
-          {!aiEnabled && <div className={cx("body")} style={{ paddingBottom: 0 }}><div className={cx("call", "warn")}><span className={cx("stamp")}>off</span><span>Plate and video reading need OPENAI_API_KEY on the server — type the facts in Confirm below; a typed model number still decodes.</span></div></div>}
+          {/* What the lookup could not settle ("the pin is not inside a building outline — confirm the area"). These
+              print on step 2, which the page has just left — so they are said here too, where the answer is typed. */}
+          {siteWarnings.length > 0 && <div className={cx("body")} style={{ paddingBottom: 0 }} data-hvac-site-notes>{siteWarnings.map((w) => <div key={w} className={cx("call", "warn")}><span className={cx("stamp")}>note</span><span>{w.replace(PICK_COUNTY, " Go back to The house and pick the county, so the local design temperatures are right.")}</span></div>)}</div>}
+          {!aiEnabled && <div className={cx("body")} style={{ paddingBottom: 0 }}><div className={cx("call", "warn")}><span className={cx("stamp")}>off</span><span>Photo and video reading isn&rsquo;t turned on for this account yet — type the details in below instead, or contact support. A model number you type is still read for its size.</span></div></div>}
           <div className={cx("body")}>
             <div className={cx("seg")} role="tablist" aria-label="How to tell us about the house">
               {([["walk", "Walk", "video", "i-video"], ["plates", "Plate", "photos", "i-imgadd"], ["plans", "Blueprint", "PDF", "i-plans"], ["type", "Type", "it in", "i-pen"]] as Array<[IntakeMode, string, string, string]>).filter(([m]) => m !== "plans" || def.needs.load).map(([m, l1, l2, ic]) => (
@@ -1588,18 +1960,18 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
             {mode === "walk" && (
               <div className={cx("mode")}>
                 {!walk.file ? (
-                  <label className={cx("zone")} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); onWalkFile(e.dataTransfer.files?.[0]); }}>
+                  <label className={cx("zone")} role="button" tabIndex={0} onKeyDown={zoneKeys} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); onWalkFile(e.dataTransfer.files?.[0]); }}>
                     <input type="file" accept={VIDEO_ACCEPT} onChange={(e) => onWalkFile(e.target.files?.[0])} />
                     <svg className={cx("ic")}><use href="#i-video" /></svg>
-                    <span className={cx("zone-t")}>Record or choose the walk</span>
-                    <span className={cx("zone-h")}>MP4 · MOV · WEBM · up to 5 min · only stills and audio upload</span>
+                    <span className={cx("zone-t")}>Record or choose the walk video</span>
+                    <span className={cx("zone-h")}>MP4 · MOV · WEBM · up to 5 min · we send still pictures and the sound, not the whole video</span>
                   </label>
                 ) : (
                   <div className={cx("clip")}>
                     {walk.previewUrl && <video src={walk.previewUrl} muted playsInline preload="metadata" />}
                     <div style={{ minWidth: 0 }}>
                       <div className={cx("clip-t")}>{walk.file.name}</div>
-                      <div className={cx("mono", "clip-m")}>{walk.probe ? `${fmtClock(walk.probe.duration)} · ${walk.probe.width}×${walk.probe.height}` : ""} · {walk.frames.length} stills{walk.audioState !== "pending" ? ` · audio ${walk.audioState}` : ""}</div>
+                      <div className={cx("mono", "clip-m")}>{walk.probe ? `${fmtClock(walk.probe.duration)} · ${walk.probe.width}×${walk.probe.height}` : ""} · {walk.frames.length} pictures{walk.audioState !== "pending" ? ` · ${({ ok: "sound heard", partial: "sound partly heard", none: "no sound", failed: "sound not heard" } as const)[walk.audioState]}` : ""}</div>
                     </div>
                     <button type="button" className={cx("link")} onClick={() => { walk.removeFile(); setAnalysis(null); }}>Remove</button>
                   </div>
@@ -1609,7 +1981,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                 )}
                 {walk.error && <div className={cx("call", "bad")} style={{ marginTop: 10 }}>{walk.error}</div>}
                 {walk.framesDeferred && !analysis && (
-                  <div className={cx("call")} style={{ marginTop: 10 }} data-video-deferred>This browser reads a clip from a tap only — the stills are pulled when you tap Read the walk.</div>
+                  <div className={cx("call")} style={{ marginTop: 10 }} data-video-deferred>Tap Read the walk to start.</div>
                 )}
                 {walk.frames.length > 0 && !analysis && (
                   <div className={cx("frames")}>
@@ -1628,7 +2000,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                     <button type="button" className={cx("btn", "btn-primary")} disabled={!walk.canRead} onClick={() => void readWalk()}>
                       <svg className={cx("ic")}><use href="#i-eye" /></svg>{walk.busy ? "Reading…" : "Read the walk"}
                     </button>
-                    <span className={cx("acts-note")}>One estimator run · frames + audio only</span>
+                    <span className={cx("acts-note")}>Uses 1 AI estimate from your plan</span>
                   </div>
                 )}
                 {analysis && (
@@ -1665,12 +2037,15 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                     const p = plates[sl.key];
                     const r = p?.read;
                     return (
-                      <label key={sl.key} className={cx("zone", "zone-plate", p && "has")}>
-                        <input type="file" accept="image/*" onChange={(e) => void onPlateFile(sl.key, sl.hint, e.target.files?.[0])} />
+                      <label key={sl.key} className={cx("zone", "zone-plate", p && "has")} role="button" tabIndex={0} onKeyDown={zoneKeys}>
+                        {/* The box is emptied once the file is in hand, so the same photo can be picked again after a failed read. */}
+                        <input type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void onPlateFile(sl.key, sl.hint, f); }} />
                         {/* eslint-disable-next-line @next/next/no-img-element -- a data URL the browser just rendered */}
                         {p?.thumb ? <img src={p.thumb} alt={sl.title} /> : <svg className={cx("ic")}><use href="#i-imgadd" /></svg>}
                         <span className={cx("zone-t")}>{sl.title}{r && <span className={cx("chip", r.confidence === "high" ? "chip-pass" : r.confidence === "medium" ? "chip-verify" : "chip-fix")}>{r.confidence}</span>}</span>
                         <span className={cx("zone-h")}>{p?.busy ? "Reading…" : p?.error ? p.error : r ? (sl.key === "panel" ? `${r.mcaAmps ? `${r.mcaAmps} A main` : "main not read"}${r.notes ? ` · ${r.notes}` : ""}` : [[r.brand, r.model].filter(Boolean).join(" ") || "model not read", r.tons ? `${r.tons} t` : "", r.btuInput ? `${num(r.btuInput / 1000)}k BTU` : "", r.refrigerant ?? "", r.seer ? `${r.seer} SEER` : ""].filter(Boolean).join(" · ")) : `${sl.sub} · JPG · PNG · HEIC`}</span>
+                        {/* A photo can be taken back off: what it filled in goes with it. (The click is kept from the label, which would open the picker.) */}
+                        {p && !p.busy && <button type="button" className={cx("link")} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setPlates((all) => { const rest = { ...all }; delete rest[sl.key]; return rest; }); }}>Remove</button>}
                       </label>
                     );
                   })}
@@ -1684,25 +2059,28 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
               </div>
             )}
 
-            {mode === "type" && <div className={cx("mode", "mode-type")}><span className={cx("mono")}>Type the facts below — what you type wins over the record and the defaults.</span></div>}
+            {mode === "type" && <div className={cx("mode", "mode-type")}><span className={cx("mono")}>Type the details below — what you type wins over the record and the assumed values.</span></div>}
 
             {(def.needs.load || def.needs.existing) && (() => {
-              const rows = cov.filter((c) => (def.needs.load || !["sqft", "year", "windows"].includes(c.key)) && (def.needs.existing || !["outdoor", "indoor"].includes(c.key)) && (def.needs.electrical || c.key !== "panel") && (def.needs.ducts || c.key !== "ducts") && (def.needs.gas || c.key !== "fuel"));
+              const rows = cov.filter((c) => (def.needs.load || !["sqft", "year", "windows"].includes(c.key)) && (def.needs.existing || !["outdoor", "indoor"].includes(c.key)) && (def.needs.electrical || c.key !== "panel") && (def.needs.ducts || c.key !== "ducts") && (def.needs.gas || c.key !== "fuel"))
+                // A ductless job asks for the zone's square footage, not the house's: the row is about that box (it
+                // pointed at a field this job does not draw, and never ticked).
+                .map((c) => (c.key === "sqft" && def.needs.zone ? { ...c, title: "Zone square footage", got: (jobInput.zoneSqft ?? 0) > 0, fix: "type the zone's square footage" } : c));
               const got = rows.filter((c) => c.got).length;
               return (
                 <details className={cx("cov")}>
                   <summary>
                     <span className={cx("cov-bar")} aria-hidden="true"><i style={{ width: `${rows.length ? Math.round((got / rows.length) * 100) : 0}%` }} /></span>
-                    <span className={cx("cov-t")}>{got} of {rows.length} caught</span>
+                    <span className={cx("cov-t")}>{got} of {rows.length} filled in</span>
                     <span className={cx("mono", "cov-x")}>show</span>
                   </summary>
                   <ul className={cx("cov-l")}>
                     {rows.map((c) => (
                       <li key={c.key} className={cx("cov-r", c.got && "got")}>
-                        <button type="button" onClick={() => { const el = document.getElementById(({ outdoor: "hv-existing-model", indoor: "hv-existing-btuInput", panel: "hv-electrical-mainAmps", ducts: "hv-ducts-location", fuel: "hv-gas-available", sqft: "hv-conditionedSqft", year: "hv-yearBuilt", windows: "hv-windowType" } as Record<string, string>)[c.key] ?? ""); el?.closest("details")?.setAttribute("open", "true"); el?.focus(); el?.scrollIntoView({ block: "center", behavior: "smooth" }); }}>
+                        <button type="button" onClick={() => { const el = document.getElementById(({ outdoor: "hv-existing-model", indoor: "hv-existing-btuInput", panel: "hv-electrical-mainAmps", ducts: "hv-ducts-location", fuel: "hv-gas-available", sqft: def.needs.zone ? "hv-zone-sqft" : "hv-conditionedSqft", year: "hv-yearBuilt", windows: "hv-windowType" } as Record<string, string>)[c.key] ?? ""); el?.closest("details")?.setAttribute("open", "true"); el?.focus(); el?.scrollIntoView({ block: "center", behavior: "smooth" }); }}>
                           <span className={cx("cov-i")} aria-hidden="true">{c.got && <svg className={cx("ic")}><use href="#i-check" /></svg>}</span>
                           <span className={cx("cov-n")}>{c.title}</span>
-                          <span className={cx("mono", "cov-s")}>{c.got ? "caught" : c.fix}</span>
+                          <span className={cx("mono", "cov-s")}>{c.got ? "got it" : c.fix}</span>
                         </button>
                       </li>
                     ))}
@@ -1714,15 +2092,15 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
 
           <div className={cx("confirm")}>
             <div className={cx("sec-title")}>Confirm</div>
-            <div className={cx("sec-sub")}>What we are using — type over anything. <b>stated</b> is yours, <b>read</b> came off a plate or the walk, <b>measured</b> from the records, <b>default</b> is the era&rsquo;s until you say otherwise.</div>
+            <div className={cx("sec-sub")}>What we are using — change anything. <b>You</b> = you typed it. <b>Photo</b> or <b>video</b> = read off a plate or your walk. <b>Record</b> = from county records. <b>Assumed</b> = typical for a house that age; change it if you know better.</div>
             {def.needs.load && !def.needs.zone && !model.conditionedSqft && <div className={cx("call", "warn")} style={{ marginBottom: 12 }}><span className={cx("stamp")}>needed</span><span>The conditioned square footage — nothing else can stand in for it. <button type="button" className={cx("link")} onClick={() => document.getElementById("hv-conditionedSqft")?.focus()}>Type it</button> or say it on the walk.</span></div>}
             {def.needs.zone && !jobInput.zoneSqft && <div className={cx("call", "warn")} style={{ marginBottom: 12 }}><span className={cx("stamp")}>needed</span><span>The zone’s square footage — the rooms the heads will serve. <button type="button" className={cx("link")} onClick={() => document.getElementById("hv-zone-sqft")?.focus()}>Type it</button>.</span></div>}
 
             {def.needs.load && !def.needs.zone && <div className={cx("fs")}>
-              <div className={cx("fs-t")}><span className={cx("kpi-lbl")}>The house</span><span className={cx("mono")}>{model.yearBuilt ? `era defaults from ${model.yearBuilt}` : "era defaults from 1985 until the year is known"}</span></div>
+              <div className={cx("fs-t")}><span className={cx("kpi-lbl")}>The house</span><span className={cx("mono")}>{model.yearBuilt ? `typical for a ${model.yearBuilt} house` : "typical for a 1985 house until the year is known"}</span></div>
               <div className={cx("grid-f")}>
                 <Field label="Conditioned sq ft" path="conditionedSqft" model={model} kind="num" onChange={onTyped} placeholder="2,400" />
-                <Field label="Storeys" path="storeys" model={model} kind="num" onChange={onTyped} />
+                <Field label="Stories" path="storeys" model={model} kind="num" onChange={onTyped} />
                 <Field label="Year built" path="yearBuilt" model={model} kind="num" onChange={onTyped} placeholder="1998" />
                 <Field label="Windows" path="windowType" model={model} kind="select" onChange={onTyped} options={[["single", "Single pane"], ["double", "Double pane"], ["double-lowe", "Double, low-E"], ["triple", "Triple pane"]]} />
                 <Field label="Window area sq ft" path="windowSqft" model={model} kind="num" onChange={onTyped} placeholder={glassBySide(model) ? `${Math.round(glassBySide(model)?.total ?? 0)} by side` : `${Math.round((model.conditionedSqft || 0) * model.windowToFloor) || 280} assumed`} />
@@ -1730,7 +2108,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
               </div>
             </div>}
             {def.needs.zone && <div className={cx("fs")}>
-              <div className={cx("fs-t")}><span className={cx("kpi-lbl")}>The envelope</span><span className={cx("mono")}>{model.yearBuilt ? `era defaults from ${model.yearBuilt}` : "era defaults from 1985 until the year is known"}</span></div>
+              <div className={cx("fs-t")}><span className={cx("kpi-lbl")}>The envelope</span><span className={cx("mono")}>{model.yearBuilt ? `typical for a ${model.yearBuilt} house` : "typical for a 1985 house until the year is known"}</span></div>
               <div className={cx("grid-f")}>
                 <Field label="Year built" path="yearBuilt" model={model} kind="num" onChange={onTyped} placeholder="1998" />
                 <Field label="Ceiling ft" path="ceilingHeightFt" model={model} kind="num" onChange={onTyped} />
@@ -1758,7 +2136,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                     <EnvField path="blowerDoorAch50" model={model} onChange={onTyped} />
                     <EnvField path="wallConstruction" model={model} onChange={onTyped} />
                     <EnvField path="sidingColor" model={model} onChange={onTyped} />
-                    <Field label="Roof colour" path="roofColor" model={model} kind="select" onChange={onTyped} options={[["light", "Light"], ["medium", "Medium"], ["dark", "Dark"]]} />
+                    <Field label="Roof color" path="roofColor" model={model} kind="select" onChange={onTyped} options={[["light", "Light"], ["medium", "Medium"], ["dark", "Dark"]]} />
                     <Field label="Shading" path="shading" model={model} kind="select" onChange={onTyped} options={[["none", "None — full sun"], ["some", "Some"], ["heavy", "Heavy trees"]]} />
                   </div>
                 </div>
@@ -1783,10 +2161,10 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
               {def.needs.existing && <details className={cx("fold2")}>
                 <summary><span className={cx("fold2-t")}>Existing system</span><span className={cx("fold2-s")}>{sumExisting}</span><svg className={cx("ic", "fold2-c")}><use href="#i-chev" /></svg></summary>
                 <div className={cx("fold2-b")}><div className={cx("grid-f")}>
-                  <Field label="Kind" path="existing.kind" model={model} kind="select" onChange={onTyped} options={[["split-ac-furnace", "AC + furnace"], ["split-heat-pump", "Heat pump"], ["furnace-only", "Furnace only"], ["package-unit", "Package / rooftop"], ["ductless", "Ductless"], ["none", "None"]]} />
+                  <Field label="What's there now" path="existing.kind" model={model} kind="select" onChange={onTyped} options={[["split-ac-furnace", "AC + furnace"], ["split-heat-pump", "Heat pump"], ["furnace-only", "Furnace only"], ["package-unit", "Package / rooftop"], ["ductless", "Ductless"], ["none", "None"]]} />
                   <Field label="Tons" path="existing.tons" model={model} kind="num" onChange={onTyped} step="0.5" />
                   <Field label="On the hottest days it" path="existing.keptUp" model={model} kind="select" onChange={onTyped} options={[["yes", "Kept up"], ["no", "Couldn't keep up"]]} />
-                  <Field label="Furnace BTU input" path="existing.btuInput" model={model} kind="num" onChange={onTyped} placeholder="80,000" />
+                  <Field label="Furnace BTU input" path="existing.btuInput" model={model} kind="num" onChange={onTyped} placeholder="80,000" btu />
                   <Field label="Fuel" path="existing.fuel" model={model} kind="select" onChange={onTyped} options={[["gas", "Natural gas"], ["propane", "Propane"], ["electric", "Electric"], ["oil", "Oil"], ["none", "None"]]} />
                   <Field label="Refrigerant" path="existing.refrigerant" model={model} kind="select" onChange={onTyped} options={[["R-22", "R-22"], ["R-410A", "R-410A"], ["R-454B", "R-454B"], ["R-32", "R-32"]]} />
                   <Field label="Year made" path="existing.yearMade" model={model} kind="num" onChange={onTyped} />
@@ -1797,7 +2175,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
               {def.needs.electrical && <details className={cx("fold2")}>
                 <summary><span className={cx("fold2-t")} title="The panel count the checks run: NEC 220.83(B)">Electrical</span><span className={cx("fold2-s")}>{sumPanel}</span><svg className={cx("ic", "fold2-c")}><use href="#i-chev" /></svg></summary>
                 <div className={cx("fold2-b")}><div className={cx("grid-f")}>
-                  <Field label="Main breaker" path="electrical.mainAmps" model={model} kind="select" onChange={(p, v) => onTyped(p, v === undefined ? undefined : Number(v))} options={[["60", "60 A"], ["100", "100 A"], ["125", "125 A"], ["150", "150 A"], ["200", "200 A"], ["400", "400 A"]]} />
+                  <Field label="Main breaker" path="electrical.mainAmps" model={model} kind="select" onChange={(p, v) => onTyped(p, v === undefined ? undefined : Number(v))} options={[["60", "60 A"], ["100", "100 A"], ["125", "125 A"], ["150", "150 A"], ["200", "200 A"], ["225", "225 A"], ["400", "400 A"]]} />
                   <Field label="Open breaker slots" path="electrical.freeSlots" model={model} kind="num" onChange={onTyped} />
                   {job !== "water-heater" && <>
                     <Field label="Electric range" path="electrical.electricRange" model={model} kind="bool" onChange={onTyped} />
@@ -1812,7 +2190,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                 <div className={cx("fold2-b")}><div className={cx("grid-f")}>
                   {def.needs.ducts && <>
                     <Field label="Ducts are in" path="ducts.location" model={model} kind="select" onChange={onTyped} options={[["conditioned", "Conditioned space"], ["attic", "Attic"], ["crawl", "Crawlspace"], ["basement", "Basement"], ["none", "No ducts"]]} />
-                    <Field label="Duct condition" path="ducts.condition" model={model} kind="select" onChange={onTyped} options={[["good", "Good"], ["fair", "Fair"], ["poor", "Poor"], ["unknown", "Not seen"]]} />
+                    <Field label="Duct condition" path="ducts.condition" model={model} kind="select" onChange={onTyped} options={[["good", "Good"], ["fair", "Fair"], ["poor", "Poor"], ["unknown", "Don't know yet"]]} />
                     <Field label="Ducts insulated" path="ducts.insulated" model={model} kind="bool" onChange={onTyped} />
                     <Field label="Supply registers" path="ducts.supplyRegisters" model={model} kind="num" onChange={onTyped} placeholder="8" />
                     <Field label="Return grille (sq in, W×H)" path="ducts.returnGrilleSqIn" model={model} kind="num" onChange={onTyped} placeholder="20×25 = 500" area />
@@ -1835,7 +2213,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                 <div className={cx("fs")}>
                   <div className={cx("fs-t")}><span className={cx("kpi-lbl")}>The water heater that is there</span></div>
                   <div className={cx("grid-f")}>
-                    <label className={cx("field")} htmlFor="hv-wh-old"><span className={cx("lbl")}>Existing tank</span><span className={cx("bp-sel", "hvsel")}><select id="hv-wh-old" className={cx("bp-sel-in", "sel")} value={jobInput.wh?.existingFuel ?? ""} onChange={(e) => setWh({ existingFuel: (e.target.value || undefined) as NonNullable<JobInput["wh"]>["existingFuel"] })}><option value="">not seen</option><option value="gas">Gas</option><option value="electric">Electric</option><option value="propane">Propane</option></select></span></label>
+                    <label className={cx("field")} htmlFor="hv-wh-old"><span className={cx("lbl")}>Existing tank</span><span className={cx("bp-sel", "hvsel")}><select id="hv-wh-old" className={cx("bp-sel-in", "sel")} value={jobInput.wh?.existingFuel ?? ""} onChange={(e) => setWh({ existingFuel: (e.target.value || undefined) as NonNullable<JobInput["wh"]>["existingFuel"] })}><option value="">don&rsquo;t know yet</option><option value="gas">Gas</option><option value="electric">Electric</option><option value="propane">Propane</option></select></span></label>
                     <Field label="Occupants" path="occupants" model={model} kind="num" onChange={onTyped} />
                   </div>
                 </div>
@@ -1844,12 +2222,12 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
 
             <div className={cx("putin")}>
               <div className={cx("sec-title")}>What we&rsquo;re putting in</div>
-              <div className={cx("sec-sub")}>The calls for this job — they set the size, the parts and the price.</div>
+              <div className={cx("sec-sub")}>Your choices — they set the size and the price.</div>
             {def.needs.zone && (
               <div className={cx("fs")}>
                 <div className={cx("fs-t")}><span className={cx("kpi-lbl")}>The zone</span><span className={cx("mono")}>the rooms the heads will serve</span></div>
                 <div className={cx("grid-f")}>
-                  <label className={cx("field")} htmlFor="hv-zone-sqft"><span className={cx("lbl")}><span>Zone sq ft</span>{jobInput.zoneSqft ? <span className={cx("chip", "chip-stated")}>stated</span> : <span className={cx("chip", "chip-default")}>needed</span>}</span><input id="hv-zone-sqft" className={cx("in", "num")} inputMode="decimal" placeholder="420" defaultValue={jobInput.zoneSqft ?? ""} onBlur={(e) => { const n = Number(e.target.value.replace(/,/g, "")); setJobInput((j) => ({ ...j, zoneSqft: e.target.value.trim() && Number.isFinite(n) && n > 0 ? n : undefined })); }} /></label>
+                  <label className={cx("field")} htmlFor="hv-zone-sqft"><span className={cx("lbl")}><span>Zone sq ft</span>{jobInput.zoneSqft ? <span className={cx("chip", "chip-stated")}>you</span> : <span className={cx("chip", "chip-default")}>needed</span>}</span><NumBox id="hv-zone-sqft" placeholder="420" value={jobInput.zoneSqft} onCommit={(n) => setJobInput((j) => ({ ...j, zoneSqft: n }))} ok={(n) => n > 0 && n <= 20000} hint="Type a number, e.g. 420" /></label>
                   <label className={cx("field")} htmlFor="hv-heads"><span className={cx("lbl")}>Indoor heads</span><span className={cx("bp-sel", "hvsel")}><select id="hv-heads" className={cx("bp-sel-in", "sel")} value={String(jobInput.heads ?? 1)} onChange={(e) => setJobInput((j) => ({ ...j, heads: Number(e.target.value) }))}>{[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}</select></span></label>
                 </div>
               </div>
@@ -1860,7 +2238,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                 <div className={cx("grid-f")}>
                   <label className={cx("field")} htmlFor="hv-wh-fuel"><span className={cx("lbl")}>New fuel</span><span className={cx("bp-sel", "hvsel")}><select id="hv-wh-fuel" className={cx("bp-sel-in", "sel")} value={jobInput.wh?.fuel ?? ""} onChange={(e) => setWh({ fuel: (e.target.value || undefined) as NonNullable<JobInput["wh"]>["fuel"] })}><option value="">as the house ({model.gas.available === false ? "electric" : "gas"})</option><option value="gas">Natural gas</option><option value="propane">Propane</option><option value="electric">Electric</option></select></span></label>
                   <label className={cx("field")} htmlFor="hv-wh-type"><span className={cx("lbl")}>Type</span><span className={cx("bp-sel", "hvsel")}><select id="hv-wh-type" className={cx("bp-sel-in", "sel")} value={jobInput.wh?.type ?? "tank"} onChange={(e) => { const type = e.target.value as NonNullable<JobInput["wh"]>["type"]; setWh(type === "heat-pump" ? { type, fuel: "electric" } : { type }); }}><option value="tank">Tank</option><option value="heat-pump">Heat-pump tank</option><option value="tankless">Tankless</option></select></span></label>
-                  <label className={cx("field")} htmlFor="hv-wh-gal"><span className={cx("lbl")}>Gallons</span><input id="hv-wh-gal" className={cx("in", "num")} inputMode="decimal" placeholder="auto" defaultValue={jobInput.wh?.gallons ?? ""} onBlur={(e) => { const n = Number(e.target.value); setWh({ gallons: e.target.value.trim() && Number.isFinite(n) && n > 0 ? n : undefined }); }} /></label>
+                  <label className={cx("field")} htmlFor="hv-wh-gal"><span className={cx("lbl")}>Gallons</span><NumBox id="hv-wh-gal" placeholder="auto" value={jobInput.wh?.gallons} onCommit={(n) => setWh({ gallons: n })} ok={(n) => n > 0 && n <= 200} hint="Type the gallons, e.g. 50" /></label>
                   <label className={cx("field")} htmlFor="hv-wh-vent"><span className={cx("lbl")}>Venting</span><span className={cx("bp-sel", "hvsel")}><select id="hv-wh-vent" className={cx("bp-sel-in", "sel")} value={jobInput.wh?.vent ?? ""} onChange={(e) => setWh({ vent: (e.target.value || undefined) as NonNullable<JobInput["wh"]>["vent"] })}><option value="">as existing</option><option value="atmospheric">Atmospheric (B-vent)</option><option value="power">Power vent</option><option value="direct">Direct vent</option><option value="none">None (electric)</option></select></span></label>
                   <label className={cx("field")} htmlFor="hv-wh-loc"><span className={cx("lbl")}>Location</span><span className={cx("bp-sel", "hvsel")}><select id="hv-wh-loc" className={cx("bp-sel-in", "sel")} value={jobInput.wh?.location ?? "garage"} onChange={(e) => setWh({ location: e.target.value as NonNullable<JobInput["wh"]>["location"] })}><option value="garage">Garage</option><option value="closet">Closet</option><option value="basement">Basement</option><option value="utility">Utility room</option><option value="attic">Attic</option><option value="outdoor">Outdoor</option></select></span></label>
                 </div>
@@ -1907,7 +2285,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                                   <div className={cx("svc-x")}>
                                     <span>{t.includes}{t.part?.brands?.length ? ` · ${t.part.brands.join(" / ")}` : ""}</span>
                                     {t.id === "recharge" && rechargeOn && (
-                                      <label className={cx("field")} htmlFor="hv-svc-lb" style={{ maxWidth: 200 }}><span className={cx("lbl")}>Refrigerant, lb</span><input id="hv-svc-lb" className={cx("in", "num")} inputMode="decimal" placeholder="3" defaultValue={jobInput.service?.refrigerantLb ?? ""} onBlur={(e) => { const n = Number(e.target.value); setSvc({ refrigerantLb: e.target.value.trim() && Number.isFinite(n) && n > 0 ? n : undefined }); }} /></label>
+                                      <label className={cx("field")} htmlFor="hv-svc-lb" style={{ maxWidth: 200 }}><span className={cx("lbl")}>Refrigerant, lb</span><NumBox id="hv-svc-lb" placeholder="3" value={jobInput.service?.refrigerantLb} onCommit={(n) => setSvc({ refrigerantLb: n })} ok={(n) => n > 0 && n <= 50} hint="Type the pounds, e.g. 3" /></label>
                                     )}
                                   </div>
                                 )}
@@ -1929,7 +2307,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                       <span>
                         {advice.why.join("; ")}
                         {replaceQuote ? ` — a replacement here runs about $${Math.round(replaceQuote).toLocaleString("en-US")} against $${Math.round(ledger?.subtotal ?? 0).toLocaleString("en-US")} of repairs.` : "."}{" "}
-                        <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} style={{ marginLeft: 6 }} onClick={() => setJob("replace-system")}>Quote the replacement</button>
+                        <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} style={{ marginLeft: 6 }} onClick={() => switchJob("replace-system")}>Quote the replacement</button>
                       </span>
                     </div>
                   )}
@@ -1953,7 +2331,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
               );
             })()}
             {(def.selection !== "none" || def.needs.ducts) && <div className={cx("fs")}>
-              <div className={cx("fs-t")}><span className={cx("kpi-lbl")}>How you want it done</span><span className={cx("mono")}>the calls that are yours, not the house&rsquo;s</span></div>
+              <div className={cx("fs-t")}><span className={cx("kpi-lbl")}>How you want it done</span><span className={cx("mono")}>your choices</span></div>
               <div className={cx("grid-f")}>
                 {(job === "replace-system" || job === "heat-pump-conversion") && (
                   <label className={cx("field")} htmlFor="hv-heatpref">
@@ -1965,10 +2343,10 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                     </select></span>
                   </label>
                 )}
-                {def.selection !== "none" && <Field label="Noise sensitive" path="preferences.noiseSensitive" model={model} kind="bool" onChange={onTyped} />}
+                {def.selection !== "none" && <Field label="Customer wants it quiet" path="preferences.noiseSensitive" model={model} kind="bool" onChange={onTyped} />}
                 {def.selection !== "none" && def.selection !== "furnace" && <label className={cx("field")} htmlFor="hv-lineset">
-                  <span className={cx("lbl")}><span>Line set ft</span>{linesetFt !== undefined && <span className={cx("chip", "chip-stated")}>stated</span>}</span>
-                  <input id="hv-lineset" className={cx("in", "num")} inputMode="decimal" placeholder={String(card.card.linesetFtDefault)} defaultValue={linesetFt ?? ""} onBlur={(e) => { const n = Number(e.target.value); setLinesetFt(e.target.value.trim() && Number.isFinite(n) && n > 0 ? n : undefined); }} />
+                  <span className={cx("lbl")}><span>Line set length (ft)</span>{linesetFt !== undefined && <span className={cx("chip", "chip-stated")}>you</span>}</span>
+                  <NumBox id="hv-lineset" placeholder={String(card.card.linesetFtDefault)} value={linesetFt} onCommit={setLinesetFt} ok={(n) => n > 0 && n <= 500} hint="Type the length in feet, e.g. 25" />
                 </label>}
               </div>
             </div>}
@@ -1998,7 +2376,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
             <div className={cx("hero-cell")}>
               <div className={cx("kpi-lbl")}>Cooling load</div>
               <div className={cx("hero-v", "accent")}>{num(engine.load.coolingTotalBtuh)}</div>
-              <div className={cx("hero-h")}>BTU/h · {engine.load.coolingTons.toFixed(1)} tons · SHR {engine.load.sensibleHeatRatio.toFixed(2)}</div>
+              <div className={cx("hero-h")}>BTU/h · {engine.load.coolingTons.toFixed(1)} tons</div>
             </div>
             <div className={cx("hero-cell")}>
               <div className={cx("kpi-lbl")}>Heating load</div>
@@ -2008,7 +2386,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
             <div className={cx("hero-cell")}>
               <div className={cx("kpi-lbl")}>Size</div>
               <div className={cx("hero-v")}>{def.selection === "furnace" ? (chosen?.item.btuInput ? `${Math.round(chosen.item.btuInput / 1000)}k` : "—") : engine.selection.systems > 1 ? `${engine.selection.systems} × ${chosen?.item.tons ?? "?"}` : chosen?.item.tons ?? engine.selection.targetTons}<small>{def.selection === "furnace" ? "BTU in" : "ton"}</small></div>
-              <div className={cx("hero-h")}>{def.selection === "furnace" ? `output ${chosen?.furnaceOutputBtuh ? num(chosen.furnaceOutputBtuh) : "—"} BTU/h` : engine.selection.systems > 1 ? "two zones, one system each" : `target ${engine.selection.targetTons} t`}</div>
+              <div className={cx("hero-h")}>{def.selection === "furnace" ? `output ${chosen?.furnaceOutputBtuh ? num(chosen.furnaceOutputBtuh) : "—"} BTU/h` : engine.selection.systems > 1 ? `${["two", "three", "four", "five", "six"][engine.selection.systems - 2] ?? engine.selection.systems} zones, one system each` : `target ${engine.selection.targetTons} t`}</div>
             </div>
             {engine.zone ? (
               <div className={cx("hero-cell")}>
@@ -2055,10 +2433,10 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                 const on = (whChosen?.id ?? "") === o.item.id;
                 return (
                   <button key={o.item.id} type="button" role="radio" aria-checked={on} className={cx("tier", on && "on")} onClick={() => { setPickId(o.item.id); setSwapMsg(""); }}>
-                    <span className={cx("tier-k")}>{i === 0 && !pickId ? "Engine's pick" : o.item.brand}</span>
+                    <span className={cx("tier-k")}>{i === 0 && !pickId ? "Recommended" : o.item.brand}</span>
                     <span className={cx("tier-t")}>{o.item.brand} {o.item.model}</span>
                     <span className={cx("tier-m")}>{[o.item.gallons ? `${o.item.gallons} gal` : o.item.btuInput ? `${Math.round(o.item.btuInput / 1000)}k BTU/h` : "", o.item.uef ? `${o.item.uef} UEF` : "", o.item.vent && o.item.vent !== "none" ? `${o.item.vent} vent` : "", o.item.typed ? "typed in" : ""].filter(Boolean).join(" · ")}</span>
-                    <span className={cx("tier-v")}>{money(o.subtotal)}{!o.item.cost && <small className={cx("tier-m")}> · rate-card price, no cost on the row</small>}</span><span className={cx("job-stamp")} aria-hidden="true"><svg className={cx("ic")}><use href="#i-check" /></svg></span>
+                    <span className={cx("tier-v")}>{money(o.subtotal)}{!o.item.cost && <small className={cx("tier-m")}> · typical price, no cost of yours on it</small>}</span><span className={cx("job-stamp")} aria-hidden="true"><svg className={cx("ic")}><use href="#i-check" /></svg></span>
                   </button>
                 );
               })}
@@ -2083,18 +2461,30 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
             </div>
             </div>
           )}
+          {customer && (
+            <div className={cx("cv-open")}>
+              <button type="button" className={cx("btn")} onClick={() => setShowCustomer(true)} data-show-customer>Show the customer</button>
+              <span className={cx("cv-open-note")}>Turn the screen round: {customer.cards.length > 1 ? "Good, Better and Best" : "this system"} in plain words, with the price and how it was sized. None of your costs or markup show.</span>
+            </div>
+          )}
           <div className={cx("design")}>
             <div>
+              {letGo && !pickId && (
+                <div className={cx("call", "warn")} style={{ marginBottom: 12 }} role="status" data-pick-let-go>
+                  <span className={cx("stamp")}>changed</span>
+                  <span>The house&rsquo;s numbers changed, so the unit you had picked was taken off — the recommended unit is back on the estimate. Pick again if you want another. <button type="button" className={cx("link")} onClick={() => setLetGo(false)}>OK</button></span>
+                </div>
+              )}
               {def.selection === "none" ? (
                 <>
                   {def.id === "water-heater" && engine.waterHeater && (
                     <div className={cx("unit")}>
-                      <div className={cx("unit-t")}>{whChosen ? `${whChosen.brand} ${whChosen.model}` : `${engine.waterHeater.gallons ? `${engine.waterHeater.gallons} gal ` : ""}${engine.waterHeater.fuel} ${engine.waterHeater.type === "heat-pump" ? "heat-pump tank" : engine.waterHeater.type} — no catalog row fits`}</div>
-                      <div className={cx("mono", "unit-m")}>{whChosen ? [whChosen.gallons ? `${whChosen.gallons} gal` : "", whChosen.btuInput ? `${Math.round(whChosen.btuInput / 1000)}k BTU/h` : "", whChosen.uef ? `${whChosen.uef} UEF` : "", whChosen.vent && whChosen.vent !== "none" ? `${whChosen.vent} vent` : "", whChosen.typed ? "typed in" : whChosen.source === "shop" ? "your catalog" : "US catalog"].filter(Boolean).join(" · ") : "priced from the rate card until a row fits — pick or type one below"}</div>
+                      <div className={cx("unit-t")}>{whChosen ? `${whChosen.brand} ${whChosen.model}` : `${engine.waterHeater.gallons ? `${engine.waterHeater.gallons} gal ` : ""}${engine.waterHeater.fuel} ${engine.waterHeater.type === "heat-pump" ? "heat-pump tank" : engine.waterHeater.type} — no unit in your catalog fits`}</div>
+                      <div className={cx("mono", "unit-m")}>{whChosen ? [whChosen.gallons ? `${whChosen.gallons} gal` : "", whChosen.btuInput ? `${Math.round(whChosen.btuInput / 1000)}k BTU/h` : "", whChosen.uef ? `${whChosen.uef} UEF` : "", whChosen.vent && whChosen.vent !== "none" ? `${whChosen.vent} vent` : "", whChosen.typed ? "typed in" : whChosen.source === "shop" ? "your catalog" : "US catalog"].filter(Boolean).join(" · ") : "at a typical price until a unit fits — pick or type one below"}</div>
                       <ul>
                         <li>{engine.waterHeater.sizedFrom}{whChosen && engine.waterHeater.type !== "tankless" && whChosen.gallons && whChosen.gallons > engine.waterHeater.gallons ? ` — the catalog's next size up is ${whChosen.gallons} gal` : ""}.</li>
                         {whOptions.length > 1 && <li>{whOptions.length} makers fit this tank: {whOptions.map((o) => o.item.brand).join(", ")}. Tap one above to price it.</li>}
-                        {whChosen && whChosen.typed && <li>Typed in for this estimate — confirm it against the submittal.</li>}
+                        {whChosen && whChosen.typed && <li>Typed in for this estimate — confirm it against the spec sheet.</li>}
                       </ul>
                     </div>
                   )}
@@ -2110,14 +2500,14 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                 <div className={cx("unit")}>
                   <div className={cx("unit-t")}>{engine.selection.systems > 1 ? `${engine.selection.systems} × ` : ""}{chosen.item.brand} {chosen.item.model}</div>
                   <div className={cx("mono", "unit-m")}>{chosen.item.kind.replace(/-/g, " ")}{chosen.item.tons ? ` · ${chosen.item.tons} t` : ""}{chosen.item.seer2 ? ` · ${chosen.item.seer2} SEER2` : ""}{chosen.item.hspf2 ? ` · ${chosen.item.hspf2} HSPF2` : ""}{chosen.item.refrigerant ? ` · ${chosen.item.refrigerant}` : ""}{chosen.item.staging ? ` · ${chosen.item.staging}` : ""}{chosen.item.coldClimate ? " · cold climate" : ""}</div>
-                  {chosen.overridden && <div className={cx("call", "warn")} style={{ margin: "8px 0" }}><span className={cx("stamp")}>your pick</span><span>The engine ruled this unit out: {chosen.overridden} It is on the estimate because you chose it.</span></div>}
-                  {chosen.item.typed && <div className={cx("call")} style={{ margin: "8px 0" }}><span className={cx("stamp")}>typed in</span><span>Typed in for this estimate, not a catalog row. Save it to the catalog below and it is there next time.</span></div>}
+                  {chosen.overridden && <div className={cx("call", "warn")} style={{ margin: "8px 0" }}><span className={cx("stamp")}>your pick</span><span>Not recommended: {chosen.overridden} It is on the estimate because you chose it.</span></div>}
+                  {chosen.item.typed && <div className={cx("call")} style={{ margin: "8px 0" }}><span className={cx("stamp")}>typed in</span><span>Typed in for this estimate, not a unit from your catalog. Save it to your catalog below and it is there next time.</span></div>}
                   <ul>{chosen.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
-                  {!catalog?.own && <div className={cx("runner")}>{catalog?.source === "us" ? "Built-in US list — real brands and model numbers, priced from the rate card until your costs are in. Import the shop catalog below, or load the US list and add costs, and the same engine picks from it." : "Starter ladder — no shop costs on these rows. Import the shop catalog below and the same engine picks from it."}</div>}
+                  {!catalog?.own && <div className={cx("runner")}>{catalog?.source === "us" ? "Built-in US list — real brands and model numbers, at typical prices until your costs are in. Add your costs under Catalog (step 5) and the estimate prices from them." : "Sample units — none of your costs on them. Add the units you sell under Catalog (step 5) and the estimate picks from them."}</div>}
                   {engine.selection.runnerUp && <div className={cx("runner")}><b>Runner-up:</b> {engine.selection.runnerUp.item.brand} {engine.selection.runnerUp.item.model} — {engine.selection.runnerUp.reasons[0]}</div>}
                 </div>
               ) : (
-                <div className={cx("call", "warn")}><span className={cx("stamp")}>no fit</span><span>{noxWall ? <>Every gas unit on your list is the 40 ng/J class, and {model?.county ?? "this"} County sits in a district that takes only ultra-low-NOx (14 ng/J) gas heat. {usStale ? <>Your catalog came from an older build of the US list, before the California families (Lennox NV/NE, Carrier 59SU5/59CU5, Goodman -U) were on it. <span className={cx("call-act")}><button type="button" className={cx("btn", "btn-primary")} onClick={onLoadUs} disabled={/^Loading/.test(catMsg)}>{/^Loading/.test(catMsg) ? "Updating…" : "Update the US catalog"}</button><span className={cx("mono")}>your own rows and costs stay</span></span></> : <>Add the ultra-low-NOx model you buy under <b>Change the unit</b> (set its NOx class to 14), or put 14 in the noxNgJ column of your CSV row.</>} A 40 ng/J unit can still go on with <i>Use anyway</i> under Change the unit when the job sits outside the district.</> : model?.existing.kind === "package-unit" && engine.selection.candidates.length === 0 ? (usStale ? <>No package rows in the catalog yet — your catalog came from an older build of the US list, before the package families were on it. <span className={cx("call-act")}><button type="button" className={cx("btn", "btn-primary")} onClick={onLoadUs} disabled={/^Loading/.test(catMsg)}>{/^Loading/.test(catMsg) ? "Updating…" : "Update the US catalog"}</button><span className={cx("mono")}>your own rows and costs stay</span></span> Until then the estimate prices a package unit from the rate card.</> : "No package rows in the catalog — the estimate prices a package unit from the rate card. Add your package rows (kind: package) to pick a model.") : <>No catalog unit lands within Manual S limits for a {num(engine.load.coolingTotalBtuh)} BTU/h load. Target {engine.selection.targetTons} t — import the shop catalog or check the disqualifiers: {engine.selection.candidates.filter((c) => c.disqualified).slice(0, 3).map((c) => `${c.item.model}: ${c.disqualified}`).join(" · ")}</>}</span></div>
+                <div className={cx("call", "warn")}><span className={cx("stamp")}>no fit</span><span>{noxWall ? <>Every gas unit on your list is the 40 ng/J class, and {model?.county ?? "this"} County sits in a district that takes only ultra-low-NOx (14 ng/J) gas heat. {usStale ? <>Your catalog was made from an older US list, before the California models (Lennox NV/NE, Carrier 59SU5/59CU5, Goodman -U) were on it. <span className={cx("call-act")}><button type="button" className={cx("btn", "btn-primary")} onClick={onLoadUs} disabled={/^Loading/.test(catMsg)}>{/^Loading/.test(catMsg) ? "Updating…" : "Update the US catalog"}</button><span className={cx("mono")}>your own units and costs stay</span></span></> : <>Add the ultra-low-NOx model you buy under <b>Change the unit</b> (set its NOx class to 14), or put 14 in the noxNgJ column of your catalog file.</>} A 40 ng/J unit can still go on with <i>Use anyway</i> under Change the unit when the job sits outside the district.</> : model?.existing.kind === "package-unit" && engine.selection.candidates.length === 0 ? (usStale ? <>No package units in your catalog yet — it was made from an older US list, before the package units were on it. <span className={cx("call-act")}><button type="button" className={cx("btn", "btn-primary")} onClick={onLoadUs} disabled={/^Loading/.test(catMsg)}>{/^Loading/.test(catMsg) ? "Updating…" : "Update the US catalog"}</button><span className={cx("mono")}>your own units and costs stay</span></span> Until then the estimate prices a package unit at a typical figure.</> : "No package units in your catalog — the estimate prices a package unit at a typical figure. Add the package units you sell to your catalog to pick a model.") : <>No unit in your catalog is the right size (needs about {def.selection === "furnace" ? `${num(engine.load.heatingBtuh)} BTU/h of heat` : `${engine.selection.targetTons} tons${engine.selection.systems > 1 ? " each" : ""}`}). {swapRows.length > 0 ? <>Add one under <b>Change the unit</b></> : <>Add one to your catalog</>}{engine.selection.candidates.some((c) => c.disqualified) ? <>, or see why each was skipped: {engine.selection.candidates.filter((c) => c.disqualified).slice(0, 3).map((c) => `${c.item.model}: ${c.disqualified}`).join(" · ")}</> : "."}</>}</span></div>
               )}
               {chosen?.curve && chosen.item.kind === "heat-pump" && (
                 <>
@@ -2127,7 +2517,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
               )}
               {chosen && chosen.item.kind !== "heat-pump" && chosen.coolingRatio !== undefined && (
                 <div className={cx("fit")}>
-                  <div className={cx("mono")}>Cooling fit · Manual S 90–{chosen.item.staging === "variable" ? 125 : 115}%</div>
+                  <div className={cx("mono")} style={{ textTransform: "none", letterSpacing: "0.03em" }}>Size check: covers {Math.round(chosen.coolingRatio * 100)}% of the cooling this house needs (target 90–{chosen.item.staging === "variable" ? 125 : 115}%)</div>
                   <div className={cx("fit-bar")} style={{ marginTop: 6 }}>
                     <div className={cx("fit-band")} style={{ left: `${((0.9 - 0.7) / 0.7) * 100}%`, width: `${(((chosen.item.staging === "variable" ? 1.25 : 1.15) - 0.9) / 0.7) * 100}%` }} />
                     <div className={cx("fit-mark")} style={{ left: `calc(${Math.min(1, Math.max(0, (chosen.coolingRatio - 0.7) / 0.7)) * 100}% - 1px)` }} />
@@ -2151,6 +2541,9 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                 const notes = planned.filter((x) => x.c.status !== "pass" && x.plan.group === "code");
                 const steps = nextSteps(engine.checks, ctx);
                 const rowIdOf = (c: { id: string; title: string }) => `hv-chk-${`${c.id}-${c.title}`.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+                /** The chip's word is the group's — the one the counter above uses — so a row under "to measure" does
+                 *  not say "verify" and one under "for the install" does not say "note". The color stays the status's. */
+                const chipWord = ({ c, plan }: (typeof planned)[number]) => (c.status === "pass" ? "pass" : plan.group === "fix" ? "fix" : plan.group === "measure" ? "to measure" : "install");
                 /** The strip's field action opens the row that carries the field — the fix is typed right there (2026-10-10,
                  *  owner: "offer to fix it right here"); anything else runs as before. */
                 const openRowFor = (a: FixAction) => {
@@ -2174,7 +2567,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                       const onField = spec.numeric ? (pth: string, v: unknown) => onTyped(pth, v === undefined ? undefined : Number(v)) : onTyped;
                       return (
                         <div key={i} className={cx("chk-field")} data-fix-field={a.path}>
-                          <Field label={spec.label} path={a.path} model={ctx.model} kind={spec.kind} options={spec.options} placeholder={spec.placeholder} step={spec.step} area={spec.area} onChange={onField} idPrefix="hvfix-" />
+                          <Field label={spec.label} path={a.path} model={ctx.model} kind={spec.kind} options={spec.options} placeholder={spec.placeholder} step={spec.step} area={spec.area} btu={spec.btu} onChange={onField} idPrefix="hvfix-" />
                         </div>
                       );
                     }
@@ -2183,13 +2576,14 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                 };
                 // The row that was open has just passed: say so where it stood (it has moved into the passed fold).
                 const passedNow = openCheck ? pass.find((x) => x.c.id + x.c.title === openCheck) : undefined;
-                const row = ({ c, plan }: (typeof planned)[number]) => {
+                const row = (x: (typeof planned)[number]) => {
+                  const { c, plan } = x;
                   const id = c.id + c.title;
                   const open = openCheck === id;
                   return (
                     <li key={id} id={rowIdOf(c)} className={cx("chk-r", open && "open")}>
                       <button type="button" className={cx("chk-b")} aria-expanded={open} onClick={() => setOpenCheck(open ? null : id)}>
-                        <span className={cx("chip", `chip-${c.status}`)}>{c.status}</span>
+                        <span className={cx("chip", `chip-${c.status}`)}>{chipWord(x)}</span>
                         <span className={cx("chk-t")}>{c.title}</span>
                         <svg className={cx("ic", "chk-c")}><use href="#i-chev" /></svg>
                       </button>
@@ -2226,7 +2620,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                     <ul className={cx("chk-l")}>{[...fix, ...measure].map(row)}</ul>
                     {notes.length > 0 && (
                       <details className={cx("chk-pass")} data-code-notes>
-                        <summary><span className={cx("chip", "chip-verify")}>note</span><span className={cx("chk-t")}>{notes.length} for the install and the permit</span><span className={cx("mono")}>show</span></summary>
+                        <summary><span className={cx("chip", "chip-verify")}>install</span><span className={cx("chk-t")}>{notes.length} for the install and the permit</span><span className={cx("mono")}>show</span></summary>
                         <ul className={cx("chk-l")}>{notes.map(row)}</ul>
                       </details>
                     )}
@@ -2244,11 +2638,12 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
           <details className={cx("how", "how-wide")}>
             <summary>How this is calculated</summary>
             <div className={cx("how-b")}>
-              <p>{def.needs.load ? `${def.needs.zone ? "Zone load" : "Block load"} at the county's design day, ${def.selection === "none" ? "the airflow the ducts must carry" : "the unit the catalog fits within Manual S limits"}, and the checks a permit desk or a customer would ask about.` : engine.waterHeater ? "The tank sized from the household, and the gas, circuit and venting checks an inspector asks about." : "What the visit needs, and the rule that applies."} Engine {engine.engineVersion}{def.needs.load ? ` · ${engine.conditions.source}${engine.conditions.verifiedOn ? ` · verified ${engine.conditions.verifiedOn}` : ""}` : ""}.</p>
+              <p>{def.needs.load ? `${def.needs.zone ? "Zone load" : "Block load"} at the county's design temperatures, ${def.selection === "none" ? "the airflow the ducts must carry" : "the unit in your catalog that fits within Manual S limits"}, and the checks a permit desk or a customer would ask about.` : engine.waterHeater ? "The tank sized from the household, and the gas, circuit and venting checks an inspector asks about." : "What the visit needs, and the rule that applies."} Calculator version {engine.engineVersion}{def.needs.load ? ` · ${engine.conditions.source}${engine.conditions.verifiedOn ? ` · verified ${engine.conditions.verifiedOn}` : ""}` : ""}.</p>
               {def.needs.load && <table className={cx("comp")}>
-                <thead><tr><th>Component</th><th>Heating</th><th>Cooling sens.</th><th>Latent</th></tr></thead>
+                <thead><tr><th>Component</th><th>Heating</th><th>Cooling (heat)</th><th>Cooling (moisture)</th></tr></thead>
                 <tbody>{engine.load.components.map((c) => <tr key={c.name}><td>{c.name}</td><td>{num(c.heatingBtuh)}</td><td>{num(c.coolingSensibleBtuh)}</td><td>{num(c.coolingLatentBtuh)}</td></tr>)}</tbody>
               </table>}
+              {def.needs.load && <p className={cx("mono")} style={{ marginTop: 8, textTransform: "none", letterSpacing: "0.03em" }}>Sensible heat ratio (SHR) {engine.load.sensibleHeatRatio.toFixed(2)} — the share of the cooling that is heat rather than moisture.</p>}
               {/* Assumptions and incentives only: the engine's "code" notes repeat the checks above word for word, so they are not shown twice. */}
               <div className={cx("kpi-lbl")} style={{ margin: "14px 0 8px" }}>Assumptions · incentives</div>
               <ul className={cx("notes")}>
@@ -2260,20 +2655,20 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
           </details>
           {(def.selection !== "none" || def.id === "water-heater") && swapRows.length > 0 && (
             <details className={cx("panel")} open={swapOpen} onToggle={(e) => setSwapOpen(e.currentTarget.open)}>
-              <summary><svg className={cx("ic")}><use href="#i-box" /></svg>Change the unit<span className={cx("mono")}>{swapFits.length} fit{swapOut.length ? ` · ${swapOut.length} ruled out` : ""} · or type your own</span><span className={cx("panel-go")}><span className={cx("st-edit", "go-open")}>Change</span><span className={cx("st-edit", "go-close")}>Close</span><svg className={cx("ic", "fold2-c")}><use href="#i-chev" /></svg></span></summary>
+              <summary><svg className={cx("ic")}><use href="#i-box" /></svg>Change the unit<span className={cx("mono")}>{swapFits.length} fit{swapOut.length ? ` · ${swapOut.length} not recommended` : ""} · or type your own</span><span className={cx("panel-go")}><span className={cx("st-edit", "go-open")}>Change</span><span className={cx("st-edit", "go-close")}>Close</span><svg className={cx("ic", "fold2-c")}><use href="#i-chev" /></svg></span></summary>
               <div className={cx("panel-body")}>
                 <div className={cx("note")}>Pick another unit and the whole estimate re-prices.</div>
                 <details className={cx("how")}>
                   <summary>How the ranking works</summary>
-                  <div className={cx("how-b")}>The engine ranks what the catalog has and puts the best fit on the estimate. Pick another and the whole estimate re-prices. A unit the engine ruled out can still go on the job — the reason follows it onto the estimate as a check, so the customer and the permit desk see it. Nothing like it in the catalog? Type the unit at the bottom.</div>
+                  <div className={cx("how-b")}>We rank the units in your catalog and put the best fit on the estimate. Pick another and the whole estimate re-prices. A unit that is not recommended can still go on the job — the reason follows it onto the estimate as a check, so the customer and the permit desk see it. Nothing like it in your catalog? Type the unit at the bottom.</div>
                 </details>
-                <input id="hv-swap-q" className={cx("in")} placeholder="Filter by brand or model" value={swapQ} onChange={(e) => setSwapQ(e.target.value)} style={{ maxWidth: 320 }} />
+                <input id="hv-swap-q" className={cx("in")} placeholder="Filter by brand or model" aria-label="Filter the units by brand or model" value={swapQ} onChange={(e) => setSwapQ(e.target.value)} style={{ maxWidth: 320 }} />
                 <div className={cx("swap")}>
                   {swapShown.map((r) => {
                     const on = chosenId === r.item.id;
                     return (
-                      <button key={r.item.id} type="button" className={cx("swap-row", on && "on", r.out && "out")} onClick={() => { setPickId(r.item.id); setSwapMsg(on ? "" : `${r.item.brand} ${r.item.model} is on the estimate.${r.out ? " The engine ruled it out — the reason is on the checks." : ""}`); }}>
-                        <span className={cx("swap-t")}>{r.item.brand} {r.item.model}{r.item.typed ? " · typed in" : ""}{!r.item.cost && someCost ? " · no cost" : ""}{r.out && <span className={cx("chip", "chip-verify")}>ruled out</span>}</span>
+                      <button key={r.item.id} type="button" className={cx("swap-row", on && "on", r.out && "out")} onClick={() => { setPickId(r.item.id); setSwapMsg(on ? "" : `${r.item.brand} ${r.item.model} is on the estimate.${r.out ? " It is not recommended — the reason is on the checks." : ""}`); }}>
+                        <span className={cx("swap-t")}>{r.item.brand} {r.item.model}{r.item.typed ? " · typed in" : ""}{!r.item.cost && someCost ? " · no cost" : ""}{r.out && <span className={cx("chip", "chip-verify")}>not recommended</span>}</span>
                         <span className={cx("mono", "swap-m")}>{[r.item.tons ? `${r.item.tons} t` : "", r.item.btuInput && r.item.kind !== "water-heater" ? `${Math.round(r.item.btuInput / 1000)}k BTU` : "", r.item.seer2 ? `${r.item.seer2} SEER2` : "", r.item.hspf2 ? `${r.item.hspf2} HSPF2` : "", r.item.afue ? `${Math.round(r.item.afue * 100)}% AFUE` : "", r.item.staging ?? "", r.item.refrigerant ?? "", r.item.coldClimate ? "cold climate" : "", r.item.tier ?? ""].filter(Boolean).join(" · ")}</span>
                         <span className={cx("swap-w")}>{r.out ?? r.why}</span>
                         <span className={cx("swap-a")}>{on && <span className={cx("swap-stamp")} aria-hidden="true"><svg className={cx("ic")}><use href="#i-check" /></svg></span>}{on ? "On the estimate" : r.out ? "Use anyway" : "Use this"}</span>
@@ -2284,30 +2679,36 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                 {swapRows.length > swapShown.length && <div className={cx("note")}>Showing {swapShown.length} of {swapRows.length} — type a brand or a model to narrow it.</div>}
                 {swapMsg && <div className={cx("swap-msg")}>{swapMsg}</div>}
                 <details className={cx("fold2", "fold2-in")}>
-                  <summary><span className={cx("fold2-t")}>Not in the catalog? Type the unit</span><span className={cx("fold2-s")}>brand · model · size · ratings · your cost</span><svg className={cx("ic", "fold2-c")}><use href="#i-chev" /></svg></summary>
+                  <summary><span className={cx("fold2-t")}>Not in your catalog? Type the unit</span><span className={cx("fold2-s")}>brand · model · size · ratings · your cost</span><svg className={cx("ic", "fold2-c")}><use href="#i-chev" /></svg></summary>
                   <div className={cx("fold2-b")}>
                 <div className={cx("grid", "grid-rc")}>
                   <label className={cx("field")} htmlFor="hv-u-brand"><span className={cx("lbl")}>Brand</span><input id="hv-u-brand" className={cx("in")} placeholder="Trane" value={unitDraft.brand ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, brand: e.target.value }))} /></label>
                   <label className={cx("field")} htmlFor="hv-u-model"><span className={cx("lbl")}>Model</span><input id="hv-u-model" className={cx("in")} placeholder="4TWR7048N1000A" value={unitDraft.model ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, model: e.target.value }))} /></label>
-                  <label className={cx("field")} htmlFor="hv-u-kind"><span className={cx("lbl")}>What it is</span><span className={cx("bp-sel", "hvsel")}><select id="hv-u-kind" className={cx("bp-sel-in", "sel")} value={unitDraft.kind ?? (engine?.selection.chosen?.item.kind ?? (def.id === "water-heater" ? "water-heater" : def.kinds[0] ?? "air-conditioner"))} onChange={(e) => setUnitDraft((u) => ({ ...u, kind: e.target.value }))}><option value="air-conditioner">Condenser (AC)</option><option value="heat-pump">Heat pump</option><option value="furnace">Furnace</option><option value="air-handler">Air handler</option><option value="coil">Coil</option><option value="ductless">Ductless</option><option value="package">Package unit</option><option value="water-heater">Water heater</option></select></span></label>
-                  <label className={cx("field")} htmlFor="hv-u-tons"><span className={cx("lbl")}>Tons</span><input id="hv-u-tons" className={cx("in", "num")} inputMode="decimal" placeholder="4" value={unitDraft.tons ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, tons: e.target.value }))} /></label>
-                  <label className={cx("field")} htmlFor="hv-u-kbtu"><span className={cx("lbl")}>BTU input, thousands</span><input id="hv-u-kbtu" className={cx("in", "num")} inputMode="decimal" placeholder="80" value={unitDraft.kbtu ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, kbtu: e.target.value }))} /></label>
-                  <label className={cx("field")} htmlFor="hv-u-seer2"><span className={cx("lbl")}>SEER2</span><input id="hv-u-seer2" className={cx("in", "num")} inputMode="decimal" placeholder="17.2" value={unitDraft.seer2 ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, seer2: e.target.value }))} /></label>
-                  <label className={cx("field")} htmlFor="hv-u-hspf2"><span className={cx("lbl")}>HSPF2</span><input id="hv-u-hspf2" className={cx("in", "num")} inputMode="decimal" placeholder="8.5" value={unitDraft.hspf2 ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, hspf2: e.target.value }))} /></label>
-                  <label className={cx("field")} htmlFor="hv-u-afue"><span className={cx("lbl")}>AFUE %</span><input id="hv-u-afue" className={cx("in", "num")} inputMode="decimal" placeholder="96" value={unitDraft.afue ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, afue: e.target.value }))} /></label>
-                  <label className={cx("field")} htmlFor="hv-u-h17"><span className={cx("lbl")}>Heat at 17 °F, thousands</span><input id="hv-u-h17" className={cx("in", "num")} inputMode="decimal" placeholder="34" value={unitDraft.h17 ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, h17: e.target.value }))} /></label>
-                  <label className={cx("field")} htmlFor="hv-u-h5"><span className={cx("lbl")}>Heat at 5 °F, thousands</span><input id="hv-u-h5" className={cx("in", "num")} inputMode="decimal" placeholder="27" value={unitDraft.h5 ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, h5: e.target.value }))} /></label>
-                  <label className={cx("field")} htmlFor="hv-u-refr"><span className={cx("lbl")}>Refrigerant</span><span className={cx("bp-sel", "hvsel")}><select id="hv-u-refr" className={cx("bp-sel-in", "sel")} value={unitDraft.refrigerant ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, refrigerant: e.target.value }))}><option value="">not seen</option><option value="R-454B">R-454B</option><option value="R-32">R-32</option><option value="R-410A">R-410A</option><option value="R-22">R-22</option></select></span></label>
-                  <label className={cx("field")} htmlFor="hv-u-stg"><span className={cx("lbl")}>Staging</span><span className={cx("bp-sel", "hvsel")}><select id="hv-u-stg" className={cx("bp-sel-in", "sel")} value={unitDraft.staging ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, staging: e.target.value }))}><option value="">not seen</option><option value="single">single stage</option><option value="two-stage">two stage</option><option value="variable">variable</option></select></span></label>
-                  <label className={cx("field")} htmlFor="hv-u-nox"><span className={cx("lbl")}>NOx class (gas heat)</span><span className={cx("bp-sel", "hvsel")}><select id="hv-u-nox" className={cx("bp-sel-in", "sel")} value={unitDraft.nox ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, nox: e.target.value }))}><option value="">standard, 40 ng/J</option><option value="14">ultra-low, 14 ng/J (California districts)</option></select></span></label>
-                  <label className={cx("field")} htmlFor="hv-u-cold"><span className={cx("lbl")}>Cold-climate rated</span><span className={cx("bp-sel", "hvsel")}><select id="hv-u-cold" className={cx("bp-sel-in", "sel")} value={unitDraft.coldClimate ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, coldClimate: e.target.value }))}><option value="">no</option><option value="yes">yes</option></select></span></label>
-                  <label className={cx("field")} htmlFor="hv-u-gal"><span className={cx("lbl")}>Gallons (water heater)</span><input id="hv-u-gal" className={cx("in", "num")} inputMode="decimal" placeholder="50" value={unitDraft.gallons ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, gallons: e.target.value }))} /></label>
+                  <label className={cx("field")} htmlFor="hv-u-kind"><span className={cx("lbl")}>What it is</span><span className={cx("bp-sel", "hvsel")}><select id="hv-u-kind" className={cx("bp-sel-in", "sel")} value={uKind} onChange={(e) => setUnitDraft((u) => ({ ...u, kind: e.target.value }))}><option value="air-conditioner">Condenser (AC)</option><option value="heat-pump">Heat pump</option><option value="furnace">Furnace</option><option value="air-handler">Air handler</option><option value="coil">Coil</option><option value="ductless">Ductless</option><option value="package">Package unit</option><option value="water-heater">Water heater</option></select></span></label>
+                  {/* Only the boxes that matter for what it is (all sixteen used to show whatever the kind). */}
+                  {uKind !== "furnace" && !uWh && <label className={cx("field")} htmlFor="hv-u-tons"><span className={cx("lbl")}>Tons</span><input id="hv-u-tons" className={cx("in", "num")} inputMode="decimal" placeholder="4" value={unitDraft.tons ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, tons: e.target.value }))} /></label>}
+                  {/* The water heater's own boxes: without them every typed one was stored as a gas tank. */}
+                  {uWh && <label className={cx("field")} htmlFor="hv-u-whtype"><span className={cx("lbl")}>Type</span><span className={cx("bp-sel", "hvsel")}><select id="hv-u-whtype" className={cx("bp-sel-in", "sel")} value={uWhType} onChange={(e) => setUnitDraft((u) => ({ ...u, whType: e.target.value }))}><option value="tank">Tank</option><option value="heat-pump">Heat-pump tank</option><option value="tankless">Tankless</option></select></span></label>}
+                  {uWh && uWhType !== "heat-pump" && <label className={cx("field")} htmlFor="hv-u-whfuel"><span className={cx("lbl")}>Fuel</span><span className={cx("bp-sel", "hvsel")}><select id="hv-u-whfuel" className={cx("bp-sel-in", "sel")} value={uWhFuel} onChange={(e) => setUnitDraft((u) => ({ ...u, fuel: e.target.value }))}><option value="gas">Natural gas</option><option value="propane">Propane</option><option value="electric">Electric</option></select></span></label>}
+                  {uWh && uWhType !== "tankless" && <label className={cx("field")} htmlFor="hv-u-gal"><span className={cx("lbl")}>Gallons</span><input id="hv-u-gal" className={cx("in", "num")} inputMode="decimal" placeholder="50" value={unitDraft.gallons ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, gallons: e.target.value }))} /></label>}
+                  {(uGasHeat || (uWh && uWhFuel !== "electric")) && <label className={cx("field")} htmlFor="hv-u-kbtu"><span className={cx("lbl")}>Gas input (thousand BTU/h)</span><input id="hv-u-kbtu" className={cx("in", "num")} inputMode="decimal" placeholder={uWh ? (uWhType === "tankless" ? "199" : "40") : "80"} value={unitDraft.kbtu ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, kbtu: e.target.value }))} /></label>}
+                  {uWh && <label className={cx("field")} htmlFor="hv-u-uef"><span className={cx("lbl")}>UEF</span><input id="hv-u-uef" className={cx("in", "num")} inputMode="decimal" placeholder={uWhType === "heat-pump" ? "3.5" : uWhType === "tankless" ? "0.93" : "0.64"} value={unitDraft.uef ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, uef: e.target.value }))} /></label>}
+                  {uWh && uWhFuel !== "electric" && <label className={cx("field")} htmlFor="hv-u-vent"><span className={cx("lbl")}>Vent</span><span className={cx("bp-sel", "hvsel")}><select id="hv-u-vent" className={cx("bp-sel-in", "sel")} value={uWhVent} onChange={(e) => setUnitDraft((u) => ({ ...u, vent: e.target.value }))}><option value="">don&rsquo;t know yet</option><option value="atmospheric">Atmospheric (B-vent)</option><option value="power">Power vent</option><option value="direct">Direct vent</option></select></span></label>}
+                  {uCooling && <label className={cx("field")} htmlFor="hv-u-seer2"><span className={cx("lbl")}>SEER2</span><input id="hv-u-seer2" className={cx("in", "num")} inputMode="decimal" placeholder="17.2" value={unitDraft.seer2 ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, seer2: e.target.value }))} /></label>}
+                  {uHeatPump && <label className={cx("field")} htmlFor="hv-u-hspf2"><span className={cx("lbl")}>HSPF2</span><input id="hv-u-hspf2" className={cx("in", "num")} inputMode="decimal" placeholder="8.5" value={unitDraft.hspf2 ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, hspf2: e.target.value }))} /></label>}
+                  {uGasHeat && <label className={cx("field")} htmlFor="hv-u-afue"><span className={cx("lbl")}>AFUE %</span><input id="hv-u-afue" className={cx("in", "num")} inputMode="decimal" placeholder="96" value={unitDraft.afue ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, afue: e.target.value }))} /></label>}
+                  {uHeatPump && <label className={cx("field")} htmlFor="hv-u-h17"><span className={cx("lbl")}>Heating output at 17 °F (thousand BTU/h)</span><input id="hv-u-h17" className={cx("in", "num")} inputMode="decimal" placeholder="34" value={unitDraft.h17 ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, h17: e.target.value }))} /></label>}
+                  {uHeatPump && <label className={cx("field")} htmlFor="hv-u-h5"><span className={cx("lbl")}>Heating output at 5 °F (thousand BTU/h)</span><input id="hv-u-h5" className={cx("in", "num")} inputMode="decimal" placeholder="27" value={unitDraft.h5 ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, h5: e.target.value }))} /></label>}
+                  {(uCooling || uKind === "coil") && <label className={cx("field")} htmlFor="hv-u-refr"><span className={cx("lbl")}>Refrigerant</span><span className={cx("bp-sel", "hvsel")}><select id="hv-u-refr" className={cx("bp-sel-in", "sel")} value={unitDraft.refrigerant ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, refrigerant: e.target.value }))}><option value="">don&rsquo;t know yet</option><option value="R-454B">R-454B</option><option value="R-32">R-32</option><option value="R-410A">R-410A</option><option value="R-22">R-22</option></select></span></label>}
+                  {(uCooling || uKind === "furnace") && <label className={cx("field")} htmlFor="hv-u-stg"><span className={cx("lbl")}>Staging</span><span className={cx("bp-sel", "hvsel")}><select id="hv-u-stg" className={cx("bp-sel-in", "sel")} value={unitDraft.staging ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, staging: e.target.value }))}><option value="">don&rsquo;t know yet</option><option value="single">single stage</option><option value="two-stage">two stage</option><option value="variable">variable</option></select></span></label>}
+                  {uGasHeat && <label className={cx("field")} htmlFor="hv-u-nox"><span className={cx("lbl")}>NOx class (gas heat)</span><span className={cx("bp-sel", "hvsel")}><select id="hv-u-nox" className={cx("bp-sel-in", "sel")} value={unitDraft.nox ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, nox: e.target.value }))}><option value="">standard, 40 ng/J</option><option value="14">ultra-low, 14 ng/J (California districts)</option></select></span></label>}
+                  {uHeatPump && <label className={cx("field")} htmlFor="hv-u-cold"><span className={cx("lbl")}>Cold-climate rated</span><span className={cx("bp-sel", "hvsel")}><select id="hv-u-cold" className={cx("bp-sel-in", "sel")} value={unitDraft.coldClimate ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, coldClimate: e.target.value }))}><option value="">no</option><option value="yes">yes</option></select></span></label>}
                   <label className={cx("field")} htmlFor="hv-u-cost"><span className={cx("lbl")}>Your cost $</span><input id="hv-u-cost" className={cx("in", "num")} inputMode="decimal" placeholder="3200" value={unitDraft.cost ?? ""} onChange={(e) => setUnitDraft((u) => ({ ...u, cost: e.target.value }))} /></label>
                 </div>
                 <div className={cx("acts")}>
                   <button type="button" className={cx("btn", "btn-primary")} onClick={useTypedUnit}>Use this unit</button>
                   <button type="button" className={cx("btn", "btn-ghost")} onClick={() => void saveTypedUnit()}>Save it to my catalog</button>
-                  {(custom || pickId) && <button type="button" className={cx("btn", "btn-ghost")} onClick={() => { setCustom(null); setPickId(null); setSwapMsg("Back to the engine's pick."); }}>Back to the engine&rsquo;s pick</button>}
+                  {(custom || pickId) && <button type="button" className={cx("btn", "btn-ghost")} onClick={() => { setCustom(null); setPickId(null); setSwapMsg("Back to the recommended unit."); }}>Back to the recommended unit</button>}
                 </div>
                   </div>
                 </details>
@@ -2331,7 +2732,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
       {engine && ledger && lines && (
         <>
           <details className={cx("fold2", "fold2-title")}>
-            <summary><span className={cx("fold2-t")}>{title ?? ledger.title}</span><span className={cx("fold2-s")}>title · scope</span><span className={cx("st-edit")}>Edit</span></summary>
+            <summary><span className={cx("fold2-t")}>{title ?? ledger.title}</span><span className={cx("fold2-s")}>the proposal&rsquo;s title</span><span className={cx("st-edit")}>Edit title</span></summary>
             <div className={cx("fold2-b")}>
               <label className={cx("field")} htmlFor="hv-title">
                 <span className={cx("lbl")}>Title</span>
@@ -2340,6 +2741,19 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
               <div className={cx("note")} style={{ marginTop: 10 }}>{ledger.scope}</div>
             </div>
           </details>
+          {/* Edits a rebuild could not keep (the item under them changed): said, with the old lines one tap away. */}
+          {linesLost && (
+            <div className={cx("body")} style={{ paddingBottom: 0 }} data-lines-rebuilt>
+              <div className={cx("call", "warn")} role="status">
+                <span className={cx("stamp")}>rebuilt</span>
+                <span>
+                  The estimate was rebuilt after a change above — {linesLost.n === 1 ? "one of your line edits was" : `${linesLost.n} of your line edits were`} replaced, because the item on that line changed.{" "}
+                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} style={{ margin: "4px 6px 0 0" }} onClick={() => { setLines({ ...lines, materials: linesLost.materials, labor: linesLost.labor }); setLinesLost(null); }}>Undo</button>
+                  <button type="button" className={cx("link")} onClick={() => setLinesLost(null)}>Keep the new lines</button>
+                </span>
+              </div>
+            </div>
+          )}
           <LinesBlock title="Equipment & materials" rows={lines.materials} editing={editLine} onEdit={setEditLine} onChange={(rows) => setLines({ ...lines, materials: rows })} phone={phone} onAddPhone={() => setNewLineFor("materials")} />
           <LinesBlock title="Labor · permit · disposal" rows={lines.labor} editing={editLine} onEdit={setEditLine} onChange={(rows) => setLines({ ...lines, labor: rows })} phone={phone} onAddPhone={() => setNewLineFor("labor")} />
           {/* THE MENU LEARNS (2026-09-23): a service line priced away from the
@@ -2374,14 +2788,21 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
           <div className={cx("bo-total", "bo-total--acts")}>
             <span><span className={cx("kpi-lbl")}>Subtotal</span><span className={cx("bo-total-v")} style={{ marginLeft: 12 }}>{money2(subtotal)}</span></span>
             <span className={cx("head-acts")}>
-              <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : savedId ? "Saved · save again" : "Save"}</button>
-              <button type="button" className={cx("btn", "btn-primary", "btn-sm")} data-tour="hvac-convert" disabled={converting || !(lines.materials.length || lines.labor.length)} onClick={() => void convert()}>{converting ? "Converting…" : "Convert to proposal"}</button>
+              <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={saving} onClick={() => void save()}>{saveWord}</button>
+              {proposalId ? (
+                <>
+                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={converting || !(lines.materials.length || lines.labor.length)} onClick={() => void convert()}>{converting ? "Converting…" : "Make another proposal"}</button>
+                  <Link className={cx("btn", "btn-primary", "btn-sm")} data-tour="hvac-convert" href={`/dashboard/manual-blueprint?proposal=${proposalId}` as Route}>Open the proposal</Link>
+                </>
+              ) : (
+                <button type="button" className={cx("btn", "btn-primary", "btn-sm")} data-tour="hvac-convert" disabled={converting || !(lines.materials.length || lines.labor.length)} onClick={() => void convert()}>{converting ? "Converting…" : "Convert to proposal"}</button>
+              )}
             </span>
           </div>
           <details className={cx("how", "how-wide")}>
             <summary>How this is priced</summary>
             <div className={cx("how-b")}>
-              <p>From the shop&rsquo;s rate card: {catalog?.own ? "your catalog rows" : "rate-card defaults"} plus stock, labor by the task against its measure (per unit, per ln ft, per register), permit and disposal. A row with no shop cost is priced from the rate card&rsquo;s per-ton or per-BTU default at the tier&rsquo;s markup. The assumptions stay on the estimate and never print on the proposal.</p>
+              <p>From your prices: {catalog?.own ? "the units in your catalog" : "typical unit prices"} plus parts, labor by the task against its measure (per unit, per ln ft, per register), permit and disposal. A unit with no cost of yours is priced from the per-ton or per-BTU figure in your prices, at its tier&rsquo;s markup. The assumptions stay on the estimate and never print on the proposal.</p>
               <div className={cx("kpi-lbl")} style={{ margin: "12px 0 6px" }}>Assumptions on this estimate</div>
               <ul className={cx("assump-l")}>{ledger.assumptions.map((a) => <li key={a}>{a}</li>)}</ul>
             </div>
@@ -2392,15 +2813,15 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
               <span className={cx("kpi-lbl")}>Permit-grade report</span>
               <div className={cx("note")} style={{ marginTop: 6 }}>
                 {reportUrl
-                  ? <>ACCA-approved Manual J attached — <a className={cx("link")} href={reportUrl} target="_blank" rel="noreferrer">view the report</a>. The proposal carries one sentence saying so.</>
+                  ? <>Stamped Manual J attached — <a className={cx("link")} href={reportUrl} target="_blank" rel="noreferrer">view the report</a>. The proposal says so in one sentence.</>
                   : permit
-                    ? <>Cool Calc project <b>{permit.projectId}</b> created {dateShort(permit.requestedAt)}. Finish the envelope in Cool Calc, then pull the report here.</>
-                    : <>The load above is Manual J-based, estimating grade. For a permit that wants an ACCA-approved calc, {permitEnabled ? "request the Cool Calc report" : "paste the report link from the approved tool you use"}.</>}
+                    ? <>Your Manual J order was started in Cool Calc on {dateShort(permit.requestedAt)} (project <b>{permit.projectId}</b>). Finish the house details there, then pull the report here.</>
+                    : <>Need a stamped Manual J for the permit? {permitEnabled ? "Order one here or paste its link." : "Paste its link here."}</>}
               </div>
               {permitMsg && <div className={cx("mono")} style={{ marginTop: 6, textTransform: "none", letterSpacing: 0 }}>{permitMsg}</div>}
             </div>
             <div className={cx("permit-acts")}>
-              {!reportUrl && permitEnabled && !permit && <button type="button" className={cx("btn", "btn-primary", "btn-sm")} disabled={permitBusy} onClick={() => void requestPermit()}>{permitBusy ? "Requesting…" : "Request Cool Calc report"}</button>}
+              {!reportUrl && permitEnabled && !permit && <button type="button" className={cx("btn", "btn-primary", "btn-sm")} disabled={permitBusy} onClick={() => void requestPermit()}>{permitBusy ? "Ordering…" : "Order a Manual J (Cool Calc)"}</button>}
               {!reportUrl && permit && <button type="button" className={cx("btn", "btn-primary", "btn-sm")} disabled={permitBusy} onClick={() => void attachPermit()}>{permitBusy ? "Attaching…" : "Pull the report"}</button>}
               {!reportUrl && (
                 <span className={cx("permit-link")}>
@@ -2412,38 +2833,40 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
           </div>
 
           <details className={cx("panel")} onToggle={(e) => { if ((e.target as HTMLDetailsElement).open && !cardDraft) setCardDraft(card.card); }}>
-            <summary><svg className={cx("ic")}><use href="#i-gear" /></svg>Rate card<span className={cx("mono")}>{card.own ? "the shop's" : "defaults — edit once, it sticks"}</span><span className={cx("panel-go")}><span className={cx("st-edit", "go-open")}>Edit rates</span><span className={cx("st-edit", "go-close")}>Close</span><svg className={cx("ic", "fold2-c")}><use href="#i-chev" /></svg></span></summary>
+            <summary><svg className={cx("ic")}><use href="#i-gear" /></svg>Your prices (labor, markup, fees)<span className={cx("mono")}>{card.own ? "saved for your shop" : "typical prices until you change them"}</span><span className={cx("panel-go")}><span className={cx("st-edit", "go-open")}>Edit prices</span><span className={cx("st-edit", "go-close")}>Close</span><svg className={cx("ic", "fold2-c")}><use href="#i-chev" /></svg></span></summary>
             <div className={cx("panel-body")}>
               {cardDraft && (
                 <>
                   <div className={cx("grid-rc")}>
                     {([
-                      ["equipmentMarkupPct", "Equipment markup %"], ["materialsMarkupPct", "Materials markup %"], ["permitFee", "Permit $"], ["disposalFee", "Disposal $"], ["craneFee", "Crane $"], ["linesetFtDefault", "Line set ft default"],
+                      ["equipmentMarkupPct", "Equipment markup %"], ["materialsMarkupPct", "Materials markup %"], ["permitFee", "Permit $"], ["disposalFee", "Disposal $"], ["craneFee", "Crane $"], ["linesetFtDefault", "Line set length if not measured (ft)"],
                     ] as Array<[keyof HvacRateCard, string]>).map(([k, l]) => (
-                      <label key={k} className={cx("field")} htmlFor={`rc-${k}`}><span className={cx("lbl")}>{l}</span><input id={`rc-${k}`} className={cx("in", "num")} inputMode="decimal" value={String(cardDraft[k] as number)} onChange={(e) => setCardDraft({ ...cardDraft, [k]: Number(e.target.value) || 0 })} /></label>
+                      // NumCell keeps the text as typed, so "4.25" can be typed: the old box turned each keystroke
+                      // back into a number, dropped the dot and made it 425.
+                      <label key={k} className={cx("field")} htmlFor={`rc-${k}`}><span className={cx("lbl")}>{l}</span><NumCell id={`rc-${k}`} className={cx("in", "num")} value={cardDraft[k] as number} onCommit={(n) => setCardDraft({ ...cardDraft, [k]: n })} /></label>
                     ))}
                   </div>
-                  <div className={cx("fs-t")} style={{ marginTop: 14 }}><span className={cx("kpi-lbl")}>Equipment defaults</span><span className={cx("mono")}>used when a catalog row has no cost</span></div>
+                  <div className={cx("fs-t")} style={{ marginTop: 14 }}><span className={cx("kpi-lbl")}>Equipment prices</span><span className={cx("mono")}>used when a unit in your catalog has no cost</span></div>
                   <div className={cx("grid-rc")}>
                     {(Object.keys(cardDraft.equipmentDefaults) as Array<keyof HvacRateCard["equipmentDefaults"]>).map((k) => (
-                      <label key={k} className={cx("field")} htmlFor={`rc-eq-${k}`}><span className={cx("lbl")}>{k.replace(/([A-Z])/g, " $1").replace(/Per/, "/").toLowerCase()}</span><input id={`rc-eq-${k}`} className={cx("in", "num")} inputMode="decimal" value={String(cardDraft.equipmentDefaults[k])} onChange={(e) => setCardDraft({ ...cardDraft, equipmentDefaults: { ...cardDraft.equipmentDefaults, [k]: Number(e.target.value) || 0 } })} /></label>
+                      <label key={k} className={cx("field")} htmlFor={`rc-eq-${k}`}><span className={cx("lbl")}>{RATE_WORDS[`equipmentDefaults.${k}`] ?? k.replace(/([A-Z])/g, " $1").replace(/Per/, "/").toLowerCase()}</span><NumCell id={`rc-eq-${k}`} className={cx("in", "num")} value={cardDraft.equipmentDefaults[k]} onCommit={(n) => setCardDraft({ ...cardDraft, equipmentDefaults: { ...cardDraft.equipmentDefaults, [k]: n } })} /></label>
                     ))}
                   </div>
                   <div className={cx("fs-t")} style={{ marginTop: 14 }}><span className={cx("kpi-lbl")}>Labor by the task</span><span className={cx("mono")}>$ per each · per ln ft · per register · per lb</span></div>
                   <div className={cx("grid-rc")}>
                     {(Object.keys(cardDraft.labor) as Array<keyof HvacRateCard["labor"]>).map((k) => (
-                      <label key={k} className={cx("field")} htmlFor={`rc-l-${k}`}><span className={cx("lbl")}>{k.replace(/([A-Z])/g, " $1").replace(/Per Ft/, "/ ft").replace(/Per Register/, "/ register").replace(/Per Lb/, "/ lb").replace(/Each$/, "").toLowerCase()}</span><input id={`rc-l-${k}`} className={cx("in", "num")} inputMode="decimal" value={String(cardDraft.labor[k])} onChange={(e) => setCardDraft({ ...cardDraft, labor: { ...cardDraft.labor, [k]: Number(e.target.value) || 0 } })} /></label>
+                      <label key={k} className={cx("field")} htmlFor={`rc-l-${k}`}><span className={cx("lbl")}>{RATE_WORDS[`labor.${k}`] ?? k.replace(/([A-Z])/g, " $1").replace(/Per Ft/, "/ ft").replace(/Per Register/, "/ register").replace(/Per Lb/, "/ lb").replace(/Each$/, "").toLowerCase()}</span><NumCell id={`rc-l-${k}`} className={cx("in", "num")} value={cardDraft.labor[k]} onCommit={(n) => setCardDraft({ ...cardDraft, labor: { ...cardDraft.labor, [k]: n } })} /></label>
                     ))}
                   </div>
-                  <div className={cx("fs-t")} style={{ marginTop: 14 }}><span className={cx("kpi-lbl")}>Stock prices</span><span className={cx("mono")}>shop cost, before markup</span></div>
+                  <div className={cx("fs-t")} style={{ marginTop: 14 }}><span className={cx("kpi-lbl")}>Parts and materials</span><span className={cx("mono")}>your cost, before markup</span></div>
                   <div className={cx("grid-rc")}>
                     {(Object.keys(cardDraft.materials) as Array<keyof HvacRateCard["materials"]>).map((k) => (
-                      <label key={k} className={cx("field")} htmlFor={`rc-m-${k}`}><span className={cx("lbl")}>{k.replace(/([A-Z])/g, " $1").replace(/Per/, "/").toLowerCase()}</span><input id={`rc-m-${k}`} className={cx("in", "num")} inputMode="decimal" value={String(cardDraft.materials[k])} onChange={(e) => setCardDraft({ ...cardDraft, materials: { ...cardDraft.materials, [k]: Number(e.target.value) || 0 } })} /></label>
+                      <label key={k} className={cx("field")} htmlFor={`rc-m-${k}`}><span className={cx("lbl")}>{RATE_WORDS[`materials.${k}`] ?? k.replace(/([A-Z])/g, " $1").replace(/Per/, "/").toLowerCase()}</span><NumCell id={`rc-m-${k}`} className={cx("in", "num")} value={cardDraft.materials[k]} onCommit={(n) => setCardDraft({ ...cardDraft, materials: { ...cardDraft.materials, [k]: n } })} /></label>
                     ))}
                   </div>
                   <div className={cx("acts")}>
-                    <button type="button" className={cx("btn", "btn-primary")} onClick={() => void saveCard()}>Save rate card</button>
-                    <button type="button" className={cx("btn", "btn-ghost")} onClick={() => setCardDraft(DEFAULT_RATE_CARD)}>Reset to defaults</button>
+                    <button type="button" className={cx("btn", "btn-primary")} onClick={() => void saveCard()}>Save my prices</button>
+                    <button type="button" className={cx("btn", "btn-ghost")} onClick={() => setCardDraft(DEFAULT_RATE_CARD)}>Back to typical prices</button>
                     <span className={cx("acts-note")}>{cardMsg || "Saved for everyone in the shop"}</span>
                   </div>
                 </>
@@ -2452,34 +2875,44 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
           </details>
 
           <details className={cx("panel")}>
-            <summary><svg className={cx("ic")}><use href="#i-file" /></svg>Catalog<span className={cx("mono")}>{catalog?.own ? `${catalog.items.filter((c) => !c.offList).length} of ${catalog.items.length} rows on the pick list${catalog.state ? ` · checked for ${catalog.state}` : ""}${usStale ? " · update available" : ""}` : catalog?.source === "us" ? `built-in US list · ${catalog.items.length} models · import your CSV for your costs` : "starter ladder · import your CSV"}</span><span className={cx("panel-go")}><span className={cx("st-edit", "go-open")}>Manage</span><span className={cx("st-edit", "go-close")}>Close</span><svg className={cx("ic", "fold2-c")}><use href="#i-chev" /></svg></span></summary>
+            <summary><svg className={cx("ic")}><use href="#i-file" /></svg>Catalog<span className={cx("mono")}>{catalog?.own ? `${catalog.items.length} units · ${catalog.items.filter((c) => !c.offList).length} you sell${catalog.state ? ` · checked for ${catalog.state}` : ""}${usStale ? " · update available" : ""}` : catalog?.source === "us" ? `built-in US list · ${catalog.items.length} units · add your costs` : "sample units · add your own"}</span><span className={cx("panel-go")}><span className={cx("st-edit", "go-open")}>Manage</span><span className={cx("st-edit", "go-close")}>Close</span><svg className={cx("ic", "fold2-c")}><use href="#i-chev" /></svg></span></summary>
             <div className={cx("panel-body")}>
-              {usStale && <div className={cx("call", "warn")} style={{ marginBottom: 10 }}><span className={cx("stamp")}>update</span><span>Your catalog came from an older build of the US list: it is missing {usStale.missing} row{usStale.missing === 1 ? "" : "s"}{usStale.uln ? `, ${usStale.uln} of them ultra-low-NOx gas heat for California` : ""}{usStale.noNox ? ", and its gas rows carry no NOx class, so California districts rule them all out" : ""}. Press <b>Load the US catalog</b> to bring it up to date — your own rows and costs on other ids stay.</span></div>}
-              <div className={cx("note")}>Load the US list or import your own CSV — the engine picks from what is here, and your costs price the estimate.</div>
+              {/* The sentence names the button that is on the row below: "Add N new US units" when units are missing,
+                  "Update the US catalog" when only the NOx class is (it used to say "Load the US catalog", a button a
+                  shop with its own units never sees). Either way nothing of the shop's is deleted. */}
+              {usStale && <div className={cx("call", "warn")} style={{ marginBottom: 10 }}><span className={cx("stamp")}>update</span><span>Your catalog was made from an older US list: {usStale.missing ? <>it is missing {usStale.missing} unit{usStale.missing === 1 ? "" : "s"}{usStale.uln ? `, ${usStale.uln} of them ultra-low-NOx gas heat for California` : ""}{usStale.noNox ? ", and its gas units carry no NOx class, so California districts rule them all out" : ""}. Press <b>Add {usStale.missing} new US unit{usStale.missing === 1 ? "" : "s"}</b> to bring them in</> : <>its gas units carry no NOx class, so California districts rule them all out. Press <b>Update the US catalog</b> to bring it up to date</>} — your own units, your costs and your on/off choices stay.</span></div>}
+              <div className={cx("note")}>Load the US list or import your own file — the estimate picks from the units here, and your costs price it.</div>
               <details className={cx("how")}>
                 <summary>How the catalog works</summary>
-                <div className={cx("how-b")}><b>Load the US catalog</b> puts the most-sold American families on the pick list — Goodman, Carrier, Trane, Lennox, Rheem, Mitsubishi and the water-heater makers — as Good · Better · Best ladders with their published ratings. Download the CSV, put your costs in the <b>cost</b> column, delete what you don’t sell, and import it back with “Replace”. A hyphenated size (GLXT7C-036) is the family plus the nominal size — swap in your distributor’s exact model there. Or bring your own: one row per unit the shop installs. Columns: <b>{CATALOG_CSV_COLUMNS.join(", ")}</b> — kind, brand and model are required; a <b>cost</b> lets the ledger price from your number instead of the rate-card default; heat-pump rows want heat47/17/5 for the capacity curve. <a className={cx("link")} href={templateHref} download="jobflex-hvac-catalog-template.csv">Download the template</a>. An <b>AHRI</b> subscriber export or the <b>NEEP</b> cold-climate list (saved as CSV) imports as is — the columns are read by meaning and the import says which it used.</div>
+                <div className={cx("how-b")}><b>Load the US catalog</b> brings in the most-sold American brands — Goodman, Carrier, Trane, Lennox, Rheem, Mitsubishi and the water-heater makers — as Good · Better · Best units with their published ratings. Download the CSV, put your costs in the <b>cost</b> column, delete what you don’t sell, and import it back with “Replace my whole catalog with this file” ticked. A hyphenated size (GLXT7C-036) is the product line plus the nominal size — swap in your distributor’s exact model there. Or bring your own: one line per unit you install. Columns: <b>{CATALOG_CSV_COLUMNS.join(", ")}</b> — kind, brand and model are required; a <b>cost</b> lets the estimate price from your number instead of a typical figure; heat pumps want heat47/17/5 for the capacity chart. <a className={cx("link")} href={templateHref} download="jobflex-hvac-catalog-template.csv">Download the template</a>. An <b>AHRI</b> subscriber export or the <b>NEEP</b> cold-climate list (saved as CSV) imports as is — the columns are read by meaning and the import says which it used.</div>
               </details>
               <div className={cx("acts")}>
                 <a className={cx("btn", "btn-primary")} href="/dashboard/hvac-estimator/catalog"><svg className={cx("ic")}><use href="#i-box" /></svg>Manage catalog</a>
+                {/* No "Add 0 new US units": with nothing missing the row says so, and offers the update only when the
+                    gas units still lack their NOx class. */}
                 {catalog?.own
-                  ? (usStale ? <button type="button" className={cx("btn", "btn-ghost")} onClick={() => void onAddUsRows()}>Add {usStale.missing} new US rows</button> : null)
-                  : <button type="button" className={cx("btn", "btn-ghost")} onClick={() => void onLoadUs()}>Load the US catalog</button>}
+                  ? (usStale?.missing ? <button type="button" className={cx("btn", "btn-ghost")} disabled={/^Adding/.test(catMsg)} onClick={() => void onAddUsRows()}>Add {usStale.missing} new US unit{usStale.missing === 1 ? "" : "s"}</button> : usStale?.noNox ? <button type="button" className={cx("btn", "btn-ghost")} disabled={/^Loading/.test(catMsg)} onClick={() => void onLoadUs()}>{/^Loading/.test(catMsg) ? "Updating…" : "Update the US catalog"}</button> : null)
+                  : <button type="button" className={cx("btn", "btn-ghost")} disabled={/^Loading/.test(catMsg)} onClick={() => void onLoadUs()}>Load the US catalog</button>}
                 <label className={cx("btn", "btn-ghost")} htmlFor="hv-csv"><svg className={cx("ic")}><use href="#i-download" /></svg>Import CSV<input id="hv-csv" type="file" accept=".csv,text/csv" style={{ display: "none" }} onChange={(e) => void onCsv(e.target.files?.[0])} /></label>
-                <label className={cx("chk")} htmlFor="hv-replace" style={{ height: 38 }}><input id="hv-replace" type="checkbox" checked={replaceCat} onChange={(e) => setReplaceCat(e.target.checked)} /><span>Replace the current catalog</span></label>
+                {/* For the CSV import only, and off until ticked. */}
+                <label className={cx("chk")} htmlFor="hv-replace" style={{ height: 38 }}><input id="hv-replace" type="checkbox" checked={replaceCat} onChange={(e) => setReplaceCat(e.target.checked)} /><span>Replace my whole catalog with this file</span></label>
                 <button type="button" className={cx("btn", "btn-ghost")} onClick={onDownloadCatalog} disabled={!catalog}>Download CSV</button>
-                {catalog?.own && <button type="button" className={cx("btn", "btn-ghost")} onClick={() => void onClearCatalog()}>Clear</button>}
-                <span className={cx("acts-note")}>{catMsg}</span>
+                {/* Clearing deletes every unit and cost, so it asks first — on the page, since a browser dialog is blocked in some shells. */}
+                {catalog?.own && (clearSure
+                  ? <><button type="button" className={cx("btn", "btn-primary")} onClick={() => void onClearCatalog()}>Yes, clear my catalog</button><button type="button" className={cx("btn", "btn-ghost")} onClick={() => setClearSure(false)}>Keep it</button></>
+                  : <button type="button" className={cx("btn", "btn-ghost")} onClick={() => setClearSure(true)}>Clear</button>)}
+                <span className={cx("acts-note")}>{clearSure ? "This deletes every unit and cost in your catalog and goes back to the built-in US list." : catMsg}</span>
               </div>
+              {usComplete && <div className={cx("note")} data-us-complete>You already have every unit from the US list.</div>}
               {catalog && catalog.items.length > 0 && (() => {
                 const on = catalog.items.filter((c) => !c.offList).length;
                 const ruledOut = catalog.state ? offForState(catalog.items, catalog.state).length : 0;
                 return (
                   <div className={cx("note")} data-catalog-state>
-                    <b>{on} of {catalog.items.length}</b> on the pick list{on < catalog.items.length ? ` · ${catalog.items.length - on} turned off` : ""}.{" "}
+                    <b>{on} of {catalog.items.length}</b> units are ones you sell{on < catalog.items.length ? ` · ${catalog.items.length - on} turned off` : ""}.{" "}
                     {catalog.state
-                      ? <>Code check for <b>{stateName(catalog.state)}</b>: {ruledOut ? <>{ruledOut} row{ruledOut === 1 ? "" : "s"} the state rules out {ruledOut === 1 ? "is" : "are"} still on — <a className={cx("link")} href="/dashboard/hvac-estimator/catalog">set the list up</a>.</> : "nothing on the list is ruled out there."}</>
-                      : <>No state picked yet — <a className={cx("link")} href="/dashboard/hvac-estimator/catalog">open the catalog</a> to pick it and check every row against its code.</>}
+                      ? <>Code check for <b>{stateName(catalog.state)}</b>: {ruledOut ? <>{ruledOut} unit{ruledOut === 1 ? "" : "s"} the state does not allow {ruledOut === 1 ? "is" : "are"} still on — <a className={cx("link")} href="/dashboard/hvac-estimator/catalog">set the list up</a>.</> : "every unit you sell is allowed there."}</>
+                      : <>No state picked yet — <a className={cx("link")} href="/dashboard/hvac-estimator/catalog">open the catalog</a> to pick it and check every unit against its code.</>}
                   </div>
                 );
               })()}
@@ -2492,7 +2925,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                     .join(" · ")}
                   {" — "}
                   {Array.from(new Set(catalog.items.map((c) => c.brand))).sort().join(", ")}
-                  {catalog.items.some((c) => c.cost) ? "" : " · no shop costs yet: priced by tier"}
+                  {catalog.items.some((c) => c.cost) ? "" : " · none of your costs yet: priced by tier"}
                 </div>
               )}
             </div>
@@ -2552,17 +2985,20 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
                   <button type="button" className={cx("rrow-open")} onClick={() => (phone ? setRowSheet(r.id) : void reopen(r.id))} aria-label={`Open ${r.title || r.address}`}>
                     <span className={cx("rrow-a")}>{phone ? shortTitle(r) : r.title || r.address}</span>
                     <span className={cx("mono", "rrow-m")}>{phone ? shortMeta(r) : <>{r.address} · {dateShort(r.createdAt)} · {r.status}{r.jobKind ? ` · ${jobDef(r.jobKind).title.toLowerCase()}` : ""}{r.sizedTons ? ` · sized ${r.sizedTons} t` : ""}{r.permit === "attached" ? " · report attached" : r.permit === "requested" ? " · Cool Calc requested" : ""}</>}</span>
-                    {r.actual && <span className={cx("mono", "rrow-m")}>actual: {r.actual.tons ? `${r.actual.tons} t` : "—"} · {r.actual.price ? money(r.actual.price) : "—"}{r.actual.notes ? ` · ${r.actual.notes}` : ""}</span>}
+                    {r.actual && <span className={cx("mono", "rrow-m")}>you quoted: {r.actual.tons ? `${r.actual.tons} t` : "—"} · {r.actual.price ? money(r.actual.price) : "—"}{r.actual.notes ? ` · ${r.actual.notes}` : ""}</span>}
                     <span className={cx("rrow-v")}>{money(r.subtotal)}</span>
                   </button>
-                  <button type="button" className={cx("link", "rrow-act")} onClick={() => { setActualFor(actualFor === r.id ? null : r.id); setActualDraft({ tons: r.actual?.tons ? String(r.actual.tons) : "", price: r.actual?.price ? String(r.actual.price) : "", notes: r.actual?.notes ?? "" }); }}>{r.actual ? "Edit actual" : "Record actual"}</button>
+                  {/* Audit brief 03 (2026-11-30): an estimate that became a proposal opens it from here — the row itself
+                      still reopens the estimate for its technical review. */}
+                  {r.proposalId ? <Link className={cx("link", "rrow-act")} href={`/dashboard/manual-blueprint?proposal=${encodeURIComponent(r.proposalId)}` as Route} data-hvac-recent-proposal>Open the proposal</Link> : null}
+                  <button type="button" className={cx("link", "rrow-act")} onClick={() => { setActualFor(actualFor === r.id ? null : r.id); setActualDraft({ tons: r.actual?.tons ? String(r.actual.tons) : "", price: r.actual?.price ? String(r.actual.price) : "", notes: r.actual?.notes ?? "" }); }}>{r.actual ? "Edit what you quoted" : "What did you end up quoting?"}</button>
                 </div>
                 {actualFor === r.id && (
                   <div className={cx("actual")}>
-                    <label className={cx("field")} htmlFor={`act-t-${r.id}`}><span className={cx("lbl")}>Quoted / installed tons (total across all systems)</span><input id={`act-t-${r.id}`} className={cx("in", "num")} inputMode="decimal" value={actualDraft.tons} onChange={(e) => setActualDraft({ ...actualDraft, tons: e.target.value })} /></label>
-                    <label className={cx("field")} htmlFor={`act-p-${r.id}`}><span className={cx("lbl")}>Quoted price $</span><input id={`act-p-${r.id}`} className={cx("in", "num")} inputMode="decimal" value={actualDraft.price} onChange={(e) => setActualDraft({ ...actualDraft, price: e.target.value })} /></label>
+                    <label className={cx("field")} htmlFor={`act-t-${r.id}`}><span className={cx("lbl")}>Size you quoted (tons)</span><input id={`act-t-${r.id}`} className={cx("in", "num")} inputMode="decimal" value={actualDraft.tons} onChange={(e) => setActualDraft({ ...actualDraft, tons: e.target.value })} /></label>
+                    <label className={cx("field")} htmlFor={`act-p-${r.id}`}><span className={cx("lbl")}>Price you quoted ($)</span><input id={`act-p-${r.id}`} className={cx("in", "num")} inputMode="decimal" value={actualDraft.price} onChange={(e) => setActualDraft({ ...actualDraft, price: e.target.value })} /></label>
                     <label className={cx("field")} htmlFor={`act-n-${r.id}`}><span className={cx("lbl")}>Notes</span><input id={`act-n-${r.id}`} className={cx("in")} value={actualDraft.notes} placeholder="what changed and why" onChange={(e) => setActualDraft({ ...actualDraft, notes: e.target.value })} /></label>
-                    <button type="button" className={cx("btn", "btn-primary", "btn-sm")} onClick={() => void saveActual(r.id)}>Save actual</button>
+                    <button type="button" className={cx("btn", "btn-primary", "btn-sm")} onClick={() => void saveActual(r.id)}>Save</button>
                   </div>
                 )}
               </div>
@@ -2579,11 +3015,15 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [] }: { a
           <BlueprintSheet open onClose={() => setRowSheet(null)} title={shortTitle(r)} description={`${shortMeta(r)} · ${money(r.subtotal)}`}>
             <div className={cx("rs-acts")}>
               <button type="button" className="bps-btn bps-btn--primary" onClick={() => { setRowSheet(null); void reopen(r.id); }}>Reopen</button>
-              <button type="button" className="bps-btn bps-btn--ghost" onClick={() => { setRowSheet(null); setRecentOpen(true); setActualFor(r.id); setActualDraft({ tons: r.actual?.tons ? String(r.actual.tons) : "", price: r.actual?.price ? String(r.actual.price) : "", notes: r.actual?.notes ?? "" }); }}>{r.actual ? "Edit actual" : "Record actual"}</button>
+              {r.proposalId ? <Link className="bps-btn bps-btn--ghost" href={`/dashboard/manual-blueprint?proposal=${encodeURIComponent(r.proposalId)}` as Route} onClick={() => setRowSheet(null)} data-hvac-recent-proposal>Open the proposal</Link> : null}
+              <button type="button" className="bps-btn bps-btn--ghost" onClick={() => { setRowSheet(null); setRecentOpen(true); setActualFor(r.id); setActualDraft({ tons: r.actual?.tons ? String(r.actual.tons) : "", price: r.actual?.price ? String(r.actual.price) : "", notes: r.actual?.notes ?? "" }); }}>{r.actual ? "Edit what you quoted" : "What did you end up quoting?"}</button>
             </div>
           </BlueprintSheet>
         );
       })()}
+      {showCustomer && customer && model && (
+        <CustomerView cards={customer.cards} checked={customer.checked} address={model.address} onPick={(id) => setPickId(id)} onClose={() => setShowCustomer(false)} cx={cx} />
+      )}
     </>
   );
 }

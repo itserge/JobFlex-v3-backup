@@ -33,7 +33,7 @@ export function textingSteps(sms: SmsSettingsData) {
     ? { tone: "ok", line: C.numberApproved(approvedNumber), go: C.numberOpen }
     : !reg || reg.stage === "none"
       ? reg && !reg.paying
-        ? { tone: "todo", line: C.numberPaidOnly, go: C.numberOpen }
+        ? { tone: "todo", line: reg.blocked ?? C.numberPaidOnly, go: C.numberOpen }
         : reg?.assigned
           ? { tone: "todo", line: reg.assigned.registrable && !reg.assigned.jobflexOwn ? C.numberLentRegistrable(reg.assigned.number) : C.numberLent(reg.assigned.number), go: reg.assigned.registrable && !reg.assigned.jobflexOwn ? C.numberGoRegister : C.numberGoOwn }
           : { tone: "todo", line: C.numberNone, go: C.numberGo }

@@ -3,7 +3,12 @@
 import { GmailConnection } from "@/components/v3/settings-blueprint/panes/gmail-connection";
 import { ProcessorSubpane } from "@/components/v3/settings-blueprint/panes/processor-subpane";
 import { StaxSubpane } from "@/components/v3/settings-blueprint/panes/stax-subpane";
+import { FinancingSubpane } from "@/components/v3/settings-blueprint/panes/financing-subpane";
 import { MetaConnection } from "@/components/v3/settings-blueprint/meta-connection";
+import { RampConnection } from "@/components/v3/settings-blueprint/panes/ramp-connection";
+import { IntegrationSummaryCard } from "@/components/v3/settings-blueprint/panes/integration-summary";
+import { useSettingsPlace } from "@/components/v3/settings-blueprint/settings-place";
+import { QuickBooksConnection } from "@/components/v3/settings-blueprint/panes/quickbooks-connection";
 
 // SETTINGS · HANDHELD — /dashboard/settings on a phone, and the standalone
 // preview at /mobile-settings-v1.
@@ -58,7 +63,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 
 import { MobileNav } from "@/components/v3/mobile-shell/mobile-nav";
 import { logOutEverywhere } from "@/components/v3/blueprint-shell/sign-out";
-import { updateBusiness, updateNotificationPrefs, updateProfile } from "@/actions/accountSettings";
+import { signOut } from "next-auth/react";
+import { deleteMyAccount, updateBusiness, updateNotificationPrefs, updateProfile } from "@/actions/accountSettings";
 import {
   updatePaymentSettings,
 } from "@/actions/settings";
@@ -92,16 +98,20 @@ import {
   BUSINESS_LABELS,
   CONNECT_ACTION,
   CURRENCY_SELECT,
-  DEFAULT_RAIL,
-  DEFAULT_SUBTAB,
+  DELETE_ACCOUNT_CARD,
+  DELETE_ACCOUNT_MODAL,
+  DELETE_ACCOUNT_ROW,
+  deleteAccountConsequence,
+  deleteAccountDesc,
+  emailOnTheWay,
+  sameEmail,
   isVisibleSubTab,
   integrationSubTabs,
   DISCONNECT_ACTION,
   EMAIL_COLUMN_INDEX,
   EMAIL_UNAVAILABLE_TAG,
   EMAIL_UNAVAILABLE_TITLE,
-  INAPP_UNAVAILABLE_TAG,
-  INAPP_UNAVAILABLE_TITLE,
+  inAppOff,
   FEE_NOTE_KICKER,
   MANAGE_ACTION,
   NOTIFICATIONS_CARD,
@@ -156,6 +166,10 @@ import { FreeSwitchNotice, ManageSubscription } from "@/components/billing/FreeS
 import "./mobile-settings.css";
 import { isRefusal } from "@/lib/actionResult";
 import { CompanyPricingForm } from "@/components/v3/company-pricing/company-pricing-form";
+import { WebEstimatorForm } from "@/components/v3/web-estimator/web-estimator-form";
+import { SmartBookSettingsForm } from "@/components/v3/smartbook/smartbook-settings";
+import { AssistantSettings } from "@/components/v3/assistant/assistant-settings";
+import { ChangeEmailButton } from "@/components/v3/email-ribbon/email-ribbon";
 
 /* ══════════════════════════ small shared bits ══════════════════════════ */
 
@@ -440,6 +454,8 @@ function AccountPane({ data }: { data: SettingsData }) {
         <div className="mst-cardB">
           <Field label={PROFILE_LABELS.name} value={name} onChange={setName} />
           <Field label={PROFILE_LABELS.email} value={a.email} disabled />
+          {/* The address changes only through a code to the new one (owner, 2026-12-02 — actions/emailFix). */}
+          <ChangeEmailButton email={a.email} className="mst-btn mst-btn--ghost mst-secAct" />
           <Field label={PROFILE_LABELS.phone} value={phone} onChange={setPhone} inputMode="tel" />
         </div>
         <SaveBar onSave={() => updateProfile({ name, phone })} />
@@ -491,7 +507,122 @@ function AccountPane({ data }: { data: SettingsData }) {
           ))}
         </div>
       </section>
+
+      <DeleteAccountCard data={data} />
     </>
+  );
+}
+
+/**
+ * Delete account on a phone (2026-11-20, ticket EDEGDD). The desktop card was
+ * never carried over, so a phone had no way to do it at all. Same action, same
+ * words, same rule as the desktop modal — but the confirm step opens INSIDE the
+ * card (no centred dialog on a phone, and no sheet over the keyboard): one line
+ * of what happens, the field with the address written under it, and the red
+ * button that says what it waits for while it is grey.
+ */
+function DeleteAccountCard({ data }: { data: SettingsData }) {
+  const a = data.account;
+  const [open, setOpen] = useState(false);
+  const [confirm, setConfirm] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [err, setErr] = useState("");
+  const matches = sameEmail(confirm, a.email);
+  const wrong = confirm.trim() !== "" && !matches && !emailOnTheWay(confirm, a.email);
+
+  async function run() {
+    if (!matches || deleting) return;
+    setDeleting(true);
+    setErr("");
+    try {
+      const r = await deleteMyAccount({ confirmEmail: confirm.trim() });
+      if (isRefusal(r)) {
+        setErr(r.error);
+        setDeleting(false);
+        return;
+      }
+      await signOut({ callbackUrl: "/" });
+    } catch (e) {
+      setErr(actionError(e));
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <section className="mst-card" data-del="card">
+      <CardHeader card={DELETE_ACCOUNT_CARD} />
+      <div className="mst-cardB">
+        {!open ? (
+          <>
+            <span className="mst-rowD">{deleteAccountDesc(a.email, a.business.name)}</span>
+            <button
+              className="mst-btn mst-btn--ghost mst-btn--wide is-off"
+              type="button"
+              onClick={() => {
+                setConfirm("");
+                setErr("");
+                setOpen(true);
+              }}
+            >
+              {DELETE_ACCOUNT_ROW.action.label}
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="mst-del-what" data-del="what">
+              {deleteAccountConsequence(a)}
+            </div>
+            <label className="mst-fld">
+              <span className="mst-fldL">{DELETE_ACCOUNT_MODAL.inputLabel}</span>
+              <input
+                className="mst-in"
+                type="email"
+                name="confirm-account-email"
+                data-no-rescue
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                inputMode="email"
+                value={confirm}
+                placeholder={a.email}
+                disabled={deleting}
+                aria-invalid={wrong || undefined}
+                onChange={(e) => setConfirm(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void run();
+                }}
+              />
+            </label>
+            <span className="mst-rowD mst-del-email" data-del="email">
+              {DELETE_ACCOUNT_MODAL.emailIs} <b>{a.email}</b>
+            </span>
+            {wrong ? (
+              <span className="mst-saveMsg is-bad" data-del="mismatch">
+                {DELETE_ACCOUNT_MODAL.mismatch}
+              </span>
+            ) : null}
+            {err ? <span className="mst-saveMsg is-bad">{err}</span> : null}
+            <button
+              className="mst-btn mst-btn--danger mst-btn--wide"
+              type="button"
+              disabled={!matches || deleting}
+              data-del="confirm"
+              onClick={() => void run()}
+            >
+              {deleting ? "Deleting…" : DELETE_ACCOUNT_MODAL.confirmLabel}
+            </button>
+            {!matches ? (
+              <span className="mst-del-hint" data-del="waiting">
+                {DELETE_ACCOUNT_MODAL.waiting}
+              </span>
+            ) : null}
+            <button className="mst-btn mst-btn--ghost mst-btn--wide" type="button" disabled={deleting} onClick={() => setOpen(false)}>
+              {DELETE_ACCOUNT_MODAL.cancelLabel}
+            </button>
+          </>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -611,11 +742,6 @@ function PaymentsPane({
   const p = data.payments;
   const c = p.connections;
   const router = useRouter();
-  const oauth = notice?.stripe
-    ? { name: "Stripe", ...PROCESSOR_OAUTH_NOTICE[notice.stripe] }
-    : notice?.square
-      ? { name: "Square", ...PROCESSOR_OAUTH_NOTICE[notice.square] }
-      : null;
 
   const [currency, setCurrency] = useState<string>(currencyOptionFor(p.currency));
   const [depositPct, setDepositPct] = useState<string>(p.depositPct);
@@ -661,12 +787,6 @@ function PaymentsPane({
 
   return (
     <>
-      {oauth && oauth.title ? (
-        <div className="mst-note" role="status">
-          <span className={oauth.tone === "ok" ? "mst-noteK" : "mst-noteK is-warn"}>{`${oauth.name} — ${oauth.title}`}</span>
-          <span>{oauth.sub}</span>
-        </div>
-      ) : null}
       {/* ── Get paid ── */}
       <section className="mst-card">
         <CardHeader card={PROCESSORS_CARD} />
@@ -823,6 +943,13 @@ function PaymentsPane({
         <SaveBar onSave={() => saveBankTransferSettings({ enabled: bankOn, instructions: bankText })} />
       </section>
 
+      {/* ── Financing (Wisetack, 2026-10-28) — only once JobFlex lets the account in ── */}
+      {p.financing ? (
+        <section className="mst-card" id="financing">
+          <FinancingSubpane d={p.financing} mobile returned={notice?.financing === "back"} />
+        </section>
+      ) : null}
+
       {/* ── Defaults ── */}
       <section className="mst-card">
         <CardHeader card={PAYMENT_DEFAULTS_CARD} />
@@ -867,7 +994,7 @@ function PaymentsPane({
 
 /* ══════════════════════════════ BILLING ══════════════════════════════ */
 
-function BillingPane({ data }: { data: SettingsData }) {
+function BillingPane({ data, shown }: { data: SettingsData; shown: boolean }) {
   const b = data.billing;
   const [billingEmail, setBillingEmail] = useState(b.billingEmail);
 
@@ -890,9 +1017,9 @@ function BillingPane({ data }: { data: SettingsData }) {
               planName={b.planName}
               status={b.planBadge}
               view={b.manage}
-              offer={b.cancel}
               freeSwitch={b.freeSwitch}
               changeHref={b.subscriptionHref}
+              shown={shown}
             >
               {PLAN_PRIMARY_ACTION.icon ? <Ic name={PLAN_PRIMARY_ACTION.icon} /> : null}
               {PLAN_PRIMARY_ACTION.label}
@@ -928,7 +1055,7 @@ function BillingPane({ data }: { data: SettingsData }) {
       </section>
 
       {/* The way back (lib/freePlan) — the desktop pane's foot. The way out
-          is in the manage window only (owner, 2026-10-17). */}
+          is on the Subscription page only (owner, 2026-11-09). */}
       {b.freeSwitch ? (
         <FreeSwitchNotice planName={b.freeSwitch.planName} at={b.freeSwitch.at} canKeep={b.isOwner} className="mst-freeSwitch" />
       ) : null}
@@ -938,21 +1065,31 @@ function BillingPane({ data }: { data: SettingsData }) {
 
 /* ════════════════════════════ INTEGRATIONS ════════════════════════════ */
 
+/** The phone's first Integrations / Payments tab: the Get paid summary, bank transfer and the payment defaults. */
+const GET_PAID_TAB = { key: "getpaid", label: "Get paid" } as const;
+
 function IntegrationsPane({
   data,
   sub: wanted,
+  onSub,
   notice,
+  openPicker,
 }: {
   data: SettingsData;
   sub?: SubTabKey;
+  /** The person picked a sub-tab: the page writes it into the address (audit brief 10, SET-005). */
+  onSub?: (sub: SubTabKey) => void;
   notice?: OAuthNotice;
+  openPicker: (p: PickerSpec) => void;
 }) {
-  const { gmail, meta, stripe, square, connections } = data.integrations;
+  const { gmail, meta, ramp, quickbooks, stripe, square, connections } = data.integrations;
 
-  // Gmail joins the bar only for viewers it is switched on for, once
-  // connected, or while a dropped grant is waiting to be reconnected.
-  const tabs = integrationSubTabs({ gmail: !gmail.comingSoon || gmail.connected || Boolean(gmail.revokedAt) });
-  const [sub, setSub] = useState<SubTabKey>(isVisibleSubTab(wanted, tabs) ? (wanted as SubTabKey) : DEFAULT_SUBTAB);
+  // Payments joined Integrations on 2026-10-30 (owner): Get paid leads, then
+  // Gmail — only for viewers it is switched on for, once connected, or while a
+  // dropped grant is waiting to be reconnected — Meta, Ramp and the processors.
+  const tabs = [GET_PAID_TAB, ...integrationSubTabs({ gmail: !gmail.comingSoon || gmail.connected || Boolean(gmail.revokedAt), quickbooks: quickbooks.visible })];
+  const returnedFrom: SubTabKey = notice?.square ? "square" : notice?.stripe ? "stripe" : "getpaid";
+  const [sub, setSub] = useState<SubTabKey>(isVisibleSubTab(wanted, tabs) ? (wanted as SubTabKey) : returnedFrom);
   // The page can steer the subtab (Payments → Manage, or ?sub= after OAuth):
   // derive from the prop when it changes, without an effect.
   const [seenWanted, setSeenWanted] = useState(wanted);
@@ -961,9 +1098,21 @@ function IntegrationsPane({
     if (wanted) setSub(wanted);
   }
 
+  const oauth = notice?.stripe
+    ? { name: "Stripe", ...PROCESSOR_OAUTH_NOTICE[notice.stripe] }
+    : notice?.square
+      ? { name: "Square", ...PROCESSOR_OAUTH_NOTICE[notice.square] }
+      : null;
+
   return (
     <>
-      <div className="mst-subrail">
+      {oauth && oauth.title ? (
+        <div className="mst-note" role="status">
+          <span className={oauth.tone === "ok" ? "mst-noteK" : "mst-noteK is-warn"}>{`${oauth.name} — ${oauth.title}`}</span>
+          <span>{oauth.sub}</span>
+        </div>
+      ) : null}
+      <div className="mst-subrail" data-tour="payments:processors">
         <div className="mst-subrailIn">
           {tabs.map((t) => (
             <button
@@ -971,13 +1120,33 @@ function IntegrationsPane({
               className={t.key === sub ? "mst-subtab is-on" : "mst-subtab"}
               type="button"
               aria-pressed={t.key === sub}
-              onClick={() => setSub(t.key)}
+              onClick={() => {
+                setSub(t.key);
+                onSub?.(t.key);
+              }}
             >
               {t.label}
             </button>
           ))}
         </div>
       </div>
+
+      {/* ── Get paid — "Manage" on a processor row opens its tab ── */}
+      <div className={sub === "getpaid" ? "mst-subpane is-on" : "mst-subpane"}>
+        <PaymentsPane
+          data={data}
+          navigate={(_rail, next) => {
+            if (!next) return;
+            setSub(next);
+            onSub?.(next);
+          }}
+          openPicker={openPicker}
+          notice={notice}
+        />
+      </div>
+
+      {/* The provider at a glance (audit brief 10, SET-003) — the desk pane's card; nothing on Get paid. */}
+      <IntegrationSummaryCard sub={sub} data={data.integrations} />
 
       {/* ── Gmail ── */}
       <div className={sub === "gmail" ? "mst-subpane is-on" : "mst-subpane"}>
@@ -988,6 +1157,18 @@ function IntegrationsPane({
       <div className={sub === "meta" ? "mst-subpane is-on" : "mst-subpane"}>
         <MetaConnection data={meta} mobile />
       </div>
+
+      {/* ── Ramp cards ── */}
+      <div className={sub === "ramp" ? "mst-subpane is-on" : "mst-subpane"}>
+        <RampConnection data={ramp} mobile />
+      </div>
+
+      {/* ── QuickBooks (JobFlex staff only while the Intuit app is on its practice side) ── */}
+      {quickbooks.visible ? (
+        <div className={sub === "quickbooks" ? "mst-subpane is-on" : "mst-subpane"}>
+          <QuickBooksConnection data={quickbooks} mobile />
+        </div>
+      ) : null}
 
       {/* ── Stripe / Square ── */}
       <div className={sub === "stripe" ? "mst-subpane is-on" : "mst-subpane"}>
@@ -1161,8 +1342,8 @@ function NotificationsPane({ data }: { data: SettingsData }) {
                     ariaLabel={`${channel} — ${event.name}`}
                   />
                 ) : (
-                  <span className="mst-chipOff" key={channel} title={ci === 0 ? INAPP_UNAVAILABLE_TITLE : EMAIL_UNAVAILABLE_TITLE}>
-                    {ci === 0 ? INAPP_UNAVAILABLE_TAG : EMAIL_UNAVAILABLE_TAG}
+                  <span className="mst-chipOff" key={channel} title={ci === 0 ? inAppOff(PREF_EVENTS[ri].key).title : EMAIL_UNAVAILABLE_TITLE}>
+                    {ci === 0 ? inAppOff(PREF_EVENTS[ri].key).tag : EMAIL_UNAVAILABLE_TAG}
                   </span>
                 ),
               )}
@@ -1209,19 +1390,33 @@ function EstimatingPaneMobile() {
   );
 }
 
+/** Settings → Website estimators on the phone (2026-10-27): the same form as the desk pane. */
+function WebsitePaneMobile() {
+  const item = RAIL_ITEMS.find((r) => r.key === "website");
+  return (
+    <section className="mst-card" id="website">
+      <CardHeader card={{ title: "Your estimators on your website", sub: item?.sub ?? "" }} />
+      <div className="mst-cardB">
+        <WebEstimatorForm />
+      </div>
+    </section>
+  );
+}
+
 /* ═════════════════════════════ THE PAGE ═════════════════════════════ */
 
-const RAIL_KEYS = new Set<string>(RAIL_ITEMS.map((r) => r.key));
-const SUB_KEYS = new Set<string>(["gmail", "meta", "stripe", "square", "stax"]);
+const SUB_KEYS = new Set<string>(["getpaid", "gmail", "meta", "ramp", "quickbooks", "stripe", "square", "stax"]);
 
 const RAIL_ICON: Record<RailKey, IconName> = {
   account: "i-users",
-  payments: "i-card",
   billing: "i-receipt",
   integrations: "i-globe",
   notifications: "i-bell",
   desk: "i-phone",
   estimating: "i-hardhat",
+  website: "i-globe",
+  smartbook: "i-cal",
+  assistant: "i-phone",
 };
 
 export function MobileSettings({
@@ -1233,20 +1428,17 @@ export function MobileSettings({
   initialPane?: RailKey;
 }) {
   const params = useSearchParams();
-  const tabParam = params.get("tab");
-  const subParam = params.get("sub");
   const notice: OAuthNotice = {
     gmail: params.get("gmail") ?? undefined,
     stripe: params.get("stripe") ?? undefined,
     square: params.get("square") ?? undefined,
+    financing: params.get("financing") ?? undefined,
   };
 
-  const [active, setActive] = useState<RailKey>(
-    tabParam && RAIL_KEYS.has(tabParam) ? (tabParam as RailKey) : (initialPane ?? DEFAULT_RAIL),
-  );
-  const [sub, setSub] = useState<SubTabKey | undefined>(
-    subParam && SUB_KEYS.has(subParam) ? (subParam as SubTabKey) : undefined,
-  );
+  // A sub-tab (?sub=stripe|gmail|…) always means Integrations / Payments; ?tab=payments is its old name.
+  // …and the open section rides in the address, so Back from a page opened out of a section comes home to it, and a
+  // clean Settings visit still opens Account (audit brief 10, SET-005; settings-blueprint/settings-place).
+  const { active, sub, show } = useSettingsPlace(initialPane, SUB_KEYS);
   const [picker, setPicker] = useState<PickerSpec | null>(null);
 
   const [railOpen, setRailOpen] = useState(false);
@@ -1259,8 +1451,7 @@ export function MobileSettings({
   // whose inferred dependency (`setActive`) is absent from an empty dep list,
   // and a fresh identity per render costs nothing here.
   const navigate = (rail: RailKey, next?: SubTabKey) => {
-    setActive(rail);
-    if (next) setSub(next);
+    show(rail, next);
     // A jump made from inside a pane (Payments → "Manage" → Integrations) must
     // not leave the section dropdown standing open over the section it just
     // moved to. Closed here rather than in an effect on `active`: setState in
@@ -1415,7 +1606,7 @@ export function MobileSettings({
               // arrangement the option sheet uses.
               hidden={!railOpen}
             >
-              {RAIL_ITEMS.map((item) => (
+              {RAIL_ITEMS.filter((item) => (item.key !== "website" || data.website?.visible) && (item.key !== "assistant" || data.assistant?.visible)).map((item) => (
                 <button
                   key={item.key}
                   className={item.key === active ? "mst-swOpt is-on" : "mst-swOpt"}
@@ -1423,7 +1614,7 @@ export function MobileSettings({
                   role="option"
                   aria-selected={item.key === active}
                   onClick={() => {
-                    setActive(item.key);
+                    show(item.key);
                     setRailOpen(false);
                     scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
                   }}
@@ -1443,14 +1634,11 @@ export function MobileSettings({
             <div className={active === "account" ? "mst-pane is-on" : "mst-pane"}>
               <AccountPane data={data} />
             </div>
-            <div className={active === "payments" ? "mst-pane is-on" : "mst-pane"}>
-              <PaymentsPane data={data} navigate={navigate} openPicker={openPicker} notice={notice} />
-            </div>
             <div className={active === "billing" ? "mst-pane is-on" : "mst-pane"}>
-              <BillingPane data={data} />
+              <BillingPane data={data} shown={active === "billing"} />
             </div>
             <div className={active === "integrations" ? "mst-pane is-on" : "mst-pane"}>
-              <IntegrationsPane data={data} sub={sub} notice={notice} />
+              <IntegrationsPane data={data} sub={sub} onSub={(next) => show("integrations", next)} notice={notice} openPicker={openPicker} />
             </div>
             <div className={active === "notifications" ? "mst-pane is-on" : "mst-pane"}>
               <NotificationsPane data={data} />
@@ -1458,6 +1646,21 @@ export function MobileSettings({
             <div className={active === "estimating" ? "mst-pane is-on" : "mst-pane"}>
               <EstimatingPaneMobile />
             </div>
+            {data.website?.visible ? (
+              <div className={active === "website" ? "mst-pane is-on" : "mst-pane"}>
+                <WebsitePaneMobile />
+              </div>
+            ) : null}
+            {/* SmartBook (2026-10-31): the desk pane's own form, a phone's width. */}
+            <div className={active === "smartbook" ? "mst-pane is-on" : "mst-pane"} id="smartbook">
+              <SmartBookSettingsForm mobile onOpen={(where) => (where === "meta" ? navigate("integrations", "meta") : navigate("notifications"))} />
+            </div>
+            {/* The JobFlex Assistant (2026-11-04): the desk pane's own card, a phone's width. */}
+            {data.assistant?.visible ? (
+              <div className={active === "assistant" ? "mst-pane is-on" : "mst-pane"} id="assistant">
+                <AssistantSettings mobile />
+              </div>
+            ) : null}
           </div>
 
           {/* Log out — the last thing on the page, in every section. Same

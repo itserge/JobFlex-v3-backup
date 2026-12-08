@@ -1,7 +1,9 @@
 import "server-only";
-// MORE TRIAL DAYS — the reads and writes behind "Request a trial extension"
-// (Settings → Billing → Manage subscription → Cancel subscription → "Before
-// you go") and /admin/trial-requests. The rule and the words: lib/trialExtension.
+// MORE TRIAL DAYS — the reads and writes behind "Request extension" (the
+// Subscription page → Cancel subscription → "I didn't have enough time" →
+// screen C1, lib/cancelTree, since 2026-11-09) and /admin/trial-requests. The
+// rule and the words: lib/trialExtension. A request asked from the questions
+// keeps their B1 answer (answersJson) for the admin's card.
 //
 //   · ask   — an owner whose plan is on its trial, or whose trial ended at most
 //             14 days ago; one PENDING request per organization. The trial's
@@ -36,6 +38,14 @@ import { sessionsOf } from "@/lib/trialWatch";
 import { screenWords } from "@/lib/trialBoardRead";
 import { extendedTrialEnd, extensionBase, trialExtensionEligible, type TrialExtensionOffer } from "@/lib/trialExtension";
 import { subscriptionPeriodEndDate } from "@/lib/stripeCompat";
+import { BLOCKERS, TRY_TOOLS, type A1Answers } from "@/lib/cancelTree";
+
+/** B1 in words, for the admins' email when the owner wrote no note. */
+function a1Words(a: A1Answers): string {
+  const got = a.blockers.map((k) => (k === "other" && a.blockerOther ? a.blockerOther : (BLOCKERS.find((b) => b.key === k)?.label ?? k)));
+  const wants = a.tryFirst.map((k) => TRY_TOOLS.find((t) => t.key === k)?.short ?? k);
+  return [`In the way: ${got.join("; ")}.`, wants.length ? `Wants to try: ${wants.join(", ")}.` : null].filter(Boolean).join(" ");
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ENDED_STRIPE = new Set(["canceled", "incomplete_expired"]);
@@ -107,7 +117,7 @@ async function ownerOf(organizationId: string) {
 async function mail(to: string | string[], doc: Parameters<typeof import("@/lib/email/renderEmail").renderEmail>[0]) {
   const [{ renderEmail }, { sendEmail }] = await Promise.all([import("@/lib/email/renderEmail"), import("@/lib/sdk/resend")]);
   const { subject, html } = renderEmail(doc);
-  for (const address of Array.isArray(to) ? to : [to]) await sendEmail({ to: address, subject, html });
+  for (const address of Array.isArray(to) ? to : [to]) await sendEmail({ mailClass: "transactional", to: address, subject, html });
 }
 
 async function base() {
@@ -133,8 +143,9 @@ export type AskResult =
   | { ok: true; pending: true; days: number; at: string }
   | { ok: false; error: string };
 
-export async function askForTrialExtension(input: { organizationId: string; userId: string; days: number; note: string | null }): Promise<AskResult> {
+export async function askForTrialExtension(input: { organizationId: string; userId: string; days: number; note: string | null; answers?: A1Answers | null }): Promise<AskResult> {
   const { organizationId, userId, days, note } = input;
+  const answers = input.answers ?? null;
   const sub = await db.subscription.findUnique({ where: { organizationId } });
   if (!sub || sub.provider === "MANUAL" || !trialExtensionEligible(sub)) {
     return { ok: false, error: "A trial extension can be asked for during the trial, or within 14 days after it ends." };
@@ -146,7 +157,7 @@ export async function askForTrialExtension(input: { organizationId: string; user
   let row;
   try {
     row = await db.trialExtensionRequest.create({
-      data: { organizationId, userId, requestedDays: days, note, plan: sub.plan, trialStartedAt: dates.start, trialEndsAt: dates.end },
+      data: { organizationId, userId, requestedDays: days, note, plan: sub.plan, trialStartedAt: dates.start, trialEndsAt: dates.end, answersJson: answers ? JSON.stringify(answers) : null },
     });
   } catch (err) {
     logServerError("trial-extension.ask", err, { kind: "action", organizationId });
@@ -160,7 +171,7 @@ export async function askForTrialExtension(input: { organizationId: string; user
     if (to.length) {
       await mail(
         to,
-        buildTrialExtensionAsked({ orgName: owner.orgName, ownerEmail: owner.loginEmail ?? owner.email ?? "—", planName, trialEndsAt: dates.end, ended, days, note, href: `${root}/admin/trial-requests?request=${row.id}` }),
+        buildTrialExtensionAsked({ orgName: owner.orgName, ownerEmail: owner.loginEmail ?? owner.email ?? "—", planName, trialEndsAt: dates.end, ended, days, note: note ?? (answers ? a1Words(answers) : null), href: `${root}/admin/trial-requests?request=${row.id}` }),
       );
     } else {
       console.warn(`[trial-extension] request ${row.id} kept with nobody to email — set SUPPORT_NOTIFY_EMAIL or flag a platform admin.`);
@@ -168,7 +179,12 @@ export async function askForTrialExtension(input: { organizationId: string; user
   } catch (err) {
     console.warn("[trial-extension] the admins' email failed:", err);
   }
-  trackActivation("trial_extension_requested", organizationId, { requested_days: days, has_note: Boolean(note), trial_state: ended ? "ended" : "trialing" });
+  trackActivation("trial_extension_requested", organizationId, {
+    requested_days: days,
+    has_note: Boolean(note),
+    trial_state: ended ? "ended" : "trialing",
+    ...(answers ? { from: "cancel_flow", blockers: answers.blockers.join(","), try_first: answers.tryFirst.join(",") } : {}),
+  });
   refresh();
   return { ok: true, pending: false, id: row.id };
 }
@@ -301,15 +317,28 @@ export async function trialUsage(organizationId: string, period: { start: Date; 
 
 export type DecideResult = { ok: true; until?: string; localOnly?: boolean } | { ok: false; error: string };
 
-export async function approveTrialRequest(id: string, days: number, actor: { id: string }): Promise<DecideResult> {
-  const req = await db.trialExtensionRequest.findUnique({ where: { id } });
-  if (!req) return { ok: false, error: "That request is gone." };
-  if (req.status !== "PENDING") return { ok: false, error: `This request was already ${req.status.toLowerCase()}.` };
-  const organizationId = req.organizationId;
+// ── moving the trial's end (the approve below, and the admin's "Extend trial", lib/adminTrial) ────────────────────────
+
+export type TrialMoveResult = { ok: true; until: Date; localOnly: boolean; was: Date | null } | { ok: false; error: string };
+
+/**
+ * Moves the trial's end: N days past its base (lib/trialExtension extensionBase — the trial's end while it runs, the
+ * paid period's end for a plan already paying after its trial), or to a set date. STRIPE FIRST: the subscription's
+ * trial_end with proration none, then the mirror from Stripe's reply; a plan with no Stripe subscription gets the local
+ * date only (`localOnly`). A card-less trial's record keeps the same end. `check` sees the base and the new end before
+ * anything is written and refuses with a sentence; `trialingOnly` refuses a Stripe subscription that is not trialing.
+ */
+export async function moveTrialEnd(
+  organizationId: string,
+  to: { days: number } | { until: Date },
+  opts: { check?: (was: Date | null, until: Date) => string | null; trialingOnly?: boolean } = {},
+): Promise<TrialMoveResult> {
   const sub = await db.subscription.findUnique({ where: { organizationId } });
   if (!sub) return { ok: false, error: "The company has no subscription to extend." };
+  const target = (was: Date | null) => ("days" in to ? extendedTrialEnd(was, to.days) : to.until);
 
   let until: Date;
+  let was: Date | null;
   let localOnly = false;
   if (sub.provider === "STRIPE" && sub.externalSubId && isStripeEnabled()) {
     try {
@@ -318,17 +347,22 @@ export async function approveTrialRequest(id: string, days: number, actor: { id:
       if (ENDED_STRIPE.has(live.status)) {
         return { ok: false, error: "The Stripe subscription has ended — there is no trial to move. Grant a plan from Users & subscriptions instead." };
       }
+      if (opts.trialingOnly && live.status !== "trialing") {
+        return { ok: false, error: `The Stripe subscription is ${live.status}, not on a trial — nothing was changed.` };
+      }
       // A trial runs on from its end; a plan already paying after its trial
       // gets the days after the period it paid for (lib/trialExtension
       // extensionBase) — trial_end on an active subscription restarts the
       // cycle there, so starting at now would charge the paid days twice.
-      const base =
-        live.status === "trialing"
+      was =
+        (live.status === "trialing"
           ? live.trial_end && new Date(live.trial_end * 1000)
           : live.status === "active"
             ? subscriptionPeriodEndDate(live)
-            : null;
-      until = extendedTrialEnd(base || null, days);
+            : null) || null;
+      until = target(was);
+      const refused = opts.check?.(was, until);
+      if (refused) return { ok: false, error: refused };
       const updated = await stripe.subscriptions.update(sub.externalSubId, {
         trial_end: Math.floor(until.getTime() / 1000),
         proration_behavior: "none",
@@ -343,7 +377,10 @@ export async function approveTrialRequest(id: string, days: number, actor: { id:
     }
   } else {
     localOnly = true;
-    until = extendedTrialEnd(extensionBase(sub), days);
+    was = extensionBase(sub);
+    until = target(was);
+    const refused = opts.check?.(was, until);
+    if (refused) return { ok: false, error: refused };
     await db.subscription.update({
       where: { organizationId },
       data: { trialEndsAt: until, ...(sub.status === "TRIALING" ? { currentPeriodEnd: until } : {}) },
@@ -354,6 +391,20 @@ export async function approveTrialRequest(id: string, days: number, actor: { id:
   if (rec && (!sub.externalSubId || rec.subId === sub.externalSubId)) {
     await patchCardlessRecord(organizationId, { endsAt: until.toISOString() }).catch(() => null);
   }
+  return { ok: true, until, localOnly, was };
+}
+
+export async function approveTrialRequest(id: string, days: number, actor: { id: string }): Promise<DecideResult> {
+  const req = await db.trialExtensionRequest.findUnique({ where: { id } });
+  if (!req) return { ok: false, error: "That request is gone." };
+  if (req.status !== "PENDING") return { ok: false, error: `This request was already ${req.status.toLowerCase()}.` };
+  const organizationId = req.organizationId;
+  const sub = await db.subscription.findUnique({ where: { organizationId } });
+  if (!sub) return { ok: false, error: "The company has no subscription to extend." };
+
+  const moved = await moveTrialEnd(organizationId, { days });
+  if (!moved.ok) return moved;
+  const { until, localOnly } = moved;
 
   const done = await db.trialExtensionRequest.updateMany({
     where: { id, status: "PENDING" },

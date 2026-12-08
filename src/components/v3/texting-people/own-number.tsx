@@ -124,17 +124,20 @@ export function OwnNumber({ view, configured }: { view: SmsRegistrationView | nu
 
   const showDone = view.stage === "none" && !open && !view.legacy && !view.assigned?.house;
   const showGet = fresh && !open && !view.legacy;
+  // A number the company already holds for calls (the AI desk's one click, 2026-11-22), its texts not registered yet:
+  // the form registers this same number — no second one.
+  const held = view.stage === "none" && Boolean(view.number) && !view.legacy;
   const getButton = view.paying ? (
-    <button type="button" className="tk-btn tk-btn--primary" disabled={!configured || busy !== null} onClick={() => setOpen(true)} data-get-number>
-      {view.stage === "failed" ? C.resubmit : lent ? lent.button : C.get}
+    <button type="button" className="tk-btn tk-btn--primary" disabled={!configured || busy !== null} onClick={() => setOpen(true)} data-get-number data-tour="texting:get-number">
+      {view.stage === "failed" ? C.resubmit : lent ? lent.button : held ? C.registerThis : C.get}
     </button>
   ) : (
-    <p className="tk-note" data-sms-paid-only>{C.paidOnly}</p>
+    <p className="tk-note" data-sms-paid-only data-tour="texting:get-number">{view.blocked ?? C.paidOnly}</p>
   );
   // What went wrong, in one place: the stage's words, Twilio's reasons, the error.
   const trouble = view.stage === "rejected" || view.stage === "failed" || view.legacy;
   const showCheck = view.stage === "pending";
-  const showRelease = Boolean(view.number) && (view.stage !== "none" || view.legacy);
+  const showRelease = Boolean(view.number);
   const textsOn = view.stage === "approved" ? "1" : view.stage === "pending" ? "wait" : "0";
 
   return (
@@ -187,7 +190,7 @@ export function OwnNumber({ view, configured }: { view: SmsRegistrationView | nu
             <li data-use="texts" data-on={textsOn}>
               <i aria-hidden="true" />
               <b>{C.usesTexts}</b>
-              <span>{view.stage === "approved" ? C.textsOn : view.stage === "pending" ? C.textsPending : view.stage === "rejected" ? C.textsRejected : view.legacy ? C.textsLegacy : C.textsFailed}</span>
+              <span>{view.stage === "approved" ? C.textsOn : view.stage === "pending" ? C.textsPending : view.stage === "rejected" ? C.textsRejected : view.legacy ? C.textsLegacy : held ? C.textsNotRegistered : C.textsFailed}</span>
             </li>
           </ul>
           {/* Pending: the Texts line above already says it (and the page's status line the email alerts) — C.pending is
@@ -230,7 +233,7 @@ export function OwnNumber({ view, configured }: { view: SmsRegistrationView | nu
         <div className="tk-done" data-sms-done-for-you>
           <h3>{C.doneTitle}</h3>
           <ul>
-            {(lent && view.assigned?.registrable && !view.assigned.jobflexOwn ? [C.doneRegisters(view.assigned.number), ...C.done.slice(1)] : C.done).map((x) => (
+            {(lent && view.assigned?.registrable && !view.assigned.jobflexOwn ? [C.doneRegisters(view.assigned.number), ...C.done.slice(1)] : held && view.number ? [C.doneRegisters(view.number), ...C.done.slice(1)] : C.done).map((x) => (
               <li key={x}>{x}</li>
             ))}
           </ul>
@@ -324,7 +327,7 @@ export function OwnNumber({ view, configured }: { view: SmsRegistrationView | nu
               </p>
             ) : null}
             <div className="tk-acts">
-              <button type="submit" className="tk-btn tk-btn--primary" disabled={busy !== null || !configured || !view.bookingOn}>
+              <button type="submit" className="tk-btn tk-btn--primary" disabled={busy !== null || !configured || !view.bookingOn} data-tour="texting:register">
                 {busy === "submit" ? "Sending to Twilio…" : view.stage === "rejected" ? C.resubmit : C.submit}
               </button>
               {fresh ? (

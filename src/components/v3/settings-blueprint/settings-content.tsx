@@ -13,22 +13,20 @@
 //
 // The rail is React state. All five panes stay MOUNTED and are shown/hidden
 // by `.pane` / `.pane.on`, so field text survives a trip through another tab.
-// `?tab=payments` (and `&sub=stripe`) opens a rail/subtab on arrival — the
-// OAuth callbacks land here after connecting Stripe or Square — and a pane
-// can jump elsewhere through `navigate` (Payments → "Manage" → Integrations).
+// `?tab=integrations` (and `&sub=stripe`) opens a rail/subtab on arrival — the
+// OAuth callbacks land on the old `?tab=payments`, which opens Integrations /
+// Payments — and a pane can jump elsewhere through `navigate`.
 //
 // The donor's "Help center" page action is gone: it never led anywhere.
 
-import { useState } from "react";
 import type { ComponentType } from "react";
 import { useSearchParams } from "next/navigation";
+import { useSettingsPlace } from "./settings-place";
 
 import "./settings-global.css";
 import { SettingsSprite } from "./sprite";
 import {
-  DEFAULT_RAIL,
   PAGE_TITLE,
-  PAYMENT_SUB_KEYS,
   RAIL_ITEMS,
   RAIL_NEW_BADGE,
   type PaneProps,
@@ -37,26 +35,29 @@ import {
   type SubTabKey,
 } from "./settings-data";
 import { AccountPane } from "./panes/account-pane";
-import { PaymentsPane } from "./panes/payments-pane";
 import { BillingPane } from "./panes/billing-pane";
 import { IntegrationsPane } from "./panes/integrations-pane";
 import { NotificationsPane } from "./panes/notifications-pane";
 import { DeskPane } from "./panes/desk-pane";
 import { EstimatingPane } from "./panes/estimating-pane";
+import { WebsitePane } from "./panes/website-pane";
+import { SmartBookPane } from "./panes/smartbook-pane";
+import { AssistantPane } from "./panes/assistant-pane";
 
 const PANE_BODIES: Record<RailKey, ComponentType<PaneProps>> = {
   account: AccountPane,
-  payments: PaymentsPane,
   billing: BillingPane,
   integrations: IntegrationsPane,
   notifications: NotificationsPane,
   // Texting is its own page since 2026-10-16 (/dashboard/texting).
   desk: DeskPane,
   estimating: EstimatingPane,
+  website: WebsitePane,
+  smartbook: SmartBookPane,
+  assistant: AssistantPane,
 };
 
-const RAIL_KEYS = new Set<string>(RAIL_ITEMS.map((r) => r.key));
-const SUB_KEYS = new Set<string>(["gmail", "meta", "stripe", "square", "stax"]);
+const SUB_KEYS = new Set<string>(["getpaid", "gmail", "meta", "ramp", "quickbooks", "stripe", "square", "stax", "financing"]);
 
 export function SettingsContent({
   data,
@@ -69,33 +70,22 @@ export function SettingsContent({
   initialPane?: RailKey;
 }) {
   const params = useSearchParams();
-  const tabParam = params.get("tab");
-  const subParam = params.get("sub");
   const notice = {
     gmail: params.get("gmail") ?? undefined,
     stripe: params.get("stripe") ?? undefined,
     square: params.get("square") ?? undefined,
+    financing: params.get("financing") ?? undefined,
   };
-  // A processor sub-tab (?sub=stripe|square|stax) always means Payments now —
-  // older links still say ?tab=integrations (owner, 2026-09-26).
-  const payProvider = Boolean(subParam && PAYMENT_SUB_KEYS.has(subParam as SubTabKey));
-  const [active, setActive] = useState<RailKey>(
-    payProvider
-      ? "payments"
-      : tabParam && RAIL_KEYS.has(tabParam)
-        ? (tabParam as RailKey)
-        : (initialPane ?? DEFAULT_RAIL),
-  );
-  const [sub, setSub] = useState<SubTabKey | undefined>(
-    subParam && SUB_KEYS.has(subParam) ? (subParam as SubTabKey) : undefined,
-  );
+  // The open pane (and Integrations' sub-tab) rides in the address — ?tab= / ?sub= — so Back from a page opened out of
+  // a pane comes home to it (audit brief 10, SET-005; ./settings-place). A sub-tab always means Integrations / Payments.
+  const { active, sub, show } = useSettingsPlace(initialPane, SUB_KEYS);
 
   const navigate = (rail: RailKey, next?: SubTabKey) => {
-    setActive(next && PAYMENT_SUB_KEYS.has(next) ? "payments" : rail);
-    if (next) setSub(next);
+    show(rail, next);
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  const railItems = RAIL_ITEMS.filter((item) => (item.key !== "website" || data.website?.visible) && (item.key !== "assistant" || data.assistant?.visible));
   const activeLabel = RAIL_ITEMS.find((item) => item.key === active)?.label ?? PAGE_TITLE;
 
   return (
@@ -112,14 +102,14 @@ export function SettingsContent({
       <div className="set">
         <aside className="rail">
           <nav className="rail-nav">
-            {RAIL_ITEMS.map((item) => (
+            {railItems.map((item) => (
               <button
                 key={item.key}
                 className={`rail-a${item.key === active ? " on" : ""}`}
                 type="button"
                 data-p={item.key}
                 aria-current={item.key === active ? "true" : undefined}
-                onClick={() => setActive(item.key)}
+                onClick={() => show(item.key)}
               >
                 <svg className="ic">
                   <use href={`#${item.icon}`} />
@@ -133,7 +123,7 @@ export function SettingsContent({
         </aside>
 
         <div className="panes">
-          {RAIL_ITEMS.map((item) => {
+          {railItems.map((item) => {
             const PaneBody = PANE_BODIES[item.key];
             return (
               <div
@@ -145,7 +135,7 @@ export function SettingsContent({
                   <div className="pane-t">{item.label}</div>
                   {item.sub ? <div className="pane-s">{item.sub}</div> : null}
                 </div>
-                <PaneBody data={data} navigate={navigate} sub={sub} notice={notice} />
+                <PaneBody data={data} navigate={navigate} sub={sub} onSub={(next) => show("integrations", next)} notice={notice} shown={item.key === active} />
               </div>
             );
           })}

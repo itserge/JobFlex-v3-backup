@@ -7,7 +7,8 @@
 | qa-guard.check.js | qa/tests/smoke/ | live | the old harness's own safety net (local DB, QA identity, forbidden controls) |
 | signup-dropoff.check.ts | qa/tests/signup/ | live | живой — все импорты, маршруты и селекторы есть в src |
 | signup-watch.check.ts | qa/tests/signup/ | live | живой — все импорты, маршруты и селекторы есть в src |
-| signup-flow.check.ts | qa/tests/signup/ | live | landing → register → plan → Checkout hand-off, every industry; own build on :3312 |
+| signup-flow.check.ts | qa/tests/_archive/ | dead | drove the password sign-up, removed 2026-11-15 (owner: no password sign-up) |
+| signup-no-password.check.ts | qa/tests/signup/ | live | no password field on /auth/register under every switch combination; own build on :3318 |
 | signup-otp.check.ts | qa/tests/signup/ | live | passwordless sign-up, code squares, the return gate; own build on :3313 |
 | admin-subscription.check.ts | qa/tests/billing/ | live | fails while dev.db stripe:mode=test (its Stripe mock has no products.create) — known, 2026-10-06 |
 | editions.check.ts | qa/tests/billing/ | live | живой — все импорты, маршруты и селекторы есть в src |

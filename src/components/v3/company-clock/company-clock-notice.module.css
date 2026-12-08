@@ -1,0 +1,194 @@
+/* THE COMPANY'S CLOCK (2026-11-25) — shown on the AI desk page and over the calendar, on a desk screen and a phone.
+   The AI desk cards' frame (ai-desk.module.css .panel, desk-scheduled-calls.module.css .card): a 2px ink frame on the
+   sheet with the 3px offset shadow. The amber edge is the "something to decide" mark of the desk's own bars.
+   Tokens are the page's, with the fall-backs the desk cards use, so it reads the same in both editions. */
+.card {
+  --c-ink: var(--ink);
+  --c-muted: var(--muted, var(--ink-muted));
+  --c-line: var(--ink-line);
+  --c-sheet: var(--sheet, var(--paper-deep));
+  --c-blue: var(--blueprint, var(--accent));
+  --c-ok: var(--success-dark, var(--success, #3a7d44));
+  --c-warn: var(--warning-dark, var(--warning, var(--amber)));
+  --c-warn-soft: var(--warning-soft, color-mix(in srgb, var(--warning, var(--amber)) 8%, transparent));
+  --c-bad: var(--danger, var(--rose));
+  --c-r: var(--r-sm, 2px);
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  border: 2px solid var(--c-ink);
+  border-left: 6px solid var(--c-warn);
+  border-radius: var(--c-r);
+  background: var(--c-sheet);
+  box-shadow: 3px 3px 0 color-mix(in srgb, var(--c-ink) 6%, transparent);
+  color: var(--c-ink);
+  text-align: left;
+}
+/* Doubled class: the calendar's sheet resets every element's margin and padding (.bp * — one class, loaded later). */
+.card.card {
+  margin: 0 0 20px;
+  padding: 16px 20px;
+}
+.card *,
+.card *::before,
+.card *::after {
+  box-sizing: border-box;
+}
+.card .title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  line-height: 1.3;
+  text-transform: uppercase;
+}
+.card .text {
+  margin: 0;
+  max-width: 74ch;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.card .text b {
+  font-weight: 800;
+}
+.card .sub {
+  margin: 0;
+  max-width: 74ch;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--c-muted);
+}
+.card .sub a {
+  color: var(--c-blue);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+/* Doubled class: the desk sheet resets every button inside the page (.bp .content button). */
+.card.card .go,
+.card.card .keep {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1.5px solid var(--c-ink);
+  border-radius: var(--c-r);
+  background: transparent;
+  color: var(--c-ink);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  text-decoration: none;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.card.card .go {
+  background: var(--c-ink);
+  color: var(--c-sheet);
+}
+.card.card .go:disabled,
+.card.card .keep:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.card.card .go:focus-visible,
+.card.card .keep:focus-visible {
+  outline: 2px solid var(--c-blue);
+  outline-offset: 2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .card.card .keep:not(:disabled):hover {
+    background: var(--paper, transparent);
+  }
+  .card.card .go:not(:disabled):hover {
+    background: color-mix(in srgb, var(--c-ink) 86%, var(--c-sheet));
+  }
+}
+.card .list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border-top: 1.5px solid var(--c-line);
+  list-style: none;
+}
+.card .list li {
+  display: grid;
+  gap: 2px;
+  padding: 10px 0;
+  border-bottom: 1.5px solid var(--c-line);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.card .list b {
+  font-weight: 800;
+}
+.card .list span {
+  color: var(--c-muted);
+}
+.card .note {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+.card .noteOk {
+  color: var(--c-ok);
+}
+.card .noteErr {
+  color: var(--c-bad);
+}
+
+/* Whose clock the screen is on — said, not asked: one quiet line. */
+.info {
+  --c-muted: var(--muted, var(--ink-muted));
+  --c-line: var(--ink-line);
+  --c-blue: var(--blueprint, var(--accent));
+  border: 1.5px solid var(--c-line);
+  border-left: 4px solid var(--c-blue);
+  border-radius: var(--r-sm, 2px);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
+  text-align: left;
+}
+.info.info {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+}
+.info a {
+  color: var(--c-blue);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@media (max-width: 768px) {
+  .card.card {
+    margin-bottom: 16px;
+    padding: 14px 16px;
+  }
+  .acts {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .card.card .go,
+  .card.card .keep {
+    min-height: 44px;
+    width: 100%;
+    white-space: normal;
+    text-align: center;
+  }
+  .info a {
+    display: inline-block;
+    padding: 6px 0;
+  }
+}

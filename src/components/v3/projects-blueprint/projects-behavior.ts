@@ -11,12 +11,14 @@
 //   active-item indicator, the graph-paper parallax and press feedback on
 //   shell controls.
 
+import { createClient } from "@/actions/clients";
+import { buildAnswersFromStrings } from "@/lib/projectPhases/shared";
 import { createProject } from "@/actions/projects";
 import { closeMdl, openMdl, MDL_EXIT_MS } from "@/components/v3/blueprint-shell/mdl-motion";
 import { staggerIn } from "@/components/v3/blueprint-shell/list-motion";
 import { initDatePopovers } from "@/components/v3/shared/date-popover";
 import { STATUSES, type Project } from "./projects-data";
-import { money, moneyShort, projectFlags } from "./projects-data";
+import { money, moneyShort, progressOf, projectFlags } from "./projects-data";
 
 export type ProjectsContentOptions = {
   /** The org's real project book, read server-side in
@@ -24,6 +26,8 @@ export type ProjectsContentOptions = {
    *  fall back to, and an empty book renders the empty state rather than
    *  demo rows. */
   projects: Project[];
+  /** The workspace's kind (2026-11-09, lib/projectSpaces): New project makes one of these and does not ask. */
+  kind?: "REMODEL" | "NEW_BUILD" | "JOB";
 };
 
 /** `createProject` rejects with an Error whose message is written for the user
@@ -130,7 +134,8 @@ export function initProjectsContent(
     return s.toLowerCase().replace("_", " ");
   }
   function progress(p: Project) {
-    return p.jobCount > 0 ? Math.round((p.completedJobs / p.jobCount) * 100) : 0;
+    // The stages' % done when the project has stages (2026-11-05), else the jobs closed out.
+    return progressOf(p);
   }
   function rmOk() {
     return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -207,8 +212,11 @@ export function initProjectsContent(
       "</td>" +
       // status + flags
       '<td><span class="pstatus pjs--' + esc(p.status.toLowerCase()) + '">' + esc(statusLabel(p.status)) + "</span>" +
-      (flags.length
-        ? '<div class="pj-flags">' + flags.map((f) => '<span class="pj-flag pj-flag--' + f.kind + '" title="' + esc(f.text) + '">' + esc(f.text) + "</span>").join("") + "</div>"
+      (flags.length || p.kind === "NEW_BUILD"
+        ? '<div class="pj-flags">' +
+          (p.kind === "NEW_BUILD" ? '<span class="pj-flag pj-flag--kind" title="New construction">New build</span>' : "") +
+          flags.map((f) => '<span class="pj-flag pj-flag--' + f.kind + '" title="' + esc(f.text) + '">' + esc(f.text) + "</span>").join("") +
+          "</div>"
         : "") +
       "</td>" +
       // sold
@@ -227,11 +235,16 @@ export function initProjectsContent(
       "</div></td>" +
       // jobs
       '<td><div class="pj-jobs">' +
-      (p.jobCount > 0
-        ? '<b class="' + (done ? "done" : "") + '">' + p.completedJobs + " of " + p.jobCount + "</b><span>" +
-          (done ? "done" : (p.inProgressJobs ?? 0) > 0 ? (p.inProgressJobs ?? 0) + " in progress" : "scheduled") + "</span>" +
+      // With stages (2026-11-05) the cell is the project's own progress: % done and the stage it is on.
+      (p.done != null
+        ? '<b class="' + (done ? "done" : "") + '">' + p.done + '%</b><span title="' + esc(done ? "all stages done" : p.stageNow ? "done · on " + p.stageNow : "done") + '">' + esc(done ? "done" : (p.stageNow ?? "done")) + "</span>" +
           '<div class="pjc-track pj-track"><div class="pjc-fill' + (done ? " done" : "") + '" data-w="' + pct + '"></div></div>'
-        : '<b class="pj-zero">—</b><span>no jobs yet</span>') +
+        : p.jobCount > 0
+          ? '<b class="' + (done ? "done" : "") + '">' + p.completedJobs + " of " + p.jobCount + "</b><span>" +
+            // "0 of 3 scheduled" read as none of them on the calendar; the count is the jobs DONE (2026-11-04).
+            ((p.inProgressJobs ?? 0) > 0 && !done ? "done · " + (p.inProgressJobs ?? 0) + " in progress" : "done") + "</span>" +
+            '<div class="pjc-track pj-track"><div class="pjc-fill' + (done ? " done" : "") + '" data-w="' + pct + '"></div></div>'
+          : '<b class="pj-zero">—</b><span>no jobs yet</span>') +
       "</div></td>" +
       // window
       '<td class="pjc-window"><span class="pt-mono">' + (p.startsAt ? esc(p.startsAt) + (p.endsAt ? " → " + esc(p.endsAt) : "") : "—") + "</span></td>" +
@@ -260,11 +273,12 @@ export function initProjectsContent(
     put("pjKActive", String(active.length));
     put("pjKActiveSub", onHold ? onHold + " on hold" : projectsData.length + " in the book");
     put("pjKSold", money(sold));
-    put("pjKSoldSub", open > 0 ? moneyShort(open) + " still with clients" : "accepted, with approved changes");
+    put("pjKSoldSub", open > 0 ? moneyShort(open) + " still open · before tax" : "accepted, with approved changes · before tax");
     put("pjKSpent", money(spent));
     put("pjKSpentSub", budget > 0 ? Math.round((spent / budget) * 100) + "% of " + moneyShort(budget) + " budgeted" : "no budgets set yet");
     put("pjKAttn", String(attn.length));
-    put("pjKAttnSub", over ? over + " over budget" : attn.length ? "waiting or near the line" : "all clear");
+    const losing = projectsData.filter((p) => flagsOf(p).some((f) => f.kind === "loss")).length;
+    put("pjKAttnSub", over ? over + " over budget" : losing ? losing + " losing money" : attn.length ? "waiting or near the line" : "all clear");
     const attnVal = $("#pjKAttn");
     if (attnVal) attnVal.classList.toggle("pj-k--bad", over > 0);
   }
@@ -384,6 +398,17 @@ export function initProjectsContent(
     const inp = (sel: string) => root.querySelector<HTMLInputElement>(sel);
     const descEl = root.querySelector<HTMLTextAreaElement>("#pjfDesc");
     let draftStatus = STATUSES[0];
+    // The kind and the remodel's question (2026-11-07), painted like the status segment.
+    const homeKind = options.kind ?? "REMODEL";
+    let draftKind: string = homeKind;
+    let draftOccupied = false;
+    // In a workspace the kind is the workspace's: the question is not asked (2026-11-09).
+    if (options.kind) $("#pjfKind")?.closest<HTMLElement>(".fld")?.classList.add("is-hidden");
+    // A new build's start questions (part 4): the picks by question, as the buttons' values; unsaid = the usual.
+    let draftBuild: Record<string, string> = {};
+    // Who it is for and how the money is made (part 5): a new build for a client with one margin unless said.
+    let draftForWhom = "CLIENT";
+    let draftMode = "PROJECT_MARGIN";
     let restoreFocus: HTMLElement | null = null;
     let saving = false;
 
@@ -412,6 +437,14 @@ export function initProjectsContent(
 
     function markErr(on: boolean) {
       pjDlg!.querySelector<HTMLElement>('[data-fld="name"]')?.classList.toggle("is-err", on);
+      if (!on) pjDlg!.querySelector<HTMLElement>('[data-fld="client"]')?.classList.remove("is-err");
+    }
+
+    /** "+ New client…" opens the name and phone fields under the picker. */
+    function paintNewClient() {
+      const open = pjDlg!.querySelector<HTMLSelectElement>("#pjfClient")?.value === "__new";
+      $("#pjfNewClient")?.classList.toggle("is-hidden", !open);
+      return open;
     }
 
     /** The server action's own refusal text — the plan-limit message and the
@@ -446,8 +479,61 @@ export function initProjectsContent(
       });
     }
 
+    const KIND_HINT: Record<string, string> = {
+      REMODEL: "The house stands: a kitchen, a bath, an addition, a whole house.",
+      NEW_BUILD: "A lot, then a house: land, permits, foundation to the keys.",
+      JOB: "One trade, bigger than a visit: a deck, a roof, a fence, a new system.",
+    };
+    function paintKind() {
+      $$("#pjfKind .fseg-btn").forEach((b) => {
+        const on = b.dataset.v === draftKind;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+      const hint = $("#pjfKindHint");
+      if (hint) hint.textContent = KIND_HINT[draftKind] ?? "";
+      // The question is a remodel's.
+      $("#pjfOccupiedFld")?.classList.toggle("is-hidden", draftKind !== "REMODEL");
+      $$("#pjfOccupied .fseg-btn").forEach((b) => {
+        const on = (b.dataset.v === "yes") === draftOccupied;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+      // The lot's questions and the money are a new build's.
+      $("#pjfBuildFld")?.classList.toggle("is-hidden", draftKind !== "NEW_BUILD");
+      $("#pjfMoneyFld")?.classList.toggle("is-hidden", draftKind !== "NEW_BUILD");
+      $$("#pjfForWhom .fseg-btn").forEach((b) => {
+        const on = b.dataset.v === draftForWhom;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+      const whoHint = $("#pjfForWhomHint");
+      if (whoHint) whoHint.textContent = draftForWhom === "SELF" ? "A spec house, your own home, a flip: one budget from the land to the keys, no margin." : "The client has a budget; you earn a margin or a fee on the work.";
+      $("#pjfModeFld")?.classList.toggle("is-hidden", draftForWhom !== "CLIENT");
+      $("#pjfSaleFld")?.classList.toggle("is-hidden", draftForWhom !== "SELF");
+      $$("#pjfMode .fseg-btn").forEach((b) => {
+        const on = b.dataset.v === draftMode;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+      const marginLbl = $("#pjfMarginLbl");
+      if (marginLbl) marginLbl.textContent = draftMode === "COST_PLUS" ? "Fee, percent of cost" : "Margin, percent of cost";
+      $$("#pjfBuild [data-build]").forEach((g) => {
+        const key = g.dataset.build ?? "";
+        const v = draftBuild[key] ?? g.dataset.default ?? "";
+        g.querySelectorAll<HTMLElement>(".fseg-btn").forEach((b) => {
+          const on = b.dataset.v === v;
+          b.classList.toggle("on", on);
+          b.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+      });
+    }
+
     function openDlg() {
       restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      // Paint the kind's own questions before it shows: in a workspace the dialog opens on its kind, and only a
+      // remodel asks whether the client lives there (2026-11-09).
+      paintKind();
       openMdl(pjDlg!);
       // land on the first field, not on the dialog frame
       requestAnimationFrame(() => inp("#pjfName")?.focus());
@@ -465,8 +551,15 @@ export function initProjectsContent(
 
     function resetDlg() {
       pjForm!.reset();
+      paintNewClient();
       nameAuto = false;
       draftStatus = STATUSES[0];
+      draftKind = homeKind;
+      draftOccupied = false;
+      draftBuild = {};
+      draftForWhom = "CLIENT";
+      draftMode = "PROJECT_MARGIN";
+      paintKind();
       paintStatus();
       markErr(false);
       setDlgErr(null);
@@ -486,6 +579,11 @@ export function initProjectsContent(
       });
       on(clientSelEl, "change", () => {
         const opt = clientSelEl.selectedOptions[0];
+        if (paintNewClient()) {
+          // The new client's name names the project as they type it, as a picked one does.
+          requestAnimationFrame(() => inp("#pjfClientName")?.focus());
+          return;
+        }
         if (!clientSelEl.value || !opt) {
           if (nameAuto) {
             nameInput.value = "";
@@ -500,6 +598,14 @@ export function initProjectsContent(
         nameAuto = true;
         markErr(false);
       });
+      const newNameEl = inp("#pjfClientName");
+      if (newNameEl) {
+        on(newNameEl, "input", () => {
+          if (nameInput.value.trim() && !nameAuto) return;
+          nameInput.value = newNameEl.value.trim();
+          nameAuto = !!nameInput.value;
+        });
+      }
     }
 
     on(pjDlg, "click", (e) => {
@@ -513,6 +619,32 @@ export function initProjectsContent(
       if (seg) {
         draftStatus = seg.dataset.v || STATUSES[0];
         paintStatus();
+      }
+      const kindSeg = t.closest<HTMLElement>("#pjfKind .fseg-btn");
+      if (kindSeg) {
+        draftKind = kindSeg.dataset.v === "NEW_BUILD" || kindSeg.dataset.v === "JOB" ? kindSeg.dataset.v : "REMODEL";
+        paintKind();
+      }
+      const occSeg = t.closest<HTMLElement>("#pjfOccupied .fseg-btn");
+      if (occSeg) {
+        draftOccupied = occSeg.dataset.v === "yes";
+        paintKind();
+      }
+      const whoSeg = t.closest<HTMLElement>("#pjfForWhom .fseg-btn");
+      if (whoSeg) {
+        draftForWhom = whoSeg.dataset.v === "SELF" ? "SELF" : "CLIENT";
+        paintKind();
+      }
+      const modeSeg = t.closest<HTMLElement>("#pjfMode .fseg-btn");
+      if (modeSeg) {
+        draftMode = modeSeg.dataset.v || "PROJECT_MARGIN";
+        paintKind();
+      }
+      const buildSeg = t.closest<HTMLElement>("#pjfBuild .fseg-btn");
+      const buildGroup = buildSeg?.closest<HTMLElement>("[data-build]");
+      if (buildSeg && buildGroup?.dataset.build) {
+        draftBuild[buildGroup.dataset.build] = buildSeg.dataset.v ?? "";
+        paintKind();
       }
     });
 
@@ -564,15 +696,43 @@ export function initProjectsContent(
       const endRaw = (inp("#pjfEnd")?.value || "").trim();
       const description = (descEl?.value || "").trim() || null;
       const status = draftStatus;
+      const kind = draftKind;
+      const occupied = draftKind === "REMODEL" && draftOccupied;
+      // The lot's answers: the picks, the usual for the rest (lib/projectPhases reads them).
+      const build = draftKind === "NEW_BUILD" ? buildAnswersFromStrings(Object.fromEntries($$("#pjfBuild [data-build]").map((g) => [g.dataset.build ?? "", draftBuild[g.dataset.build ?? ""] ?? g.dataset.default ?? ""]))) : undefined;
+      // Who it is for and the money (part 5): a new build says; a remodel stays a client build with no mode (the Edit dialog changes it).
+      const numOf = (v: string | undefined) => {
+        const n = Number((v ?? "").replace(/[^\d.]/g, ""));
+        return (v ?? "").trim() && Number.isFinite(n) ? n : null;
+      };
+      const money = draftKind === "NEW_BUILD" ? { forWhom: draftForWhom, moneyMode: draftForWhom === "SELF" ? "NONE" : draftMode, marginPct: draftForWhom === "CLIENT" ? numOf(inp("#pjfMargin")?.value) : null, salePrice: draftForWhom === "SELF" ? numOf(inp("#pjfSale")?.value) : null } : {};
       const budget = Math.round(
         Number((inp("#pjfBudget")?.value || "").replace(/[^\d.]/g, "")) || 0,
       );
       const clientSel = pjDlg!.querySelector<HTMLSelectElement>("#pjfClient");
-      const clientId = clientSel?.value || null;
-      const clientName = clientSel && clientSel.value ? (clientSel.selectedOptions[0]?.textContent ?? "").split(" — ")[0] : null;
+      const making = clientSel?.value === "__new";
+      const newName = (inp("#pjfClientName")?.value || "").trim();
+      if (making && !newName) {
+        pjDlg!.querySelector<HTMLElement>('[data-fld="client"]')?.classList.add("is-err");
+        inp("#pjfClientName")?.focus();
+        return;
+      }
+      let clientId = making ? null : clientSel?.value || null;
+      const clientName = making ? newName : clientSel && clientSel.value ? (clientSel.selectedOptions[0]?.textContent ?? "").split(" — ")[0] : null;
 
       setBusy(true);
       try {
+        if (making) {
+          const made = await createClient({ name: newName, phone: (inp("#pjfClientPhone")?.value || "").trim() || undefined });
+          clientId = made.id;
+          // Keep it picked if the project itself is refused, so a second press does not make the client twice.
+          const opt = document.createElement("option");
+          opt.value = made.id;
+          opt.textContent = made.name;
+          clientSel!.insertBefore(opt, clientSel!.options[2] ?? null);
+          clientSel!.value = made.id;
+          paintNewClient();
+        }
         // The action's schema coerces the dates; "YYYY-MM-DD" is read as UTC
         // midnight, which is exactly what the page formats back for display.
         const res = await createProject({
@@ -583,9 +743,14 @@ export function initProjectsContent(
           endsAt: ISO_DATE.test(endRaw) ? endRaw : null,
           budget,
           clientId,
+          kind,
+          occupied,
+          build,
+          ...money,
         });
         projectsData.unshift({
           id: res.id,
+          kind,
           name,
           description,
           status,

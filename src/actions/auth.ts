@@ -14,6 +14,7 @@ import { requireOwner } from "@/lib/orgContext";
 import { isPlaceholderOrgName } from "@/lib/orgSetup";
 import { trackActivation } from "@/lib/activation-events";
 import { DISPOSABLE_EMAIL_MESSAGE, isDisposableEmail } from "@/lib/disposableEmail";
+import { timezoneFor } from "@/lib/usTimezone";
 
 // Public, unauthenticated auth actions: self-serve registration and the
 // forgot/reset-password flow. These run BEFORE the caller has a session, so they
@@ -103,6 +104,8 @@ export async function registerAccount(raw: unknown): Promise<{ ok: true }> {
           billingEmail: data.email,
           address: data.companyAddress || null,
           phone: data.companyPhone || null,
+          // The zone the address or the phone says (lib/usTimezone, 2026-11-07); the default otherwise.
+          timezone: timezoneFor({ address: data.companyAddress, phone: data.companyPhone }) ?? undefined,
           tradeTypesJson: JSON.stringify(data.tradeTypes ?? []),
           // Only meaningful alongside the "Other" chip; ignored otherwise so a
           // label cannot outlive the selection that justified it.
@@ -264,7 +267,10 @@ export async function requestPasswordReset(raw: unknown): Promise<{ ok: true }> 
   ]);
   if (!byIp.ok || !byEmail.ok) return { ok: true };
 
-  const user = await db.user.findUnique({ where: { email }, select: { id: true, name: true } });
+  const found = await db.user.findUnique({ where: { email }, select: { id: true, name: true } });
+  // An address held unproven (a sign-up by text, lib/emailProof) gets no reset link: it would sign that inbox in.
+  const { isEmailUnproven } = await import("@/lib/emailProof");
+  const user = found && !(await isEmailUnproven(found.id)) ? found : null;
   if (user) {
     // Invalidate any prior links for this email, then mint one fresh token.
     // Only the sha256 hash is stored; the raw token lives only in the email.
@@ -285,7 +291,7 @@ export async function requestPasswordReset(raw: unknown): Promise<{ ok: true }> 
       const link = `${await appBaseUrl()}/auth/reset?token=${rawToken}`;
       const { subject, html } = renderEmail(buildPasswordReset({ name: user.name, href: link }));
       // sendEmail retries transient provider failures internally (emailRetry.ts).
-      await sendEmail({ to: email, subject, html });
+      await sendEmail({ mailClass: "transactional", to: email, subject, html, kind: "password-reset" });
     } catch (err) {
       // SECURITY: never leak send failures to the caller — the response stays the
       // same generic { ok: true } whether or not the account exists, so this can't

@@ -13,9 +13,14 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { TOUR_SHOTS, tourSrc } from "./tour-shots";
-import { ALL_TRADE_SHOPS, HOURS_FACT, LEAD_PRICES, LEADER, MARKET_FACTS, type PitchSource } from "./pitch-facts";
+import { ALL_TRADE_SHOPS, FINANCING, HOURS_FACT, LEAD_PRICES, LEADER, MARKET_FACTS, type PitchSource } from "./pitch-facts";
 import { useSlides } from "./use-slides";
 import { useFullscreen } from "./use-fullscreen";
+import { countedAds, customersWords, type CustomerCost } from "@/lib/investorModel";
+import { CustomerCostChart, type CustomerCostWords } from "@/components/v3/admin-investors/customer-cost-chart";
+import { RecurringChart } from "@/components/v3/admin-investors/recurring-chart";
+import { recurringAhead, recurringStory, type RecurringInput } from "@/lib/investorRecurring";
+import rep from "@/components/v3/admin-investors/investor-report.module.css";
 import s from "./investor-deck.module.css";
 
 export interface PitchData {
@@ -30,8 +35,14 @@ export interface PitchData {
   unit: {
     spendCents: number; won: number; wonMrrCents: number; arrCents: number;
     costPerPayingCents: number | null; costPerSignupCents: number | null; paybackMonths: number | null;
+    /** What the cost of a customer and the payback are counted on: the signups whose trial is over (2026-11-02). */
+    matured: { through: string | null; spendCents: number; /** Paying today… */ won: number; wonMrrCents: number; /** …and paid, then left since: customers the cost counts too (2026-12-03). */ left?: number; offsetCents: number };
     expectedPayers: number | null; expectedMrrCents: number | null;
+    /** What a customer costs, from the first day (2026-11-02): the Figures page's chart and its words, and its today. */
+    cost: CustomerCost; costWords: CustomerCostWords; today: string;
   };
+  /** Recurring revenue — MRR and ARR (2026-11-02): the Figures page's own reading; null = not read. */
+  recurring: RecurringInput | null;
   leadPrice: { minCents: number; maxCents: number };
   deskPack: { minutes: number; cents: number };
   plans: Array<{ name: string; priceCents: number; yearlyPriceCents: number | null; trialDays: number; highlight: boolean; features: string[] }>;
@@ -94,6 +105,8 @@ function Dial({ id, label, value, min, max, step, show, onChange }: { id: string
 // The example shop and the example lead month — where the dials start. Examples, said so on the slide.
 const SHOP_START = { estimates: 5, perEstimate: 1.5, office: 4, hourly: 75 };
 const LEADS_START = { perMonth: 100, priceDollars: 50 };
+// The example financing month: financed jobs, their average size, JobFlex's share (the target, 2–3%).
+const FIN_START = { jobs: 40, avgDollars: 15_000, sharePct: 2.5 };
 
 type Slide = { id: string; kicker: string; tone?: "blue" | "ink"; body: ReactNode };
 
@@ -102,6 +115,7 @@ export function PitchDeck({ data, offer }: { data: PitchData; offer: ReactNode }
   const u = data.unit;
   const [shop, setShop] = useState(SHOP_START);
   const [leadMonth, setLeadMonth] = useState(LEADS_START);
+  const [finMonth, setFinMonth] = useState(FIN_START);
   // The plan the calculators and the market measure against: the one the catalogue marks, else the middle one.
   const plan = data.plans.find((p) => p.highlight) ?? data.plans[Math.floor(data.plans.length / 2)] ?? null;
 
@@ -279,7 +293,7 @@ export function PitchDeck({ data, offer }: { data: PitchData; offer: ReactNode }
     {
       const leadCents = leadMonth.perMonth * leadMonth.priceDollars * 100;
       out.push({
-        id: "model", kicker: "Business model · three ways JobFlex earns",
+        id: "model", kicker: "Business model · four ways JobFlex earns",
         body: (
           <div className={s.model}>
             <div className={s.modelCol}>
@@ -292,9 +306,10 @@ export function PitchDeck({ data, offer }: { data: PitchData; offer: ReactNode }
                 ))}
               </div>
               <div className={s.modelHead}><i>2</i><b>AI desk minutes</b><span>Plans include minutes; more come in packs of {n(data.deskPack.minutes)} for {price(data.deskPack.cents)}.</span></div>
+              <div className={s.modelHead}><i>3</i><b>Financing share</b><span>Clients pay for the whole project over time through a lending partner; JobFlex earns a share of every financed job — {FINANCING.shareLowPct}–{FINANCING.shareHighPct}%, our target for the partnership. Built; next slide.</span></div>
             </div>
             <div className={s.modelCol}>
-              <div className={s.modelHead}><i>3</i><b>Paid homeowner leads</b><span>Built: a lead is charged to the shop&apos;s card on Accept, at the price JobFlex sets for it ({dollars(data.leadPrice.minCents)}–{dollars(data.leadPrice.maxCents)}). Not open to homeowners yet.</span></div>
+              <div className={s.modelHead}><i>4</i><b>Paid homeowner leads</b><span>Built: a lead is charged to the shop&apos;s card on Accept, at the price JobFlex sets for it ({dollars(data.leadPrice.minCents)}–{dollars(data.leadPrice.maxCents)}). Not open to homeowners yet.</span></div>
               <table className={s.leadPrices}>
                 <tbody>
                   {LEAD_PRICES.map((x) => <tr key={x.name}><th scope="row">{x.name}</th><td><b>{x.price}</b><span>{x.how}</span></td></tr>)}
@@ -308,6 +323,47 @@ export function PitchDeck({ data, offer }: { data: PitchData; offer: ReactNode }
               </div>
               <Sources list={LEAD_PRICES.map((x) => x.source)} />
             </div>
+          </div>
+        ),
+      });
+    }
+
+    {
+      // FINANCING (owner, 2026-10-28: "a source of income additional from financing … from 2 to 3% from the financial
+      // institution partnership"). Built in the product, switched on with the partner agreement — not signed yet, said so.
+      const finCents = finMonth.jobs * finMonth.avgDollars * 100 * (finMonth.sharePct / 100);
+      const roof = 2_000_000;
+      out.push({
+        id: "financing", kicker: "Business model · financing — built, launching with a lending partner",
+        body: (
+          <div className={s.leadSlide}>
+            <div>
+              <h2 className={s.title}>Clients pay over time. Contractors are paid in full. JobFlex earns a share.</h2>
+              <ol className={s.market2}>
+                <li><i>Contractor</i><b>Approved once, inside JobFlex</b><span>Settings → Integrations / Payments → Financing: the application arrives filled in with what JobFlex knows; the lender approves the business once.</span></li>
+                <li><i>Client</i><b>&ldquo;Pay over time&rdquo; on the proposal</b><span>On their phone, the amount filled in; checking the rate doesn&apos;t touch their credit score. Jobs from {dollars(FINANCING.jobMinCents)} to {dollars(FINANCING.jobMaxCents)}.</span></li>
+                <li><i>JobFlex</i><b>Paid on every financed job</b><span>The contractor is paid in full 1–3 business days after the job; the lender carries the loan — JobFlex never lends. The lender pays its software partners a share: our target is {FINANCING.shareLowPct}–{FINANCING.shareHighPct}% of each financed job.</span></li>
+              </ol>
+            </div>
+            <div className={s.leadCalc}>
+              <Dial id="fin-jobs" label="Financed jobs a month" value={finMonth.jobs} min={5} max={2000} step={5} show={(v) => n(v)} onChange={(v) => setFinMonth((x) => ({ ...x, jobs: v }))} />
+              <Dial id="fin-avg" label="Average financed job" value={finMonth.avgDollars} min={2000} max={65000} step={1000} show={(v) => `$${n(v)}`} onChange={(v) => setFinMonth((x) => ({ ...x, avgDollars: v }))} />
+              <Dial id="fin-share" label="JobFlex share" value={finMonth.sharePct} min={FINANCING.shareLowPct} max={FINANCING.shareHighPct} step={0.25} show={(v) => `${v}%`} onChange={(v) => setFinMonth((x) => ({ ...x, sharePct: v }))} />
+              <p className={s.leadSum} aria-live="polite"><b data-calc="fin-month">{dollars(finCents)}</b> a month · <b>{compact(finCents * 12)}</b> a year <span>— an example to move, not a forecast</span></p>
+              <p className={s.leadSum}>One {dollars(roof)} roof, financed: <b>{dollars(roof * FINANCING.shareLowPct / 100)}–{dollars(roof * FINANCING.shareHighPct / 100)}</b> to JobFlex.</p>
+            </div>
+            <div className={s.leadReady} data-financing="built">
+              <b>Built — switched on with the partner agreement</b>
+              <ul>
+                <li>Apply and get approved in Settings</li>
+                <li>A switch on every proposal</li>
+                <li>Pay over time on the client&apos;s page</li>
+                <li>Payouts land as payments</li>
+                <li>The AI desk says &ldquo;yes, we finance&rdquo;</li>
+                <li>Built for Wisetack, the lender in Jobber and Housecall Pro — agreement not signed yet; the share is our target</li>
+              </ul>
+            </div>
+            <div style={{ gridColumn: "1 / -1" }}><Sources list={FINANCING.sources} /></div>
           </div>
         ),
       });
@@ -359,7 +415,7 @@ export function PitchDeck({ data, offer }: { data: PitchData; offer: ReactNode }
           <div className={s.kpis}>
             <div data-kpi="day"><b>Day {n(data.launch.day)}</b><span>since JobFlex launched · {longDate(data.launch.date)}</span></div>
             <div data-kpi="signed-up"><b>{n(t.signups)}</b><span>signed up with a card since {longDate(t.since)}</span></div>
-            <div data-kpi="paying"><b>{n(t.paying)}</b><span>paying · {dollars(t.payingMrrCents)}/mo</span></div>
+            <div data-kpi="paying"><b>{n(t.paying)}</b><span>paying · {dollars(t.payingMrrCents)} {data.recurring ? "MRR" : "a month"}</span></div>
             <div data-kpi="rate"><b>{t.ratePct === null ? "—" : `${t.ratePct}%`}</b><span>{t.ratePct === null ? "trial to paid · no trial has ended yet" : `trial to paid · ${t.ratePaid} of ${t.rateEnded} ended trials${t.rateLowPct !== null && t.rateHighPct !== null ? ` · 90% range ${t.rateLowPct}–${t.rateHighPct}%` : ""}`}</span></div>
             <div data-kpi="trials"><b>{n(t.trialsNow)}</b><span>on trial now</span></div>
             <div data-kpi="collected"><b>{t.collected.read ? dollars(t.collected.cents) : "—"}</b><span>{t.collected.read ? `collected so far · Stripe, ${t.collected.invoices} ${t.collected.invoices === 1 ? "payment" : "payments"}` : "collected · Stripe not read"}</span></div>
@@ -369,20 +425,52 @@ export function PitchDeck({ data, offer }: { data: PitchData; offer: ReactNode }
       ),
     });
 
+    // RECURRING REVENUE — MRR AND ARR (owner, 2026-11-02): the Figures page's chart, slim — the words under it.
+    const rec = data.recurring;
+    if (rec) {
+      const words = recurringStory(rec, recurringAhead(rec));
+      out.push({
+        id: "recurring", kicker: "Traction · recurring revenue, MRR and ARR",
+        body: (
+          <div>
+            <h2 className={s.title}>What JobFlex bills — and where today&apos;s pace takes it</h2>
+            <div className={rep.rep}>
+              <RecurringChart input={rec} compact />
+            </div>
+            <p className={s.note}>{[words.now, words.yearlyBrief, words.ahead].filter(Boolean).join(" ")}</p>
+          </div>
+        ),
+      });
+    }
+
     out.push({
       id: "unit", kicker: "Unit economics · measured, not modeled",
       body: (
         <div>
           <h2 className={s.title}>What a customer costs, and how fast it comes back</h2>
           <div className={s.kpis}>
-            <div data-kpi="cost-per-paying"><b>{money(u.costPerPayingCents)}</b><span>{u.won > 0 ? `ad spend per paying customer · ${dollars(u.spendCents)} ÷ ${n(u.won)}` : "ad spend per paying customer · none paying yet"}</span></div>
-            <div data-kpi="payback"><b>{u.paybackMonths === null ? "—" : `${Math.round(u.paybackMonths * 10) / 10} mo`}</b><span>{u.wonMrrCents > 0 ? `to earn the spend back · at those customers' ${dollars(u.wonMrrCents)} a month` : "to earn the spend back · once a customer pays"}</span></div>
-            <div data-kpi="arr"><b>{dollars(u.arrCents)}</b><span>a year, at today&apos;s paying customers</span></div>
+            <div data-kpi="cost-per-paying"><b>{money(u.costPerPayingCents)}</b><span>{u.matured.through === null ? "ad spend per customer · once the first trials are over" : u.matured.won + (u.matured.left ?? 0) > 0 ? `ad spend per customer · ${countedAds(u.matured.spendCents, u.matured.offsetCents)} ÷ ${customersWords(u.matured.won, u.matured.left ?? 0)} · the ads up to ${longDate(u.matured.through)}, whose trials are over` : "ad spend per customer · none yet from the trials that are over"}</span></div>
+            <div data-kpi="payback"><b>{u.paybackMonths === null ? "—" : `${Math.round(u.paybackMonths * 10) / 10} mo`}</b><span>{u.matured.wonMrrCents > 0 ? ((u.matured.left ?? 0) > 0 ? `to earn the spend back · at the ${dollars(u.matured.wonMrrCents)} a month the ones paying today bring` : `to earn the spend back · at those customers' ${dollars(u.matured.wonMrrCents)} a month`) : "to earn the spend back · once a customer pays"}</span></div>
+            <div data-kpi="arr"><b>{dollars(u.arrCents)}</b><span>{data.recurring ? "ARR · what Stripe bills, × 12" : "a year, at today's paying customers"}</span></div>
             <div data-kpi="per-signup"><b>{money(u.costPerSignupCents)}</b><span>ad spend per sign-up with a card</span></div>
             <div data-kpi="expected"><b>{u.expectedPayers === null ? "—" : `≈${n(Math.round(u.expectedPayers))}`}</b><span>{u.expectedPayers === null ? "of the running trials will pay · once a trial has ended" : `of the running trials will pay at the measured rate${u.expectedMrrCents ? ` · +${dollars(u.expectedMrrCents)}/mo` : ""}`}</span></div>
             <div data-kpi="spend"><b>{dollars(u.spendCents)}</b><span>spent on ads since {longDate(t.since)}</span></div>
           </div>
           <p className={s.note}>Read live from the ad accounts, Stripe and the sign-ups — the Figures page shows the month-by-month curve.</p>
+        </div>
+      ),
+    });
+
+    // WHAT A CUSTOMER COSTS, FROM THE FIRST DAY (owner, 2026-11-02): the Figures page's chart, slim — the words under it.
+    out.push({
+      id: "customer-cost", kicker: "Unit economics · what a customer costs, from the first day",
+      body: (
+        <div>
+          <h2 className={s.title}>What a customer costs — and where today&apos;s pace takes it</h2>
+          <div className={rep.rep}>
+            <CustomerCostChart cost={u.cost} story={u.costWords} today={u.today} ratePct={t.ratePct} compact />
+          </div>
+          <p className={s.note}>{[u.costWords.now, u.costWords.paidBack].filter(Boolean).join(" ")}</p>
         </div>
       ),
     });
@@ -395,7 +483,7 @@ export function PitchDeck({ data, offer }: { data: PitchData; offer: ReactNode }
           <div className={s.judge}>
             {[
               ["Do trials turn into customers?", t.ratePct === null ? "No trial has ended yet" : `${t.ratePct}% — ${t.ratePaid} of ${t.rateEnded} ended trials`, t.rateLowPct !== null && t.rateHighPct !== null ? `The 90% range is ${t.rateLowPct}–${t.rateHighPct}%; it narrows with every trial that ends.` : "Measured as each trial ends."],
-              ["Does the ad money come back?", u.paybackMonths === null ? "Not yet measured" : `${money(u.costPerPayingCents)} a customer, back in ${Math.round(u.paybackMonths * 10) / 10} months`, "Spend ÷ the paying customers the ads brought, then months of their plan to repay it."],
+              ["Does the ad money come back?", u.paybackMonths === null ? "Not yet measured" : `${money(u.costPerPayingCents)} a customer, back in ${Math.round(u.paybackMonths * 10) / 10} months`, `Spend${u.matured.offsetCents > 0 ? ", less what one-time sales left," : ""} ÷ the customers the ads won, the ones that have stopped paying since among them — counted on the signups whose trial is over — then months of the paying ones' plans to repay it.`],
               ["Is the second engine ready?", "Built — not open yet", "The homeowner portal, the routing to one shop and the charge on Accept all work today; it is not open to homeowners yet."],
               ["Does a shop earn JobFlex more than its plan?", "Two more lines, built", `AI desk minute packs (${price(data.deskPack.cents)} for ${n(data.deskPack.minutes)}), and homeowner leads charged on Accept once the portal opens.`],
             ].map(([q, a, why]) => (
@@ -490,7 +578,7 @@ export function PitchDeck({ data, offer }: { data: PitchData; offer: ReactNode }
       ),
     });
     return out;
-  }, [data, offer, t, u, plan, shop, leadMonth]);
+  }, [data, offer, t, u, plan, shop, leadMonth, finMonth]);
 
   const { index, move, playing, togglePlay, swipe } = useSlides(slides.length, 9000);
   const slide = slides[index];

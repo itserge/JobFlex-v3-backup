@@ -23,7 +23,12 @@ import { updateLeadStatus } from "@/actions/leads";
 import { staggerIn } from "@/components/v3/blueprint-shell/list-motion";
 import { whoHtml } from "@/lib/team/who";
 import {
+  LEAD_FLOW_FIRST,
+  LEAD_FLOW_STEP,
   LEAD_STAGES,
+  landAtFold,
+  leadFoldFoot,
+  leadFoldStart,
   leadProfileMissing,
   type BoardLead,
   type ChartRange,
@@ -104,8 +109,10 @@ export function initDashboardContent(content: HTMLElement, data: DashboardData):
   const main = content.closest<HTMLElement>(".main");
 
   // The board mutates stages locally before the server confirms — clone so a
-  // remount starts from the server rows again.
-  const leadsData: BoardLead[] = data.leads.map((l) => ({ ...l }));
+  // remount starts from the server rows again. `leadFold` is how many cards each
+  // column shows (first five; "Load more" adds five — blueprint-data).
+  let leadsData: BoardLead[] = data.leads.map((l) => ({ ...l }));
+  let leadFold = leadFoldStart();
   /** Cards with a stage write still in flight; a second drop would race its own
    *  rollback. */
   const busyLeads = new Set<string>();
@@ -338,9 +345,11 @@ export function initDashboardContent(content: HTMLElement, data: DashboardData):
   }
 
   // ================= LEAD FLOW: COLUMNS + DRAG & DROP =================
-  // Every card in a column stays visible — the board grows with content.
-  // Dragging over another column smoothly opens a preview slot at the bottom,
-  // sized to the dragged card, showing where the drop will land.
+  // A column shows its first five cards; "Load more" at its foot (.stage-foot,
+  // outside .stage-cards) shows five more a tap, then reads "Show less" and
+  // folds it back (owner, 2026-12-03). Dragging over another column smoothly
+  // opens a preview slot after its last shown card, sized to the dragged card,
+  // showing where the drop will land.
   let dragH = 0;
   let dragSrcStage: string | null = null;
 
@@ -414,12 +423,15 @@ export function initDashboardContent(content: HTMLElement, data: DashboardData):
     if (!col) return;
     const wrap = col.querySelector<HTMLElement>(".stage-cards");
     if (!wrap) return;
-    const items = stageItems(st);
+    const all = stageItems(st);
+    const items = all.slice(0, leadFold[st] ?? LEAD_FLOW_FIRST);
     wrap.innerHTML = items.length
       ? items.map(leadCardHtml).join("")
       : '<div class="lead-empty">No leads</div>';
+    // The count is the column's whole, not what the fold shows.
     const count = col.querySelector<HTMLElement>(".stage-count");
-    if (count) count.textContent = String(items.length);
+    if (count) count.textContent = String(all.length);
+    paintFoot(col, st, all.length);
     const rm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (opts.animateAll && !rm) {
       Array.from(wrap.children).forEach((child, i) => {
@@ -458,25 +470,81 @@ export function initDashboardContent(content: HTMLElement, data: DashboardData):
     }
     bindCards(wrap);
   }
+  /** The column's foot: "Load more" while cards are folded away, "Show less"
+   *  once all are out, empty for five or fewer. One button kept across repaints,
+   *  so the press stamp and keyboard focus survive the tap. */
+  function paintFoot(col: HTMLElement, st: string, total: number) {
+    const foot = col.querySelector<HTMLElement>(".stage-foot");
+    if (!foot) return;
+    const kind = leadFoldFoot(total, leadFold[st] ?? LEAD_FLOW_FIRST);
+    if (!kind) {
+      foot.textContent = "";
+      return;
+    }
+    let btn = foot.querySelector<HTMLButtonElement>(".stage-more");
+    if (!btn) {
+      foot.innerHTML =
+        '<button type="button" class="card-foot-btn stage-more"><span class="stage-more-lbl"></span>' +
+        '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
+      btn = foot.querySelector<HTMLButtonElement>(".stage-more");
+      if (!btn) return;
+    }
+    const word = kind === "more" ? "Load more" : "Show less";
+    const lbl = btn.querySelector<HTMLElement>(".stage-more-lbl");
+    if (lbl) lbl.textContent = word;
+    const name = col.querySelector<HTMLElement>(".stage-lbl")?.textContent?.trim() || st;
+    btn.setAttribute("aria-label", word + " leads in " + name);
+    btn.dataset.fold = kind;
+    btn.classList.toggle("stage-more--less", kind === "less");
+  }
   function renderBoard() {
     LEAD_STAGES.forEach((st) => renderStage(st, { animateAll: true }));
   }
 
+  // Load more / Show less. The new cards are simply there — no entrance.
+  // Folding a long column back can leave its head above the window: bring it
+  // under the sticky top bar so the five it kept are what the eye lands on.
+  const boardEl = $(".stage-board");
+  if (boardEl) {
+    on(boardEl, "click", (e) => {
+      const btn = (e.target as Element).closest<HTMLElement>(".stage-more");
+      const col = btn?.closest<HTMLElement>(".stage-col");
+      const st = col?.dataset.stage;
+      if (!btn || !col || !st) return;
+      const less = btn.dataset.fold === "less";
+      leadFold = {
+        ...leadFold,
+        [st]: less ? LEAD_FLOW_FIRST : (leadFold[st] ?? LEAD_FLOW_FIRST) + LEAD_FLOW_STEP,
+      };
+      renderStage(st);
+      if (!less || !main) return;
+      const head = col.querySelector<HTMLElement>(".stage-col-head");
+      const bar = main.querySelector<HTMLElement>(".topbar");
+      if (!head) return;
+      const top = bar ? bar.getBoundingClientRect().bottom : main.getBoundingClientRect().top;
+      const over = head.getBoundingClientRect().top - top - 16;
+      if (over < 0) {
+        const rmq = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        main.scrollBy({ top: over, behavior: rmq ? "auto" : "smooth" });
+      }
+    });
+  }
+
   /**
-   * The card lands at the END of the target column — exactly where the preview
-   * slot sat — and only the two touched columns repaint, so the rest of the
-   * board never flickers.
+   * The card lands just after the target column's last SHOWN card — exactly
+   * where the preview slot sat — never behind its fold (`landAtFold`), and only
+   * the two touched columns repaint, so the rest of the board never flickers.
+   * The rollback of a refused move lands the same way.
    */
   function applyMove(id: string, to: string, highlight: boolean) {
-    const idx = leadsData.findIndex((l) => l.id === id);
-    if (idx === -1) return;
-    const lead = leadsData[idx];
+    const lead = leadsData.find((l) => l.id === id);
+    if (!lead) return;
     const from = lead.stage;
-    leadsData.splice(idx, 1);
-    lead.stage = to;
-    leadsData.push(lead);
+    const landed = landAtFold(leadsData, id, to, leadFold);
+    leadsData = landed.leads;
+    leadFold = landed.shown;
     renderStage(from);
-    renderStage(to, { highlightId: highlight ? lead.id : null });
+    renderStage(to, { highlightId: highlight ? id : null });
   }
 
   /**
@@ -805,6 +873,25 @@ export function initDashboardContent(content: HTMLElement, data: DashboardData):
   })();
 
   // ================= CHART DROPDOWN =================
+  // THE RANGE SURVIVES BACK (audit WORK-011, 2026-11-25): Last 30 Days → Open
+  // leads → browser Back came back on Last 7 Days, a different chart that reads
+  // like a change in the business. The pick now rides in the address
+  // (`?range=30d`, written with replaceState the way the calendar keeps its
+  // week), so Back lands on the same range; a fresh Overview (the sidebar, a
+  // bookmark of /dashboard) still opens on the 7-day default.
+  const RANGES: readonly ChartRange[] = ["7d", "30d", "90d"];
+  const asRange = (v: string | null | undefined): ChartRange | null =>
+    RANGES.includes(v as ChartRange) ? (v as ChartRange) : null;
+  let startRange: ChartRange = asRange(new URLSearchParams(window.location.search).get("range")) ?? "7d";
+  function keepRangeInAddress(range: ChartRange) {
+    const url = new URL(window.location.href);
+    if (range === "7d") url.searchParams.delete("range");
+    else url.searchParams.set("range", range);
+    const next = url.pathname + url.search + url.hash;
+    if (next !== window.location.pathname + window.location.search + window.location.hash) {
+      window.history.replaceState(window.history.state, "", next);
+    }
+  }
   (function initDropdown() {
     const dd = $("#rangeDd");
     if (!dd) return;
@@ -816,31 +903,41 @@ export function initDashboardContent(content: HTMLElement, data: DashboardData):
       dd.classList.toggle("open");
       btn.setAttribute("aria-expanded", String(dd.classList.contains("open")));
     });
+    /** Mark one range as the chosen one: the option, the button's words and the chart's spoken label. */
+    const mark = (item: HTMLElement) => {
+      // `aria-selected` moves with `.active`. The class is what the eye reads
+      // and the attribute is what a screen reader reads; they describe the
+      // same fact, so they are never set apart.
+      dd.querySelectorAll(".dd-item").forEach((i) => {
+        i.classList.remove("active");
+        i.setAttribute("aria-selected", "false");
+      });
+      item.classList.add("active");
+      item.setAttribute("aria-selected", "true");
+      const text = (item.textContent || "").trim();
+      label.textContent = text;
+      // The chart is `role="img"`: its label has to name the range it is
+      // actually drawing, or it keeps announcing the first one forever.
+      content
+        .querySelector("#revChart")
+        ?.setAttribute("aria-label", "Revenue trend for the " + text.toLowerCase());
+    };
     dd.querySelectorAll<HTMLElement>(".dd-item").forEach((item) => {
       item.addEventListener("click", () => {
-        // `aria-selected` moves with `.active`. The class is what the eye reads
-        // and the attribute is what a screen reader reads; they describe the
-        // same fact, so they are never set apart.
-        dd.querySelectorAll(".dd-item").forEach((i) => {
-          i.classList.remove("active");
-          i.setAttribute("aria-selected", "false");
-        });
-        item.classList.add("active");
-        item.setAttribute("aria-selected", "true");
-        const text = (item.textContent || "").trim();
-        label.textContent = text;
-        if (item.dataset.range) {
-          renderChart(item.dataset.range as ChartRange);
-          // The chart is `role="img"`: its label has to name the range it is
-          // actually drawing, or it keeps announcing the first one forever.
-          content
-            .querySelector("#revChart")
-            ?.setAttribute("aria-label", "Revenue trend for the " + text.toLowerCase());
+        mark(item);
+        const range = asRange(item.dataset.range);
+        if (range) {
+          renderChart(range);
+          keepRangeInAddress(range);
         }
         dd.classList.remove("open");
         btn.setAttribute("aria-expanded", "false");
       });
     });
+    // Coming back to a range picked earlier: the menu says it before the first draw.
+    const back = startRange !== "7d" ? dd.querySelector<HTMLElement>(`.dd-item[data-range="${startRange}"]`) : null;
+    if (back) mark(back);
+    else startRange = "7d";
     on(document, "click", () => {
       dd.classList.remove("open");
       btn.setAttribute("aria-expanded", "false");
@@ -853,7 +950,7 @@ export function initDashboardContent(content: HTMLElement, data: DashboardData):
   renderWeek(selectedIso);
   renderJobs();
   renderActivity();
-  renderChart("7d");
+  renderChart(startRange);
   renderBoard();
   layoutSync();
   on(window, "load", layoutSync);

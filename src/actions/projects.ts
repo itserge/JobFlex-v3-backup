@@ -9,9 +9,40 @@ import { enforcePlanLimit } from "@/lib/limitsEngine";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { loadProjectBook } from "@/components/v3/projects-blueprint/project-book-load";
 import type { Project } from "@/components/v3/projects-blueprint/projects-data";
+import { createProjectAs, requireProjectKind } from "@/lib/projectCore";
+import { closedProjectSpaces, spaceOffers } from "@/lib/projectSpacesServer";
+import type { SpaceId } from "@/lib/projectSpaces";
+import type { SpaceOffer } from "@/components/v3/projects-blueprint/project-spaces";
+import { PROJECT_KINDS, parseAnswers, serializeAnswers, kindOf, kindsSwap } from "@/lib/projectKind";
+
+/** A new build's start questions (part 4, lib/projectPhases), each optional — the defaults are the common lot. (Not
+ *  exported: a "use server" file may export only async functions.) */
+const buildAnswersInput = z.object({
+  sewer: z.enum(["SEWER", "SEPTIC"]).optional(),
+  water: z.enum(["WATER", "WELL"]).optional(),
+  foundation: z.enum(["SLAB", "CRAWL", "BASEMENT"]).optional(),
+  stories: z.union([z.literal(1), z.literal(2)]).optional(),
+  garage: z.boolean().optional(),
+  shop: z.boolean().optional(),
+  lender: z.boolean().optional(),
+  power: z.enum(["AT_LOT", "POLE"]).optional(),
+  gas: z.boolean().optional(),
+  fiber: z.boolean().optional(),
+});
 
 const projectInput = z.object({
   name: z.string().min(1),
+  // Remodel or New construction (2026-11-07, lib/projectKind); `occupied`: a remodel's client lives there during the work.
+  kind: z.enum(PROJECT_KINDS).default("REMODEL"),
+  occupied: z.boolean().optional(),
+  // A new build's start questions (part 4): the phases are shaped from them.
+  build: buildAnswersInput.optional(),
+  // Who it is for and how the money is made (part 5, lib/projectMoneyPlan).
+  forWhom: z.enum(["CLIENT", "SELF"]).optional(),
+  moneyMode: z.enum(["PROJECT_MARGIN", "JOB_MARGIN", "COST_PLUS", "NONE"]).optional(),
+  marginPct: z.number().min(0).max(100).nullable().optional(),
+  feeAmount: z.number().min(0).max(100_000_000).nullable().optional(),
+  salePrice: z.number().min(0).max(100_000_000).nullable().optional(),
   description: z.string().optional().nullable(),
   status: z.enum(["ACTIVE", "ON_HOLD", "COMPLETED", "ARCHIVED"]).default("ACTIVE"),
   startsAt: z.coerce.date().optional().nullable(),
@@ -47,6 +78,21 @@ export async function listProjects(): Promise<ProjectBookRow[]> {
   return loadProjectBook(organizationId);
 }
 
+/** The workspaces the plan doesn't hold (the new plans' Remodeler / Home Builder; none on a Classic plan), for the
+ *  handheld chooser and its switch links, which leave them out as the desktop page does. Read-only. */
+export async function listClosedProjectSpaces(): Promise<SpaceId[]> {
+  const { organizationId } = await requireRouteAccess("/dashboard/projects");
+  return closedProjectSpaces(organizationId);
+}
+
+/** The same, with each closed workspace's tool and price for its preview card (owner, 2026-11-11: the cards stay as a
+ *  preview that opens Upgrade your plan). Read-only. */
+export async function listClosedProjectSpaceOffers(): Promise<{ closed: SpaceId[]; offers: Partial<Record<SpaceId, SpaceOffer>> }> {
+  const { organizationId } = await requireRouteAccess("/dashboard/projects");
+  const closed = await closedProjectSpaces(organizationId);
+  return { closed, offers: await spaceOffers(closed) };
+}
+
 /** The org's clients for a New Project form that loads its own data (the
  *  handheld projects page is mounted with no props). Read-only. */
 export async function listProjectClients(): Promise<Array<{ id: string; name: string; street: string }>> {
@@ -62,30 +108,13 @@ export async function listProjectClients(): Promise<Array<{ id: string; name: st
 
 export async function createProject(raw: unknown) {
   const { organizationId, user } = await requireEstimatorOrManager();
-  await enforcePlanLimit(organizationId, "projects");
+  await enforcePlanLimit(organizationId, "projects", 1, { actorId: user.id });
   const data = projectInput.parse(raw);
+  // A remodel needs Remodeler and a new build Home Builder on the new plans (lib/projectCore).
+  await requireProjectKind(organizationId, data.kind);
   const clientId = await clientInOrg(organizationId, data.clientId);
-  const p = await db.project.create({
-    data: {
-      organizationId,
-      clientId,
-      name: data.name,
-      description: data.description ?? null,
-      status: data.status,
-      startsAt: data.startsAt ?? null,
-      endsAt: data.endsAt ?? null,
-      budget: data.budget,
-    },
-  });
+  const p = await createProjectAs({ organizationId, actorId: user.id }, { ...data, clientId });
   revalidatePath("/dashboard/projects");
-  await logActivity({
-    organizationId,
-    actorId: user.id,
-    kind: TRAIL_KINDS.PROJECT,
-    summary: `Created project ${p.name}`,
-    clientId,
-    meta: { projectId: p.id, budget: data.budget },
-  });
   return { id: p.id };
 }
 
@@ -97,9 +126,20 @@ export async function updateProject(raw: unknown) {
   const existing = await db.project.findUnique({ where: { id: data.id } });
   if (!existing || existing.organizationId !== organizationId) throw new Error("Not found");
   const { id, ...rest } = data;
+  // The kind can change until a stage is done: the templates, and soon the gates and the money, hang on it.
+  // A remodel and a job project trade places at any time (2026-11-09): they work alike and differ only in workspace.
+  // Moving a project into a workspace the plan doesn't hold is refused on the new plans (lib/projectCore).
+  if (rest.kind !== undefined && rest.kind !== existing.kind) await requireProjectKind(organizationId, rest.kind);
+  if (rest.kind !== undefined && rest.kind !== existing.kind && !kindsSwap(kindOf(existing.kind), rest.kind)) {
+    const done = await db.projectStage.count({ where: { projectId: id, status: "DONE" } });
+    if (done) throw new Error("The kind can't change once a stage is done.");
+  }
+  const answers = rest.occupied !== undefined ? serializeAnswers({ ...parseAnswers(existing.answersJson), occupied: rest.occupied }) : undefined;
   await db.project.update({
     where: { id },
     data: {
+      ...(rest.kind !== undefined && { kind: rest.kind }),
+      ...(answers !== undefined && { answersJson: answers }),
       ...(rest.name !== undefined && { name: rest.name }),
       ...(rest.description !== undefined && { description: rest.description }),
       ...(rest.status !== undefined && { status: rest.status }),
@@ -107,6 +147,12 @@ export async function updateProject(raw: unknown) {
       ...(rest.endsAt !== undefined && { endsAt: rest.endsAt }),
       ...(rest.budget !== undefined && { budget: rest.budget }),
       ...(rest.clientId !== undefined && { clientId: await clientInOrg(organizationId, rest.clientId) }),
+      // The money settings (part 5): one's own build never has a mode.
+      ...(rest.forWhom !== undefined && { forWhom: rest.forWhom, ...(rest.forWhom === "SELF" ? { moneyMode: "NONE" } : {}) }),
+      ...(rest.moneyMode !== undefined && (rest.forWhom ?? existing.forWhom) !== "SELF" && { moneyMode: rest.moneyMode }),
+      ...(rest.marginPct !== undefined && { marginPct: rest.marginPct }),
+      ...(rest.feeAmount !== undefined && { feeAmount: rest.feeAmount }),
+      ...(rest.salePrice !== undefined && { salePrice: rest.salePrice }),
     },
   });
   revalidatePath("/dashboard/projects");

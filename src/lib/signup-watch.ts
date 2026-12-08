@@ -9,8 +9,9 @@
 // page closing are sent with where they were at that moment. All of it is fire-and-forget through trackTraffic —
 // nothing here can stop a sign-up — and nothing is sent off /auth/register.
 import { flushTrafficNow, trackTraffic } from "@/lib/traffic-client";
+import { haltedWithin, isActionHalt } from "@/lib/actionGuard";
 import { TRAFFIC_EVENTS } from "@/lib/traffic-contract";
-import { fieldName, isOutsideScriptError, reasonOfMessage, reasonSide, scrubWords, type SignupSide } from "@/lib/signup-watch-shared";
+import { fieldName, isBrowserFailure, isForeignFile, isOutsideScriptError, ourWords, reasonOfMessage, reasonSide, scrubWords, type SignupSide } from "@/lib/signup-watch-shared";
 
 type Leaving = "closed" | "google" | "checkout" | "done";
 interface Position {
@@ -54,7 +55,14 @@ export function setSignupPosition(next: Partial<Position>) {
   const moved = (next.screen && next.screen !== state.pos.screen) || (next.step && next.step !== state.pos.step);
   state.pos = { ...state.pos, ...Object.fromEntries(Object.entries(next).filter(([, v]) => v)) } as Position;
   if (moved) state.stepSince = Date.now();
-  if (state.pos.screen === "done") state.leaving = "done";
+}
+
+/** How the leave reads now: a hand-off said on purpose (Google, the checkout), else "done" only ON the done screen —
+ *  the account made — else a close. Read at the leave, never latched from a screen: the done screen that flashes by
+ *  before the plan step, or before Stripe's card page, used to mark the later leave "done" (2026-10-28). */
+export function signupLeaveKind(): Leaving {
+  if (state.leaving !== "closed") return state.leaving;
+  return state.pos.screen === "done" ? "done" : "closed";
 }
 
 /** The page is about to go somewhere on purpose (Google, the checkout): the leave is not an abandon. */
@@ -67,6 +75,9 @@ export function signupLeavingTo(where: Exclude<Leaving, "closed">) {
  * when it is not known); the side follows the reason unless given. The same reason twice within two seconds is one.
  */
 export function signupProblem(reason: string, opts: { message?: string; side?: SignupSide } = {}) {
+  // A form's catch right after an action halted (lib/actionGuard: stale build, expired sign-in, body too large):
+  // that went out as its own event and is not one of our problems.
+  if (haltedWithin(5000) || isActionHalt(opts.message ?? "")) return;
   const r = reason || reasonOfMessage(opts.message ?? "");
   const now = Date.now();
   const key = `${state.pos.screen}:${r}`;
@@ -155,7 +166,7 @@ export function startSignupWatch(): () => void {
     const field = state.current?.field ?? "";
     leaveBox();
     send(TRAFFIC_EVENTS.signupLeave, {
-      kind: state.leaving,
+      kind: signupLeaveKind(),
       field,
       ms: Date.now() - state.stepSince,
       page_ms: Date.now() - state.pageSince,
@@ -168,14 +179,28 @@ export function startSignupWatch(): () => void {
   const onError = (e: ErrorEvent) => {
     const file = e.filename || "";
     if (/^(chrome|moz|safari)-extension:/.test(file) || /ResizeObserver loop/i.test(e.message || "")) return;
+    if (isActionHalt(e.error ?? e.message)) return; // lib/actionGuard's own event
     // A script from another site failing tells us only "Script error." — not ours, and not theirs: said as such.
-    if (isOutsideScriptError(e.message, file, e.lineno)) return signupProblem("outside_script", { message: "Script error." });
-    signupProblem("page_error", { message: e.message || "Script error" });
+    if (isOutsideScriptError(e.message, file, e.lineno)) return signupProblem("browser_error", { message: "Script error." });
+    // The in-app browser's own bridge ("Java object is gone"), a wallet or an extension injected into the page
+    // (window.ethereum, inpage.js, an extension's file in the stack — never with one of our files in it), or a file
+    // served from another site: the browser's.
+    const stack = e.error instanceof Error ? e.error.stack ?? "" : "";
+    if (isBrowserFailure({ message: e.message, filename: file, stack }, window.location.host) || isForeignFile(file, window.location.host)) {
+      const host = isForeignFile(file, window.location.host) ? ` (${new URL(file).host})` : "";
+      return signupProblem("browser_error", { message: `${e.message || "Script error"}${host}` });
+    }
+    signupProblem("page_error", { message: ourWords(e.message || "Script error") });
   };
   const onRejection = (e: PromiseRejectionEvent) => {
+    // An action that never reached our code (lib/actionGuard): its own event, deploy_skew / session_expired /
+    // upload_too_large — not one of ours, not the browser's either.
+    if (isActionHalt(e.reason)) return;
     const why = e.reason instanceof Error ? e.reason.message : typeof e.reason === "string" ? e.reason : "";
-    if (/Failed to fetch|NetworkError|Load failed|network/i.test(why)) signupProblem("network", { message: why });
-    else signupProblem("page_error", { message: why || "Unhandled rejection" });
+    const stack = e.reason instanceof Error ? e.reason.stack ?? "" : "";
+    if (isBrowserFailure({ message: why, stack }, window.location.host)) signupProblem("browser_error", { message: why });
+    else if (/Failed to fetch|NetworkError|Load failed|network/i.test(why)) signupProblem("network", { message: why });
+    else signupProblem("page_error", { message: ourWords(why || "Unhandled rejection") });
   };
 
   document.addEventListener("focusin", onFocusIn, true);

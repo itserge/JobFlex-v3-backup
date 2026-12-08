@@ -21,11 +21,12 @@ import { notifyPaymentIssue, notifyPaymentReceived } from "@/lib/notify";
 import { billPlatformFee } from "./feeBilling";
 import { reopenInvoicesForPayment, repriceOpenInvoices, settleInvoicesForPayment } from "./invoiceRecord";
 import { trackActivation } from "@/lib/activation-events";
+import { providerName, providerWord } from "./providerWords";
 
 type Tx = Prisma.TransactionClient;
 
 export interface SettleInput {
-  provider: "STRIPE" | "SQUARE" | "STAX" | "MANUAL";
+  provider: "STRIPE" | "SQUARE" | "STAX" | "MANUAL" | "WISETACK";
   /** Dedupe key: Stripe checkout session id / Square order id / Stax invoice id. Null for manual. */
   externalId: string | null;
   /** Refund key: Stripe payment_intent / Square payment id. */
@@ -431,6 +432,8 @@ export async function settleInstallmentPayment(input: SettleInput): Promise<Sett
       }).catch(() => {});
     }
     if (result.proposalPaid) {
+      // Its project's "Collect the final payment" task, when nothing on the project still owes.
+      await import("@/lib/projectStages/server").then((m) => m.tickFinalPayment(result._proposalId)).catch(() => undefined);
       try {
         const { scheduleFollowUpsFor } = await import("@/lib/followUps/engine");
         await scheduleFollowUpsFor(result._proposalId, ProposalStatus.PAID);
@@ -591,17 +594,4 @@ function amountLabel(n: number): string {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n);
 }
 
-/** The dashboard a refund happens in. */
-export function providerName(provider: string): string {
-  return provider === "SQUARE" ? "Square" : provider === "STAX" ? "Stax" : "Stripe";
-}
-
-export function providerWord(provider: string, method: string | null): string {
-  if (provider === "STRIPE") return method === "us_bank_account" ? "Stripe (bank debit)" : "Stripe";
-  if (provider === "SQUARE") return "Square";
-  if (provider === "STAX") return method === "us_bank_account" ? "Stax (bank)" : "Stax";
-  if (method === "BANK_TRANSFER") return "bank transfer";
-  if (method === "CASH") return "cash";
-  if (method === "CHECK") return "check";
-  return "manual entry";
-}
+export { providerName, providerWord };

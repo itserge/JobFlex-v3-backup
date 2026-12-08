@@ -15,6 +15,7 @@ import { sendText } from "@/lib/sms/send";
 import { welcomeText } from "@/lib/sms/format";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { requirePage } from "@/lib/customPageAccess";
+import { requireTeamRoles } from "@/lib/toolPlans/gates";
 
 const inviteInput = z.object({
   name: z.string().min(1),
@@ -67,6 +68,8 @@ async function inviteWorker(raw: unknown) {
   const { organizationId, user: inviter } = await requireManager();
   await requirePage(organizationId, "workers");
   const data = inviteInput.parse(raw);
+  // An office or sales seat (not a field worker) is a team role: a size's on the new plans, open on Classic.
+  if (data.role !== "INSTALLER") await requireTeamRoles(organizationId);
 
   // Manager seats are plan-metered (owner's call, 2026-08-31): the crew flow
   // writes the membership at invite time, so the seat is charged here.
@@ -233,14 +236,15 @@ async function inviteWorker(raw: unknown) {
     const article = /^[aeiou]/i.test(roleName) ? "an" : "a";
     const { subject, html } = renderEmail(
       buildWorkerInvite({
-        org: { name: orgName, logoUrl: org?.logoUrl, phone: org?.phone },
+        org: { id: organizationId, name: orgName, logoUrl: org?.logoUrl, phone: org?.phone },
         workerName: data.name,
         inviterName: inviter.name ?? null,
         roleLabel: `${article} ${roleName}`,
         href: `${appUrl}/w/${profile.token}`,
       }),
     );
-    const res = await sendEmail({ to: data.email, subject, html });
+    const { companySender } = await import("@/lib/email/orgSend");
+    const res = await sendEmail({ mailClass: "transactional", to: data.email, subject, html, kind: "invite", ...(await companySender(organizationId)) });
     if (res?.skipped) {
       // No transport at all — sendEmail logs and returns a stub. Name the exact
       // variables, because the person reading this message is the one who can
@@ -324,6 +328,8 @@ export async function acceptWorkerInvite(raw: unknown) {
         // New credential epoch: any token issued before this password existed
         // is invalidated (same rule as the password-reset flow).
         credentialVersion: { increment: 1 },
+        // The invite link came in a letter to this address: opening it proves the inbox (lib/emailConfirm).
+        emailVerified: new Date(),
       },
     });
   }
@@ -397,6 +403,8 @@ export async function updateWorker(raw: unknown) {
   await requirePage(organizationId, "workers");
   let previousRole: string | null | undefined;
   const data = updateWorkerInput.parse(raw);
+  // An office or sales role is a team role: a size's on the new plans (lib/toolPlans/gates), open on Classic.
+  if (data.role && data.role !== "INSTALLER") await requireTeamRoles(organizationId);
   const w = await db.workerProfile.findUnique({ where: { id: data.id } });
   if (!w || w.organizationId !== organizationId) throw new Error("Not found");
   await db.workerProfile.update({

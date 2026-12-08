@@ -5,13 +5,16 @@
 // the action keeps the rate limits and the address check in front of it.
 //
 // Plain server module (NOT "use server").
+import { type LeadEstimate } from "@/lib/leadCenter/estimate";
+import { writeLeadEstimate } from "@/lib/leadCenter/estimateStore";
 import { randomBytes } from "crypto";
 import { db } from "@/lib/db";
-import { detectTrade, routeDecision } from "@/lib/ai/detectTrade";
+import { detectTrade, routeDecision, type DetectedTrade } from "@/lib/ai/detectTrade";
 import { geocodeAddress } from "@/lib/maps";
 import { startCascade } from "@/lib/leadCenter/cascade";
 import { getRoutingMode, MANUAL_MODE_REASON } from "@/lib/leadCenter/routingMode";
 import { TEST_QUEUE_REASON } from "@/lib/leadCenter/testLeads";
+import { markSandboxLead } from "@/lib/leadCenter/sandbox";
 import { writeProfessionalScope } from "@/lib/leadScope";
 import { adoptLeads, findOrCreateHome, homePath, mayShowHomeKey } from "@/lib/home/portal";
 
@@ -77,6 +80,9 @@ async function geocodeOrReuse(parts: {
 // leads stuck in MATCHING.
 export interface IntakeOptions {
   isTest: boolean;
+  /** A test-environment lead (lib/leadCenter/sandbox): with isTest, routed automatically among internal
+   *  organizations, and every email and text on its path recorded instead of sent. */
+  sandbox?: boolean;
   /** Submitted from the home dashboard: its key, and the plan it fulfils (lib/home/portal). */
   homeKey?: string | null;
   planId?: string | null;
@@ -86,6 +92,12 @@ export interface IntakeOptions {
   source?: string | null;
   /** The TCPA consent the request was sent with (lib/leadConsent), kept on the LeadSource row. */
   consent?: { text: string; at: Date; ip: string | null; page: string | null } | null;
+  /** The range the homeowner priced in the home portal and the whole estimate under it (lib/leadCenter/estimate). */
+  estimate?: LeadEstimate | null;
+  /** The trade the homeowner chose themselves (the /price flow is one trade): taken as read, no model asked, so the
+   *  lead routes even when the detector is off — and the pin they confirmed on the map, kept over a fresh geocode.
+   *  No pin (a house page without a map, 2026-10-28): the trade still stands and the address is geocoded as usual. */
+  known?: { trade: DetectedTrade; lat?: number | null; lng?: number | null } | null;
 }
 
 export async function createHomeownerLead(data: HomeownerIntake, opts: IntakeOptions) {
@@ -105,13 +117,15 @@ export async function createHomeownerLead(data: HomeownerIntake, opts: IntakeOpt
   // no longer carry a specialty picker. `projectType` stays accepted in the
   // schema for older clients but is only context, never the classification.
   const [detected, geo, scope] = await Promise.all([
-    detectTrade(`${data.projectType ?? ""}\n${data.description}`).catch(() => null),
-    geocodeOrReuse({
-      address: data.address,
-      city: data.city,
-      state: data.state,
-      zip: data.zip,
-    }).catch(() => null),
+    opts.known ? Promise.resolve(opts.known.trade) : detectTrade(`${data.projectType ?? ""}\n${data.description}`).catch(() => null),
+    opts.known?.lat != null && opts.known?.lng != null
+      ? Promise.resolve({ lat: opts.known.lat, lng: opts.known.lng, city: data.city ?? null, state: data.state ?? null })
+      : geocodeOrReuse({
+          address: data.address,
+          city: data.city,
+          state: data.state,
+          zip: data.zip,
+        }).catch(() => null),
     // The scope the homeowner approved in the wizard, else written now from
     // the words and the answers.
     data.scope && data.scope.length >= 20
@@ -150,6 +164,11 @@ export async function createHomeownerLead(data: HomeownerIntake, opts: IntakeOpt
     },
   });
 
+  // The test environment's mark goes on first, before anything below can send a letter (lib/leadCenter/sandbox).
+  // Without it the run would mail for real, so a failed mark stops here, loudly.
+  const sandbox = opts.isTest && opts.sandbox === true;
+  if (sandbox) await markSandboxLead(platformLead.id);
+
   // Where it was started (the cost guides) and the consent it was sent with
   // (2026-10-26): best-effort, like the rest after the two inserts — without
   // the table the request still goes, loudly, since the consent record is lost.
@@ -169,6 +188,14 @@ export async function createHomeownerLead(data: HomeownerIntake, opts: IntakeOpt
       .catch((err: unknown) => {
         console.error("[homeowner] lead source and consent not kept — the request stands:", err);
       });
+  }
+
+  // The estimate the homeowner priced (2026-10-27): kept beside the lead for the Lead Center, the offer card and the
+  // contractor who buys it. Best-effort — without it the request still goes, loudly.
+  if (opts.estimate) {
+    await writeLeadEstimate(platformLead.id, opts.estimate).catch((err: unknown) => {
+      console.error("[homeowner] the lead's estimate not kept — the request stands:", err);
+    });
   }
 
   // THE HOME DASHBOARD (2026-10-03): the request joins the home that carries
@@ -202,7 +229,18 @@ export async function createHomeownerLead(data: HomeownerIntake, opts: IntakeOpt
   //   3. a confident classification starts the cascade as before.
   try {
     const decision = routeDecision(detected);
-    if (opts.isTest) {
+    if (sandbox) {
+      // 0a. a test-environment lead takes the automatic path among internal organizations, whatever the mode —
+      //     unless the detector could not say the trade, as for anyone.
+      if (decision.route === "MANUAL_QUEUE") {
+        await db.platformLead.update({
+          where: { id: platformLead.id },
+          data: { status: "MANUAL_QUEUE", queueReason: `${decision.queueReason}: ${decision.note}`.slice(0, 250) },
+        });
+      } else {
+        await startCascade(platformLead.id);
+      }
+    } else if (opts.isTest) {
       // 0. a test lead never reaches the cascade, whatever the mode.
       await db.platformLead.update({
         where: { id: platformLead.id },

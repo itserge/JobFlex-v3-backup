@@ -26,6 +26,7 @@ import { billedPageCount, writeOrgPages } from "@/lib/customBilling";
 import { recordPlanChange } from "@/lib/subscriptionRecord";
 import { releaseAttachedSchedule } from "@/lib/scheduleRelease";
 import { mirrorDeckAddon } from "@/lib/deckAddonBilling";
+import { mirrorLawnAddon } from "@/lib/lawnAddonBilling";
 
 const claimKey = (sessionId: string) => `checkoutReturn:${sessionId}`;
 
@@ -119,6 +120,8 @@ export async function applyCheckoutReturn(organizationId: string, sessionId: str
     const recorded = await recordPlanChange({ organizationId, planSlug, status, customerId, subId: sub.id, trialEnd, periodEnd });
     // The Deck Studio add-on, ticked on the plan card or switched on on Stripe's page (lib/deckAddonBilling).
     await mirrorDeckAddon(sub, false, organizationId).catch((err) => console.warn(`[${tag}] deck add-on mirror:`, err));
+    // A Classic shop's Yard and Lawn Works line carried onto the plan bought again (lib/lawnAddonBilling).
+    await mirrorLawnAddon(sub, false, organizationId).catch((err) => console.warn(`[${tag}] lawn add-on mirror:`, err));
     return recorded;
   } catch (err) {
     console.warn(`[${tag}] checkout verify failed:`, err);

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowDownToLine, ArrowUpRight, Check, ChevronDown, Facebook, Link2, Pause, ShieldCheck } from "lucide-react";
-import { chooseMetaPage, disconnectMeta, importMetaLeads } from "@/actions/metaLeads";
+import { chooseMetaPage, disconnectMeta, importMetaLeads, setMetaLeadsAuto } from "@/actions/metaLeads";
 import type { MetaData } from "./settings-data";
 import styles from "./meta-connection.module.css";
 
@@ -61,6 +61,11 @@ export function MetaConnection({ data, mobile = false }: { data: MetaData; mobil
   const [paused, setPaused] = useState(false);
   const [importResult, setImportResult] = useState<{ imported: number; skipped: number; done: boolean } | null>(null);
   const running = useRef(false);
+  const [auto, setAuto] = useState(data.autoImport);
+  const [autoBusy, setAutoBusy] = useState(false);
+  // A refresh after another change (reconnect, disconnect) brings the stored value back.
+  const [seenAuto, setSeenAuto] = useState(data.autoImport);
+  if (data.autoImport !== seenAuto) { setSeenAuto(data.autoImport); setAuto(data.autoImport); }
   useEffect(() => () => { running.current = false; }, []);
   const primary = `${styles.button} ${styles.primary}`;
   const secondary = styles.button;
@@ -69,6 +74,9 @@ export function MetaConnection({ data, mobile = false }: { data: MetaData; mobil
   const manualNotice = !data.connected && !message && query.get("meta") === "no_pages";
   const status = data.connected ? "Connected" : data.comingSoon ? "Coming soon" : hasPages ? "Choose a Page" : "Not connected";
   const feedback = message || (!data.connected ? notices[query.get("meta") || ""] : "");
+  // Said where the click happened (owner, 2026-10-28: "when I click on it nothing happens" — a failed connect only
+  // showed a grey line at the bottom of the card): right under the button, red when it failed.
+  const feedbackLine = feedback && !manualNotice ? <p role={error ? "alert" : "status"} aria-live="polite" className={error ? styles.error : styles.notice}>{feedback}</p> : null;
 
   async function choose() {
     if (!pageChoice || busy) return;
@@ -88,6 +96,17 @@ export function MetaConnection({ data, mobile = false }: { data: MetaData; mobil
       else { setMessage("Disconnected. Existing imported leads remain in your workspace."); router.refresh(); }
     } catch { setError(true); setMessage("Could not disconnect. Please try again."); }
     finally { setBusy(false); }
+  }
+  async function toggleAuto() {
+    if (autoBusy) return;
+    const next = !auto;
+    setAuto(next); setAutoBusy(true); setError(false); setMessage("");
+    try {
+      const result = await setMetaLeadsAuto(next);
+      if (!result.ok) { setAuto(!next); setError(true); setMessage(result.error); }
+      else { setMessage(next ? "On. New Facebook leads show up in Leads within about 5 minutes." : "Off. New Facebook leads wait for Import leads."); router.refresh(); }
+    } catch { setAuto(!next); setError(true); setMessage("Could not save. Please try again."); }
+    finally { setAutoBusy(false); }
   }
   async function startImport(resume: boolean) {
     if (running.current) return;
@@ -115,7 +134,7 @@ export function MetaConnection({ data, mobile = false }: { data: MetaData; mobil
   }
 
   return (
-    <section className={`${styles.root} ${mobile ? styles.mobile : ""}`} aria-label="Meta Business connection">
+    <section className={`${styles.root} ${mobile ? styles.mobile : ""}`} aria-label="Meta Business connection" data-tour="leads:meta">
       <header className={styles.header}>
         <div className={styles.brand}><Facebook size={22} aria-hidden="true" /><h2>Meta Business</h2></div>
         <span className={`${styles.status} ${data.connected ? styles.connected : ""}`}>
@@ -139,6 +158,17 @@ export function MetaConnection({ data, mobile = false }: { data: MetaData; mobil
               {importing && <button type="button" className={secondary} onClick={() => { running.current = false; setMessage("Pausing after the current batch…"); }}><Pause size={16} aria-hidden="true" />Pause import</button>}
             </div>
           </div>
+          <div className={styles.task}>
+            <div className={styles.taskCopy}>
+              <h4 id={mobile ? "meta-auto-mobile" : "meta-auto-desktop"}>New leads come in by themselves</h4>
+              <p>Every new Facebook lead lands in Leads within about 5 minutes, marked Facebook.</p>
+            </div>
+            <button type="button" role="switch" aria-checked={auto} aria-labelledby={mobile ? "meta-auto-mobile" : "meta-auto-desktop"} className={styles.switch}
+              disabled={autoBusy || !data.canManage || data.comingSoon} onClick={() => void toggleAuto()}>
+              <span className={styles.switchTrack} aria-hidden="true"><span className={styles.switchKnob} /></span>
+              <span className={styles.switchWord}>{auto ? "On" : "Off"}</span>
+            </button>
+          </div>
           {importResult && <div className={styles.importResult} role="status" aria-live="polite">
             <div className={styles.importCounts}><span className={styles.imported}><strong>{importResult.imported}</strong> imported</span><span className={styles.skipped}><strong>{importResult.skipped}</strong> already imported</span></div>
             <span className={importResult.done ? styles.finished : styles.importProgress}>{importResult.done ? <><Check size={16} aria-hidden="true" />Finished</> : importing ? "Importing…" : "Paused"}</span>
@@ -147,18 +177,19 @@ export function MetaConnection({ data, mobile = false }: { data: MetaData; mobil
         </> : <>
           <div className={styles.intro}>
             <h3>{hasPages ? "Choose a Page" : "Connect your leads"}</h3>
-            <p>{hasPages ? "Connect the Page whose leads belong in this workspace." : "Bring Facebook and Instagram form submissions into Leads."}</p>
+            <p>{hasPages ? "Pick the Facebook Page whose lead forms should come into Leads in this workspace." : "Bring Facebook and Instagram form submissions into Leads."}</p>
           </div>
           {hasPages ? <div className={styles.choice}>
             <div className={styles.field}>
               <label htmlFor={mobile ? "meta-page-mobile" : "meta-page-desktop"}>Facebook Page</label>
               <MetaPagePicker id={mobile ? "meta-page-mobile" : "meta-page-desktop"} pages={data.pages} value={pageChoice} disabled={busy || !data.canManage} onChange={setSelected} />
             </div>
-            <button type="button" className={primary} disabled={!pageChoice || busy || !data.canManage || data.comingSoon} onClick={() => void choose()}><Link2 size={18} aria-hidden="true" />{busy ? "Connecting…" : "Connect Page"}</button>
+            <button type="button" className={primary} disabled={!pageChoice || busy || !data.canManage || data.comingSoon} onClick={() => void choose()}><Link2 size={18} aria-hidden="true" />{busy ? "Connecting…" : "Connect leads"}</button>
           </div> : <div className={styles.connectAction}>
             <button type="button" className={primary} disabled={busy || data.comingSoon || !data.canManage} onClick={() => { window.location.assign("/api/integrations/meta/connect"); }}><Link2 size={18} aria-hidden="true" />{data.comingSoon ? "Coming soon" : "Connect Meta Business"}</button>
             <p>Sign in to Facebook, then choose your Page.</p>
           </div>}
+          {feedbackLine}
           {hasPages && <div className={styles.actions}>
             <button type="button" className={styles.textButton} disabled={busy || data.comingSoon || !data.canManage} onClick={() => { window.location.assign("/api/integrations/meta/connect"); }}>Use another Facebook account<ArrowUpRight size={16} aria-hidden="true" /></button>
             <button type="button" className={styles.textButton} disabled={busy || !data.canManage} onClick={() => void disconnect()}>Cancel connection</button>
@@ -177,7 +208,7 @@ export function MetaConnection({ data, mobile = false }: { data: MetaData; mobil
           </details>}
         </>}
         {!data.canManage && <p className={styles.notice}>Only workspace owners and managers can manage this connection.</p>}
-        {feedback && !manualNotice && <p role={error ? "alert" : "status"} aria-live="polite" className={error ? styles.error : styles.notice}>{feedback}</p>}
+        {data.connected && feedbackLine}
       </div>
       <footer className={styles.footer}>
         <details className={styles.details}>

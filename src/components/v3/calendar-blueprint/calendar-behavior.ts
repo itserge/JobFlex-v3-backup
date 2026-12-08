@@ -37,6 +37,7 @@ import {
 } from "@/actions/jobs";
 import { assignWorker, markAssignmentAccepted, unassignWorker } from "@/actions/workers";
 import { markNavSeen } from "@/actions/notifications";
+import { getCalendarSeed } from "@/app/dashboard/calendar/calendar-actions";
 import { VISIT_VIA } from "@/lib/calendar/visitVia";
 import { expandWindows, spanWords, zonedHhmm, zonedYmd } from "@/lib/deskHours";
 import { removeDeskHours, reserveDeskHours } from "@/actions/deskHours";
@@ -60,10 +61,14 @@ import {
   type CalendarSeed,
   type CalEvent,
   type CalKind,
+  type CalProject,
   type InboxItem,
   type LinkOption,
   type TrayJob,
 } from "./calendar-data";
+import { LANES, readPick, savePick, shownBy, type Lane } from "./calendar-lanes";
+import { busyOnDay, clashesFor, clockWords, dayClockFrac, dayClockMinutesAt, dayClockStep, spanWords as clockSpanWords, DAY_CLOCK_END_HOUR, DAY_CLOCK_START_HOUR, type DayBusy } from "@/lib/calendar/dayClock";
+import { findOpenTimes, type OpenBusy } from "@/lib/calendar/openTimes";
 
 export type CalendarContentOptions = {
   /** The org's real calendar, read server-side. Omit to fall back to the donor
@@ -82,12 +87,18 @@ export type CalendarContentOptions = {
    *  Optional: the standalone mock route mounts this module with no router, and
    *  the fixture has no job ids to open anyway. */
   navigate?: (href: string) => void;
+  /** The calendar in its own window (`?view=standalone`, 2026-11-04): kept fresh on a timer, since it is the screen
+   *  left open while the office works in another one. */
+  standalone?: boolean;
 };
 
 /** The jobs board's own href shape (jobs-behavior.ts `jobHref`) — one shape, so
  *  the two surfaces cannot disagree about where a job lives. */
 function jobHref(id: string): string {
   return "/dashboard/jobs/" + encodeURIComponent(id);
+}
+function projectHref(id: string): string {
+  return "/dashboard/projects/" + encodeURIComponent(id);
 }
 
 /**
@@ -100,7 +111,7 @@ function jobHref(id: string): string {
  * no-op: `2026-02-31` rolls over in the Date constructor, so the only proof the
  * date was real is that it survives the round trip.
  */
-function readEntryParams(): { date: Date | null; create: boolean; ev: string | null } {
+function readEntryParams(): { date: Date | null; create: boolean; ev: string | null; view?: "week" | "team"; place?: string } {
   if (typeof window === "undefined") return { date: null, create: false, ev: null };
   // THIS EDITION IS NOT ALWAYS THE ONE THE USER GETS. `ResponsiveDashboardShell`
   // renders desktop on the server — it cannot know the viewport — and corrects
@@ -135,17 +146,32 @@ function readEntryParams(): { date: Date | null; create: boolean; ev: string | n
   // visit" on a call the AI desk booked, 2026-10-13). An id the loaded range does not
   // hold is a no-op in `openDetail`.
   const ev = q.get("ev");
-  return { date, create: q.get("new") === "1", ev: ev && /^[a-z]+:[A-Za-z0-9_-]{1,64}$/.test(ev) ? ev : null };
+  // `?view=week` (audit brief 05, CAL-003, 2026-11-30): a service visit's "Show on Calendar" opens its WEEK with the
+  // visit's sheet open — five Next clicks and a hunt for the tune-up before. Only week and team are read here
+  // (`view=standalone` belongs to the page itself).
+  const view = q.get("view");
+  // `?place=<jobId>` (audit brief 05, 2026-11-30): an accepted proposal's "Book a time" — the job's own "Ready to
+  // book" card, open on its first open times.
+  const place = q.get("place");
+  return {
+    date,
+    create: q.get("new") === "1",
+    ev: ev && /^[a-z]+:[A-Za-z0-9_-]{1,64}$/.test(ev) ? ev : null,
+    ...(view === "week" || view === "team" ? { view } : {}),
+    ...(place && /^[A-Za-z0-9_-]{1,64}$/.test(place) ? { place } : {}),
+  };
 }
 
-/** Drop `date` / `new` / `ev` from the address bar without a navigation. */
+/** Drop `date` / `new` / `ev` / `place` (and a `view` they came with) from the address bar without a navigation. */
 function clearEntryParams(): void {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
-  if (!url.searchParams.has("date") && !url.searchParams.has("new") && !url.searchParams.has("ev")) return;
+  if (!url.searchParams.has("date") && !url.searchParams.has("new") && !url.searchParams.has("ev") && !url.searchParams.has("place")) return;
   url.searchParams.delete("date");
   url.searchParams.delete("new");
   url.searchParams.delete("ev");
+  url.searchParams.delete("place");
+  if (url.searchParams.get("view") === "week" || url.searchParams.get("view") === "team") url.searchParams.delete("view");
   window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
 }
 
@@ -280,6 +306,9 @@ export function initCalendarContent(
    *  count and clears when the sheet opens (seen-stamped server-side). */
   let inboxUnseen = seed?.inboxUnseen ?? 0;
   let evSeq = 100;
+  /** The projects whose jobs are on the calendar, by id — chips, tags, the Projects lane. */
+  let projectsData: CalProject[] = (seed?.projects ?? []).map((p) => ({ ...p }));
+  let projIndex = new Map(projectsData.map((p) => [p.id, p]));
 
   // ---------- write plumbing ----------
   /** Failed writes have to say so. A drag-to-reschedule happens with no sheet
@@ -390,16 +419,21 @@ export function initCalendarContent(
   const entry = readEntryParams();
 
   const cal = {
-    view: "month" as "month" | "week" | "team",
+    view: (entry.view ?? "month") as "month" | "week" | "team",
     cursor: new Date(entry.date ?? TODAY),
     trayOpen: true,
     workers: [] as string[],
     statuses: [] as string[],
     query: "",
+    /** The lane and the picked projects (2026-11-04) — restored from this browser. */
+    lane: "all" as Lane,
+    projects: [] as string[],
     dragEvent: null as string | null,
     dragJob: null as string | null,
     /** Minutes between a dragged block's start and the point it was grabbed. */
     dragGrabMin: 0,
+    /** The numbers row's "Booked with nobody" (calendar part 1): only jobs and visits no one is on. */
+    unassigned: false,
     sheet: null as string | null,
     editing: null as string | null,
     kind: "job" as CalKind,
@@ -422,6 +456,12 @@ export function initCalendarContent(
       allDay: false,
     },
   };
+  {
+    const pick = readPick();
+    cal.lane = pick.lane;
+    // Only projects still on the calendar; a pick for one that left it is dropped.
+    cal.projects = pick.projects.filter((id) => projIndex.has(id));
+  }
 
   function sameDay(a: Date, b: Date) {
     return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -493,7 +533,20 @@ export function initCalendarContent(
   /** The chip's leading icon: the channel's for a visit, the kind's otherwise. */
   function evIcon(e: CalEvent) {
     if (e.kind === "appointment") return VISIT_VIA[e.via || "team"].icon;
+    if (e.repair) return "i-wrench";
     return KIND_IC[e.kind] || "i-cal";
+  }
+  /** A project's job carries its project: a swatch in the project's colour and the name, which is what tells two
+   *  projects apart past the three colours that always can (globals.css --proj-*). */
+  function projTag(e: CalEvent) {
+    const p = e.projectId ? projIndex.get(e.projectId) : undefined;
+    if (!p) return "";
+    return '<span class="evc-proj" data-tone="' + p.tone + '"><i></i>' + esc(p.name) + "</span>";
+  }
+  /** The chip's own class and colour slot for a project's job — a light wash of the project's colour. */
+  function projAttrs(e: CalEvent) {
+    const p = e.projectId ? projIndex.get(e.projectId) : undefined;
+    return p ? ' data-tone="' + p.tone + '"' : "";
   }
   /** "AI DESK" / "ONLINE" / "PLAN" / "OFFICE" — only visits carry one. */
   function viaTag(e: CalEvent) {
@@ -504,8 +557,11 @@ export function initCalendarContent(
   function visibleEvents() {
     const q = cal.query.trim().toLowerCase();
     return eventsData.filter(function (e) {
+      // The lane and the picked projects (calendar-lanes).
+      if (!shownBy(e, cal.lane, cal.projects)) return false;
       if (cal.statuses.length && cal.statuses.indexOf(e.status) === -1) return false;
       if (cal.workers.length && !e.workers.some(function (w) { return cal.workers.indexOf(w) !== -1; })) return false;
+      if (cal.unassigned && (e.workers.length || e.forName || (e.kind !== "job" && e.kind !== "appointment"))) return false;
       if (!q) return true;
       // "ai desk", "online", "plan" find the visits booked that way.
       const via = e.kind === "appointment" ? " " + VISIT_VIA[e.via || "team"].tag + " " + (e.visitFor || "") : "";
@@ -644,6 +700,36 @@ export function initCalendarContent(
     if (clearN) clearN.textContent = String(n);
     byId("calClear")?.classList.toggle("is-hidden", n === 0);
   }
+  /** The lane switch and the project chips above the grid (2026-11-04). A project chip picks that project — several
+   *  may be picked — and moves the grid to the Projects lane; a lane other than All or Projects lets the picks go. */
+  function renderLanes() {
+    const host = byId("calLanes");
+    if (!host) return;
+    const sw =
+      '<div class="vsw cal-lane-sw" role="group" aria-label="Show on the calendar">' +
+      LANES.map(function ([k, label]) {
+        const on = cal.lane === k;
+        return '<button class="vsw-btn' + (on ? " active" : "") + '" type="button" data-lane="' + k + '" aria-pressed="' + on + '">' + label + "</button>";
+      }).join("") +
+      "</div>";
+    const chips = projectsData.length && cal.lane !== "appointments" && cal.lane !== "installs"
+      ? '<div class="cal-projs" role="group" aria-label="Projects">' +
+        projectsData.map(function (p) {
+          const on = cal.projects.indexOf(p.id) !== -1;
+          return '<button class="cal-proj' + (on ? " on" : "") + '" type="button" data-proj="' + esc(p.id) + '" data-tone="' + p.tone + '" aria-pressed="' + on + '"><i></i>' + esc(p.name) + "</button>";
+        }).join("") +
+        (cal.projects.length ? '<button class="cal-proj-all" type="button" data-proj-all>All projects</button>' : "") +
+        "</div>"
+      : "";
+    host.innerHTML = sw + chips;
+    host.classList.toggle("has-projs", !!chips);
+  }
+  function pickChanged() {
+    savePick(cal.lane, cal.projects);
+    renderLanes();
+    renderGrid();
+  }
+
   function renderFilters() {
     const wf = byId("workerFilter");
     if (wf) {
@@ -699,12 +785,43 @@ export function initCalendarContent(
     return canManage || e.kind !== "job";
   }
 
+  // ===== CALENDAR PART 1 (2026-11-09): "Day 2 of 3" and the money line on job chips =====
+  /** "$860", "$8.3k", "$14k". */
+  function money0(n: number) {
+    return n >= 10000 ? "$" + Math.round(n / 1000) + "k" : n >= 1000 ? "$" + Math.round(n / 100) / 10 + "k" : "$" + Math.round(n);
+  }
+  /** A job with several days on the calendar: which one this is, by start. Rebuilt on every full render. */
+  let dayLabels: Map<string, string> | null = null;
+  function dayOfJob(e: CalEvent): string {
+    if (e.kind !== "job" || !e.jobId) return "";
+    if (!dayLabels) {
+      dayLabels = new Map();
+      const byJob = new Map<string, CalEvent[]>();
+      for (const x of eventsData) if (x.kind === "job" && x.jobId) byJob.set(x.jobId, (byJob.get(x.jobId) || []).concat([x]));
+      for (const list of byJob.values()) {
+        if (list.length < 2) continue;
+        list.sort(function (a, b) { return a.start.getTime() - b.start.getTime(); });
+        list.forEach(function (x, i) { dayLabels!.set(x.id, "Day " + (i + 1) + " of " + list.length); });
+      }
+    }
+    return dayLabels.get(e.id) || "";
+  }
+  /** What the job is worth and what its crew is paid — the office's eyes only (the seed never sends it elsewhere). */
+  function moneyLine(e: CalEvent): string {
+    if (!canManage || e.kind !== "job" || !e.value) return "";
+    return money0(e.value) + (e.crewPay ? " → " + money0(e.crewPay) : "");
+  }
+
   function chipHtml(e: CalEvent, compact: boolean) {
-    return '<button class="evc ' + statusCls(e) + '" type="button" draggable="' + canDrag(e) + '" data-ev="' + e.id + '">' +
+    const proj = projTag(e);
+    const dayOf = dayOfJob(e);
+    const cash = moneyLine(e);
+    return '<button class="evc ' + statusCls(e) + (proj ? " evc--proj" : "") + (e.repair ? " evc--repair" : "") + '" type="button" draggable="' + canDrag(e) + '" data-ev="' + e.id + '"' + projAttrs(e) + ">" +
       '<span class="evc-t"><svg class="ic"><use href="#' + evIcon(e) + '"/></svg><span class="evc-txt">' + esc(e.title) + "</span></span>" +
       (compact
-        ? (e.kind === "appointment" ? '<span class="evc-time">' + viaTag(e) + "</span>" : "")
-        : '<span class="evc-time">' + viaTag(e) + (e.allDay ? "All day" : fmtTime(e.start)) + " · " + esc(workerNames(e).join(", ") || (e.orgWide ? "everyone" : "unassigned")) + "</span>") +
+        ? (e.kind === "appointment" || proj ? '<span class="evc-time">' + viaTag(e) + proj + "</span>" : "")
+        : '<span class="evc-time">' + viaTag(e) + proj + (dayOf ? '<b class="evc-day">' + dayOf + "</b> · " : "") + (e.allDay ? "All day" : fmtTime(e.start)) + " · " + esc(workerNames(e).join(", ") || e.forName || (e.orgWide ? "everyone" : "unassigned")) + "</span>" +
+          (cash ? '<span class="evc-cash" title="Job value → crew pay">' + cash + "</span>" : "")) +
       "</button>";
   }
 
@@ -1101,13 +1218,14 @@ export function initCalendarContent(
 
   function weekEvHtml(p: Placed) {
     const short = p.height < 42;
-    return '<button class="evc wg-ev ' + statusCls(p.e) + (short ? " is-short" : "") +
+    const proj = projTag(p.e);
+    return '<button class="evc wg-ev ' + statusCls(p.e) + (proj ? " evc--proj" : "") + (short ? " is-short" : "") +
       (flushTop(p.top, p.height).onLine ? " is-flush-top" : "") + '" type="button" draggable="' + canDrag(p.e) + '"' +
-      ' data-ev="' + p.e.id + '"' +
+      ' data-ev="' + p.e.id + '"' + projAttrs(p.e) +
       ' style="' + geoStyle(p) + '">' +
       '<span class="evc-t"><svg class="ic"><use href="#' + evIcon(p.e) + '"/></svg>' +
       '<span class="evc-txt">' + esc(p.e.title) + "</span></span>" +
-      '<span class="wg-ev-time">' + viaTag(p.e) + fmtRange(p.e.start, p.e.end) + "</span>" +
+      '<span class="wg-ev-time">' + viaTag(p.e) + proj + (dayOfJob(p.e) ? dayOfJob(p.e) + " · " : "") + fmtRange(p.e.start, p.e.end) + (moneyLine(p.e) ? " · " + moneyLine(p.e) : "") + "</span>" +
       // The two edge grips. Rendered inside the block (which is the containing
       // block for them) and marked aria-hidden: they are a pointer affordance
       // for a gesture the sheet's own start/end pickers already expose to the
@@ -1151,7 +1269,7 @@ export function initCalendarContent(
       if (evs.length) adAny = true;
       adCols.push('<div class="wg-ad-cell" data-day="' + day.toISOString() + '">' +
         evs.map(function (e) {
-          return '<button class="evc wg-ad-ev ' + statusCls(e) + '" type="button" draggable="true" data-ev="' + e.id + '">' +
+          return '<button class="evc wg-ad-ev ' + statusCls(e) + (e.projectId && projIndex.has(e.projectId) ? " evc--proj" : "") + '" type="button" draggable="true" data-ev="' + e.id + '"' + projAttrs(e) + ">" +
             '<span class="evc-t"><svg class="ic"><use href="#' + evIcon(e) + '"/></svg>' +
             '<span class="evc-txt">' + esc(e.title) + "</span></span></button>";
         }).join("") + "</div>");
@@ -1242,22 +1360,379 @@ export function initCalendarContent(
   }
 
   // ================= RENDER: tray =================
+  // ===== THE "TO PLACE" LIST (calendar part 1, 2026-11-09) =====
+  // Sold work waiting for a day ("Ready to book" — two of one client's jobs sit together) and leads waiting for a
+  // visit. Drag a card onto the calendar, or tap its calendar button for the first open times and book one.
+  function trayLen(j: TrayJob) {
+    return j.durationMin ?? (j.kind === "visit" ? 60 : 240);
+  }
+  function lenWords(min: number) {
+    return min >= 1440 ? Math.round(min / 1440) + "d" : min % 60 ? Math.floor(min / 60) + "h " + (min % 60) + "m" : min / 60 + "h";
+  }
+  function trayCardHtml(j: TrayJob) {
+    const visit = j.kind === "visit";
+    const who = j.repair && j.ownerWorkerId ? workersData.find(function (w) { return w.id === j.ownerWorkerId; })?.name : undefined;
+    return '<div class="tray-card' + (visit ? " tray-card--visit" : "") + (j.repair ? " tray-card--repair" : "") + '" draggable="true" data-job="' + esc(j.id) + '">' +
+      '<div class="tray-top"><div class="tray-t">' + esc(visit ? j.client : j.title) + "</div>" +
+      '<button class="tray-open" type="button" data-open-times="' + esc(j.id) + '" title="First open times" aria-label="First open times for ' + esc(visit ? j.client : j.title) + '">' +
+      '<svg class="ic"><use href="#i-cal"/></svg></button></div>' +
+      '<div class="tray-c">' + esc(visit ? j.title : j.client) + " · " + esc(j.city) + "</div>" +
+      '<div class="tray-m">' + (visit ? "Visit" : j.repair ? "Repair" : "Ready to book") + " · " + lenWords(trayLen(j)) +
+      (j.repair ? " · " + esc(who || "nobody on it yet") : "") +
+      (canManage && j.value ? " · " + money0(j.value) : "") + "</div>" +
+      '<div class="tray-slots" data-slots="' + esc(j.id) + '"></div>' +
+      "</div>";
+  }
   function renderTray() {
     const trayList = byId("trayList");
     if (!trayList) return;
-    trayList.innerHTML = trayJobs.map(function (j) {
-      return '<div class="tray-card" draggable="true" data-job="' + j.id + '">' +
-        '<div class="tray-t">' + esc(j.title) + "</div>" +
-        '<div class="tray-c">' + esc(j.client) + " · " + esc(j.city) + "</div>" +
-        '<div class="tray-m">Est. ' + esc(j.duration) + " · drag to a day</div>" +
-        "</div>";
+    const repairs = trayJobs.filter(function (j) { return j.repair; });
+    const jobs = trayJobs.filter(function (j) { return j.kind !== "visit" && !j.repair; });
+    const visits = trayJobs.filter(function (j) { return j.kind === "visit"; });
+    let html = "";
+    // Come-backs first (2026-11-09): a client is waiting on a fix.
+    if (repairs.length) {
+      html += '<div class="tray-sec tray-sec--repair">Repairs to book <span>' + repairs.length + "</span></div>" + repairs.map(trayCardHtml).join("");
+    }
+    if (jobs.length) {
+      html += '<div class="tray-sec">Ready to book <span>' + jobs.length + "</span></div>";
+      const seen = new Set<string>();
+      for (const j of jobs) {
+        if (seen.has(j.id)) continue;
+        const same = j.clientKey ? jobs.filter(function (x) { return x.clientKey === j.clientKey; }) : [j];
+        same.forEach(function (x) { seen.add(x.id); });
+        html += same.length > 1
+          ? '<div class="tray-group"><div class="tray-gh">' + esc(j.client) + " — " + same.length + " jobs, same client</div>" + same.map(trayCardHtml).join("") +
+            '<div class="tray-gf">Book one, then the other on the same day.</div></div>'
+          : trayCardHtml(j);
+      }
+    }
+    if (visits.length) {
+      html += '<div class="tray-sec">Visits to book <span>' + visits.length + "</span></div>" + visits.map(trayCardHtml).join("");
+    }
+    trayList.innerHTML = html;
+  }
+
+  /** A sales rep's (or any limited role's) own crew profile — what they book goes on their own calendar. */
+  function selfWorkerId(): string | null {
+    if (canManage) return null;
+    const me = seed?.desk?.me;
+    const w = me ? workersData.find(function (x) { return x.userId === me; }) : undefined;
+    return w ? w.id : null;
+  }
+  /** Who could take this card: the one person the calendar is focused on; else a lead's own rep; else everyone in the
+   *  right role (crew for a job, sales and the office for a visit) — falling back to the whole team. A limited role
+   *  books only themselves. */
+  function peopleFor(j: TrayJob): Array<{ id: string; name: string }> {
+    const all = workersData.map(function (w) { return { id: w.id, name: w.name, role: w.role, userId: w.userId }; });
+    if (!canManage) {
+      const me = seed?.desk?.me;
+      return all.filter(function (w) { return me && w.userId === me; });
+    }
+    if (cal.workers.length === 1) return all.filter(function (w) { return w.id === cal.workers[0]; });
+    if ((j.kind === "visit" || j.repair) && j.ownerWorkerId) {
+      const own = all.filter(function (w) { return w.id === j.ownerWorkerId; });
+      if (own.length) return own;
+    }
+    const want = j.kind === "visit" ? ["Sales rep", "Estimator", "Owner", "Manager", "Admin"] : ["Installer"];
+    const fit = all.filter(function (w) { return want.indexOf(w.role) !== -1; });
+    return fit.length ? fit : all;
+  }
+  /** Everyone's booked time, from what the calendar holds. A company-wide block (a holiday) is everyone's. */
+  function busySpans(): OpenBusy[] {
+    const out: OpenBusy[] = [];
+    for (const e of eventsData) {
+      if (e.status === "CANCELED" || e.kind === "desk") continue;
+      if (e.kind === "blocked" && e.orgWide) { out.push({ personId: null, start: e.start, end: e.end }); continue; }
+      for (const w of e.workers) out.push({ personId: w, start: e.start, end: e.end });
+    }
+    return out;
+  }
+  function showOpenTimes(id: string) {
+    const host = root.querySelector<HTMLElement>('[data-slots="' + CSS.escape(id) + '"]');
+    const j = trayJobs.find(function (x) { return x.id === id; });
+    if (!host || !j) return;
+    if (host.classList.contains("open")) { host.classList.remove("open"); host.innerHTML = ""; return; }
+    const people = peopleFor(j);
+    const slots = findOpenTimes({ from: new Date(Date.now() + 30 * 60_000), people, busy: busySpans(), durationMin: trayLen(j), count: 3 });
+    const visit = j.kind === "visit";
+    host.classList.add("open");
+    host.innerHTML = slots.length
+      // What a pick does, said before it is made (audit brief 05): it books the time and offers the job to that person.
+      ? '<div class="tray-slots-h">First open times</div>' +
+        '<div class="tray-slots-note" data-slots-note>' + (visit ? "Picking one books the visit then, with that person on it." : "Picking one books the job then and offers it to that person — they get a text to accept. The client is not told.") + "</div>" +
+        slots.map(function (sl) {
+          return '<button class="tray-slot" type="button" data-book="' + esc(j.id) + "|" + sl.start.toISOString() + "|" + esc(sl.personId) + '">' +
+            "<b>" + esc(sl.start.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })) + " · " + clockWords(sl.start.getHours() * 60 + sl.start.getMinutes()) + "</b>" +
+            "<span>" + esc(sl.name) + "</span></button>";
+        }).join("")
+      : '<div class="tray-slots-h">' + (people.length ? "No open time in the next 3 weeks" : "Nobody to send yet — add your team on Workers") + "</div>";
+  }
+  /** Book a tray card at a start, optionally on one person — the same path a drop takes. */
+  function bookTray(j: TrayJob, start: Date, workerId: string | null) {
+    const end = new Date(start.getTime() + trayLen(j) * 60_000);
+    const day = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    evSeq += 1;
+    const visit = j.kind === "visit";
+    const created: CalEvent = {
+      id: "e" + evSeq, kind: visit ? "appointment" : "job",
+      // "Visit — Pia Lee (Deck)"; a job keeps its own title, as the server writes it.
+      title: visit ? "Visit — " + j.client + (j.title.indexOf("Visit — ") === 0 ? " (" + j.title.slice(8) + ")" : "") : j.title,
+      start, end, status: "SCHEDULED", workers: workerId ? [workerId] : [], client: j.client, addr: j.city,
+      leadId: j.leadId,
+      ...(visit ? {} : { jobId: j.id, value: j.value ?? null }),
+      ...(j.repair ? { repair: true } : {}),
+    };
+    eventsData.push(created);
+    landed = created.id;
+    trayJobs = trayJobs.filter(function (x) { return x.id !== j.id; });
+    dayLabels = null;
+    renderCal(); flashEvent();
+    if (!wired) return;
+    if (visit) void persistVisitDrop(created, j, workerId);
+    // A repair keeps whoever the office sent — put on again, they'd be asked (and texted) twice.
+    else void persistTrayDrop(created, j, day, true, j.repair && workerId === j.ownerWorkerId ? null : workerId);
+  }
+  async function persistVisitDrop(created: CalEvent, j: TrayJob, workerId: string | null) {
+    try {
+      const res = await createAppointment({
+        title: created.title,
+        leadId: j.leadId ?? null,
+        startsAt: created.start.toISOString(),
+        endsAt: created.end.toISOString(),
+        workerIds: workerId ? [workerId] : [],
+      });
+      created.id = "apt:" + res.id;
+      created.rid = res.id;
+      renderCal();
+    } catch (err) {
+      const i = eventsData.indexOf(created);
+      if (i > -1) eventsData.splice(i, 1);
+      trayJobs = trayJobs.concat([j]);
+      renderCal();
+      toast(actionError(err));
+    }
+  }
+
+  // ===== THE NUMBERS ROW + THE CREW BAR (calendar part 1, 2026-11-09) =====
+  function renderStats() {
+    const host = byId("calStats");
+    if (!host) return;
+    const m0 = new Date(cal.cursor.getFullYear(), cal.cursor.getMonth(), 1);
+    const m1 = new Date(cal.cursor.getFullYear(), cal.cursor.getMonth() + 1, 1);
+    const mon = m0.toLocaleDateString(undefined, { month: "long" });
+    const live = eventsData.filter(function (e) { return e.start < m1 && e.end > m0 && e.status !== "CANCELED"; });
+    const visits = live.filter(function (e) { return e.kind === "appointment"; }).length;
+    const jobs = new Set(live.filter(function (e) { return e.kind === "job"; }).map(function (e) { return e.jobId || e.id; })).size;
+    const crewDays = live.filter(function (e) { return e.kind === "job" && e.workers.length; }).length;
+    const startToday = new Date(TODAY);
+    const nobody = eventsData.filter(function (e) {
+      return (e.kind === "job" || e.kind === "appointment") && !e.workers.length && !e.forName && e.end >= startToday && e.status !== "CANCELED" && e.status !== "COMPLETED";
+    }).length;
+    const tile = (n: number, label: string, act: string, tone: string, on = false) =>
+      '<button class="cal-stat' + (on ? " on" : "") + '" type="button" data-stat="' + act + '" data-tone="' + tone + '"><b>' + n + "</b><span>" + label + "</span></button>";
+    host.innerHTML =
+      tile(visits, "Visits in " + mon, "visits", "blue", cal.lane === "appointments") +
+      tile(jobs, "Jobs in " + mon, "jobs", "ink", cal.lane === "installs") +
+      tile(crewDays, "Crew days in " + mon, "crew", "ink") +
+      (canManage || trayJobs.length ? tile(trayJobs.length, "Waiting to be scheduled", "waiting", "amber") : "") +
+      (canManage ? tile(nobody, "Booked with nobody on it", "nobody", nobody ? "red" : "ink", cal.unassigned) : "");
+  }
+  function renderCrew() {
+    const host = byId("calCrew");
+    if (!host) return;
+    if (!canManage || !workersData.length) { host.innerHTML = ""; return; }
+    // The count follows what's on screen: this month, or this week.
+    const a = cal.view === "month" ? new Date(cal.cursor.getFullYear(), cal.cursor.getMonth(), 1) : startOfWeek(cal.cursor);
+    const b = cal.view === "month" ? new Date(cal.cursor.getFullYear(), cal.cursor.getMonth() + 1, 1) : new Date(a.getFullYear(), a.getMonth(), a.getDate() + 7);
+    const focus = cal.workers.length === 1 ? cal.workers[0] : null;
+    host.innerHTML =
+      '<span class="cal-crew-l">' + (focus ? "Showing one calendar" : "Team") + "</span>" +
+      (focus ? '<button class="cal-who all" type="button" data-who="">Everyone</button>' : "") +
+      workersData.map(function (w) {
+        const n = eventsData.filter(function (e) { return e.start < b && e.end > a && e.status !== "CANCELED" && e.kind !== "desk" && e.workers.indexOf(w.id) !== -1; }).length;
+        return '<button class="cal-who' + (focus === w.id ? " on" : "") + '" type="button" data-who="' + esc(w.id) + '" aria-pressed="' + (focus === w.id) + '" title="' + esc(w.name + " · " + w.role) + '">' +
+          '<span class="cav">' + esc(initials(w.name)) + "</span>" + esc(w.name) + ' <small>' + esc(w.role) + "</small><i>" + n + "</i></button>";
+      }).join("");
+  }
+
+  // ===== THE MONTH DAY TIMELINE (calendar part 1, 2026-11-09) =====
+  // A month cell named only the DAY: a moved card kept its old hour and a tray job always landed at 9:00–2:00. Now,
+  // while a card is over a month day, that day's column grows into a tall timeline laid over it — up and down is the
+  // time, the line sits under the cursor, and the drop books exactly what it reads. It shows how long the card runs
+  // from there, who's already booked that day, and says so before anyone is double-booked. It hangs off <body>
+  // (position: fixed) so the page's entrance transforms can't shift it; its children let the drag fall through, so the
+  // box itself is the one drop target (it carries data-day for the drop handler).
+  const CLOCK_HEAD = 88;
+  const CLOCK_FOOT = 44;
+  /** The strips above and below: hold the cursor on one and the timeline moves a week — the timeline covers its own
+   *  column, so the same weekday a week away can't be reached by moving straight down. */
+  const CLOCK_STRIP = 24;
+  const WEEK_HOLD_MS = 500;
+  let weekHold: { dir: number; timer: number } | null = null;
+  function stopWeekHold() {
+    if (weekHold) window.clearTimeout(weekHold.timer);
+    weekHold = null;
+  }
+  disposers.push(stopWeekHold);
+  /** The month cell `delta` days from `day`, when the grid shows it. */
+  function mgCellFor(day: Date, delta: number): HTMLElement | null {
+    const want = new Date(day.getFullYear(), day.getMonth(), day.getDate() + delta).toISOString();
+    return root.querySelector<HTMLElement>('.mg-cell[data-day="' + want + '"]');
+  }
+  let clockEl: HTMLElement | null = null;
+  let clockGeo: { left: number; top: number; width: number; height: number; scaleTop: number; scaleH: number } | null = null;
+  let clockMins: number | null = null;
+  function clockGeometry(cell: DOMRect) {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const scaleH = Math.max(288, Math.min(456, vh - CLOCK_HEAD - CLOCK_FOOT - 40));
+    const height = CLOCK_STRIP + CLOCK_HEAD + scaleH + CLOCK_FOOT + CLOCK_STRIP;
+    const width = Math.max(176, cell.width + 12);
+    const left = Math.min(Math.max(8, cell.left + cell.width / 2 - width / 2), vw - width - 8);
+    const top = Math.min(Math.max(8, cell.top + cell.height / 2 - height / 2), Math.max(8, vh - height - 8));
+    return { left, top, width, height, scaleTop: top + CLOCK_STRIP + CLOCK_HEAD, scaleH };
+  }
+  /** What's in the air: how long it runs, who's on it, itself (so it isn't its own clash), where it sits now. */
+  function dragShape(): { durMin: number; workers: string[]; selfId: string | null; current: Date | null } | null {
+    if (cal.dragEvent) {
+      const ev = eventsData.find(function (x) { return x.id === cal.dragEvent; });
+      // All-day items move by day only — the timeline has nothing to say about them.
+      if (!ev || ev.allDay || ev.kind === "desk") return null;
+      return { durMin: Math.max(SNAP_MIN, Math.round((ev.end.getTime() - ev.start.getTime()) / 60000)), workers: ev.workers, selfId: ev.id, current: ev.start };
+    }
+    if (cal.dragJob) {
+      const j = trayJobs.find(function (x) { return x.id === cal.dragJob; });
+      if (!j) return null;
+      const self = selfWorkerId();
+      const on = self ? [self] : cal.workers.length === 1 ? cal.workers : j.ownerWorkerId ? [j.ownerWorkerId] : [];
+      return { durMin: trayLen(j), workers: on, selfId: null, current: null };
+    }
+    return null;
+  }
+  function closeClock() {
+    stopWeekHold();
+    clockEl?.remove();
+    clockEl = null;
+    clockGeo = null;
+    clockMins = null;
+  }
+  disposers.push(closeClock);
+  function paintClock(day: Date, mins: number) {
+    if (!clockEl || !clockGeo) return;
+    const shape = dragShape();
+    if (!shape) return;
+    clockMins = mins;
+    const at = (m: number) => (dayClockFrac(m) * 100).toFixed(3) + "%";
+    const allIds = workersData.map(function (w) { return w.id; });
+    const rows = eventsData
+      .filter(function (e) {
+        if (e.id === shape.selfId || e.status === "CANCELED" || e.kind === "desk") return false;
+        return !cal.workers.length || e.workers.some(function (w) { return cal.workers.indexOf(w) !== -1; }) || (e.kind === "blocked" && !!e.orgWide);
+      })
+      .map(function (e) {
+        const everyone = e.kind === "blocked" && !!e.orgWide;
+        return {
+          id: e.id, start: e.start, end: e.end,
+          workers: everyone ? allIds : e.workers,
+          who: everyone ? "Everyone" : workerNames(e).join(", ") || "Nobody yet",
+          what: e.kind === "appointment" ? "Visit" : e.kind === "blocked" ? "Blocked" : e.title,
+        };
+      });
+    const busy: DayBusy[] = busyOnDay(day, rows);
+    const end = mins + shape.durMin;
+    const clashes = clashesFor(busy, mins, end, shape.workers);
+    const clash = clashes[0] || null;
+    const cur = shape.current && sameDay(shape.current, day) ? shape.current.getHours() * 60 + shape.current.getMinutes() : null;
+    const hours: string[] = [];
+    for (let h = DAY_CLOCK_START_HOUR; h < DAY_CLOCK_END_HOUR; h++) {
+      hours.push('<div class="dc-hour" style="top:' + at(h * 60) + '"><span>' + (h % 12 === 0 ? 12 : h % 12) + (h < 12 ? "a" : "p") + "</span></div>");
+    }
+    const blocks = busy.map(function (b) {
+      const hit = clashes.indexOf(b) !== -1;
+      return '<div class="dc-busy' + (hit ? " clash" : "") + '" style="top:' + at(b.startMin) + ";height:calc(" + at(b.endMin) + " - " + at(b.startMin) + ')"><b>' + esc(b.who) + "</b> · " + esc(b.what) + "</div>";
     }).join("");
+    const note = clash
+      ? esc(clash.who) + " " + (clash.who.indexOf(",") !== -1 ? "are" : "is") + " busy " + clockWords(clash.startMin) + "–" + clockWords(clash.endMin) + " · " + esc(clash.what)
+      : cur !== null
+        ? cur === mins ? "Same as now — nothing changes" : "Now at " + clockWords(cur)
+        : "Let go to book this time";
+    clockEl.dataset.day = new Date(day.getFullYear(), day.getMonth(), day.getDate()).toISOString();
+    const short = (d: Date) => d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    const up = mgCellFor(day, -7);
+    const down = mgCellFor(day, 7);
+    const strip = (cellEl: HTMLElement | null, dir: number) =>
+      '<div class="dc-wk dc-wk--' + (dir < 0 ? "up" : "down") + (cellEl ? "" : " off") + (weekHold && weekHold.dir === dir ? " hold" : "") + '">' +
+      (cellEl ? (dir < 0 ? "▲ " : "▼ ") + esc(short(new Date(cellEl.dataset.day as string))) : "") + "</div>";
+    clockEl.innerHTML =
+      strip(up, -7) +
+      '<div class="dc-head"><div class="dc-day">' + esc(day.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })) + "</div>" +
+      '<div class="dc-time" data-dc-time>' + clockWords(mins) + "</div>" +
+      '<div class="dc-span">' + clockSpanWords(mins, shape.durMin) + "</div></div>" +
+      '<div class="dc-scale" style="height:' + clockGeo.scaleH + 'px">' + hours.join("") + blocks +
+      (cur !== null ? '<div class="dc-now" style="top:' + at(cur) + '"></div>' : "") +
+      '<div class="dc-band' + (clash ? " clash" : "") + '" style="top:' + at(mins) + ";height:calc(" + at(Math.min(end, DAY_CLOCK_END_HOUR * 60)) + " - " + at(mins) + ')"></div>' +
+      '<div class="dc-line" style="top:' + at(mins) + '"></div><div class="dc-pill" style="top:' + at(mins) + '">' + clockWords(mins) + "</div></div>" +
+      '<div class="dc-foot' + (clash ? " clash" : cur !== null && cur === mins ? " same" : "") + '" data-dc-note>' + note + "</div>" +
+      strip(down, 7);
+  }
+  /** Lay the timeline over a month cell (and keep it there until the cursor leaves it or holds on a week strip). */
+  function anchorClock(cellEl: HTMLElement, mins: number | null, clientY: number) {
+    const geo = clockGeometry(cellEl.getBoundingClientRect());
+    if (!clockEl) {
+      clockEl = document.createElement("div");
+      clockEl.className = "cal-dayclock";
+      clockEl.setAttribute("data-cal-dayclock", "");
+      document.body.appendChild(clockEl);
+    }
+    clockGeo = geo;
+    clockEl.style.left = geo.left + "px";
+    clockEl.style.top = geo.top + "px";
+    clockEl.style.width = geo.width + "px";
+    clockEl.style.height = geo.height + "px";
+    paintClock(new Date(cellEl.dataset.day as string), mins ?? dayClockMinutesAt(clientY - geo.scaleTop, geo.scaleH, dayClockStep(geo.scaleH)));
+  }
+  /** Every dragover while a card is in the air, before the drop-target logic below runs. */
+  function monthClockOver(e: DragEvent) {
+    const t = asEl(e.target);
+    if (clockEl && t && clockEl.contains(t) && clockGeo) {
+      const day = new Date(clockEl.dataset.day as string);
+      // On a week strip: hold, and the timeline moves to that week's same day, keeping the time.
+      const y = e.clientY - clockGeo.top;
+      const dir = y < CLOCK_STRIP ? -7 : y > clockGeo.height - CLOCK_STRIP ? 7 : 0;
+      if (dir) {
+        if (!weekHold || weekHold.dir !== dir) {
+          stopWeekHold();
+          const target = mgCellFor(day, dir);
+          if (!target) return;
+          weekHold = {
+            dir,
+            timer: window.setTimeout(function () {
+              weekHold = null;
+              if (clockEl) anchorClock(target, clockMins, 0);
+            }, WEEK_HOLD_MS),
+          };
+          if (clockMins != null) paintClock(day, clockMins);
+        }
+        return;
+      }
+      if (weekHold) { stopWeekHold(); if (clockMins != null) paintClock(day, clockMins); }
+      const m = dayClockMinutesAt(e.clientY - clockGeo.scaleTop, clockGeo.scaleH, dayClockStep(clockGeo.scaleH));
+      if (m !== clockMins) paintClock(day, m);
+      return;
+    }
+    const cellEl = cal.view === "month" ? t?.closest<HTMLElement>(".mg-cell[data-day]") : null;
+    if (!cellEl || !dragShape()) { closeClock(); return; }
+    // A month day under the cursor: lay its timeline over its column, read the time at the cursor's height.
+    stopWeekHold();
+    anchorClock(cellEl, null, e.clientY);
   }
 
   const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function renderCal() {
-    renderBar(); renderFilters();
+    dayLabels = null;
+    renderBar(); renderFilters(); renderLanes(); renderStats(); renderCrew();
     byId("monthCard")?.classList.toggle("is-hidden", cal.view !== "month");
     byId("weekCard")?.classList.toggle("is-hidden", cal.view !== "week");
     byId("teamCard")?.classList.toggle("is-hidden", cal.view !== "team");
@@ -1669,7 +2144,10 @@ export function initCalendarContent(
     };
     return '<div class="sf-links">' + (e.clientId ? btn("/dashboard/client-detail?client=" + encodeURIComponent(e.clientId), "i-user", "Open client") : "") +
       (!e.clientId && e.leadId ? btn("/dashboard/leads/" + encodeURIComponent(e.leadId), "i-target", "Open lead") : "") +
-      (e.rid ? btn("/dashboard/visits/" + encodeURIComponent(e.rid), "i-file", "Visit page") : "") +
+      // The proposal it was booked from, by its own link (audit brief 05, 2026-11-30); the HVAC visit page (units and
+      // tune-up readings) only for a visit that is not another trade's — a lawn job's asked for the thermostat.
+      (e.proposalId ? btn("/dashboard/proposals/" + encodeURIComponent(e.proposalId), "i-file", "Open proposal") : "") +
+      (e.rid && !e.otherTrade ? btn("/dashboard/visits/" + encodeURIComponent(e.rid), "i-file", "Visit page") : "") +
       (e.via === "ai-desk" ? btn("/dashboard/phone", "i-phone", "Call log") : "") + "</div>";
   }
   function visitMetaHtml(e: CalEvent) {
@@ -1711,7 +2189,9 @@ export function initCalendarContent(
               : "";
             return esc(w ? w.name : id) + chip;
           }).join(", ")
-        : "Unassigned";
+        : e.forName
+          ? esc(e.forName)
+          : "Unassigned";
     openSheet(e.kind === "appointment" && e.via && e.via !== "team" ? "Appointment · " + VISIT_VIA[e.via].tag : KIND_TITLE[e.kind] || "Job event",
       '<div class="sf-meta">' +
         visitMetaHtml(e) +
@@ -1747,6 +2227,11 @@ export function initCalendarContent(
         (e.jobId
           ? '<button class="btn btn-ghost btn--sm" type="button" data-act="open-job" data-job="' +
             esc(e.jobId) + '"><svg class="ic"><use href="#i-jobs"/></svg>Open job</button>'
+          : "") +
+        // A project's job opens its project too — the hub with its money, crew and the rest of its jobs (2026-11-04).
+        (e.projectId && projIndex.has(e.projectId)
+          ? '<button class="btn btn-ghost btn--sm" type="button" data-act="open-project" data-project="' +
+            esc(e.projectId) + '"><svg class="ic"><use href="#i-folder"/></svg>Open project</button>'
           : "") +
         // The one destructive control on this page, so it carries the house
         // danger treatment (`btn--danger`) rather than reading as a third
@@ -1914,7 +2399,9 @@ export function initCalendarContent(
             ? '<button class="btn btn-primary btn--sm" type="button" data-act="confirm"><svg class="ic"><use href="#i-check"/></svg>Mark accepted</button>'
             : "") +
           "</div></div>";
-      }).join("") : '<div class="pempty"><b>Everyone has confirmed</b><br>All crew assignments have been accepted.</div>');
+      // No request at all is not "everyone confirmed" (audit brief 06, DEL-004, 2026-11-30): a job with no crew read
+      // as handled. Requests appear here once someone is put on a job.
+      }).join("") : '<div class="pempty" data-inbox-empty><b>No crew requests yet</b><br>When you put someone on a job — Jobs → Assign crew, or a pick from the first open times — they get a request to accept in their worker portal. Their answers, accepted or declined, show here.</div>');
   }
   function readCrew() {
     return cal.form.crew.slice();
@@ -1951,6 +2438,36 @@ export function initCalendarContent(
     renderCal();
   });
   onId("trayBtn", "click", function () { cal.trayOpen = !cal.trayOpen; renderCal(); });
+  // Calendar part 1: first open times, a pick from them, the numbers row, the crew bar.
+  on(root, "click", function (e) {
+    const t = asEl(e.target);
+    if (!t) return;
+    const ot = t.closest<HTMLElement>("[data-open-times]");
+    if (ot) { e.stopPropagation(); showOpenTimes(ot.dataset.openTimes as string); return; }
+    const bk = t.closest<HTMLElement>("[data-book]");
+    if (bk) {
+      e.stopPropagation();
+      const [id, iso, who] = (bk.dataset.book as string).split("|");
+      const j = trayJobs.find(function (x) { return x.id === id; });
+      if (j) bookTray(j, new Date(iso), who || null);
+      return;
+    }
+    const st = t.closest<HTMLElement>("[data-stat]");
+    if (st) {
+      const k = st.dataset.stat;
+      if (k === "visits") { cal.lane = cal.lane === "appointments" ? "all" : "appointments"; pickChanged(); renderStats(); }
+      else if (k === "jobs") { cal.lane = cal.lane === "installs" ? "all" : "installs"; pickChanged(); renderStats(); }
+      else if (k === "waiting") { cal.trayOpen = true; renderCal(); byId("tray")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+      else if (k === "nobody") { cal.unassigned = !cal.unassigned; renderCal(); }
+      return;
+    }
+    const who = t.closest<HTMLElement>("[data-who]");
+    if (who) {
+      const id = who.dataset.who || "";
+      cal.workers = !id || (cal.workers.length === 1 && cal.workers[0] === id) ? [] : [id];
+      renderCal();
+    }
+  });
   onId("inboxBtn", "click", openInbox);
   onId("newEventBtn", "click", function () { openQuickAdd(null, null); });
   const calSearch = root.querySelector<HTMLInputElement>("#calSearch");
@@ -2029,6 +2546,29 @@ export function initCalendarContent(
     });
   }
   bindFilter("workerFilter", "workers", "w");
+  onId("calLanes", "click", function (e) {
+    const t = asEl(e.target);
+    if (!t) return;
+    closeFdd();
+    const lane = t.closest<HTMLElement>("[data-lane]")?.dataset.lane as Lane | undefined;
+    if (lane) {
+      cal.lane = lane;
+      if (lane === "appointments" || lane === "installs") cal.projects = [];
+      pickChanged();
+      return;
+    }
+    if (t.closest("[data-proj-all]")) {
+      cal.projects = [];
+      pickChanged();
+      return;
+    }
+    const id = t.closest<HTMLElement>("[data-proj]")?.dataset.proj;
+    if (!id) return;
+    const i = cal.projects.indexOf(id);
+    if (i === -1) cal.projects.push(id); else cal.projects.splice(i, 1);
+    if (cal.projects.length && cal.lane !== "projects") cal.lane = "projects";
+    pickChanged();
+  });
   // Statuses are plain toggles, no menu to open or close.
   onId("statusFilter", "click", function (e) {
     const b = asEl(e.target)?.closest<HTMLElement>("[data-s]");
@@ -2400,12 +2940,14 @@ export function initCalendarContent(
     }
   });
   on(document, "dragend", function () {
+    closeClock();
     $$(".dragging").forEach(function (x) { x.classList.remove("dragging"); });
     $$(".dragover").forEach(function (x) { x.classList.remove("dragover"); });
     dropGhost();
     cal.dragEvent = null; cal.dragJob = null; cal.dragGrabMin = 0;
   });
   on(document, "dragover", function (e) {
+    if (cal.dragEvent || cal.dragJob) monthClockOver(e as DragEvent);
     const cell = asEl(e.target)?.closest<HTMLElement>("[data-day]");
     if (!cell || (!cal.dragEvent && !cal.dragJob)) return;
     e.preventDefault();
@@ -2430,6 +2972,9 @@ export function initCalendarContent(
   });
   on(document, "drop", function (e) {
     const cell = asEl(e.target)?.closest<HTMLElement>("[data-day]");
+    // The month day timeline's reading, taken before it closes.
+    const fromClock = !!clockEl && cell === clockEl && clockMins != null ? clockMins : null;
+    closeClock();
     if (!cell) return;
     e.preventDefault();
     const day = new Date(cell.dataset.day as string);
@@ -2442,6 +2987,10 @@ export function initCalendarContent(
       // shown — grab offset included.
       dropMins = dropStartMins(cell, (e as DragEvent).clientY);
       hour = Math.floor(dropMins / 60);
+    }
+    if (fromClock != null) {
+      dropMins = fromClock;
+      hour = Math.floor(fromClock / 60);
     }
     const targetWorker = cell.dataset.worker || null;
     if (cal.dragEvent) {
@@ -2525,6 +3074,13 @@ export function initCalendarContent(
       }
     } else if (cal.dragJob) {
       const j = trayJobs.find(function (x) { return x.id === cal.dragJob; });
+      // Calendar part 1: a card dropped while the calendar shows ONE person goes to them; a visit books a visit.
+      const toWorker = targetWorker || (canManage && cal.workers.length === 1 ? cal.workers[0] : null) || selfWorkerId() || (j && j.repair ? j.ownerWorkerId ?? null : null);
+      if (j && (j.kind === "visit" || dropMins != null)) {
+        cal.dragEvent = null; cal.dragJob = null;
+        bookTray(j, dropMins != null ? atMins(day, dropMins) : atMins(day, 9 * 60), toWorker);
+        return;
+      }
       if (j) {
         const ns = dropMins != null ? atMins(day, dropMins) : (function () {
           const x = new Date(day);
@@ -2535,15 +3091,15 @@ export function initCalendarContent(
         const created: CalEvent = {
           id: "e" + evSeq, kind: "job", title: j.title + " — " + j.client,
           start: ns, end: new Date(ns.getTime() + 4 * 3600 * 1000),
-          status: "SCHEDULED", workers: targetWorker ? [targetWorker] : [],
-          client: j.client, addr: j.city,
+          status: "SCHEDULED", workers: targetWorker ? [targetWorker] : j.repair && j.ownerWorkerId ? [j.ownerWorkerId] : [],
+          client: j.client, addr: j.city, ...(j.repair ? { repair: true } : {}),
         };
         eventsData.push(created);
         landed = "e" + evSeq;
         trayJobs = trayJobs.filter(function (x) { return x.id !== j.id; });
         cal.dragEvent = null; cal.dragJob = null;
         renderCal(); flashEvent();
-        if (wired) void persistTrayDrop(created, j, day, dropMins != null || hour != null, targetWorker);
+        if (wired) void persistTrayDrop(created, j, day, dropMins != null || hour != null, j.repair && targetWorker === j.ownerWorkerId ? null : targetWorker);
         return;
       }
     }
@@ -2571,16 +3127,17 @@ export function initCalendarContent(
     targetWorker: string | null,
   ) {
     try {
-      const res = await scheduleJobFromTray(job.id, day.toISOString());
+      // The day as the calendar names it ("YYYY-MM-DD"); the action books 9:00–14:00 on the company's clock.
+      const res = await scheduleJobFromTray(job.id, day.getFullYear() + "-" + String(day.getMonth() + 1).padStart(2, "0") + "-" + String(day.getDate()).padStart(2, "0"));
       created.id = res.id;
       created.rid = res.id;
       created.jobId = job.id;
       if (exactTime) {
         await rescheduleJobEventTime(res.id, created.start.toISOString(), created.end.toISOString());
       } else {
-        // No time was named, so the action's own 9:00–14:00 is the truth.
-        created.start = atMins(day, 9 * 60);
-        created.end = atMins(day, 14 * 60);
+        // No time was named, so the action's own 9:00–14:00 (the company's clock) is the truth.
+        created.start = new Date(res.startsAt);
+        created.end = new Date(res.endsAt);
       }
       if (targetWorker && canManage) {
         await assignWorker(job.id, targetWorker);
@@ -2739,7 +3296,19 @@ export function initCalendarContent(
       if (!jobId) return;
       closeSheet();
       const href = jobHref(jobId);
-      if (options.navigate) options.navigate(href);
+      if (options.standalone) window.open(href, "jobflex-app");
+      else if (options.navigate) options.navigate(href);
+      else window.location.assign(href);
+      return;
+    }
+    if (act.dataset.act === "open-project") {
+      const projectId = act.dataset.project;
+      if (!projectId) return;
+      closeSheet();
+      const href = projectHref(projectId);
+      // From its own window the calendar stays put: the project opens in the app's window or a new tab.
+      if (options.standalone) window.open(href, "jobflex-app");
+      else if (options.navigate) options.navigate(href);
       else window.location.assign(href);
       return;
     }
@@ -3262,6 +3831,8 @@ export function initCalendarContent(
     // click-to-create paths still exist (they are the same gesture as a click on
     // an empty cell) and answer with the one-line explanation in `openQuickAdd`.
     byId("newEventBtn")?.classList.toggle("is-hidden", CREATE_KINDS.length === 0);
+    // A view asked for in the address (`?view=week`): its switch pressed to match.
+    if (cal.view !== "month") $$("#calViews .vsw-btn").forEach(function (x) { x.classList.toggle("active", x.dataset.view === cal.view); });
     renderCal();
 
     // `?date=` already moved the cursor (see `entry` above, read before `cal`
@@ -3274,18 +3845,69 @@ export function initCalendarContent(
       openQuickAdd(atMins(day, 8 * 60), atMins(day, 10 * 60));
     } else if (entry.ev) {
       openDetail(entry.ev);
+    } else if (entry.place) {
+      // The job's own "Ready to book" card, its first open times shown and brought into view. A job already placed
+      // (or not this person's to place) is not in the list: the calendar simply opens. After the first paint — the
+      // entrance redraws the tray once it has run.
+      const place = entry.place;
+      if (trayJobs.some(function (j) { return j.id === place; })) {
+        if (!cal.trayOpen) { cal.trayOpen = true; renderCal(); }
+        const open = function () {
+          const card = root.querySelector<HTMLElement>('.tray-card[data-job="' + CSS.escape(place) + '"]');
+          if (!card) return;
+          card.classList.add("tray-card--asked");
+          if (!root.querySelector('[data-slots="' + CSS.escape(place) + '"].open')) showOpenTimes(place);
+          card.scrollIntoView({ block: "center" });
+        };
+        requestAnimationFrame(function () { requestAnimationFrame(open); });
+        window.setTimeout(open, 900);
+      }
     }
     // Consumed either way: leaving them in the URL means Back re-opens the
     // sheet, and a stale `?date=` outliving the day it was about. A no-op at
     // handheld width, where `readEntryParams` declined to read them and the
     // handheld build owns the clearing — see its guard.
-    if (entry.date || entry.create || entry.ev) clearEntryParams();
+    if (entry.date || entry.create || entry.ev || entry.place) clearEntryParams();
   });
 
   // Keep the week's "now" marker honest while the page stays open (outside the
   // motion block: the marker is information, not decoration).
   const nowTick = window.setInterval(syncNowLine, 30000);
   disposers.push(() => window.clearInterval(nowTick));
+
+  // A visit booked from outside the grid — SmartBook's Requests card above it (2026-10-31): the visits are read
+  // again and the view redrawn, so the Yes lands on the calendar without a reload.
+  if (wired) {
+    on(window, "jf:calendar-reload", function () {
+      getCalendarSeed()
+        .then(function (fresh) {
+          eventsData.splice(
+            0,
+            eventsData.length,
+            ...fresh.events.map((e) => ({ ...e, start: new Date(e.start), end: new Date(e.end), workers: e.workers.slice(), assignmentIds: { ...(e.assignmentIds || {}) } })),
+          );
+          projectsData = (fresh.projects ?? []).map((p) => ({ ...p }));
+          trayJobs = fresh.tray.map((j) => ({ ...j }));
+          projIndex = new Map(projectsData.map((p) => [p.id, p]));
+          cal.projects = cal.projects.filter((id) => projIndex.has(id));
+          renderCal();
+        })
+        .catch(function () {
+          /* the next visit to the page reads it */
+        });
+    });
+    // THE CALENDAR'S OWN WINDOW stays current by itself: read again every two minutes, and the moment it is looked at
+    // after being in the background — unless a sheet is open or a drag is under way, which a redraw would break.
+    if (options.standalone) {
+      const fresh = () => {
+        if (document.hidden || cal.sheet || cal.dragEvent || cal.dragJob) return;
+        window.dispatchEvent(new Event("jf:calendar-reload"));
+      };
+      const t = window.setInterval(fresh, 120000);
+      disposers.push(() => window.clearInterval(t));
+      on(document, "visibilitychange", fresh);
+    }
+  }
 
   // The mobile nav drawer and FLUID SCALE belong to the persistent chrome and
   // live in components/v3/blueprint-shell/shell-behavior.ts.

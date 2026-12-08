@@ -3,49 +3,107 @@
 // to service, and bark … calculates the square footage so they can estimate … and keep them on a service plan. Make it
 // super smart."). Type the address: the lot comes from the county, the slope from USGS lidar, the yard is drawn
 // (2026-10-19 — "let's just have a good pic and the contractor can draw lines and get the sq ft to cut") on Google's
-// satellite: lawns, beds, cut-outs, each with its square feet, named front, back or side; the USDA photo's reading
-// suggests outlines to start from and names what each edge runs along (the drive, the house, a bed, the trees). Then
-// every service priced by the crew's time at the company's rate, beside what the market charges, and a proposal for
-// the season. Admin preview.
+// satellite: lawns, beds, cut-outs, ground to clear, each with its square feet.
+//
+// REDONE 2026-11-17 — owner: "make me a better design and polish the lawn estimator … they don't really want to think,
+// they just need it as simple as possible, to see the pricing, and they can adjust it … if it's just a one-time job,
+// they should understand this. Or if they want to offer the plan like a weekly … client base … schedule inside the
+// lawn estimator … add option for clearing the land … lots of black and white … show the important buttons, not hide
+// them in the scroll". So: tabs (New estimate · My clients · Schedule) with an EN / ES switch; four steps lit as they
+// are done; two cards ask what the job is, each with its price on it (lawn-job-panel); every price has a − and a +;
+// a fifth pencil draws ground to clear; and the bar that sends — the total, the client, Send — stays at the foot of
+// the screen. On sale since 2026-11-20 (a tool of the new plans; lib/lawn/access).
+//
+// GRAVEL, PRESSURE WASHING, THE ROOF (2026-11-20 — owner: "if something needs to be regraveled or add gravel, like
+// driveways or something else, that you can measure and this is where the gravel will be, and also pressure washing
+// driveways. And pressure washing the roofs. And roof treatment … make it smart"). Three more pencils — Gravel, Wash,
+// Roof — each its own colour and its own service; with one of them in hand the map offers what the photo already
+// sees (the driveway, the house) in one tap, so most of the time nothing has to be drawn; gravel asks how deep and
+// a roof how steep (lawn-work-boxes).
 import * as React from "react";
+import Link from "next/link";
+import { Axe, Check, ChevronDown, Eraser, Expand, Hand, Home, Mountain, Pencil, Save, Send, ShowerHead, Shrink, Trash2, Undo2, Zap } from "lucide-react";
 import s from "./lawn.module.css";
-import { YardMap } from "./yard-map";
-import { LawnDrawMap, SHAPE_STYLE } from "./lawn-draw-map";
+import { LawnDrawMap } from "./lawn-draw-map";
+import { PhotoDrawMap } from "./photo-draw-map";
+import { SHAPE_STYLE } from "./shape-style";
+import type { PencilMode } from "./use-pencil";
+import { LawnTabs } from "./lawn-tabs";
+import { JobPanel, Money, RatesCard, usd } from "./lawn-job-panel";
+import { QuickYard, type Manual } from "./lawn-quick";
+import { attachPlacesSuggest } from "@/components/v3/blueprint-shell/places-suggest";
+import { useLawnWords, type Words } from "./words";
 import { decodeLabels, encodeLabels, lotMaskOf, withYard, type LawnSite } from "@/lib/lawn/site";
-import { drawnShape, KIND_WORD as SHAPE_WORD, measureShapes, outlineAt, startBounds, suggestShapes, type LawnShape, type ShapeKind } from "@/lib/lawn/shapes";
+import { drawnShape, measureShapes, notMowedInside, outlineAt, piecesSqft, readPieces, SHAPE_KINDS, startBounds, suggestShapes, treesInside, type LawnShape, type ReadPiece, type ShapeKind } from "@/lib/lawn/shapes";
 import { fromMerc, type LatLng } from "@/lib/lawn/geo";
-import { DEFAULT_LAWN_SETTINGS, DEFAULT_OPTIONS, MOWERS, priceYard, type LawnSettings, type Mower, type PricedService, type ServiceId, type ServiceOptions } from "@/lib/lawn/pricing";
+import { cleanOptions, DEFAULT_LAWN_SETTINGS, DEFAULT_OPTIONS, gravelYards, priceYard, roofSurface, type JobType, type LawnSettings, type PricedService, type ServiceId, type ServiceOptions } from "@/lib/lawn/pricing";
+import { defaultPicked, jobLines, jobQuote, jobTotals, ONE_TIME_ONLY, QUICK_KEYS, quickMeasures } from "@/lib/lawn/job";
 import { monthsOf } from "@/lib/lawn/season";
 import { rulesAt, type RuleKind } from "@/lib/lawn/rules";
-import { planTotals, seasonCalendar, type PlanVisit } from "@/lib/lawn/calendar";
-import { lawnTaxed, taxWords } from "@/lib/lawn/tax";
-import { convertLawnToProposal, createLawnPlan, deleteLawnDraft, findLawnClients, listLawnDrafts, loadLawnDraft, readLawnProperty, readLawnSettings, saveLawnDraft, saveLawnSettings, type LawnClient, type LawnDraftRow } from "@/actions/lawnEstimator";
+import { seasonCalendar, type PlanVisit } from "@/lib/lawn/calendar";
+import { lawnTaxed } from "@/lib/lawn/tax";
+import { convertLawnToProposal, createLawnPlan, deleteLawnDraft, findLawnClients, lawnClientById, lawnQuickWhere, listLawnDrafts, loadLawnDraft, loadLawnFromProposal, readLawnProperty, readLawnSettings, saveLawnDraft, updateLawnProposal, type LawnClient, type LawnDraftRow } from "@/actions/lawnEstimator";
+import type { LawnLinked } from "@/lib/lawn/proposalWrite";
+import { sendProposal } from "@/actions/proposals";
 
-const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: n >= 1000 ? 0 : 2 });
-const sqft = (n: number) => `${Math.round(n).toLocaleString("en-US")} sq ft`;
-/** An area the way a landscaper says it: square feet, or acres once it's past half of one. */
-const area = (n: number) => (n >= 21780 ? `${(n / 43560).toFixed(2)} acres` : sqft(n));
-const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// What the CLIENT reads (the proposal) is English, whatever language the estimator is in.
+const sqftEn = (n: number) => `${Math.round(n).toLocaleString("en-US")} sq ft`;
+const areaEn = (n: number) => (n >= 21780 ? `${(n / 43560).toFixed(2)} acres` : sqftEn(n));
+const MONTH_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** The drawing tools: a kind of shape, a one-tap outline, or the lot line. */
-type Tool = ShapeKind | "wand" | "lot";
-const KINDS: ShapeKind[] = ["lawn", "bed", "cut"];
-const TOOL_HINT: Record<Tool, string> = {
-  lawn: "Click the lawn's corners on the photo; click the first corner, double-click or Finish to close it. Corners snap onto the other shapes and the lot line.",
-  bed: "Click the bed's corners. Drawn inside a lawn, it comes off the lawn.",
-  cut: "Outline what isn't mowed inside a lawn — a patio, a garden, a play area. It comes off the lawn.",
-  wand: "Tap a lawn or a bed on the photo: it's outlined from the USDA photo's reading — then drag its corners to fit.",
-  lot: "Click the lot's corners in order; Finish measures the property again on that lot line.",
-};
+/** The drawing tools: an area of a kind, the lot line, a reshape of the selected area, or a one-tap outline. No tool =
+ *  the hand: move the map, tap an area to select it. */
+type Tool = ShapeKind | "wand" | "lot" | "reshape" | "erase";
+const KINDS = SHAPE_KINDS;
+const PENCILS = new Set<Tool>(["lawn", "bed", "cut", "clear", "gravel", "wash", "roof", "lot", "reshape"]);
+const KEY_OF: Record<ShapeKind, string> = { lawn: "G", bed: "B", cut: "N", clear: "C", gravel: "R", wash: "W", roof: "T" };
+const TOOL_OF_KEY: Record<string, Tool | null> = { g: "lawn", b: "bed", n: "cut", c: "clear", r: "gravel", w: "wash", t: "roof", e: "erase", h: null, v: null };
+/** How the pencil draws — free hand or straight sides — is the contractor's own choice, kept on this browser. */
+const STRAIGHT_KEY = "jf-lawn-straight";
+/** The service a first area of a kind brings onto the job. */
+const BRINGS: Partial<Record<ShapeKind, ServiceId>> = { lawn: "mow", bed: "mulch", clear: "clearing", gravel: "gravel", wash: "pressureWash", roof: "roofWash" };
+/** The pencils with a picture of their own (the rest are a pencil with the area's colour). */
+const PENCIL_ICON: Partial<Record<ShapeKind, React.ComponentType<{ size?: number }>>> = { clear: Axe, gravel: Mountain, wash: ShowerHead, roof: Home };
+/** The kinds the photo's own reading can stand in for: the drive and paving, the house. */
+type OfferKind = "gravel" | "wash" | "roof";
+const isOfferKind = (t: Tool | null): t is OfferKind => t === "gravel" || t === "wash" || t === "roof";
+/** A one-time estimate with nothing of the yard's season on it is named for what it is. */
+const WORK_NAME: Array<[ServiceId[], string]> = [
+  [["clearing"], "Land clearing"],
+  [["gravel"], "Gravel"],
+  [["pressureWash"], "Pressure washing"],
+  [["roofWash", "roofTreat"], "Roof care"],
+  [["pressureWash", "roofWash", "roofTreat"], "Pressure washing and roof care"],
+  [["clearing", "gravel", "pressureWash", "roofWash", "roofTreat"], "Outdoor work"],
+];
+const workName = (lines: PricedService[]): string | null => WORK_NAME.find(([ids]) => lines.every((l) => ids.includes(l.id)))?.[1] ?? null;
 
-/** Ticked by default: the season's core, and what the yard plainly needs. */
-function defaultPicked(sv: PricedService[]): Set<ServiceId> {
-  const on = new Set<ServiceId>(["mow", "fert", "aerate", "springCleanup", "fallCleanup", "mulch", "irrigationStart", "irrigationBlowout", "shrubs", "hedges", "snow"]);
-  return new Set(sv.filter((x) => on.has(x.id)).map((x) => x.id));
+type Sent =
+  | { kind: "once"; id: string; how: "sent" | "made" | "failed" | "updated"; ref?: string; kept?: number }
+  | { kind: "plan"; emailed: boolean; apartId: string | null; /** Started at once ("they already said yes"): its visits, and the mowing day picked for it. */ started: boolean; visits: number; weekday: number | null; why: "near" | "light" | "first" | null; near: number };
+
+/** The estimate this page saved itself. Save puts its id in the address bar, and Next's router then knows the page as
+ *  `?draft=<id>` — so its next refresh (any server action that revalidates: Make, Send, the plan) asks for THAT page.
+ *  Without this the page took its own estimate for another one to open and started over from the saved copy: the
+ *  estimate just made was forgotten (Make again made a second proposal) and what was changed since the last Save was
+ *  lost (found 2026-11-20, walking Save → Make). */
+let ownDraft: string | null = null;
+
+/** The estimator for what the address bar asks: a new estimate, a saved one, a proposal opened again, a client's. A
+ *  different one is a fresh estimator (nothing carried over); the same one, saved a moment ago by this page, is not. */
+export function LawnEstimatorHost({ draft, proposal, client }: { draft: string | null; proposal: string | null; client: string | null }) {
+  const ident = draft ?? proposal ?? client ?? "new";
+  const [cur, setCur] = React.useState({ ident, n: 0, draft, proposal, client });
+  if (ident !== cur.ident) {
+    if (draft && draft === ownDraft) setCur({ ...cur, ident });
+    else setCur({ ident, n: cur.n + 1, draft, proposal, client });
+  }
+  return <LawnEstimator key={cur.n} initialDraftId={cur.draft} initialProposalId={cur.proposal} initialClientId={cur.client} />;
 }
 
-export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | null }) {
-  const [phase, setPhase] = React.useState<"start" | "reading" | "site">(initialDraftId ? "reading" : "start");
+export function LawnEstimator({ initialDraftId, initialClientId, initialProposalId }: { initialDraftId?: string | null; initialClientId?: string | null; initialProposalId?: string | null }) {
+  const { w, lang, setLang } = useLawnWords();
+  const [phase, setPhase] = React.useState<"start" | "reading" | "site">(initialDraftId || initialProposalId ? "reading" : "start");
   const [address, setAddress] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [site, setSite] = React.useState<LawnSite | null>(null);
@@ -58,20 +116,55 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
   const [imagery, setImagery] = React.useState<"google" | "usda">("google");
   const [mapDown, setMapDown] = React.useState(false);
   const [note, setNote] = React.useState<string | null>(null);
+  // The note that says an area was deleted carries Undo with it (the note itself, so any later note drops it).
+  const [undoNote, setUndoNote] = React.useState<string | null>(null);
+  const [straight, setStraightState] = React.useState(false);
+  React.useEffect(() => {
+    try {
+      setStraightState(window.localStorage.getItem(STRAIGHT_KEY) === "1");
+    } catch {
+      /* a private window: free hand */
+    }
+  }, []);
+  const setStraight = (v: boolean) => {
+    setStraightState(v);
+    try {
+      window.localStorage.setItem(STRAIGHT_KEY, v ? "1" : "0");
+    } catch {
+      /* not kept */
+    }
+  };
+  const [moreOpen, setMoreOpen] = React.useState(false);
+  const [full, setFull] = React.useState(false);
+  const mapCardRef = React.useRef<HTMLDivElement>(null);
   const [settings, setSettings] = React.useState<LawnSettings>(DEFAULT_LAWN_SETTINGS);
   const [ownRate, setOwnRate] = React.useState(false);
-  const [options, setOptions] = React.useState<ServiceOptions>(DEFAULT_OPTIONS);
-  const [picked, setPicked] = React.useState<Set<ServiceId> | null>(null);
+  const [options, setOptionsRaw] = React.useState<ServiceOptions>(DEFAULT_OPTIONS);
+  // What is ticked, for each kind of job (null = that job's own start); and whether a job was picked at all.
+  const [picks, setPicks] = React.useState<Record<JobType, Set<ServiceId> | null>>({ once: null, plan: null });
+  const [jobTouched, setJobTouched] = React.useState(false);
   const [drafts, setDrafts] = React.useState<LawnDraftRow[]>([]);
   const [draftId, setDraftId] = React.useState<string | null>(initialDraftId ?? null);
   const [savedAt, setSavedAt] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [client, setClient] = React.useState<LawnClient | null>(null);
-  const [made, setMade] = React.useState<string | null>(null);
   const [showRates, setShowRates] = React.useState(false);
   const [readStep, setReadStep] = React.useState(0);
-  const [plan, setPlan] = React.useState<{ id: string; sent: boolean; emailed: boolean; href: string | null } | null>(null);
-  const [sendPlanToo, setSendPlanToo] = React.useState(true);
+  const [counts, setCounts] = React.useState<{ clients: number; paying: number; waiting: number; monthly: number } | null>(null);
+  // THE QUICK ESTIMATE (2026-11-17 — owner: "instead of looking into the address … if the person knows exactly … just
+  // add like a manual simple estimate"): the yard by three numbers, no map. Null = the map's way.
+  const [manual, setManual] = React.useState<Manual | null>(null);
+  const addrRef = React.useRef<HTMLInputElement>(null);
+  // THE PROPOSAL THIS ESTIMATE IS (2026-11-17 — owner: "when the proposal is already converted … give me the option to
+  // edit, to come back with the map and options to add like clearing or gutter, so edit it again"): opened from the
+  // proposal or My clients, or made a moment ago on this page. While it is set — and not signed or paid — "Make it"
+  // re-prices THAT proposal; it never makes a second one.
+  const [linked, setLinked] = React.useState<LawnLinked | null>(null);
+  // The bar that sends: the question before it goes, a word when something is missing, what happened.
+  const [ask, setAsk] = React.useState(false);
+  const [warn, setWarn] = React.useState<string | null>(null);
+  const [sent, setSent] = React.useState<Sent | null>(null);
+  const clientBox = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     let live = true;
@@ -82,6 +175,34 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
       }
     });
     listLawnDrafts().then((r) => live && r.ok && setDrafts(r.drafts));
+    if (initialProposalId)
+      loadLawnFromProposal(initialProposalId).then((r) => {
+        if (!live) return;
+        if (!r.ok) {
+          setError(r.error);
+          setPhase("start");
+          return;
+        }
+        if (r.site) {
+          const opened = withYard(r.site, decodeLabels(r.site.labels, r.site.grid.w * r.site.grid.h));
+          setSite(opened.site);
+          setLabels(opened.labels);
+          setShapes(opened.site.shapes ?? []);
+          setTool(null);
+        } else if (r.manual) setManual(r.manual as Manual);
+        setOptionsRaw(r.options);
+        setPicks({ once: null, plan: null, ...(r.picked ? { [r.options.jobType]: new Set(r.picked as ServiceId[]) } : {}) });
+        setJobTouched(true);
+        setClient(r.client);
+        setLinked(r.linked);
+        setPhase("site");
+      });
+    if (initialClientId)
+      lawnClientById(initialClientId).then((r) => {
+        if (!live || !r.ok) return;
+        setClient(r.client);
+        if (r.client.address) setAddress(r.client.address);
+      });
     if (initialDraftId)
       loadLawnDraft(initialDraftId).then((r) => {
         if (!live) return;
@@ -92,20 +213,29 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
         }
         const d = r.draft;
         const opened = withYard(d.site, decodeLabels(d.site.labels, d.site.grid.w * d.site.grid.h));
+        // An estimate saved before the job cards carries no job: it was the season's.
+        const opts = cleanOptions(d.options);
         setSite(opened.site);
         setLabels(opened.labels);
         setShapes(opened.site.shapes ?? []);
         setTool(opened.site.shapes?.length ? null : "lawn");
-        setOptions(d.options);
-        setPicked(new Set(d.picked as ServiceId[]));
+        setOptionsRaw(opts);
+        setPicks({ once: null, plan: null, [opts.jobType]: new Set(d.picked as ServiceId[]) });
+        setJobTouched(true);
         setSavedAt(r.updatedAt);
         setPhase("site");
       });
     return () => {
       live = false;
     };
-  }, [initialDraftId]);
+  }, [initialDraftId, initialClientId, initialProposalId]);
 
+  // A word on the map about what just happened goes away by itself.
+  React.useEffect(() => {
+    if (!note) return;
+    const t = setTimeout(() => setNote(null), 9000);
+    return () => clearTimeout(t);
+  }, [note]);
   // The read takes a few seconds; say what it's doing while it does.
   React.useEffect(() => {
     if (phase !== "reading") return;
@@ -123,6 +253,7 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
       setPhase(site ? "site" : "start");
       return;
     }
+    setManual(null);
     setSite(r.site);
     setLabels(decodeLabels(r.site.labels, r.site.grid.w * r.site.grid.h));
     setShapes([]);
@@ -130,89 +261,308 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
     setSelected(null);
     setTool("lawn");
     setNote(null);
-    setPicked(null);
-    setMade(null);
-    setOptions((o) => ({ ...o, stories: r.site.lot.stories && r.site.lot.stories > 0 ? Math.min(4, r.site.lot.stories) : o.stories }));
+    setPicks({ once: null, plan: null });
+    setJobTouched(false);
+    setSent(null);
+    setAsk(false);
+    setWarn(null);
+    setOptionsRaw((o) => ({ ...o, stories: r.site.lot.stories && r.site.lot.stories > 0 ? Math.min(4, r.site.lot.stories) : o.stories }));
     setPhase("site");
+  };
+
+  // THE ADDRESS FINDER (2026-11-17 — owner: "add address finder like the roofing estimator has"): Google's suggestions
+  // under the address box; picking one measures it at once, at the point Google gives.
+  const readRef = React.useRef(read);
+  React.useEffect(() => {
+    readRef.current = read;
+  });
+  React.useEffect(() => {
+    if (phase !== "start" || !addrRef.current) return;
+    return attachPlacesSuggest(addrRef.current, {
+      onPick: (place) => {
+        if (place.typed) return;
+        setAddress(place.formatted);
+        void readRef.current({ address: place.formatted, lat: place.lat, lng: place.lng });
+      },
+    });
+  }, [phase]);
+
+  /** The quick estimate: no map — the place (for the season, the tax and the city's prices) from the address typed,
+   *  or the company's own. */
+  const startQuick = async () => {
+    setError(null);
+    const typed = address.trim();
+    const r = await lawnQuickWhere({ address: typed, locate: !!typed });
+    const at = r.ok ? r : { address: typed, state: null, factor: 1, placeName: "", at: null, own: !typed };
+    setManual({ address: at.address, state: at.state, factor: at.factor, placeName: at.placeName, own: at.own, at: at.at, lawn: 0, bed: 0, clear: 0, gravel: 0, wash: 0, roof: 0 });
+    setSite(null);
+    setLabels(null);
+    setShapes([]);
+    setPast([]);
+    setPicks({ once: null, plan: null });
+    setJobTouched(false);
+    setSent(null);
+    setAsk(false);
+    setWarn(null);
+    setPhase("site");
+  };
+  /** The quick estimate's address changed: its place again. */
+  const quickWhere = async (text: string) => {
+    const typed = text.trim();
+    if (!manual || typed === manual.address) return;
+    const r = await lawnQuickWhere({ address: typed, locate: !!typed });
+    if (r.ok) setManual((m) => (m ? { ...m, address: r.address, state: r.state, factor: r.factor, placeName: r.placeName, own: r.own, at: r.at } : m));
+  };
+
+  /** The job changed: what was asked or sent a moment ago no longer stands. */
+  const touch = () => {
+    setAsk(false);
+    setWarn(null);
+    setSent(null);
+  };
+  const setOptions = (o: ServiceOptions) => {
+    touch();
+    setOptionsRaw(o);
   };
 
   const lotInfo = React.useMemo(() => (site ? lotMaskOf(site) : null), [site]);
   // The yard by the shapes: their own areas, the edges and trees as the USDA photo shows them along and in them.
   const shaped = React.useMemo(() => (site && labels ? measureShapes(site, labels, shapes) : null), [site, labels, shapes]);
-  const measures = shaped?.measures ?? null;
+  const manualMeasures = React.useMemo(() => (manual ? quickMeasures(manual) : null), [manual]);
+  const measures = manual ? manualMeasures : (shaped?.measures ?? null);
+  /** Where the yard is, whichever way it was measured. */
+  const spot = React.useMemo(
+    () => (manual ? { address: manual.address, place: manual.placeName, state: manual.state, county: null as string | null, factor: manual.factor, at: manual.at } : site ? { address: site.address, place: site.place, state: site.state, county: site.county ?? null, factor: site.locationFactor, at: { lat: site.lat, lng: site.lng } as { lat: number; lng: number } | null } : null),
+    [manual, site],
+  );
   // What each shape counts for: a lawn less the beds and cut-outs in it.
   const sqftOf = React.useMemo(() => Object.fromEntries(Object.entries(shaped?.areas.each ?? {}).map(([k, v]) => [k, v.net])), [shaped]);
   const frame = React.useMemo(() => (site && labels ? startBounds(site, labels) : null), [site, labels]);
-  const quote = React.useMemo(() => (site && measures ? priceYard({ measures, settings, options, locationFactor: site.locationFactor, state: site.state, ownRate }) : null), [site, measures, settings, options, ownRate]);
-  const chosen = React.useMemo(() => picked ?? (quote ? defaultPicked(quote.services) : new Set<ServiceId>()), [picked, quote]);
-  const rules = React.useMemo(() => (site ? rulesAt(site.state, site.county ?? null, site.place) : null), [site]);
+  // The yard priced as a season, then as each kind of job with the contractor's own prices on top.
+  const seasonQuote = React.useMemo(() => (spot && measures ? priceYard({ measures, settings, options, locationFactor: spot.factor, state: spot.state, ownRate }) : null), [spot, measures, settings, options, ownRate]);
+  const quoteOnce = React.useMemo(() => (seasonQuote ? jobQuote(seasonQuote, "once", options.prices) : null), [seasonQuote, options.prices]);
+  const quotePlan = React.useMemo(() => (seasonQuote ? jobQuote(seasonQuote, "plan", options.prices) : null), [seasonQuote, options.prices]);
+  const chosenOnce = React.useMemo(() => picks.once ?? (quoteOnce ? defaultPicked(quoteOnce.services, "once") : new Set<ServiceId>()), [picks.once, quoteOnce]);
+  const chosenPlan = React.useMemo(() => picks.plan ?? (quotePlan ? defaultPicked(quotePlan.services, "plan") : new Set<ServiceId>()), [picks.plan, quotePlan]);
+  const rules = React.useMemo(() => (spot ? rulesAt(spot.state, spot.county, spot.place) : null), [spot]);
   // The season, date by date, from today: what the plan books and what the proposal counts.
-  const calendar = React.useMemo<PlanVisit[]>(() => (quote && rules ? seasonCalendar({ start: new Date(), quote, picked: chosen, fertRounds: options.fertRounds, frequency: options.frequency, rules, crewSize: settings.crewSize }) : []), [quote, rules, chosen, options.fertRounds, options.frequency, settings.crewSize]);
-  const lines = React.useMemo(() => {
-    if (!quote) return [];
-    const count = (id: ServiceId) => calendar.filter((v) => v.service === id).length;
-    // Visits the calendar books are counted from it (mowing, bed weeding, fertilizer rounds the rules left in).
-    return quote.services.filter((x) => chosen.has(x.id)).map((x) => (x.id === "mow" || x.id === "bedWeeding" || x.id === "fert" ? { ...x, qty: count(x.id) || x.qty } : x));
-  }, [quote, chosen, calendar]);
-  const season = lines.reduce((t, l) => t + l.unitPrice * l.qty, 0);
-  const tax = site ? lines.reduce((t, l) => t + (lawnTaxed(site.state, l.taxClass) ? l.unitPrice * l.qty : 0), 0) : 0;
-  const totals = quote ? planTotals(calendar, quote, chosen) : null;
+  const calendar = React.useMemo<PlanVisit[]>(() => (quotePlan && rules ? seasonCalendar({ start: new Date(), quote: quotePlan, picked: chosenPlan, fertRounds: options.fertRounds, frequency: options.frequency, rules, crewSize: settings.crewSize }) : []), [quotePlan, rules, chosenPlan, options.fertRounds, options.frequency, settings.crewSize]);
+  const state = spot?.state ?? null;
+  const both = React.useMemo(() => {
+    const taxed = (cls: PricedService["taxClass"]) => lawnTaxed(state, cls);
+    const linesOnce = quoteOnce ? jobLines(quoteOnce, chosenOnce, "once", []) : [];
+    const linesPlan = quotePlan ? jobLines(quotePlan, chosenPlan, "plan", calendar) : [];
+    return { linesOnce, linesPlan, totalsOnce: jobTotals(linesOnce, "once", taxed), totalsPlan: jobTotals(linesPlan, "plan", taxed) };
+  }, [quoteOnce, quotePlan, chosenOnce, chosenPlan, calendar, state]);
+
+  // The job: nothing until an area is drawn; a one-time job when there is no grass or bed to come back to; else the
+  // card the contractor picked.
+  const drawn = manual ? QUICK_KEYS.some((k) => (manual[k] ?? 0) > 0) : shapes.length > 0;
+  const canPlan = (measures?.lawnSqft ?? 0) > 0 || (measures?.bedSqft ?? 0) > 0;
+  const jobType: JobType | null = !drawn ? null : !canPlan ? "once" : jobTouched ? options.jobType : null;
+  const quote = jobType === "once" ? quoteOnce : jobType === "plan" ? quotePlan : null;
+  const chosen = jobType === "once" ? chosenOnce : chosenPlan;
+  const lines = jobType === "once" ? both.linesOnce : jobType === "plan" ? both.linesPlan : [];
+  const totals = jobType === "once" ? both.totalsOnce : jobType === "plan" ? both.totalsPlan : null;
+  const apartLines = jobType === "plan" ? lines.filter((l) => ONE_TIME_ONLY.has(l.id)) : [];
 
   /** A change to the shapes, undoable. */
   const commit = (next: LawnShape[]) => {
+    touch();
     setPast((p) => [...p.slice(-40), shapes]);
     setShapes(next);
   };
   const names = shapes.map((x) => x.name);
-  const closeShape = (kind: ShapeKind | "lot", ring: LatLng[]) => {
-    if (!site || !labels) return;
-    if (kind === "lot") {
+  /** The first area of a kind brings its service onto a job whose ticks were already changed by hand. */
+  const bring = (kind: ShapeKind) => {
+    const brings = BRINGS[kind];
+    if (brings && !shapes.some((x) => x.kind === kind)) setPicks((p) => ({ once: p.once ? new Set([...p.once, brings]) : null, plan: p.plan ? new Set([...p.plan, brings]) : null }));
+  };
+  // WHAT THE PHOTO ALREADY SEES (2026-11-20): with the Gravel, Wash or Roof pencil in hand and none of that kind drawn
+  // yet, the drive and paving (or the house) as the USDA photo reads them — offered on the map, taken in one tap.
+  const offerKind: OfferKind | null = isOfferKind(tool) && !shapes.some((x) => x.kind === tool) ? tool : null;
+  const offered = React.useMemo(() => (site && offerKind ? readPieces(site, offerKind) : []), [site, offerKind]);
+  // Where the driveway was told from the rest of the paving, a wash can take the driveway alone.
+  const offeredDrive = offered.filter((x: ReadPiece) => x.part === "drive");
+  const offeredOther = offered.filter((x: ReadPiece) => x.part === "other");
+  const takeOffer = (only?: "drive") => {
+    if (!offerKind || !offered.length) return;
+    // Named again against the areas there now (the offer was read before they were).
+    const taken = [...names];
+    const pieces = (only === "drive" ? offeredDrive : offered).map((piece: ReadPiece) => {
+      // On the map it is an area like any other: which part of the paving it was is the offer's own business.
+      const x: LawnShape = { id: piece.id, kind: piece.kind, name: piece.name, ring: piece.ring };
+      let name = x.name;
+      for (let n = 2; taken.includes(name); n++) name = `${x.name.replace(/ \d+$/, "")} ${n}`;
+      taken.push(name);
+      return { ...x, name };
+    });
+    bring(offerKind);
+    commit([...shapes, ...pieces]);
+    setSelected(null);
+    setTool(null);
+    setNote(w.offerTook(pieces.length, `${piecesSqft(pieces).toLocaleString("en-US")} ${w.sqft}`));
+  };
+  /** The pencil locked an area: it joins the list under its name, and the pencil stays in hand for the next one. */
+  const lockArea = (ring: LatLng[]) => {
+    if (!site || !labels || !tool || tool === "wand" || tool === "reshape" || tool === "erase") return;
+    if (tool === "lot") {
       setTool(null);
       void read({ lat: site.lat, lng: site.lng, address: site.address, ring });
       return;
     }
-    const sh = drawnShape(site, kind, ring, labels, names);
-    commit([...shapes, sh]);
-    setSelected(sh.id);
+    const sh = drawnShape(site, tool, ring, labels, names);
+    // Grass drawn round the house or the drive: those come out of it as "not mowed" areas, read from the USDA photo.
+    const out = tool === "lawn" ? notMowedInside(site, ring, [...names, sh.name]) : [];
+    const next = [...shapes, sh, ...out];
+    bring(tool);
+    commit(next);
+    setSelected(null);
+    const net = measureShapes(site, labels, next).areas.each[sh.id]?.net ?? 0;
+    const took = [...new Set(out.map((x) => x.name.replace(/ \d+$/, "").toLowerCase()))].join(", ");
+    setNote(w.locked(sh.name, net, tool, took));
+  };
+  /** An area deleted — from its row, its bar on the map, the eraser, or the Delete key. The note offers Undo. */
+  const removeArea = (id: string) => {
+    const sh = shapes.find((x) => x.id === id);
+    if (!sh) return;
+    commit(shapes.filter((x) => x.id !== id));
+    if (selected === id) setSelected(null);
+    if (tool === "reshape") setTool(null);
+    const words = w.deleted(sh.name);
+    setNote(words);
+    setUndoNote(words);
+  };
+  // With the last area gone the eraser has nothing to do: the hand again.
+  React.useEffect(() => {
+    if (tool === "erase" && !shapes.length) setTool(null);
+  }, [tool, shapes.length]);
+  /** The picked area dragged to a new place on the map: the same shape, moved. */
+  const moveArea = (id: string, ring: LatLng[]) => {
+    const sh = shapes.find((x) => x.id === id);
+    if (!sh) return;
+    commit(shapes.map((x) => (x.id === id ? { ...x, ring } : x)));
+    setNote(w.movedArea(sh.name));
+  };
+  /** One stroke redrew a stretch of the selected area's edge. */
+  const reshapeArea = (ring: LatLng[]) => {
+    const sh = shapes.find((x) => x.id === selected);
+    if (!sh || !site || !labels) return;
+    const before = sqftOf[sh.id] ?? 0;
+    const next = shapes.map((x) => (x.id === sh.id ? { ...x, ring } : x));
+    commit(next);
+    const after = measureShapes(site, labels, next).areas.each[sh.id]?.net ?? 0;
+    setNote(w.reshaped(sh.name, before, after));
+  };
+  /** A tool picked: a pencil, the hand (null), or the tap outline. */
+  const pick = (t: Tool | null) => {
+    setTool(t);
+    setMoreOpen(false);
+    if (t && t !== "reshape") setSelected(null);
     setNote(null);
   };
-  const editShape = (id: string, ring: LatLng[]) => commit(shapes.map((x) => (x.id === id ? { ...x, ring } : x)));
   const wand = (at: LatLng) => {
     if (!site || !labels) return;
     const sh = outlineAt(site, labels, at, names);
     if (!sh) {
-      setNote("The USDA photo doesn't read a lawn or bed there — draw it with Lawn or Bed.");
+      setNote(w.noRead);
       return;
     }
+    bring(sh.kind);
     commit([...shapes, sh]);
     setSelected(sh.id);
     setNote(null);
   };
   const suggest = () => {
     if (!site || !labels) return;
-    if (shapes.length && !window.confirm("Put the USDA photo's outlines in place of your shapes?")) return;
+    if (shapes.length && !window.confirm(w.suggestSure)) return;
     const next = suggestShapes(site, labels);
     if (!next.length) {
-      setNote("The USDA photo doesn't read any lawn on this lot — draw it on the satellite photo.");
+      setNote(w.noLawnRead);
       return;
     }
     commit(next);
     setSelected(null);
     setTool(null);
-    setNote(`${next.length} outline${next.length === 1 ? "" : "s"} from the USDA photo — tap one to fit its corners, delete what isn't serviced.`);
+    setNote(w.suggested(next.length));
   };
   const undo = () => {
     if (!past.length) return;
+    touch();
     setShapes(past[past.length - 1]);
     setPast(past.slice(0, -1));
+    setUndoNote(null);
+    setNote(null);
+  };
+  // Keys on the yard: G grass, B bark & beds, N not mowed, C clearing, R gravel (rock), W wash, T the roof (top), H (or
+  // V) the hand, ⌘Z undo — never while typing. The pencil takes ⌘Z itself while a drawing is open.
+  const keys = React.useRef({ undo, pick, removeArea, selected, tool });
+  React.useEffect(() => {
+    keys.current = { undo, pick, removeArea, selected, tool };
+  });
+  React.useEffect(() => {
+    if (phase !== "site") return;
+    const kd = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        keys.current.undo();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // Delete (or Backspace) takes the picked area off — with the hand, never in the middle of a drawing.
+      if ((e.key === "Delete" || e.key === "Backspace") && keys.current.selected && !keys.current.tool) {
+        e.preventDefault();
+        keys.current.removeArea(keys.current.selected);
+        return;
+      }
+      const k = e.key.toLowerCase();
+      if (k in TOOL_OF_KEY) keys.current.pick(TOOL_OF_KEY[k]);
+    };
+    window.addEventListener("keydown", kd);
+    return () => window.removeEventListener("keydown", kd);
+  }, [phase]);
+  // Full screen takes the map and its tools together.
+  React.useEffect(() => {
+    const f = () => setFull(!!document.fullscreenElement && document.fullscreenElement === mapCardRef.current);
+    document.addEventListener("fullscreenchange", f);
+    return () => document.removeEventListener("fullscreenchange", f);
+  }, []);
+  const toggleFull = () => {
+    const el = mapCardRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void el.requestFullscreen?.().catch(() => {});
+  };
+
+  const onJob = (t: JobType) => {
+    touch();
+    setJobTouched(true);
+    setOptionsRaw((o) => ({ ...o, jobType: t }));
   };
   const toggle = (id: ServiceId) => {
+    if (!jobType) return;
+    touch();
     const next = new Set(chosen);
     if (next.has(id)) next.delete(id);
     else next.add(id);
-    setPicked(next);
+    setPicks((p) => ({ ...p, [jobType]: next }));
   };
-  const draftOf = () => (site && labels ? { site: { ...site, labels: encodeLabels(labels), shapes }, options, picked: [...chosen], clientId: client?.id ?? null, title: site.address } : null);
+  /** The contractor's own price for a service on this kind of job (null = back to the estimator's); it ticks it too. */
+  const setPrice = (id: ServiceId, price: number | null) => {
+    if (!jobType) return;
+    touch();
+    setOptionsRaw((o) => {
+      const mine = { ...o.prices[jobType] };
+      if (price == null) delete mine[id];
+      else mine[id] = price;
+      return { ...o, prices: { ...o.prices, [jobType]: mine } };
+    });
+    if (price != null && !chosen.has(id)) setPicks((p) => ({ ...p, [jobType]: new Set([...chosen, id]) }));
+  };
+
+  const draftOf = () => (site && labels ? { site: { ...site, labels: encodeLabels(labels), shapes }, options: { ...options, jobType: jobType ?? options.jobType }, picked: [...chosen], clientId: client?.id ?? null, title: site.address } : null);
   const save = async () => {
     const d = draftOf();
     if (!d) return;
@@ -222,101 +572,213 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
     if (!r.ok) return setError(r.error);
     setDraftId(r.id);
     setSavedAt(r.updatedAt);
+    // Before the address bar carries it: this page's own estimate, not another one to open (LawnEstimatorHost).
+    ownDraft = r.id;
     if (typeof window !== "undefined") window.history.replaceState(null, "", `/dashboard/lawn-estimator?draft=${r.id}`);
   };
-  const createProposal = async () => {
-    if (!site || !measures || !quote || !lines.length) return;
-    setBusy("proposal");
+
+  /** The lines → a draft proposal the client reads (in English). */
+  const makeProposal = async (useLines: PricedService[], type: JobType, apart = false): Promise<{ id: string; ref: string; updated: boolean; kept: number } | null> => {
+    if (!spot || !measures || !seasonQuote || !useLines.length) return null;
     setError(null);
-    const months = monthsOf(quote.climate);
-    const scope = [
-      `Lawn and landscape care for ${site.address || "the property"}, ${MONTH[months[0] - 1]} through ${MONTH[months[months.length - 1] - 1]}.`,
-      `Measured on the aerial photo: ${sqft(measures.lawnSqft)} of lawn (front ${sqft(measures.lawnByZone.front)}, back ${sqft(measures.lawnByZone.back)}, sides ${sqft(measures.lawnByZone.side)}) and ${sqft(measures.bedSqft)} of beds on a ${area(measures.lotSqft)} lot${shapes.length ? ` — ${shapes.filter((x) => x.kind !== "cut").map((x) => `${x.name} ${sqft(sqftOf[x.id] ?? 0)}`).join(", ")}` : ""}.`,
-      ...lines.map((l) => `${l.name}: ${l.desc}.`),
-      `The season comes to ${usd(season)}${tax ? " plus sales tax on the lines the state taxes" : ""} — ${usd(season / 12)} a month over 12 months on a service plan.`,
-    ].join("\n");
-    const r = await convertLawnToProposal({
-      title: `Lawn care — ${site.address || site.place}`,
+    const where = spot.address || "the property";
+    const sum = useLines.reduce((t, l) => t + l.unitPrice * l.qty, 0);
+    const taxAny = useLines.some((l) => lawnTaxed(spot.state, l.taxClass));
+    // Nothing of the yard's season on it: the estimate is named for the work it is.
+    const work = workName(useLines);
+    const months = monthsOf(seasonQuote.climate);
+    const measured = [
+      measures.lawnSqft ? `${sqftEn(measures.lawnSqft)} of lawn` : "",
+      measures.bedSqft ? `${sqftEn(measures.bedSqft)} of beds` : "",
+      measures.clearSqft ? `${areaEn(measures.clearSqft)} of ground to clear` : "",
+      measures.gravelSqft ? `${sqftEn(measures.gravelSqft)} for gravel` : "",
+      measures.washSqft ? `${sqftEn(measures.washSqft)} to pressure wash` : "",
+      measures.roofSqft ? `${sqftEn(roofSurface(measures.roofSqft, options.roof.pitch))} of roof` : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const scope =
+      type === "once"
+        ? [`${work ?? "One-time lawn and landscape work"} at ${where}.`, measured ? `${manual ? "By the numbers given" : "Measured on the aerial photo"}: ${measured}.` : "", ...useLines.map((l) => `${l.name}: ${l.desc}.`), `The job comes to ${usd(sum)}${taxAny ? " plus sales tax on the lines the state taxes" : ""}, due when the work is done.`]
+        : [
+            `Lawn and landscape care for ${where}, ${MONTH_EN[months[0] - 1]} through ${MONTH_EN[months[months.length - 1] - 1]}.`,
+            `Measured on the aerial photo: ${sqftEn(measures.lawnSqft)} of lawn (front ${sqftEn(measures.lawnByZone.front)}, back ${sqftEn(measures.lawnByZone.back)}, sides ${sqftEn(measures.lawnByZone.side)}) and ${sqftEn(measures.bedSqft)} of beds on a ${areaEn(measures.lotSqft)} lot${shapes.length ? ` — ${shapes.filter((x) => x.kind !== "cut").map((x) => `${x.name} ${sqftEn(sqftOf[x.id] ?? 0)}`).join(", ")}` : ""}.`,
+            ...useLines.map((l) => `${l.name}: ${l.desc}.`),
+            `The season comes to ${usd(both.totalsPlan.season)}${taxAny ? " plus sales tax on the lines the state taxes" : ""} — ${usd(both.totalsPlan.monthly)} a month over 12 months on a service plan.${both.totalsPlan.oneTime ? ` One-time work beside it: ${usd(both.totalsPlan.oneTime)}.` : ""}`,
+          ];
+    const input = {
+      title: `${type === "plan" ? "Lawn care" : (work ?? "Lawn job")} — ${spot.address || client?.name || spot.place || "quick estimate"}`,
       clientId: client?.id ?? null,
-      address: site.address || null,
-      state: site.state,
-      scope,
-      lines: lines.map((l) => ({ key: l.id, name: l.name, description: l.desc, quantity: l.qty, unit: l.unit, unitPrice: l.unitPrice, labor: l.labor, taxClass: l.taxClass })),
+      address: spot.address || null,
+      state: spot.state,
+      scope: scope.filter(Boolean).join("\n"),
+      lines: useLines.map((l) => ({ key: l.id, name: l.name, description: l.desc, quantity: l.qty, unit: l.unit, unitPrice: l.unitPrice, labor: l.labor, taxClass: l.taxClass })),
       draftId,
       site: draftOf()?.site ?? null,
       measures,
-    });
-    setBusy(null);
-    if (!r.ok) return setError(r.error);
-    setMade(r.id);
+      jobType: type,
+      // The estimator's own state, to open the proposal again as it was left.
+      plan: { options: { ...options, jobType: type }, picked: useLines.map((l) => l.id), manual },
+    };
+    // The proposal this estimate already is gets re-priced; a signed or paid one — and the land clearing made apart
+    // from a plan — is a new proposal.
+    if (linked && !linked.lock && !apart) {
+      const r = await updateLawnProposal({ proposalId: linked.id, ...input });
+      if (!r.ok) {
+        setError(r.error);
+        return null;
+      }
+      return { id: r.id, ref: r.ref, updated: true, kept: r.kept };
+    }
+    const r = await convertLawnToProposal(input);
+    if (!r.ok) {
+      setError(r.error);
+      return null;
+    }
+    if (!apart) setLinked({ id: r.id, ref: r.ref, title: input.title, status: "DRAFT", lock: null, seen: false, clientId: client?.id ?? null });
+    return { id: r.id, ref: r.ref, updated: false, kept: 0 };
   };
-
-  const putOnPlan = async () => {
-    if (!site || !quote || !client || !calendar.length) return;
-    setBusy("plan");
-    setError(null);
-    const months = monthsOf(quote.climate);
-    const benefits = lines.map((l) => `${l.name}${l.qty > 1 ? ` (${l.qty}${l.unit === "cu yd" ? " cu yd" : ""})` : ""}`);
+  /** Send was pressed: the client first, then the question. */
+  const clickSend = () => {
+    setSent(null);
+    if (!client) {
+      setAsk(false);
+      setWarn(w.pickClientFirst);
+      clientBox.current?.focus();
+      return;
+    }
+    if (jobType === "once" && !client.email) {
+      setAsk(false);
+      setWarn(w.noEmail(client.name));
+      return;
+    }
+    setWarn(null);
+    setAsk(true);
+  };
+  /** "Yes, send it": a one-time job goes out as its estimate; a regular service as the plan to say yes to. */
+  const sendNow = async (start = false) => {
+    setAsk(false);
+    if (!jobType || !client || !spot || !totals) return;
+    setBusy("send");
+    if (jobType === "once") {
+      const made = await makeProposal(lines, "once");
+      let how: "sent" | "failed" = "sent";
+      if (made) await sendProposal(made.id).catch(() => (how = "failed"));
+      setBusy(null);
+      if (made) setSent({ kind: "once", id: made.id, how });
+      return;
+    }
+    const months = seasonQuote ? monthsOf(seasonQuote.climate) : [];
+    const recurring = lines.filter((l) => !ONE_TIME_ONLY.has(l.id));
     const r = await createLawnPlan({
       clientId: client.id,
       name: "Lawn care plan",
-      description: `The season's lawn care for ${site.address || "your home"}, ${MONTH[months[0] - 1]}–${MONTH[months[months.length - 1] - 1]}: every visit on our calendar, billed in twelve equal months.`,
-      address: site.address || null,
-      monthly: Math.round((season / 12) * 100) / 100,
+      description: `The season's lawn care for ${spot.address || "your home"}${months.length ? `, ${MONTH_EN[months[0] - 1]}–${MONTH_EN[months[months.length - 1] - 1]}` : ""}: every visit on our calendar, billed in twelve equal months.`,
+      address: spot.address || null,
+      monthly: totals.monthly,
       visits: calendar,
-      benefits,
-      send: sendPlanToo,
-      place: { lat: site.lat, lng: site.lng },
+      benefits: recurring.map((l) => `${l.name}${l.qty > 1 ? ` (${l.qty}${l.unit === "cu yd" ? " cu yd" : ""})` : ""}`),
+      send: !start,
+      start,
+      place: spot.at,
     });
     setBusy(null);
     if (!r.ok) return setError(r.error);
-    setPlan({ id: r.planId, sent: r.sent, emailed: r.emailed, href: r.acceptHref });
+    setSent({ kind: "plan", emailed: r.emailed, apartId: null, started: r.started, visits: r.visits, weekday: r.weekday, why: r.why, near: r.near });
   };
+  const makeOnly = async () => {
+    if (!jobType) return;
+    setAsk(false);
+    setWarn(null);
+    setBusy("make");
+    const made = await makeProposal(lines, jobType);
+    setBusy(null);
+    if (made) setSent({ kind: "once", id: made.id, how: made.updated ? "updated" : "made", ref: made.ref, kept: made.kept });
+  };
+  /** Beside a plan: the land clearing as its own one-time estimate. */
+  const makeApart = async () => {
+    setBusy("make");
+    const made = await makeProposal(apartLines, "once", true);
+    setBusy(null);
+    if (made) setSent((x) => (x && x.kind === "plan" ? { ...x, apartId: made.id } : x));
+  };
+
+  const tabs = (
+    <>
+      <LawnTabs active="estimate" w={w} lang={lang} setLang={setLang} onCounts={setCounts} />
+      {linked && phase === "site" ? (
+        <p className={`${s.editBar} ${linked.lock ? s.editBarLocked : ""}`} role="status" data-lawn-editing={linked.lock ?? "open"}>
+          {linked.lock ? (
+            w.editingLocked(linked.ref, w.lockWhy[linked.lock] ?? linked.lock)
+          ) : (
+            <>
+              <b>{w.editing(linked.ref, linked.title, w.proposalStatus[linked.status] ?? linked.status.toLowerCase())}</b> {w.editingHow}
+              {linked.seen ? ` ${w.editingSeen}` : ""}
+            </>
+          )}{" "}
+          <a href={`/dashboard/proposals/${linked.id}`}>{w.openIt} →</a>
+        </p>
+      ) : null}
+    </>
+  );
+  const rates = showRates ? <RatesCard settings={settings} own={ownRate} w={w} onSaved={(x) => { setSettings(x); setOwnRate(true); }} /> : null;
 
   /* ── Start ── */
   if (phase === "start") {
     return (
       <div className={s.studio} data-lawn-start>
-        <Head />
+        {tabs}
         {error ? <p className={`${s.note} ${s.noteWarn}`}>{error}</p> : null}
+        <form
+          className={s.hero}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (address.trim()) void read({ address: address.trim() });
+          }}
+        >
+          <h1 className={s.heroTitle}>{w.startTitle}</h1>
+          <p className={s.heroSub}>{w.startSub}</p>
+          <label className={s.heroLbl} htmlFor="lawn-address">
+            {w.addressLabel}
+          </label>
+          <div className={s.heroForm}>
+            <input id="lawn-address" ref={addrRef} className={s.heroIn} value={address} onChange={(e) => setAddress(e.target.value)} placeholder={w.addressHint} autoComplete="off" data-lawn-address />
+            <button type="submit" className={s.btnGo} disabled={!address.trim()} data-lawn-measure>
+              {w.measure} →
+            </button>
+          </div>
+          <div className={s.howRow}>
+            {w.how.map((t, i) => (
+              <div key={t} className={s.how}>
+                <span className={s.howN}>{i + 1}</span>
+                {t}
+              </div>
+            ))}
+          </div>
+        </form>
+        <section className={s.quickStart} data-lawn-quick-start>
+          <span>
+            <b>{w.quickTitle}</b>
+            <span>{w.quickSub}</span>
+          </span>
+          <button type="button" className={`${s.btn} ${s.btnSun}`} onClick={() => void startQuick()} data-lawn-quick-go>
+            <Zap size={15} aria-hidden="true" /> {w.quickGo}
+          </button>
+        </section>
+        {counts && counts.paying > 0 ? (
+          <Link href="/dashboard/lawn-estimator/clients" className={s.payStrip} data-lawn-paying>
+            <span>
+              <b>{w.payingNow(counts.paying, usd(counts.monthly))}</b>
+            </span>
+            <span>{w.seeClients} →</span>
+          </Link>
+        ) : null}
         <div className={s.startGrid}>
           <section className={s.card}>
             <div className={s.head}>
               <div>
-                <div className={s.cardTitle}>Measure a yard</div>
-                <p className={s.cardSub}>The client&apos;s address is enough: the lot from the county, the lawn, beds and trees from the USDA aerial photo, the slope from USGS lidar. Anywhere in the US.</p>
-              </div>
-            </div>
-            <form
-              className={s.body}
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (address.trim()) void read({ address: address.trim() });
-              }}
-            >
-              <label className={s.field}>
-                <span className={s.lbl}>The client&apos;s address</span>
-                <input className={s.in} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="1234 Maple Ave, Naperville, IL 60540" autoComplete="street-address" data-lawn-address />
-              </label>
-              <div className={s.row}>
-                <button type="submit" className={`${s.btn} ${s.btnPrimary}`} disabled={!address.trim()} data-lawn-measure>
-                  Measure it
-                </button>
-                <button type="button" className={`${s.btn} ${s.btnSm}`} onClick={() => setShowRates((v) => !v)}>
-                  Your rates
-                </button>
-                <a className={`${s.btn} ${s.btnSm}`} href="/dashboard/lawn-estimator/routes" data-lawn-routes-link>
-                  Route days
-                </a>
-              </div>
-              {showRates ? <RatesCard settings={settings} own={ownRate} onSaved={(x) => { setSettings(x); setOwnRate(true); }} /> : null}
-            </form>
-          </section>
-          <section className={s.card}>
-            <div className={s.head}>
-              <div>
-                <div className={s.cardTitle}>Your lawn estimates</div>
-                <p className={s.cardSub}>{drafts.length ? "Open one to keep going." : "Saved estimates show here."}</p>
+                <div className={s.cardTitle}>{w.yourEstimates}</div>
+                <p className={s.cardSub}>{drafts.length ? w.estimatesSome : w.estimatesNone}</p>
               </div>
             </div>
             <div className={s.body}>
@@ -324,14 +786,14 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
                 <div key={d.id} style={{ display: "flex", gap: 6 }}>
                   <button type="button" className={s.draft} onClick={() => (window.location.href = `/dashboard/lawn-estimator?draft=${d.id}`)} data-lawn-draft={d.id}>
                     <span className={s.draftName}>{d.title}</span>
-                    <span className={s.mono}>{d.lawnSqft ? sqft(d.lawnSqft) : ""}</span>
+                    <span className={s.mono}>{d.lawnSqft ? `${Math.round(d.lawnSqft).toLocaleString("en-US")} ${w.sqft}` : ""}</span>
                   </button>
                   <button
                     type="button"
                     className={`${s.btn} ${s.btnSm} ${s.btnDanger}`}
-                    aria-label={`Delete ${d.title}`}
+                    aria-label={`${w.del} ${d.title}`}
                     onClick={async () => {
-                      if (!window.confirm(`Delete the estimate for ${d.title}?`)) return;
+                      if (!window.confirm(w.deleteEstimate(d.title))) return;
                       await deleteLawnDraft(d.id);
                       setDrafts((x) => x.filter((y) => y.id !== d.id));
                     }}
@@ -342,24 +804,35 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
               ))}
             </div>
           </section>
+          <section className={s.card}>
+            <div className={s.head}>
+              <div>
+                <div className={s.cardTitle}>{w.myPrices}</div>
+                <p className={s.cardSub}>{ownRate ? w.r.own : w.r.notOwn}</p>
+              </div>
+              <button type="button" className={`${s.btn} ${s.btnSm}`} onClick={() => setShowRates((v) => !v)} data-lawn-rates-toggle>
+                {showRates ? w.hidePrices : w.myPrices}
+              </button>
+            </div>
+            {rates ? <div className={s.body}>{rates}</div> : null}
+          </section>
         </div>
       </div>
     );
   }
 
   /* ── Reading ── */
-  if (phase === "reading" || !site || !labels || !measures || !quote || !lotInfo) {
-    const steps = ["Finding the address and the lot line", "Reading the USDA aerial photo", "Telling lawn from trees (tree heights)", "Measuring the slope (USGS lidar)", "Counting the lawn, beds and edges"];
+  if (phase === "reading" || !measures || !seasonQuote || (!manual && (!site || !labels || !lotInfo))) {
     return (
       <div className={s.studio} data-lawn-reading>
-        <Head />
+        {tabs}
         <section className={s.card}>
           <div className={s.progress}>
-            <div className={s.cardTitle}>Reading the property…</div>
+            <div className={s.cardTitle}>{w.reading}</div>
             <div className={s.bar}>
-              <div className={s.barFill} style={{ width: `${((readStep + 1) / steps.length) * 100}%` }} />
+              <div className={`${s.barFill} ${s.barFillLawn}`} style={{ width: `${((readStep + 1) / w.readSteps.length) * 100}%` }} />
             </div>
-            {steps.map((t, i) => (
+            {w.readSteps.map((t, i) => (
               <p key={t} className={`${s.note} ${i < readStep ? s.noteGood : ""}`}>
                 {i < readStep ? "✓ " : i === readStep ? "… " : ""}
                 {t}
@@ -372,376 +845,609 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
   }
 
   /* ── The yard ── */
+  const sq = (n: number) => `${Math.round(n).toLocaleString("en-US")} ${w.sqft}`;
+  const clearSqft = measures.clearSqft ?? 0;
+  const gravelSqft = measures.gravelSqft ?? 0;
+  const washSqft = measures.washSqft ?? 0;
+  const roofPlanSqft = measures.roofSqft ?? 0;
+  // The four steps: drawn, the job picked, the price looked at, sent.
+  const step = !drawn ? 0 : !jobType ? 1 : sent ? 4 : 2;
+  const canSend = !!jobType && lines.length > 0 && !busy && (jobType === "once" || calendar.length > 0);
+  const guide = (
+    <ol className={s.guide} style={{ listStyle: "none", margin: 0, padding: 0 }} data-lawn-guide={step}>
+      {(manual ? [w.quickYard, ...w.guide.slice(1)] : w.guide).map((t, i) => (
+        <li key={t} className={`${s.guideStep} ${i < step ? s.guideDone : i === step ? s.guideNow : ""}`} aria-current={i === step ? "step" : undefined}>
+          <span className={s.guideN}>{i < step ? <Check size={14} aria-hidden="true" /> : i + 1}</span>
+          <span>{t}</span>
+        </li>
+      ))}
+    </ol>
+  );
+  const panel = (
+    <aside className={s.side}>
+      <JobPanel
+        w={w}
+        jobType={jobType}
+        canOnce={drawn}
+        canPlan={drawn && canPlan}
+        onJob={onJob}
+        totalsOnce={both.totalsOnce}
+        totalsPlan={both.totalsPlan}
+        quote={quote}
+        chosen={chosen}
+        lines={lines}
+        totals={totals}
+        visits={calendar.length}
+        onToggle={toggle}
+        onPrice={setPrice}
+        options={options}
+        setOptions={setOptions}
+        clearSqft={clearSqft}
+        gravelSqft={gravelSqft}
+        roofSqft={roofPlanSqft}
+        clearingRead={measures.clearing ?? null}
+        stateCode={spot?.state ?? null}
+        ownRate={ownRate}
+        quick={manual !== null}
+      />
+      <button type="button" className={s.link} onClick={() => setShowRates((v) => !v)} data-lawn-rates-toggle>
+        {showRates ? w.hidePrices : w.myPrices}
+      </button>
+      {rates}
+    </aside>
+  );
+  // The bar that sends: always in sight.
+  const bar = (
+    <div className={s.cta} data-lawn-cta data-lawn-cta-job={jobType ?? "none"}>
+      <div className={s.ctaTotal}>
+        <span className={s.ctaKind}>{jobType === "once" ? w.once : jobType === "plan" ? w.plan : w.pickJob}</span>
+        <span className={s.ctaBig} data-lawn-cta-total>
+          {totals ? (
+            <>
+              <Money n={jobType === "once" ? totals.total : totals.monthly} /> <small>{jobType === "once" ? w.total : w.aMonth}</small>
+            </>
+          ) : (
+            "—"
+          )}
+        </span>
+        {totals && jobType === "plan" ? (
+          <span className={s.ctaSmall}>
+            {totals.perVisit != null ? w.visitsLine(usd(totals.perVisit), calendar.length) : `${calendar.length} ${w.visitsYear.toLowerCase()}`}
+            {totals.oneTime > 0 ? ` · ${w.planAlso(usd(totals.oneTime))}` : ""}
+          </span>
+        ) : null}
+      </div>
+      <ClientBox client={client} onPick={(c) => { setClient(c); setWarn(null); setAsk(false); }} w={w} boxRef={clientBox} />
+      <div className={s.ctaBtns}>
+        {manual ? null : (
+          <button type="button" className={s.btnGhost} onClick={() => void save()} disabled={!!busy} data-lawn-save>
+            <Save size={15} aria-hidden="true" /> {busy === "save" ? w.saving : w.save}
+          </button>
+        )}
+        <button type="button" className={s.btnGhost} onClick={() => void makeOnly()} disabled={!canSend} data-lawn-proposal>
+          {linked && !linked.lock ? (busy === "make" ? w.updating : w.updateIt(linked.ref)) : busy === "make" ? w.making : w.makeOnly}
+        </button>
+        <button type="button" className={s.btnSend} onClick={clickSend} disabled={!canSend} data-lawn-send>
+          <Send size={17} aria-hidden="true" /> {busy === "send" ? w.sending : jobType === "plan" ? w.sendPlan : w.sendOnce}
+        </button>
+      </div>
+      {warn ? (
+        <div className={`${s.ctaMsg} ${s.ctaMsgWarn}`} role="status" data-lawn-cta-warn>
+          {warn}
+        </div>
+      ) : null}
+      {ask && client && totals ? (
+        <div className={s.ctaMsg} role="alertdialog" aria-label={w.yesSend} data-lawn-cta-ask>
+          <span style={{ flex: "1 1 auto" }}>{jobType === "plan" ? w.sureSendPlan(usd(totals.monthly), client.name) : w.sureSendOnce(usd(totals.total), client.name)}</span>
+          <button type="button" className={s.btnGhost} style={{ height: 40 }} onClick={() => setAsk(false)}>
+            {w.notNow}
+          </button>
+          {jobType === "plan" ? (
+            <button type="button" className={s.btnGhost} style={{ height: 40 }} onClick={() => void sendNow(true)} data-lawn-start-now>
+              {w.alreadyYes}
+            </button>
+          ) : null}
+          <button type="button" className={s.btnSend} style={{ height: 40 }} onClick={() => void sendNow()} data-lawn-send-yes>
+            {w.yesSend}
+          </button>
+        </div>
+      ) : null}
+      {sent ? (
+        <div className={`${s.ctaMsg} ${sent.kind === "once" && sent.how === "failed" ? s.ctaMsgWarn : ""}`} role="status" data-lawn-made data-lawn-sent={sent.kind === "once" ? sent.how : sent.started ? "started" : "plan"}>
+          {sent.kind === "once" ? (
+            <>
+              <span>{sent.how === "sent" ? w.sentOnce(client?.name ?? "") : sent.how === "made" ? w.madeOnce : sent.how === "updated" ? w.updatedOnce(sent.ref ?? "", sent.kept ?? 0) : w.sendFailed}</span>
+              <a href={`/dashboard/proposals/${sent.id}`}>{w.openIt} →</a>
+            </>
+          ) : (
+            <>
+              {sent.started ? (
+                <>
+                  <span>{sent.weekday ? w.placed(client?.name ?? "", w.weekdaysLong[sent.weekday % 7], sent.why, sent.near) : w.placedPlain(client?.name ?? "", sent.visits)}</span>
+                  <Link href="/dashboard/lawn-estimator/routes">{w.toSchedule} →</Link>
+                </>
+              ) : (
+                <>
+                  <span>
+                    {w.sentPlan(client?.name ?? "", sent.emailed)} {w.planShows}
+                  </span>
+                  <Link href="/dashboard/lawn-estimator/clients">{w.toMyClients} →</Link>
+                </>
+              )}
+              {apartLines.length ? (
+                <span style={{ flex: "1 1 100%", display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }} data-lawn-apart-note>
+                  {w.clearingApart(usd(totals?.oneTime ?? 0), apartLines.map((l) => w.svc[l.id].name).join(" + "))}
+                  {sent.apartId ? (
+                    <a href={`/dashboard/proposals/${sent.apartId}`}>{w.openIt} →</a>
+                  ) : (
+                    <button type="button" className={s.btnGhost} style={{ height: 36 }} onClick={() => void makeApart()} disabled={!!busy} data-lawn-apart-make>
+                      {w.makeClearing}
+                    </button>
+                  )}
+                </span>
+              ) : null}
+            </>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  /* ── The quick estimate: the yard by its numbers, no map ── */
+  if (manual) {
+    /** A number set: the first grass, bed, ground to clear, gravel, wash or roof brings its service onto a job ticked by hand. */
+    const setQuick = (next: Manual) => {
+      touch();
+      const brings = QUICK_KEYS.filter((k) => (manual[k] ?? 0) <= 0 && (next[k] ?? 0) > 0).map((k) => BRINGS[k]!);
+      if (brings.length) setPicks((x) => ({ once: x.once ? new Set([...x.once, ...brings]) : null, plan: x.plan ? new Set([...x.plan, ...brings]) : null }));
+      setManual(next);
+    };
+    return (
+      <div className={s.studio} data-lawn-site data-lawn-quick>
+        {tabs}
+        <header className={s.pageHead}>
+          <div>
+            <h1 className={s.pageTitle}>{manual.address || w.quickHead}</h1>
+            <p className={s.pageSub}>{w.quickWhere(manual.placeName || "the US", manual.state, manual.own)}</p>
+          </div>
+          <div className={s.row}>
+            <button type="button" className={`${s.btn} ${s.btnSm}`} onClick={() => (window.location.href = "/dashboard/lawn-estimator")}>
+              {w.newOne}
+            </button>
+          </div>
+        </header>
+        {guide}
+        {error ? <p className={`${s.note} ${s.noteWarn}`}>{error}</p> : null}
+        <div className={s.work}>
+          <div className={s.stage}>
+            <QuickYard
+              manual={manual}
+              w={w}
+              onChange={setQuick}
+              onAddress={(text) => void quickWhere(text)}
+              onMap={() => {
+                const a = manual.address.trim();
+                if (a) void read({ address: a });
+                else {
+                  setManual(null);
+                  setPhase("start");
+                }
+              }}
+            />
+          </div>
+          {panel}
+        </div>
+        {bar}
+      </div>
+    );
+  }
+  if (!site || !labels || !lotInfo) return null;
   const g = site.grid;
   // The USDA photo's corners, for laying it over the satellite.
   const usdaSw = fromMerc({ x: g.box[0], y: g.box[1] });
   const usdaNe = fromMerc({ x: g.box[2], y: g.box[3] });
+  const photoUrl = site.photo ? `/api/lawn/photo?item=${encodeURIComponent(site.photo.itemId)}&box=${g.box.map((v) => v.toFixed(2)).join(",")}&w=${g.w}&h=${g.h}&kind=rgb` : "";
   const sel = shapes.find((x) => x.id === selected) ?? null;
   const lawnShapes = shapes.filter((x) => x.kind === "lawn");
-  const photoUrl = site.photo ? `/api/lawn/photo?item=${encodeURIComponent(site.photo.itemId)}&box=${g.box.map((v) => v.toFixed(2)).join(",")}&w=${g.w}&h=${g.h}&kind=rgb` : "";
-  const mowLine = quote.services.find((x) => x.id === "mow");
-  const months = monthsOf(quote.climate);
+  // The pencil, if one is in hand; what its line goes onto (the other areas and the lot line — never the area being
+  // reshaped itself).
+  const pencil: PencilMode | null = tool && PENCILS.has(tool) ? (tool as PencilMode) : null;
+  // Every tree the photo found on ground drawn to clear, for its mark on the map.
+  const clearTrees = treesInside(site, shapes.filter((x) => x.kind === "clear").map((x) => x.ring));
+  const snapRings = [...shapes.filter((x) => !(tool === "reshape" && x.id === selected)).map((x) => x.ring), site.lot.ring];
+  // The tally on the map: grass to mow, bark and beds (with the mulch they take), what isn't mowed, what is cleared.
+  const cutSqft = shapes.filter((x) => x.kind === "cut").reduce((t, x) => t + (shaped?.areas.each[x.id]?.sqft ?? 0), 0);
+  const mulchYd = seasonQuote.services.find((x) => x.id === "mulch")?.qty ?? 0;
+  const mapProps = {
+    center: { lat: site.lat, lng: site.lng },
+    lotRing: site.lot.ring,
+    frame,
+    usda: site.photo ? { url: photoUrl, bounds: { south: usdaSw.lat, west: usdaSw.lng, north: usdaNe.lat, east: usdaNe.lng } } : null,
+    imagery,
+    shapes,
+    sqftOf,
+    selected,
+    pencil,
+    wand: tool === "wand",
+    snapRings,
+    onLock: lockArea,
+    onReshape: reshapeArea,
+    onWand: wand,
+    onSelect: (id: string | null) => {
+      setSelected(id);
+      if (id) setTool(null);
+    },
+    onNote: (x: string) => setNote(w.pencilNote[x] ?? x),
+    onPutDown: () => pick(null),
+    onUnavailable: () => setMapDown(true),
+    words: { tool: w.tool, sqft: w.sqft, ...w.draw },
+    straight,
+    onStraight: setStraight,
+    erase: tool === "erase",
+    onErase: removeArea,
+    onMoveArea: moveArea,
+    onDeleteArea: removeArea,
+    onFixArea: (id: string) => {
+      setSelected(id);
+      setTool("reshape");
+      setNote(null);
+    },
+    trees: clearTrees,
+    areaWords: { fix: w.fixEdge, del: w.del, sqft: w.sqft, tree: w.treeMark },
+  };
+  const months = monthsOf(seasonQuote.climate);
+  const photoDate = site.photo ? new Date(site.photo.date) : null;
   return (
     <div className={s.studio} data-lawn-site>
-      <Head
-        title={site.address || site.place}
-        sub={`${sqft(measures.lotSqft)} lot${site.lot.acreage ? ` (${site.lot.acreage.toFixed(2)} acre)` : ""} · ${site.place}${site.photo ? ` · aerial photo ${new Date(site.photo.date).toLocaleDateString("en-US", { month: "short", year: "numeric" })}, ${Math.round(site.photo.gsdM * 100)} cm` : ""}`}
-        right={
-          <div className={s.row}>
-            <span className={s.mono} data-lawn-saved>
-              {busy === "save" ? "Saving…" : savedAt ? `Saved ${new Date(savedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Not saved yet"}
-            </span>
-            <button type="button" className={`${s.btn} ${s.btnSm} ${s.btnPrimary}`} onClick={() => void save()} disabled={!!busy} data-lawn-save>
-              Save
-            </button>
-            <button type="button" className={`${s.btn} ${s.btnSm}`} onClick={() => (window.location.href = "/dashboard/lawn-estimator")}>
-              New
-            </button>
-          </div>
-        }
-      />
+      {tabs}
+      <header className={s.pageHead}>
+        <div>
+          <h1 className={s.pageTitle}>{site.address || site.place}</h1>
+          <p className={s.pageSub}>
+            {sq(measures.lotSqft)} {w.lot}
+            {site.lot.acreage ? ` (${site.lot.acreage.toFixed(2)} ${w.acre})` : ""} · {site.place}
+            {photoDate ? ` · ${w.photoOf} ${w.months[photoDate.getUTCMonth()]} ${photoDate.getUTCFullYear()}, ${Math.round(site.photo!.gsdM * 100)} cm` : ""}
+          </p>
+        </div>
+        <div className={s.row}>
+          <span className={s.mono} data-lawn-saved>
+            {busy === "save" ? w.saving : savedAt ? w.savedAt(new Date(savedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })) : w.notSaved}
+          </span>
+          <button type="button" className={`${s.btn} ${s.btnSm}`} onClick={() => (window.location.href = "/dashboard/lawn-estimator")}>
+            {w.newOne}
+          </button>
+        </div>
+      </header>
+      {guide}
       {error ? <p className={`${s.note} ${s.noteWarn}`}>{error}</p> : null}
       <div className={s.work}>
         <div className={s.stage}>
-          <div className={s.toolbar} data-lawn-tools>
-            <span className={s.lbl} style={{ marginRight: 4 }}>
-              Draw
-            </span>
-            {KINDS.map((k) => (
-              <button
-                key={k}
-                type="button"
-                className={`${s.btn} ${s.btnSm} ${tool === k ? s.btnOn : ""}`}
-                onClick={() => {
-                  setTool((t) => (t === k ? null : k));
-                  setSelected(null);
-                }}
-                aria-pressed={tool === k}
-                data-lawn-tool={k}
-              >
-                <span className={s.swatch} style={{ background: SHAPE_STYLE[k].fill }} />
-                {k === "cut" ? "Cut out" : SHAPE_WORD[k]}
-              </button>
-            ))}
-            <button type="button" className={`${s.btn} ${s.btnSm} ${tool === "wand" ? s.btnOn : ""}`} onClick={() => setTool((t) => (t === "wand" ? null : "wand"))} aria-pressed={tool === "wand"} data-lawn-tool="wand">
-              Outline a piece
-            </button>
-            <button type="button" className={`${s.btn} ${s.btnSm}`} onClick={suggest} data-lawn-suggest>
-              Suggest from the photo
-            </button>
-            <span className={s.toolSep} />
-            <button type="button" className={`${s.btn} ${s.btnSm}`} onClick={undo} disabled={!past.length} data-lawn-undo>
-              Undo
-            </button>
-            <button
-              type="button"
-              className={`${s.btn} ${s.btnSm}`}
-              disabled={!shapes.length}
-              onClick={() => {
-                if (!window.confirm("Clear every shape?")) return;
-                commit([]);
-                setSelected(null);
-                setTool("lawn");
-              }}
-              data-lawn-clear
-            >
-              Clear
-            </button>
-            <span className={s.toolSep} />
-            <div className={s.seg} role="group" aria-label="Photo">
-              <button type="button" className={`${s.segB} ${imagery === "google" ? s.on : ""}`} onClick={() => setImagery("google")} data-lawn-imagery="google">
-                Satellite
-              </button>
-              <button type="button" className={`${s.segB} ${imagery === "usda" ? s.on : ""}`} onClick={() => setImagery("usda")} disabled={!site.photo} data-lawn-imagery="usda">
-                USDA {site.photo ? new Date(site.photo.date).getUTCFullYear() : ""}
-              </button>
-            </div>
-            <button type="button" className={`${s.btn} ${s.btnSm} ${tool === "lot" ? s.btnOn : ""}`} onClick={() => setTool((t) => (t === "lot" ? null : "lot"))} data-lawn-lot-draw>
-              {tool === "lot" ? "Cancel lot line" : "Redraw lot line"}
-            </button>
-          </div>
-          <p className={`${s.note} ${note ? s.noteGood : ""}`} data-lawn-hint>
-            {note ?? (tool ? TOOL_HINT[tool] : shapes.length ? "Tap a shape to rename it, change it or drag its corners; right-click a corner to take it out." : "Pick Lawn and click around the grass — or Suggest from the photo and adjust.")}
-          </p>
-          {mapDown ? (
-            <>
-              <p className={`${s.note} ${s.noteWarn}`}>The satellite map didn&apos;t load here — the USDA photo is shown; drawing needs the satellite map.</p>
-              <YardMap w={g.w} h={g.h} gsdM={g.gsdM} photoUrl={photoUrl} labels={labels} lot={lotInfo.mask} lotRing={lotInfo.ring} paint={null} brushPx={1} view="both" onStroke={() => {}} />
-            </>
-          ) : (
-            <LawnDrawMap
-              key={site.readAt}
-              center={{ lat: site.lat, lng: site.lng }}
-              lotRing={site.lot.ring}
-              frame={frame}
-              usda={site.photo ? { url: photoUrl, bounds: { south: usdaSw.lat, west: usdaSw.lng, north: usdaNe.lat, east: usdaNe.lng } } : null}
-              imagery={imagery}
-              shapes={shapes}
-              sqftOf={sqftOf}
-              selected={selected}
-              tool={tool}
-              onClose={closeShape}
-              onWand={wand}
-              onEdit={editShape}
-              onSelect={(id) => {
-                setSelected(id);
-                if (id) setTool(null);
-              }}
-              onUnavailable={() => setMapDown(true)}
-            />
-          )}
-          {sel ? (
-            <div className={s.toolbar} data-lawn-shape-edit>
-              <input className={s.in} style={{ maxWidth: 200 }} value={sel.name} onChange={(e) => setShapes(shapes.map((x) => (x.id === sel.id ? { ...x, name: e.target.value.slice(0, 60) } : x)))} aria-label="Shape name" data-lawn-shape-name />
-              <div className={s.seg} role="group" aria-label="Kind">
-                {KINDS.map((k) => (
-                  <button key={k} type="button" className={`${s.segB} ${sel.kind === k ? s.on : ""}`} onClick={() => commit(shapes.map((x) => (x.id === sel.id ? { ...x, kind: k } : x)))} data-lawn-shape-kind={k}>
-                    {SHAPE_WORD[k]}
-                  </button>
-                ))}
-              </div>
-              <span className={s.mono}>
-                {sqft(sqftOf[sel.id] ?? 0)} · {Math.round(shaped?.areas.each[sel.id]?.ft ?? 0).toLocaleString("en-US")} ft around
-              </span>
-              <button
-                type="button"
-                className={`${s.btn} ${s.btnSm} ${s.btnDanger}`}
-                onClick={() => {
-                  commit(shapes.filter((x) => x.id !== sel.id));
-                  setSelected(null);
-                }}
-                data-lawn-shape-delete
-              >
-                Delete
-              </button>
-              <button type="button" className={`${s.btn} ${s.btnSm}`} onClick={() => setSelected(null)}>
-                Done
-              </button>
-            </div>
-          ) : null}
-          {shapes.length ? (
-            <div className={s.shapeList} data-lawn-shapes>
-              {shapes.map((x) => (
-                <button key={x.id} type="button" className={`${s.shapeRow} ${x.id === selected ? s.shapeRowOn : ""}`} onClick={() => { setSelected(x.id); setTool(null); }} data-lawn-shape={x.id}>
-                  <span className={s.shapeKey} style={{ background: SHAPE_STYLE[x.kind].fill }} />
-                  <span>
-                    {x.name}
-                    {x.kind === "cut" ? <span className={s.note}> — off the lawn</span> : null}
-                  </span>
-                  <span className={s.mono}>{sqft(sqftOf[x.id] ?? 0)}</span>
+          <div className={s.mapHead} data-lawn-tools>
+            <p className={`${s.note} ${s.mapHint}`} data-lawn-hint>
+              {tool ? w.hint[tool] : w.hint.hand}
+            </p>
+            <div className={s.row}>
+              <div className={s.seg} role="group" aria-label="Photo">
+                <button type="button" className={`${s.segB} ${imagery === "google" && !mapDown ? s.on : ""}`} onClick={() => setImagery("google")} disabled={mapDown} data-lawn-imagery="google">
+                  {w.satellite}
                 </button>
-              ))}
-              <div className={s.note} style={{ textAlign: "right" }} data-lawn-shape-totals>
-                {lawnShapes.length} lawn piece{lawnShapes.length === 1 ? "" : "s"} · {sqft(measures.lawnSqft)} to mow · {sqft(measures.bedSqft)} of beds
+                <button type="button" className={`${s.segB} ${imagery === "usda" || mapDown ? s.on : ""}`} onClick={() => setImagery("usda")} disabled={!site.photo || mapDown} data-lawn-imagery="usda">
+                  USDA {photoDate ? photoDate.getUTCFullYear() : ""}
+                </button>
               </div>
-            </div>
-          ) : null}
-          <div className={s.numbers} data-lawn-numbers>
-            <Num v={sqft(measures.lawnSqft)} l="Lawn" />
-            <Num v={sqft(measures.lawnByZone.front)} l="Front lawn" />
-            <Num v={sqft(measures.lawnByZone.back)} l="Back lawn" />
-            <Num v={sqft(measures.lawnByZone.side)} l="Side lawns" />
-            <Num v={sqft(measures.bedSqft)} l="Beds (mulch, rock)" />
-            <Num v={`${measures.treesInLawn}`} l="Trees in the lawn" />
-            <Num v={`${measures.edges.hardFt} ft`} l="Hard edging" />
-            <Num v={`${measures.edges.houseFt + measures.edges.treeFt + measures.edges.lotLineFt} ft`} l="String-trim lines" />
-          </div>
-          <section className={s.card}>
-            <div className={s.body}>
-              <dl className={s.facts}>
-                <dt>Slope</dt>
-                <dd>{measures.slope.source === "lidar" ? `${Math.round(measures.slope.flat * 100)}% flat, ${Math.round(measures.slope.moderate * 100)}% rolling (10–20%), ${Math.round(measures.slope.steep * 100)}% steep${measures.slope.tooSteep > 0.02 ? " — some too steep to ride a mower on" : ""}` : "No lidar here — taken as flat"}</dd>
-                <dt>Under trees</dt>
-                <dd>
-                  {measures.yardCanopySqft != null ? `${sqft(measures.yardCanopySqft)} of crowns over and beside the yard (${area(measures.treeCanopySqft)} on the lot)` : `${sqft(measures.treeCanopySqft)} of crowns`}
-                  {measures.canopyOverLawnSqft ? `, ${sqft(measures.canopyOverLawnSqft)} of them over the lawn (mowed too, not seen from the air)` : ""}
-                </dd>
-                <dt>Also</dt>
-                <dd>
-                  {sqft(measures.hardSqft)} paved · house {sqft(measures.houseSqft)}
-                  {measures.poolSqft ? ` · pool ${sqft(measures.poolSqft)}` : ""} · {measures.edges.bedFt} ft of bed edge
-                </dd>
-                <dt>Grass</dt>
-                <dd>
-                  {quote.climate.grasses} ({quote.climate.zone === "cool" ? "cool-season" : quote.climate.zone === "warm" ? "warm-season" : "transition zone"}) · mowing {MONTH[months[0] - 1]}–{MONTH[months[months.length - 1] - 1]}
-                </dd>
-                <dt>Sources</dt>
-                <dd>
-                  areas drawn on the satellite photo · edges and trees read from the USDA photo · {site.sources.parcel ? "lot line from the county" : "lot assumed — redraw it"} · {site.sources.footprintSource === "county" ? "house from the county" : site.sources.footprintSource === "usa-structures" ? "house from FEMA's USA Structures" : "house read from the photo"} · {site.sources.canopyMap ? "tree heights mapped" : "no tree heights"} · {site.sources.lidar ? "USGS lidar" : "no lidar"}
-                </dd>
-              </dl>
-            </div>
-          </section>
-          <SeasonStrip visits={calendar} />
-          {rules?.rules.length ? (
-            <section className={s.card} data-lawn-rules>
-              <div className={s.head}>
-                <div>
-                  <div className={s.cardTitle}>Rules at this address</div>
-                  <p className={s.cardSub}>
-                    {site.state}
-                    {site.county ? `, ${site.county}` : ""} — the season&apos;s calendar already keeps out of the fertilizer blackouts. Summaries to plan by; the state and county have the last word.
-                  </p>
-                </div>
-              </div>
-              <div className={s.body}>
-                {rules.rules.map((r) => (
-                  <div key={r.title + r.detail} style={{ display: "grid", gap: 2 }}>
-                    <div style={{ fontSize: 13, fontWeight: 800 }}>
-                      <span className={s.mono} style={{ marginRight: 8 }}>
-                        {KIND_WORD[r.kind]}
-                      </span>
-                      {r.title}
-                    </div>
-                    <div className={s.note}>{r.detail}</div>
-                    <div className={s.market}>{r.source}</div>
+              <div className={s.more}>
+                <button type="button" className={`${s.btn} ${s.btnSm} ${moreOpen ? s.btnOn : ""}`} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen} data-lawn-more>
+                  {w.more} <ChevronDown size={14} aria-hidden="true" />
+                </button>
+                {moreOpen ? (
+                  <div className={s.moreMenu} role="menu" data-lawn-more-menu>
+                    <button type="button" role="menuitem" onClick={() => pick(tool === "wand" ? null : "wand")} data-lawn-tool="wand">
+                      <b>{w.outlinePiece}</b>
+                      <span>{w.outlinePieceSub}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        suggest();
+                      }}
+                      data-lawn-suggest
+                    >
+                      <b>{w.suggest}</b>
+                      <span>{w.suggestSub}</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => pick(tool === "lot" ? null : "lot")} data-lawn-lot-draw>
+                      <b>{tool === "lot" ? w.cancelLot : w.redrawLot}</b>
+                      <span>{w.redrawLotSub}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!shapes.length}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        if (!window.confirm(w.clearAllSure)) return;
+                        commit([]);
+                        setSelected(null);
+                        pick("lawn");
+                      }}
+                      data-lawn-clear
+                    >
+                      <b className={s.dangerWord}>{w.clearAll}</b>
+                      <span>{w.clearAllSub}</span>
+                    </button>
                   </div>
-                ))}
-              </div>
-            </section>
-          ) : null}
-        </div>
-
-        <aside className={s.side}>
-          <section className={s.card} data-lawn-services>
-            <div className={s.head}>
-              <div>
-                <div className={s.cardTitle}>Services</div>
-                <p className={s.cardSub}>
-                  {MOWERS.find((x) => x.id === quote.mower)?.name}, {quote.difficulty.level} lawn{quote.difficulty.why.length ? ` (${quote.difficulty.why.join(", ")})` : ""} · {usd(quote.rate)} a person-hour{ownRate ? "" : " (the market's — set yours)"}
-                </p>
+                ) : null}
               </div>
             </div>
-            <div className={s.body}>
-              <div className={s.row}>
-                <div className={s.seg} role="group" aria-label="Mowing">
-                  <button type="button" className={`${s.segB} ${options.frequency === "weekly" ? s.on : ""}`} onClick={() => setOptions({ ...options, frequency: "weekly" })} data-lawn-weekly>
-                    Weekly
+          </div>
+          <div className={`${s.mapCard} ${full ? s.mapCardFull : ""}`} ref={mapCardRef} data-lawn-map-card>
+            {mapDown ? <PhotoDrawMap key={site.readAt} {...mapProps} grid={g} photoUrl={photoUrl} /> : <LawnDrawMap key={site.readAt} {...mapProps} />}
+            <div className={s.toolPlate} role="toolbar" aria-label="Draw" data-lawn-plate>
+              <button type="button" className={`${s.plateBtn} ${!tool ? s.plateOn : ""}`} onClick={() => pick(null)} aria-pressed={!tool} title={`${w.move} (H)`} data-lawn-tool="hand">
+                <Hand size={18} aria-hidden="true" />
+                <span>{w.move}</span>
+              </button>
+              {KINDS.map((k) => {
+                const Icon = PENCIL_ICON[k] ?? Pencil;
+                return (
+                  <button key={k} type="button" className={`${s.plateBtn} ${tool === k ? s.plateOn : ""}`} onClick={() => pick(tool === k ? null : k)} aria-pressed={tool === k} title={`${w.tool[k]} (${KEY_OF[k]})`} data-lawn-tool={k}>
+                    <span className={s.plateIcon}>
+                      <Icon size={16} aria-hidden="true" />
+                      <i style={{ background: SHAPE_STYLE[k].fill }} />
+                    </span>
+                    <span>{w.tool[k]}</span>
                   </button>
-                  <button type="button" className={`${s.segB} ${options.frequency === "biweekly" ? s.on : ""}`} onClick={() => setOptions({ ...options, frequency: "biweekly" })} data-lawn-biweekly>
-                    Every 2 weeks
-                  </button>
-                </div>
-                <span className={s.mono}>{quote.visits} cuts a season</span>
-              </div>
-              <div>
-                {quote.services.map((x) => {
-                  const off = x.market ? x.unitPrice < x.market.low * 0.85 || x.unitPrice > x.market.high * 1.15 : false;
-                  return (
-                    <label key={x.id} className={s.svc} data-lawn-service={x.id}>
-                      <input type="checkbox" checked={chosen.has(x.id)} onChange={() => toggle(x.id)} />
-                      <span className={s.svcName}>{x.name}</span>
-                      <span className={s.svcPrice}>
-                        {usd(x.unitPrice)}
-                        <span className={s.svcUnit}>
-                          {x.unit === "visit" ? "a visit" : x.unit === "application" ? "a round" : x.unit === "cu yd" ? "a cu yd" : x.unit === "push" ? "a snowfall" : "the job"}
-                          {x.qty !== 1 ? ` × ${x.qty}` : ""}
-                        </span>
-                      </span>
-                      <span className={s.svcDesc}>
-                        {x.desc}
-                        {x.market ? (
-                          <span className={`${s.market} ${off ? s.marketOff : ""}`} style={{ display: "block" }}>
-                            Market {usd(x.market.low)}–{usd(x.market.high)} · {x.market.basis}
-                          </span>
-                        ) : null}
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-              <details>
-                <summary className={s.lbl} style={{ cursor: "pointer" }}>
-                  What the photo can&apos;t see
-                </summary>
-                <div className={s.fields} style={{ marginTop: 10 }}>
-                  <Num2 label="Fertilizer rounds a year" value={options.fertRounds} onChange={(v) => setOptions({ ...options, fertRounds: v })} max={10} />
-                  <label className={s.field}>
-                    <span className={s.lbl}>Mulch depth</span>
-                    <select className={s.in} value={options.mulchDepthIn} onChange={(e) => setOptions({ ...options, mulchDepthIn: e.target.value === "3" ? 3 : 2 })}>
-                      <option value={2}>2 inches (a refresh)</option>
-                      <option value={3}>3 inches (new beds)</option>
-                    </select>
-                  </label>
-                  <Num2 label="Small shrubs" value={options.shrubs.small} onChange={(v) => setOptions({ ...options, shrubs: { ...options.shrubs, small: v } })} max={500} />
-                  <Num2 label="Medium shrubs" value={options.shrubs.medium} onChange={(v) => setOptions({ ...options, shrubs: { ...options.shrubs, medium: v } })} max={500} />
-                  <Num2 label="Large shrubs" value={options.shrubs.large} onChange={(v) => setOptions({ ...options, shrubs: { ...options.shrubs, large: v } })} max={500} />
-                  <Num2 label="Hedge face, sq ft" value={options.hedgeFaceSqft} onChange={(v) => setOptions({ ...options, hedgeFaceSqft: v })} max={100000} />
-                  <Num2 label="Sprinkler zones" value={options.irrigationZones} onChange={(v) => setOptions({ ...options, irrigationZones: v })} max={60} />
-                  <Num2 label="House stories" value={options.stories} onChange={(v) => setOptions({ ...options, stories: Math.max(1, v) })} max={4} />
-                  <Num2 label="Snowfalls to clear" value={options.snowPushes} onChange={(v) => setOptions({ ...options, snowPushes: v })} max={60} />
-                </div>
-              </details>
-              <dl className={s.totals} data-lawn-totals>
-                <dt>{mowLine && chosen.has("mow") ? `Each ${options.frequency === "weekly" ? "weekly" : "biweekly"} visit` : "Services picked"}</dt>
-                <dd>{mowLine && chosen.has("mow") ? usd(mowLine.unitPrice) : lines.length}</dd>
-                <dt>Sales tax ({site.state ?? "state unknown"})</dt>
-                <dd>{tax ? "on the taxed lines" : "none"}</dd>
-                <dt>The season</dt>
-                <dd className={s.totalBig} data-lawn-season>
-                  {usd(season)}
-                </dd>
-                <dt>On a plan, a month (×12)</dt>
-                <dd data-lawn-monthly>{usd(season / 12)}</dd>
-                <dt>Visits on the calendar</dt>
-                <dd>{totals?.visits ?? 0}</dd>
-              </dl>
-              <p className={s.note}>{taxWords(site.state)}</p>
-              <ClientPicker client={client} onPick={setClient} />
-              {made ? (
-                <p className={`${s.note} ${s.noteGood}`} data-lawn-made>
-                  Proposal created.{" "}
-                  <a className={s.link} href={`/dashboard/proposals/${made}`}>
-                    Open it
-                  </a>
-                </p>
-              ) : (
-                <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={!lines.length || !!busy} onClick={() => void createProposal()} data-lawn-proposal>
-                  {busy === "proposal" ? "Creating…" : "Create the proposal"}
+                );
+              })}
+              <button type="button" className={`${s.plateBtn} ${s.plateErase} ${tool === "erase" ? s.plateOn : ""}`} onClick={() => pick(tool === "erase" ? null : "erase")} aria-pressed={tool === "erase"} disabled={!shapes.length} title={`${w.erase} (E)`} data-lawn-tool="erase">
+                <span className={s.plateIcon}>
+                  <Eraser size={16} aria-hidden="true" />
+                </span>
+                <span>{w.erase}</span>
+              </button>
+              <span className={s.plateRule} />
+              {/* Undo and Full screen share the last row, so the tools fit the map's height. */}
+              <div className={s.plateRow}>
+                <button type="button" className={s.plateBtn} onClick={undo} disabled={!past.length} title={`${w.undo} (⌘Z)`} aria-label={w.undo} data-lawn-undo>
+                  <Undo2 size={18} aria-hidden="true" />
                 </button>
-              )}
-              <div className={s.card} style={{ padding: 12, display: "grid", gap: 8 }} data-lawn-plan>
-                <div className={s.cardTitle} style={{ fontSize: 12 }}>
-                  Keep them on a plan
-                </div>
-                <p className={s.note}>
-                  {calendar.length} visits a year booked on your calendar as the season comes, {usd(season / 12)} a month — the plan bills, reminds before the big visits (not every mow) and renews by itself.
-                </p>
-                {plan ? (
-                  <p className={`${s.note} ${s.noteGood}`} data-lawn-plan-made>
-                    Plan created{plan.sent ? (plan.emailed ? " and emailed to the client to accept" : " — no email on file, share the accept link") : ""}.{" "}
-                    <a className={s.link} href="/dashboard/service-plans">
-                      Service plans
-                    </a>
-                  </p>
+                <button type="button" className={s.plateBtn} onClick={toggleFull} title={full ? w.exitFull : w.fullScreen} aria-label={full ? w.exitFull : w.fullScreen} data-lawn-full>
+                  {full ? <Shrink size={18} aria-hidden="true" /> : <Expand size={18} aria-hidden="true" />}
+                </button>
+              </div>
+            </div>
+
+            <div className={s.mapTop}>
+            {/* What just happened, said ON the map: nothing above the photo changes size while the pencil is in hand. */}
+            {note ? (
+              <div className={`${s.mapToast} ${undoNote === note ? s.mapToastAct : ""}`} role="status" data-lawn-note data-pencil-skip>
+                <span>{note}</span>
+                {undoNote === note && past.length ? (
+                  <button type="button" className={s.mapToastBtn} onClick={undo} data-lawn-note-undo>
+                    <Undo2 size={14} aria-hidden="true" /> {w.undo}
+                  </button>
+                ) : null}
+              </div>
+            ) : offerKind && offered.length ? (
+              <div className={s.mapOffer} role="status" data-lawn-offer={offerKind} data-pencil-skip>
+                {offerKind === "wash" && offeredDrive.length && offeredOther.length ? (
+                  <>
+                    <b>{w.offerTwo(`${piecesSqft(offeredDrive).toLocaleString("en-US")} ${w.sqft}`, `${piecesSqft(offeredOther).toLocaleString("en-US")} ${w.sqft}`)}</b>
+                    <button type="button" className={s.mapOfferBtn} onClick={() => takeOffer()} data-lawn-offer-use>
+                      {w.offerUseAll}
+                    </button>
+                    <button type="button" className={`${s.mapOfferBtn} ${s.mapOfferBtn2}`} onClick={() => takeOffer("drive")} data-lawn-offer-drive>
+                      {w.offerUseDrive}
+                    </button>
+                  </>
                 ) : (
                   <>
-                    <label className={s.tool} style={{ fontSize: 12.5, fontWeight: 700 }}>
-                      <input type="checkbox" checked={sendPlanToo} onChange={(e) => setSendPlanToo(e.target.checked)} /> Email it to the client to accept
-                    </label>
-                    <button type="button" className={`${s.btn} ${s.btnSm}`} disabled={!client || !calendar.length || !!busy} onClick={() => void putOnPlan()} title={client ? "" : "Pick the client first"} data-lawn-plan-go>
-                      {busy === "plan" ? "Creating the plan…" : client ? "Put them on the plan" : "Pick the client to start a plan"}
+                    <b>{(offerKind !== "roof" && !offeredDrive.length && offeredOther.length ? w.offerPaving : w.offer[offerKind])(`${piecesSqft(offered).toLocaleString("en-US")} ${w.sqft}`)}</b>
+                    <button type="button" className={s.mapOfferBtn} onClick={() => takeOffer()} data-lawn-offer-use>
+                      {w.offerUse}
                     </button>
                   </>
                 )}
+                <span>{w.offerOr}</span>
               </div>
-              <button type="button" className={s.link} onClick={() => setShowRates((v) => !v)}>
-                {showRates ? "Hide your rates" : "Your rates"}
-              </button>
-              {showRates ? <RatesCard settings={settings} own={ownRate} onSaved={(x) => { setSettings(x); setOwnRate(true); }} /> : null}
+            ) : null}
+            <div className={s.tally} data-lawn-tally>
+              <span>
+                <i style={{ background: SHAPE_STYLE.lawn.fill }} />
+                {w.tally.lawn} <b data-lawn-tally-grass>{sq(measures.lawnSqft)}</b>
+              </span>
+              <span>
+                <i style={{ background: SHAPE_STYLE.bed.fill }} />
+                {w.tally.bed} <b data-lawn-tally-bed>{sq(measures.bedSqft)}</b>
+                {mulchYd ? <em> · {w.cuYdAt(mulchYd, options.mulchDepthIn)}</em> : null}
+              </span>
+              {cutSqft ? (
+                <span>
+                  <i style={{ background: SHAPE_STYLE.cut.fill }} />
+                  {w.tally.cut} <b>{sq(cutSqft)}</b>
+                </span>
+              ) : null}
+              {clearSqft ? (
+                <span>
+                  <i style={{ background: SHAPE_STYLE.clear.fill }} />
+                  {w.tally.clear} <b data-lawn-tally-clear>{sq(clearSqft)}</b>
+                </span>
+              ) : null}
+              {gravelSqft ? (
+                <span>
+                  <i style={{ background: SHAPE_STYLE.gravel.fill }} />
+                  {w.tally.gravel} <b data-lawn-tally-gravel>{sq(gravelSqft)}</b>
+                  <em> · {w.cuYdAt(gravelYards(gravelSqft, options.gravelDepthIn), options.gravelDepthIn)}</em>
+                </span>
+              ) : null}
+              {washSqft ? (
+                <span>
+                  <i style={{ background: SHAPE_STYLE.wash.fill }} />
+                  {w.tally.wash} <b data-lawn-tally-wash>{sq(washSqft)}</b>
+                </span>
+              ) : null}
+              {roofPlanSqft ? (
+                <span>
+                  <i style={{ background: SHAPE_STYLE.roof.fill }} />
+                  {w.tally.roof} <b data-lawn-tally-roof>{sq(roofSurface(roofPlanSqft, options.roof.pitch))}</b>
+                </span>
+              ) : null}
             </div>
+            </div>
+          </div>
+          <section className={s.areas} data-lawn-shapes>
+            <div className={s.areasHead}>
+              <span className={s.cardTitle}>{w.areas}</span>
+              <span className={s.note} data-lawn-shape-totals>
+                {w.areasLine(lawnShapes.length, sq(measures.lawnSqft), sq(measures.bedSqft), clearSqft ? sq(clearSqft) : null, { gravel: gravelSqft ? sq(gravelSqft) : null, wash: washSqft ? sq(washSqft) : null, roof: roofPlanSqft ? sq(roofSurface(roofPlanSqft, options.roof.pitch)) : null })}
+              </span>
+            </div>
+            {!shapes.length ? <p className={s.note}>{w.areasEmpty}</p> : null}
+            {shapes.map((x) => {
+              const on = x.id === selected;
+              return (
+                <div key={x.id} className={`${s.areaRow} ${on ? s.areaRowOn : ""}`} style={{ ["--kc" as string]: SHAPE_STYLE[x.kind].fill }} data-lawn-shape={x.id} data-lawn-area-kind={x.kind}>
+                  <button
+                    type="button"
+                    className={s.areaMain}
+                    onClick={() => {
+                      setSelected(on ? null : x.id);
+                      if (!on) setTool(null);
+                    }}
+                    aria-expanded={on}
+                  >
+                    <span className={s.shapeKey} style={{ background: SHAPE_STYLE[x.kind].fill }} />
+                    <span className={s.areaName}>
+                      {x.name}
+                      <span className={s.areaKind}>{w.kindLine[x.kind]}</span>
+                    </span>
+                    <span className={s.areaSq}>{sq(sqftOf[x.id] ?? 0)}</span>
+                  </button>
+                  <span className={s.areaActs}>
+                    <button
+                      type="button"
+                      className={s.areaAct}
+                      onClick={() => {
+                        setSelected(x.id);
+                        setTool("reshape");
+                        setNote(null);
+                        mapCardRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                      }}
+                      title={w.reshape}
+                      aria-label={`${w.reshape}: ${x.name}`}
+                      data-lawn-row-fix
+                    >
+                      <Pencil size={15} aria-hidden="true" />
+                    </button>
+                    <button type="button" className={`${s.areaAct} ${s.areaActDel}`} onClick={() => removeArea(x.id)} title={w.del} aria-label={`${w.del}: ${x.name}`} data-lawn-row-delete>
+                      <Trash2 size={15} aria-hidden="true" />
+                    </button>
+                  </span>
+                  {on && sel ? (
+                    <div className={s.areaEdit} data-lawn-shape-edit>
+                      <input className={s.in} value={sel.name} onChange={(e) => setShapes(shapes.map((y) => (y.id === sel.id ? { ...y, name: e.target.value.slice(0, 60) } : y)))} aria-label={w.areaName} data-lawn-shape-name />
+                      <div className={s.seg} role="group" aria-label="Kind">
+                        {KINDS.map((k) => (
+                          <button key={k} type="button" className={`${s.segB} ${sel.kind === k ? s.on : ""}`} onClick={() => commit(shapes.map((y) => (y.id === sel.id ? { ...y, kind: k } : y)))} data-lawn-shape-kind={k}>
+                            {w.tool[k]}
+                          </button>
+                        ))}
+                      </div>
+                      <span className={s.mono}>{w.ftAround(shaped?.areas.each[sel.id]?.ft ?? 0)}</span>
+                      <div className={s.row}>
+                        <button type="button" className={`${s.btn} ${s.btnSm} ${tool === "reshape" ? s.btnOn : ""}`} onClick={() => pick(tool === "reshape" ? null : "reshape")} data-lawn-reshape>
+                          <Pencil size={14} aria-hidden="true" /> {tool === "reshape" ? w.reshaping : w.reshape}
+                        </button>
+                        <button
+                          type="button"
+                          className={`${s.btn} ${s.btnSm} ${s.btnDanger}`}
+                          onClick={() => removeArea(sel.id)}
+                          data-lawn-shape-delete
+                        >
+                          <Trash2 size={14} aria-hidden="true" /> {w.del}
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
           </section>
-        </aside>
+          <details className={s.fold} data-lawn-details>
+            <summary>
+              <span>
+                <span className={s.cardTitle}>{w.yardDetails}</span>
+                <span className={s.cardSub} style={{ display: "block", marginTop: 2 }}>
+                  {w.yardDetailsSub}
+                </span>
+              </span>
+              <ChevronDown size={18} aria-hidden="true" />
+            </summary>
+            <div className={s.foldBody}>
+              <div className={s.numbers} data-lawn-numbers>
+                <Num v={sq(measures.lawnSqft)} l={w.num.lawn} />
+                <Num v={sq(measures.lawnByZone.front)} l={w.num.front} />
+                <Num v={sq(measures.lawnByZone.back)} l={w.num.back} />
+                <Num v={sq(measures.lawnByZone.side)} l={w.num.side} />
+                <Num v={sq(measures.bedSqft)} l={w.num.beds} />
+                <Num v={`${measures.treesInLawn}`} l={w.num.trees} />
+                <Num v={`${measures.edges.hardFt} ft`} l={w.num.hard} />
+                <Num v={`${measures.edges.houseFt + measures.edges.treeFt + measures.edges.lotLineFt} ft`} l={w.num.trim} />
+              </div>
+              <dl className={s.facts}>
+                <dt>{w.factSlope}</dt>
+                <dd>{measures.slope.source === "lidar" ? w.slopeLine(Math.round(measures.slope.flat * 100), Math.round(measures.slope.moderate * 100), Math.round(measures.slope.steep * 100)) : w.slopeNone}</dd>
+                <dt>{w.factTrees}</dt>
+                <dd>{w.treesLine(sq(measures.yardCanopySqft ?? measures.treeCanopySqft), measures.canopyOverLawnSqft ? sq(measures.canopyOverLawnSqft) : null)}</dd>
+                <dt>{w.factAlso}</dt>
+                <dd>{w.alsoLine(sq(measures.hardSqft), sq(measures.houseSqft), measures.poolSqft ? sq(measures.poolSqft) : null)}</dd>
+                <dt>{w.factGrass}</dt>
+                <dd>{w.grassLine(seasonQuote.climate.grasses, w.months[months[0] - 1], w.months[months[months.length - 1] - 1])}</dd>
+              </dl>
+              {jobType === "plan" ? <SeasonStrip visits={calendar} w={w} /> : null}
+              {rules?.rules.length ? (
+                <div style={{ display: "grid", gap: 8 }} data-lawn-rules>
+                  <div>
+                    <div className={s.cardTitle} style={{ fontSize: 12.5 }}>
+                      {w.rulesTitle}
+                    </div>
+                    <p className={s.cardSub}>
+                      {site.state}
+                      {site.county ? `, ${site.county}` : ""} — {w.rulesNote}
+                    </p>
+                  </div>
+                  {rules.rules.map((r) => (
+                    <div key={r.title + r.detail} style={{ display: "grid", gap: 2 }}>
+                      <div style={{ fontSize: 13, fontWeight: 800 }}>
+                        <span className={s.mono} style={{ marginRight: 8 }}>
+                          {KIND_WORD[r.kind]}
+                        </span>
+                        {r.title}
+                      </div>
+                      <div className={s.note}>{r.detail}</div>
+                      <div className={s.market}>{r.source}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          </details>
+        </div>
+
+        {panel}
       </div>
+
+      {bar}
     </div>
   );
 }
 
 const KIND_WORD: Record<RuleKind, string> = { fertilizer: "Fertilizer", pesticide: "Weed control", license: "Licence", water: "Water", equipment: "Equipment" };
-const SHORT: Partial<Record<ServiceId, string>> = { mow: "Mow", fert: "Feed", aerate: "Aerate", overseed: "Seed", dethatch: "Dethatch", springCleanup: "Spring clean", fallCleanup: "Leaves", mulch: "Mulch", bedWeeding: "Beds", shrubs: "Shrubs", hedges: "Hedges", irrigationStart: "Sprinklers on", irrigationBlowout: "Blowout", gutters: "Gutters" };
 
 /** The year at a glance: each month, what happens in it. */
-function SeasonStrip({ visits }: { visits: PlanVisit[] }) {
+function SeasonStrip({ visits, w }: { visits: PlanVisit[]; w: Words }) {
   if (!visits.length) return null;
   const byMonth = new Map<string, PlanVisit[]>();
   for (const v of visits) {
@@ -754,50 +1460,35 @@ function SeasonStrip({ visits }: { visits: PlanVisit[] }) {
     return d.toISOString().slice(0, 7);
   });
   return (
-    <section className={s.card} data-lawn-season-strip>
-      <div className={s.head}>
-        <div>
-          <div className={s.cardTitle}>The season</div>
-          <p className={s.cardSub}>Every visit dated from today, for the grass and the climate here. The plan books these.</p>
+    <div style={{ display: "grid", gap: 8 }} data-lawn-season-strip>
+      <div>
+        <div className={s.cardTitle} style={{ fontSize: 12.5 }}>
+          {w.seasonTitle}
         </div>
+        <p className={s.cardSub}>{w.seasonSub}</p>
       </div>
-      <div className={s.body} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(92px, 1fr))", gap: 6 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))", gap: 6 }}>
         {keys.map((k) => {
           const list = byMonth.get(k) ?? [];
           const mows = list.filter((v) => v.service === "mow").length;
           const rest = list.filter((v) => v.service !== "mow");
           const [y, m] = k.split("-").map(Number);
           return (
-            <div key={k} className={s.num} style={{ padding: "8px 9px", opacity: list.length ? 1 : 0.55 }}>
+            <div key={k} className={`${s.monthCell} ${list.length ? s.monthOn : ""}`} style={{ opacity: list.length ? 1 : 0.6 }}>
               <div className={s.numL}>
-                {MONTH[m - 1]} {String(y).slice(2)}
+                {w.months[m - 1]} {String(y).slice(2)}
               </div>
-              <div style={{ fontSize: 12, fontWeight: 800, marginTop: 4 }}>{mows ? `Mow ×${mows}` : list.length ? "" : "—"}</div>
+              <div style={{ fontSize: 12, fontWeight: 800, marginTop: 4 }}>{mows ? w.mowTimes(mows) : list.length ? "" : "—"}</div>
               {rest.map((v) => (
                 <div key={v.date + v.service} style={{ fontSize: 11.5, fontWeight: 700, color: "var(--muted)" }}>
-                  {SHORT[v.service] ?? v.label} {Number(v.date.slice(8))}
+                  {w.svc[v.service]?.name ?? v.label} {Number(v.date.slice(8))}
                 </div>
               ))}
             </div>
           );
         })}
       </div>
-    </section>
-  );
-}
-
-function Head({ title, sub, right }: { title?: string; sub?: string; right?: React.ReactNode }) {
-  return (
-    <header className={s.pageHead}>
-      <div>
-        <div className={s.kicker}>
-          Lawn &amp; landscape estimator <span className={s.adminNote}>Admin preview</span>
-        </div>
-        <h1 className={s.pageTitle}>{title ?? "Measure a yard"}</h1>
-        <p className={s.pageSub}>{sub ?? "From the address to the season's price: the lawn, beds and trees measured from the air, every service priced by your crew's time."}</p>
-      </div>
-      {right ?? null}
-    </header>
+    </div>
   );
 }
 
@@ -810,18 +1501,10 @@ function Num({ v, l }: { v: string; l: string }) {
   );
 }
 
-function Num2({ label, value, onChange, max }: { label: string; value: number; onChange: (v: number) => void; max: number }) {
-  return (
-    <label className={s.field}>
-      <span className={s.lbl}>{label}</span>
-      <input className={s.in} inputMode="numeric" value={String(value)} onChange={(e) => onChange(Math.max(0, Math.min(max, Math.round(Number(e.target.value.replace(/[^0-9.]/g, "")) || 0))))} />
-    </label>
-  );
-}
-
-function ClientPicker({ client, onPick }: { client: LawnClient | null; onPick: (c: LawnClient | null) => void }) {
+/** The client, in the bar that sends: typed in, picked from the list that opens above it. */
+function ClientBox({ client, onPick, w, boxRef }: { client: LawnClient | null; onPick: (c: LawnClient | null) => void; w: Words; boxRef: React.RefObject<HTMLInputElement | null> }) {
   const [q, setQ] = React.useState("");
-  const [found, setFound] = React.useState<LawnClient[]>([]);
+  const [found, setFound] = React.useState<LawnClient[] | null>(null);
   React.useEffect(() => {
     if (!q.trim()) return;
     let live = true;
@@ -833,87 +1516,47 @@ function ClientPicker({ client, onPick }: { client: LawnClient | null; onPick: (
   }, [q]);
   if (client)
     return (
-      <p className={s.note}>
-        For <strong>{client.name}</strong>{" "}
-        <button type="button" className={s.link} onClick={() => onPick(null)}>
-          change
-        </button>
-      </p>
+      <div className={s.ctaClient} data-lawn-client-picked>
+        <span className={s.lbl}>{w.client}</span>
+        <div className={s.ctaPicked}>
+          <span>
+            {w.forClient} {client.name}
+          </span>
+          <button type="button" onClick={() => onPick(null)}>
+            {w.change}
+          </button>
+        </div>
+      </div>
     );
   return (
-    <div className={s.field}>
-      <span className={s.lbl}>Client (optional)</span>
-      <input className={s.in} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a client" data-lawn-client />
-      {q.trim() && found.length ? (
-        <div style={{ display: "grid", gap: 4 }}>
-          {found.map((c) => (
-            <button key={c.id} type="button" className={s.draft} onClick={() => onPick(c)}>
-              <span className={s.draftName}>{c.name}</span>
-              <span className={s.mono}>{c.address ?? c.email ?? ""}</span>
-            </button>
-          ))}
+    <div className={s.ctaClient}>
+      <label className={s.lbl} htmlFor="lawn-client">
+        {w.client}
+      </label>
+      <input id="lawn-client" ref={boxRef} className={s.in} value={q} onChange={(e) => setQ(e.target.value)} placeholder={w.findClient} autoComplete="off" data-lawn-client />
+      {q.trim() && found ? (
+        <div className={s.ctaFound} data-lawn-client-found>
+          {found.length ? (
+            found.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => {
+                  onPick(c);
+                  setQ("");
+                  setFound(null);
+                }}
+                data-lawn-client-option={c.id}
+              >
+                <b>{c.name}</b>
+                <span>{[c.address, c.phone, c.email].filter(Boolean).join(" · ")}</span>
+              </button>
+            ))
+          ) : (
+            <p>{w.noClients}</p>
+          )}
         </div>
       ) : null}
-    </div>
-  );
-}
-
-function RatesCard({ settings, own, onSaved }: { settings: LawnSettings; own: boolean; onSaved: (s: LawnSettings) => void }) {
-  const [d, setD] = React.useState<LawnSettings>(settings);
-  const [msg, setMsg] = React.useState<string | null>(null);
-  const n = (k: keyof LawnSettings, label: string, unit = "") => (
-    <label className={s.field}>
-      <span className={s.lbl}>
-        {label}
-        {unit ? ` (${unit})` : ""}
-      </span>
-      <input className={s.in} inputMode="decimal" value={String(d[k] as number)} onChange={(e) => setD({ ...d, [k]: Number(e.target.value.replace(/[^0-9.]/g, "")) || 0 })} />
-    </label>
-  );
-  return (
-    <div className={s.card} style={{ padding: 12 }} data-lawn-rates>
-      <p className={s.note}>{own ? "Your own rates — every price follows them." : "Not set yet: prices follow the market's middle, scaled to the city. Set yours and every price follows them."}</p>
-      <div className={s.fields} style={{ marginTop: 8 }}>
-        {n("ratePerPersonHour", "Rate a person-hour", "$")}
-        {n("crewSize", "Crew size")}
-        {n("minimumStop", "Minimum a stop", "$")}
-        {n("stopMinutes", "Drive & unload a stop", "min")}
-        {n("mulchCostPerYd", "Mulch cost", "$ / cu yd")}
-        {n("deliveryFee", "Mulch delivery", "$")}
-        {n("fertCostPer1000", "Fertilizer cost", "$ / 1,000 sq ft")}
-        {n("seedCostPer1000", "Seed cost", "$ / 1,000 sq ft")}
-        {n("materialMarkupPct", "Markup on materials", "%")}
-        {n("haulFee", "Debris haul", "$")}
-        {n("equipmentFee", "Aerator / dethatcher", "$ a job")}
-      </div>
-      <div style={{ display: "grid", gap: 6, marginTop: 10 }}>
-        <span className={s.lbl}>Mowers on the trailer</span>
-        <div className={s.row}>
-          {MOWERS.map((m) => (
-            <label key={m.id} className={s.tool} style={{ fontSize: 12.5, fontWeight: 700 }}>
-              <input type="checkbox" checked={d.mowers.includes(m.id)} onChange={(e) => setD({ ...d, mowers: e.target.checked ? [...d.mowers, m.id as Mower] : d.mowers.filter((x) => x !== m.id) })} />
-              {m.name}
-            </label>
-          ))}
-        </div>
-      </div>
-      <div className={s.row} style={{ marginTop: 10 }}>
-        <button
-          type="button"
-          className={`${s.btn} ${s.btnSm} ${s.btnPrimary}`}
-          onClick={async () => {
-            const r = await saveLawnSettings(d);
-            if (r.ok) {
-              onSaved(r.settings);
-              setMsg("Saved — every price follows them now.");
-            } else setMsg(r.error);
-          }}
-          data-lawn-rates-save
-        >
-          Save my rates
-        </button>
-        {msg ? <span className={s.note}>{msg}</span> : null}
-      </div>
     </div>
   );
 }

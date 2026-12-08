@@ -7,7 +7,7 @@ import "server-only";
 //                    Meta's API token arrives (then a cron writes the same
 //                    rows with source "meta" and the hand entries stay);
 //   investorSettings the start day, the daily budget, how far the chart looks,
-//                    and the shared link's token and switch — no share of
+//                    and the shared links (each its token and switch) — no share of
 //                    trials that pay: that is measured (2026-10-24);
 //
 // The accounts come from the same rows the signups list reads (since the ad
@@ -17,14 +17,26 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { db } from "@/lib/db";
 import { countedOrgs, statsHiddenIds } from "@/lib/statsHidden";
-import { signupState } from "@/lib/traffic-live";
+// The complimentary plan (lib/compPlan, 2026-11-19): a company that only ever held it took no trial — it is no row of
+// the sign-ups list, no trial in "how each trial ended"; the day it starts a paid plan it counts like any other.
+import { COMP_ONLY_ORG } from "@/lib/compPlan/shared";
+import { compCountedFrom, signupAt, signupsBetween } from "@/lib/compPlan/stats";
+import { signupState, type SignupState } from "@/lib/traffic-live";
 import { TRAFFIC_SINCE, TRAFFIC_SINCE_MS, TRAFFIC_TZ } from "@/lib/traffic-visitor";
 import { fetchInvestorVisitors } from "@/lib/traffic-server";
 import { valueSignups } from "@/lib/trialProjectionRead";
-import { investorFigures, splitApart, launchDay, daysBetween, RETRY_DAYS, PLATFORMS, PLATFORM_LABEL, spendPeriods, addDays, type InvestorFigures, type ModelSettings, type PolicySpan, type SpendDay, type SpendPlatform, type SpendPeriod, type TrialCohort, type EndedTrial } from "@/lib/investorModel";
+import { isToolsSlug } from "@/lib/toolPlans/shared";
+import { investorFigures, splitApart, launchDay, daysBetween, RETRY_DAYS, PLATFORMS, PLATFORM_LABEL, spendPeriods, addDays, type InvestorFigures, type ModelSettings, type PolicySpan, type SpendDay, type SpendPlatform, type SpendPeriod, type TrialCohort, type EndedTrial, type SubscriptionAverage } from "@/lib/investorModel";
 import { cardlessKey } from "@/lib/trialState";
 import { readTrialPolicyHistory, signupTrialState } from "@/lib/trialPolicyServer";
 import { readSubscriptionPayments } from "@/lib/investorPayments";
+import { readSubscribersData, type SubscribersData } from "@/lib/subscribersRead";
+import { computeMetrics } from "@/components/v3/admin-subscribers/billing-metrics";
+import type { RecurringInput } from "@/lib/investorRecurring";
+import { isYearly, yearlySummary } from "@/lib/yearlyPlans";
+import { readInvestorUsage, type InvestorUsage } from "@/lib/investorUsage";
+import { oneTimeFromReports, type OneTimeSales } from "@/lib/investorOneTime";
+import { listPurchases } from "@/lib/roofReportShop/store";
 
 export const AD_SPEND_KEY = "adSpend";
 export const INVESTOR_SETTINGS_KEY = "investorSettings";
@@ -54,15 +66,31 @@ export interface InvestorSettings extends ModelSettings {
   sinceDate: string | null;
   /** The day JobFlex launched (owner, 2026-10-24: "add the days count after JobFlex launched"); null = the start day. */
   launchDate: string | null;
+  /** The shared links (owner, 2026-11-04: "create two or three … send them to people"): each stays live until it is
+   *  closed on its own; "Make a new link" adds one and closes none. Newest first; closed ones are kept so the readers
+   *  who came through them can still be told apart. */
+  links: InvestorLink[];
+  /** The newest live link — read from `links`, never set (the page head, the PDF, the film's tabs). */
   linkToken: string | null;
+  /** Any link live. */
   linkEnabled: boolean;
-  /** When the link was last made. */
+  /** The newest live link's making time. */
   linkMadeAt: string | null;
   /** Each reader waits for an admin's yes before the figures open (owner, 2026-10-20). On unless switched off. */
   approveReaders: boolean;
 }
 
-export const DEFAULT_SETTINGS: InvestorSettings = { horizonDays: 180, trialDays: 7, dailyBudgetCents: null, budgetFrom: null, sinceDate: null, launchDate: null, linkToken: null, linkEnabled: false, linkMadeAt: null, approveReaders: true };
+export interface InvestorLink {
+  token: string;
+  /** When it was made — the readers who came through it carry this (lib/investorVisitors linkMadeAt). */
+  madeAt: string;
+  enabled: boolean;
+}
+
+export const DEFAULT_SETTINGS: InvestorSettings = { horizonDays: 180, trialDays: 7, dailyBudgetCents: null, budgetFrom: null, sinceDate: null, launchDate: null, links: [], linkToken: null, linkEnabled: false, linkMadeAt: null, approveReaders: true };
+/** Kept links, live and closed together; past it the oldest closed ones go first. */
+const MAX_LINKS = 40;
+const TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
 const MAX_ENTRIES = 3000;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -152,7 +180,11 @@ export async function writeMetaSpend(days: Array<{ date: string; cents: number }
 export interface MetaSpendStatus { lastPulledAt: string | null; lastError: string | null; daysPulled: number }
 export interface MetaDay { date: string; spendCents: number; impressions: number; clicks: number; reach: number }
 export interface MetaCampaign { id: string; name: string; spendCents: number; impressions: number; clicks: number; reach: number }
-export interface MetaInsights { at: string; since: string; until: string; /** The campaign totals' first day (the investors' start day when inside the window). */ campaignsSince: string; days: MetaDay[]; campaigns: MetaCampaign[] }
+/** THE GIVEAWAY'S OWN ADS (lib/metaAdSpend; lib/compPlan/shared isCompCampaignName): the campaigns that sell the
+ *  complimentary plan and what they spent a day — already taken OUT of `days`, `campaigns` and the spend entries. */
+export interface MetaApartDay { date: string; spendCents: number; impressions: number; clicks: number }
+export interface MetaApart { campaigns: MetaCampaign[]; days: MetaApartDay[] }
+export interface MetaInsights { at: string; since: string; until: string; /** The campaign totals' first day (the investors' start day when inside the window). */ campaignsSince: string; days: MetaDay[]; campaigns: MetaCampaign[]; apart?: MetaApart }
 const n0 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : 0);
 export function cleanInsights(raw: unknown): MetaInsights | null {
   const r = (raw && typeof raw === "object" ? raw : null) as Record<string, unknown> | null;
@@ -160,7 +192,15 @@ export function cleanInsights(raw: unknown): MetaInsights | null {
   const days = Array.isArray(r.days) ? r.days.map((d) => d as Record<string, unknown>).filter((d) => typeof d.date === "string" && DATE.test(d.date)).map((d) => ({ date: d.date as string, spendCents: n0(d.spendCents), impressions: n0(d.impressions), clicks: n0(d.clicks), reach: n0(d.reach) })) : [];
   const campaigns = Array.isArray(r.campaigns) ? r.campaigns.map((c) => c as Record<string, unknown>).filter((c) => typeof c.id === "string").map((c) => ({ id: String(c.id).slice(0, 40), name: typeof c.name === "string" ? c.name.slice(0, 120) : "", spendCents: n0(c.spendCents), impressions: n0(c.impressions), clicks: n0(c.clicks), reach: n0(c.reach) })) : [];
   const since = typeof r.since === "string" ? r.since : "";
-  return { at: r.at, since, until: typeof r.until === "string" ? r.until : "", campaignsSince: typeof r.campaignsSince === "string" && DATE.test(r.campaignsSince) ? r.campaignsSince : since, days, campaigns };
+  const campaignOf = (c: Record<string, unknown>) => ({ id: String(c.id).slice(0, 40), name: typeof c.name === "string" ? c.name.slice(0, 120) : "", spendCents: n0(c.spendCents), impressions: n0(c.impressions), clicks: n0(c.clicks), reach: n0(c.reach) });
+  const ap = (r.apart && typeof r.apart === "object" ? r.apart : null) as Record<string, unknown> | null;
+  const apart: MetaApart | null = ap
+    ? {
+        campaigns: Array.isArray(ap.campaigns) ? ap.campaigns.map((c) => c as Record<string, unknown>).filter((c) => typeof c.id === "string").map(campaignOf) : [],
+        days: Array.isArray(ap.days) ? ap.days.map((d) => d as Record<string, unknown>).filter((d) => typeof d.date === "string" && DATE.test(d.date)).map((d) => ({ date: d.date as string, spendCents: n0(d.spendCents), impressions: n0(d.impressions), clicks: n0(d.clicks) })) : [],
+      }
+    : null;
+  return { at: r.at, since, until: typeof r.until === "string" ? r.until : "", campaignsSince: typeof r.campaignsSince === "string" && DATE.test(r.campaignsSince) ? r.campaignsSince : since, days, campaigns, ...(apart && (apart.days.length || apart.campaigns.length) ? { apart } : {}) };
 }
 export async function readMetaInsights(): Promise<MetaInsights | null> {
   return cleanInsights(parse(await readKey(META_INSIGHTS_KEY)));
@@ -204,11 +244,29 @@ export function cleanSettings(raw: unknown): InvestorSettings {
     budgetFrom: typeof r.budgetFrom === "string" && DATE.test(r.budgetFrom) && r.budgetFrom >= "2025-01-01" ? r.budgetFrom : null,
     sinceDate: typeof r.sinceDate === "string" && DATE.test(r.sinceDate) && r.sinceDate >= "2025-01-01" ? r.sinceDate : null,
     launchDate: typeof r.launchDate === "string" && DATE.test(r.launchDate) && r.launchDate >= "2020-01-01" ? r.launchDate : null,
-    linkToken: typeof r.linkToken === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(r.linkToken) ? r.linkToken : null,
-    linkEnabled: r.linkEnabled === true,
-    linkMadeAt: typeof r.linkMadeAt === "string" ? r.linkMadeAt : null,
+    ...linkFields(r),
     approveReaders: r.approveReaders !== false,
   };
+}
+
+/** The links as stored, or — before 2026-11-04 — the one link the settings held, as the first of the list; the
+ *  newest live link read back into linkToken / linkEnabled / linkMadeAt. */
+function linkFields(r: Record<string, unknown>): Pick<InvestorSettings, "links" | "linkToken" | "linkEnabled" | "linkMadeAt"> {
+  const seen = new Set<string>();
+  const links: InvestorLink[] = [];
+  const stored = Array.isArray(r.links)
+    ? (r.links as unknown[])
+    : typeof r.linkToken === "string"
+      ? [{ token: r.linkToken, madeAt: typeof r.linkMadeAt === "string" ? r.linkMadeAt : "", enabled: r.linkEnabled === true }]
+      : [];
+  for (const raw of stored) {
+    const l = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    if (typeof l.token !== "string" || !TOKEN.test(l.token) || seen.has(l.token)) continue;
+    seen.add(l.token);
+    links.push({ token: l.token, madeAt: typeof l.madeAt === "string" ? l.madeAt : "", enabled: l.enabled === true });
+  }
+  const live = links.find((l) => l.enabled) ?? null;
+  return { links, linkToken: live?.token ?? null, linkEnabled: !!live, linkMadeAt: live ? live.madeAt || null : null };
 }
 
 export async function readInvestorSettings(): Promise<InvestorSettings> {
@@ -221,15 +279,35 @@ export async function saveInvestorSettings(patch: Partial<InvestorSettings>): Pr
   return next;
 }
 
-/** A new shared link (the old one stops working), switched on. */
-export async function rotateInvestorLink(): Promise<InvestorSettings> {
-  return saveInvestorSettings({ linkToken: randomBytes(18).toString("base64url"), linkEnabled: true, linkMadeAt: new Date().toISOString() });
+/** One more shared link, live — every other link stays as it is. */
+export async function addInvestorLink(): Promise<InvestorSettings> {
+  const s = await readInvestorSettings();
+  const made: InvestorLink = { token: randomBytes(18).toString("base64url"), madeAt: new Date().toISOString(), enabled: true };
+  let links = [made, ...s.links];
+  // Over the cap, the oldest closed links go; live ones are never dropped for room.
+  while (links.length > MAX_LINKS) {
+    const i = links.map((l) => l.enabled).lastIndexOf(false);
+    if (i < 0) break;
+    links = links.filter((_, j) => j !== i);
+  }
+  return saveInvestorSettings({ links });
 }
 
-/** True when `token` is the live shared link. */
-export async function investorLinkOpen(token: string): Promise<boolean> {
+/** One link closed (or opened again); the others are untouched. */
+export async function setInvestorLinkEnabled(token: string, enabled: boolean): Promise<InvestorSettings> {
   const s = await readInvestorSettings();
-  return !!s.linkToken && s.linkEnabled && token === s.linkToken;
+  return saveInvestorSettings({ links: s.links.map((l) => (l.token === token ? { ...l, enabled } : l)) });
+}
+
+/** The live link `token` names, or null (unknown, or closed). */
+export async function investorLinkFor(token: string): Promise<InvestorLink | null> {
+  if (!TOKEN.test(token)) return null;
+  return (await readInvestorSettings()).links.find((l) => l.enabled && l.token === token) ?? null;
+}
+
+/** True when `token` is one of the live shared links. */
+export async function investorLinkOpen(token: string): Promise<boolean> {
+  return (await investorLinkFor(token)) !== null;
 }
 
 /* ── the report ───────────────────────────────────────────────────────── */
@@ -260,10 +338,34 @@ export interface InvestorReport {
   /** WHAT CAME IN (2026-10-24): Stripe's paid subscription invoices since the start day from the accounts counted
    *  here — all of them, and the part from the customers the period brought (signed up since the start day).
    *  read false = Stripe not read, with why; never a guess. */
-  collected: { read: boolean; error: string | null; cents: number; invoices: number; wonCents: number };
+  collected: { read: boolean; error: string | null; cents: number; invoices: number; wonCents: number; /** Of those payments, refunded or lost to a chargeback since — already out of `cents` and `wonCents` (2026-11-02). */ refundedCents: number; /** When Stripe was read for them (2026-12-03: from the bills Admin → Revenue keeps each hour — lib/investorPayments); null = not known. */ readAt: string | null };
+  /** RECURRING REVENUE — MRR AND ARR (2026-11-02, lib/investorRecurring): what Stripe bills today by the MRR rule,
+   *  a day at a time back to the start day, and the pace ahead's inputs. null = neither Stripe nor the record read. */
+  recurring: RecurringInput | null;
+  /** WHAT THE ADS' CUSTOMERS PAY A MONTH, ON AVERAGE (owner, 2026-12-03: "find out the average per subscription we
+   *  have right now, and keep updating it"): the customers the card days' ads brought and paying today — what Stripe
+   *  bills each a month (the MRR rule), worked out with every view, so a plan changed, a tool added or a customer gone
+   *  moves it at once. Stripe not read: their plan prices. null = none of them pays. The break-even on a customer
+   *  divides by it (lib/investorModel customerBreakEven). */
+  subscription: SubscriptionAverage | null;
+  /** JOBS PAID WITH FINANCING (2026-10-28, lib/financing): Wisetack's payouts to JobFlex contractors — Payment rows
+   *  provider WISETACK + PAID, all time, measured. The page shows the line only once there is one. */
+  financed: { jobs: number; cents: number };
   /** DAYS SINCE LAUNCH (2026-10-24): the day JobFlex launched (the setting, else the start day) and which day today
    *  is — the launch day is day 1. */
   launch: { date: string; day: number; set: boolean };
+  /** PEOPLE USING JOBFLEX (owner, 2026-11-04): members at work, their companies, estimates made and proposals sent
+   *  over 24 hours, 7 and 30 days, 3 months and a year (lib/investorUsage). null = not read. */
+  usage: InvestorUsage | null;
+  /** KEPT APART (owner, 2026-11-19; lib/compPlan/stats): the companies on the complimentary plan that have bought
+   *  nothing, and the giveaway's own ads since the start day — in NO figure above. For the admin's page; a reader of
+   *  the shared link gets null (the method note says the rule, without the numbers). null also when there is nothing. */
+  keptApart: { accounts: number; adSpendCents: number; adClicks: number; campaigns: string[] } | null;
+  /** ONE-TIME SALES TAKEN OFF THE COST OF A CUSTOMER (owner, 2026-11-23; lib/investorOneTime): what JobFlex kept from
+   *  the instant roof reports sold on the days the page counts — off the ad spend in every cost of a customer, and in
+   *  no other figure. For the admin's page; a reader of the shared link gets null (the method note says the rule,
+   *  without the amount). null also when nothing was sold. */
+  oneTime: { cents: number; sales: number } | null;
   /** When this was read. */
   at: string;
 }
@@ -272,7 +374,8 @@ export interface InvestorReport {
  *  anywhere"): the page's own figures only — not the booked-spend list or Meta's per-day and per-campaign figures,
  *  which carry the no-card days' money and would ride along in the page's data. */
 export function forReaders(r: InvestorReport): InvestorReport {
-  return { ...r, spend: { ...r.spend, entries: [] }, insights: null };
+  // The links stay with us (2026-11-04): a reader of one link never receives the others.
+  return { ...r, spend: { ...r.spend, entries: [] }, insights: null, keptApart: null, oneTime: null, settings: { ...r.settings, links: [], linkToken: null, linkMadeAt: null } };
 }
 
 /** Midnight of `date` in `tz`, as a timestamp (the day's offset read from Intl). */
@@ -290,6 +393,22 @@ const todayIn = (tz: string) => {
   return `${n("year")}-${n("month")}-${n("day")}`;
 };
 
+/** The subscribers read (lib/subscribersRead) for the recurring revenue: kept ten minutes per instance, as Stripe's
+ *  payments are (lib/investorPayments) — the Figures page, the shared link and the PDF each ask. A read that fell back
+ *  to the platform's record, or failed, is asked again after a minute; one that takes too long is not waited for. */
+let subsKept: { at: number; ttl: number; value: SubscribersData | null } | null = null;
+async function subscribersFresh(): Promise<SubscribersData | null> {
+  if (subsKept && Date.now() - subsKept.at < subsKept.ttl) return subsKept.value;
+  let value: SubscribersData | null = null;
+  try {
+    value = await Promise.race([readSubscribersData(), new Promise<null>((resolve) => setTimeout(() => resolve(null), 10_000))]);
+  } catch (err) {
+    console.warn("[investors] subscribers read failed:", err instanceof Error ? err.message : err);
+  }
+  subsKept = { at: Date.now(), ttl: value && (value.stripeLive || !value.stripeEnabled) ? 10 * 60_000 : 60_000, value };
+  return value;
+}
+
 export async function investorReport({ refreshMeta = false }: { refreshMeta?: boolean } = {}): Promise<InvestorReport> {
   // The admin's own read asks Meta first when the last read is over an hour old
   // (owner, 2026-10-08: "live spending"); the shared link and the PDF read what is kept.
@@ -301,7 +420,17 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
       console.warn("[investors] Meta refresh skipped:", err instanceof Error ? err.message : err);
     }
   }
+  // Who uses the app is read beside the money; a failed read leaves the page without it, never without the figures.
+  const usageRead = readInvestorUsage().catch((err) => {
+    console.warn("[investors] usage read failed:", err instanceof Error ? err.message : err);
+    return null;
+  });
   const [entries, settings, hidden, metaStatus, insights] = await Promise.all([readAdSpend(), readInvestorSettings(), statsHiddenIds(), readMetaStatus(), readMetaInsights()]);
+  // THE COMPLIMENTARY PLAN IS KEPT APART (owner, 2026-11-19; lib/compPlan/stats): a company on it that bought nothing is
+  // in no figure here (countedOrgs leaves it out); one that bought a plan is a sign-up of THE DAY IT BOUGHT IT — its
+  // trial began then — so every date below is `madeAt`, not the day it took the free plan.
+  const paidFrom = await compCountedFrom();
+  const madeAt = (o: { id: string; createdAt: Date }) => signupAt(paidFrom, o);
   const today = todayIn(TRAFFIC_TZ);
   // Every day on this page is a day on the page's clock (the ad spend's days are): a signup at 6 PM in Seattle is that day's.
   const dayIn = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: TRAFFIC_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
@@ -311,29 +440,60 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
 
   // The accounts since the start day, with their subscriptions — the signups list's rows.
   const orgs = await db.organization.findMany({
-    where: { createdAt: { gte: new Date(sinceMs) }, ...countedOrgs(hidden) },
+    where: signupsBetween(hidden, paidFrom, new Date(sinceMs)),
     orderBy: { createdAt: "desc" },
     take: 5000,
-    select: { id: true, createdAt: true, utmCampaign: true, utmContent: true, utmSource: true, subscription: { select: { plan: true, status: true, trialEndsAt: true, canceledAt: true, stripePriceId: true, externalSubId: true, externalCustomerId: true, provider: true, createdAt: true } } },
+    select: { id: true, createdAt: true, utmCampaign: true, utmContent: true, utmSource: true, subscription: { select: { plan: true, status: true, trialEndsAt: true, canceledAt: true, currentPeriodEnd: true, stripePriceId: true, externalSubId: true, externalCustomerId: true, provider: true, createdAt: true } } },
   });
   // Every paying account; the ones from before the start day are named, not counted.
   const payingAll = await db.subscription.findMany({
     where: { status: "ACTIVE", organization: countedOrgs(hidden) },
-    select: { organizationId: true, plan: true, status: true, trialEndsAt: true, stripePriceId: true, externalSubId: true, externalCustomerId: true, provider: true, createdAt: true, organization: { select: { createdAt: true } } },
+    select: { organizationId: true, plan: true, status: true, trialEndsAt: true, canceledAt: true, currentPeriodEnd: true, stripePriceId: true, externalSubId: true, externalCustomerId: true, provider: true, createdAt: true, organization: { select: { createdAt: true } } },
   });
 
-  const payRow = (p: (typeof payingAll)[number]) => ({ orgId: p.organizationId, createdAt: p.organization.createdAt, state: "paying" as const, sub: { plan: p.plan, status: p.status, trialEndsAt: p.trialEndsAt, stripePriceId: p.stripePriceId, externalSubId: p.externalSubId, provider: p.provider }, customer: p.externalCustomerId, subCreatedAt: p.createdAt, trialEndsAt: p.trialEndsAt, canceledAt: null as Date | null });
-  const rows = [
-    ...orgs.map((o) => ({ orgId: o.id, createdAt: o.createdAt, state: signupState(o.subscription?.status ?? ""), sub: o.subscription ? { plan: o.subscription.plan, status: o.subscription.status, trialEndsAt: o.subscription.trialEndsAt, stripePriceId: o.subscription.stripePriceId, externalSubId: o.subscription.externalSubId, provider: o.subscription.provider } : null, customer: o.subscription?.externalCustomerId ?? null, subCreatedAt: o.subscription?.createdAt ?? o.createdAt, trialEndsAt: o.subscription?.trialEndsAt ?? null, canceledAt: o.subscription?.canceledAt ?? null })),
-    ...payingAll.filter((p) => p.organization.createdAt.getTime() >= sinceMs && !orgs.some((o) => o.id === p.organizationId)).map(payRow),
+  const later = (a: Date, b: Date) => (a.getTime() >= b.getTime() ? a : b);
+  const payMade = (p: (typeof payingAll)[number]) => madeAt({ id: p.organizationId, createdAt: p.organization.createdAt });
+  const payRow = (p: (typeof payingAll)[number]) => ({ orgId: p.organizationId, createdAt: payMade(p), state: "paying" as SignupState, sub: { plan: p.plan, status: p.status, trialEndsAt: p.trialEndsAt, stripePriceId: p.stripePriceId, externalSubId: p.externalSubId, provider: p.provider }, customer: p.externalCustomerId, subCreatedAt: later(p.createdAt, payMade(p)), trialEndsAt: p.trialEndsAt, canceledAt: p.canceledAt, currentPeriodEnd: p.currentPeriodEnd });
+  const listed = [
+    ...orgs.map((o) => ({ orgId: o.id, createdAt: madeAt(o), state: signupState(o.subscription?.status ?? ""), sub: o.subscription ? { plan: o.subscription.plan, status: o.subscription.status, trialEndsAt: o.subscription.trialEndsAt, stripePriceId: o.subscription.stripePriceId, externalSubId: o.subscription.externalSubId, provider: o.subscription.provider } : null, customer: o.subscription?.externalCustomerId ?? null, subCreatedAt: later(o.subscription?.createdAt ?? o.createdAt, madeAt(o)), trialEndsAt: o.subscription?.trialEndsAt ?? null, canceledAt: o.subscription?.canceledAt ?? null, currentPeriodEnd: o.subscription?.currentPeriodEnd ?? null })),
+    ...payingAll.filter((p) => payMade(p).getTime() >= sinceMs && !orgs.some((o) => o.id === p.organizationId)).map(payRow),
   ];
-  const beforeRows = payingAll.filter((p) => p.organization.createdAt.getTime() < sinceMs).map(payRow);
+  const listedBefore = payingAll.filter((p) => payMade(p).getTime() < sinceMs).map(payRow);
+  // WHAT CAME IN: Stripe's payments from every account of the period and the ones paying from before it, net of what
+  // went back — read once (beside the prices), for the money, for who has left already and for how each trial ended.
+  const customers = new Set([...listed, ...listedBefore].map((r) => r.customer).filter((c): c is string => !!c));
+  const paidRead = readSubscriptionPayments(sinceMs, customers, (ms) => dayIn(new Date(ms)));
+  const subsRead = subscribersFresh();
   let values = new Map<string, { monthlyCents: number | null; chance?: number }>();
   try {
-    values = (await valueSignups([...rows, ...beforeRows].map((r) => ({ orgId: r.orgId, createdAt: r.createdAt, state: r.state, sub: r.sub })), Date.now())).values;
+    values = (await valueSignups([...listed, ...listedBefore].map((r) => ({ orgId: r.orgId, createdAt: r.createdAt, state: r.state, sub: r.sub })), Date.now())).values;
   } catch {
     values = new Map();
   }
+  const paid = await paidRead;
+  // WHAT WAS KEPT (owner, 2026-11-02): a payment counts for what was not refunded or lost to a chargeback. The first
+  // payment kept, by customer; and the customers who paid and got every cent back.
+  const firstPaid = new Map<string, string>();
+  const paidOnce = new Set<string>();
+  // …and each customer's payments kept, by day: what one that left since paid before it left (the cost of a customer).
+  const keptBy = new Map<string, SpendDay[]>();
+  if (paid.ok) {
+    for (const p of paid.payments) {
+      paidOnce.add(p.customer);
+      const d = firstPaid.get(p.customer);
+      if (p.cents > p.refundedCents && (!d || p.date < d)) firstPaid.set(p.customer, p.date);
+      if (p.cents > p.refundedCents) keptBy.set(p.customer, [...(keptBy.get(p.customer) ?? []), { date: p.date, cents: p.cents - p.refundedCents }]);
+    }
+  }
+  const refundedAll = (customer: string | null) => !!customer && paidOnce.has(customer) && !firstPaid.has(customer);
+  // WHO HAS LEFT ALREADY (owner, 2026-11-02: "somebody signs up on a free trial and the next day cancels"): a cancel
+  // keeps the days already given, so Stripe says "trialing" (or "active") until they run out. A trial with its cancel
+  // booked has ended with no payment from that day; a paying account with its cancel booked and every payment
+  // refunded has paid nothing. Both count as gone at once — "Keep my plan" takes the booking back, and them with it.
+  // A refund with the plan left on stays paying: Stripe bills it again.
+  const leftAlready = (r: (typeof listed)[number]) => r.canceledAt !== null && (r.state === "trial" || (r.state === "paying" && refundedAll(r.customer)));
+  const rows = listed.map((r) => (leftAlready(r) ? { ...r, state: "lapsed" as SignupState } : r));
+  const beforeRows = listedBefore.filter((r) => !leftAlready(r));
 
   // HOW EACH TRIAL STARTED (2026-10-13): a card-less trial leaves its record (lib/trialState); everything else took a card.
   const nocardIds = new Set<string>();
@@ -350,9 +510,17 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   const cohortOf = (orgId: string): TrialCohort => (nocardIds.has(orgId) ? "nocard" : "card");
 
   const payRowOf = (r: (typeof rows)[number], preexisting: boolean) => {
-    // Paying from the trial's end when there was one, else from the subscription.
-    const ends = r.trialEndsAt && r.trialEndsAt.getTime() < Date.now() ? r.trialEndsAt : r.subCreatedAt;
-    return { startedAt: dayIn(ends), monthlyCents: values.get(r.orgId)?.monthlyCents ?? 0, signedUpAt: dayIn(r.createdAt), cohort: cohortOf(r.orgId), preexisting };
+    // Paying from the trial's end when there was one, else from the subscription — but one that came back days after
+    // its trial ended (canceled, a card that failed, refunded; owner, 2026-11-02: "after a few weeks they decide to
+    // come back") pays from its first payment kept, as "came back later" reads it. An account paying from before the
+    // start day keeps its own: its first payment read here is a renewal.
+    const ends = dayIn(r.trialEndsAt && r.trialEndsAt.getTime() < Date.now() ? r.trialEndsAt : r.subCreatedAt);
+    const back = !preexisting && r.customer ? firstPaid.get(r.customer) : undefined;
+    // WHAT IT REALLY PAID (owner, 2026-12-03: "counting per amounts, money-wise, not a prefixed formula"): Stripe's
+    // payments from it, kept, by day — what "after paying" counts in the cost of a customer. Only where Stripe's
+    // payments were read; one paying from before the start day is not in that cost.
+    const really = paid.ok && !preexisting ? ((r.customer ? keptBy.get(r.customer) : undefined) ?? []) : undefined;
+    return { startedAt: back && daysBetween(ends, back) >= 2 ? back : ends, monthlyCents: values.get(r.orgId)?.monthlyCents ?? 0, signedUpAt: dayIn(r.createdAt), cohort: cohortOf(r.orgId), preexisting, ...(really ? { paid: really } : {}) };
   };
   // The accounts paying from before the start day (owner, 2026-10-13: "add them to With a card, paying"): they
   // took a card, so they sit in that cohort — paying, never signups of the period (lib/investorModel).
@@ -392,49 +560,62 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   const before = { paying: beforeRows.length, mrrCents: beforeRows.reduce((a, r) => a + (values.get(r.orgId)?.monthlyCents ?? 0), 0) };
 
   const spend: SpendDay[] = entries.map((e) => ({ date: e.date, cents: e.cents }));
+  // ONE-TIME SALES (owner, 2026-11-23; lib/investorOneTime): what the instant roof reports left comes off the ad spend
+  // in the cost of a customer, and is counted nowhere else. Live money only; a purchase by our own people (a platform
+  // admin, a member of an account the statistics leave out) is not a sale. A failed read takes nothing off.
+  const oneTimeRead = await (async () => {
+    const [purchases, staff] = await Promise.all([
+      listPurchases(),
+      db.user.findMany({ where: { OR: [{ isPlatformAdmin: true }, ...(hidden.length ? [{ memberships: { some: { organizationId: { in: hidden } } } }] : [])] }, select: { email: true }, take: 5000 }),
+    ]);
+    return oneTimeFromReports(purchases, { dayIn, staffEmails: staff.map((u) => u.email) });
+  })().catch((err) => {
+    console.warn("[investors] one-time sales read failed:", err instanceof Error ? err.message : err);
+    return { days: [], sales: [] } as OneTimeSales;
+  });
   // THE PAGE IS THE CARD DAYS' (owner, 2026-10-14; whole days since 2026-10-24; shown nowhere since 2026-10-25: "remove
   // the budget spent on the free trials with no card — don't show it anywhere, only what was with the card"): the
   // whole is figured once — its curve filled by the daily budget — then cut in two (lib/investorModel splitApart): the
   // days the no-card offer was up go out WHOLE, with every signup they brought; the card days are the page, and the
   // no-card trials that pay now join its paying. A first pass finds the card days' first day (the visitor count
   // starts from it) and which accounts are whose.
-  const modelInput = { since, today, spend, paying, trials, lapsed, lapsedSignups, settings, visitors: null as number | null, cohorts: cohortInput };
+  const modelInput = { since, today, spend, oneTime: oneTimeRead.days, paying, trials, lapsed, lapsedSignups, settings, visitors: null as number | null, cohorts: cohortInput };
   const whole = investorFigures(modelInput);
   const first = splitApart(modelInput, whole);
   const apartSet = new Set(first.days);
   const onCard = (r: (typeof rows)[number]) => cohortOf(r.orgId) === "card" && !apartSet.has(dayIn(r.createdAt));
 
-  // WHAT CAME IN: Stripe's payments from every account of the period and the ones paying from before it — read once,
-  // for the money and for how each trial ended (who paid when).
-  const customers = new Set([...rows, ...beforeRows].map((r) => r.customer).filter((c): c is string => !!c));
-  const [cardVisitors, startVisitors, paid] = await Promise.all([
+  const [cardVisitors, startVisitors] = await Promise.all([
     fetchInvestorVisitors(first.cardSince, TRAFFIC_TZ).catch(() => null),
     first.cardSince === since ? Promise.resolve(null) : fetchInvestorVisitors(since, TRAFFIC_TZ).catch(() => null),
-    readSubscriptionPayments(sinceMs, customers, (ms) => dayIn(new Date(ms))),
   ]);
   const visitors = cardVisitors ? cardVisitors.visitors : null;
   const firstAdDay = (startVisitors ?? cardVisitors)?.firstAdDay ?? null;
 
   // HOW EACH TRIAL ENDED (owner, 2026-10-25: "only deduct who cancelled during the trial; if they converted, keep
-  // them; how many came back later"; "keep the card-failed ones as converted for 2 weeks, then deduct"). Converted =
-  // a payment went through: within a day of the trial's end ("paid"), or later ("came-back" — a retry that went
-  // through, a card put in later, a return), one that left since still converted; or a first charge still failing
-  // inside its two-week retry window ("retrying"). Not converted = canceled before the end, or no payment two weeks
-  // after the end. Stripe not read: paying today = paid, the rest by status.
-  const firstPaid = new Map<string, string>();
-  if (paid.ok) for (const p of paid.payments) { const d = firstPaid.get(p.customer); if (!d || p.date < d) firstPaid.set(p.customer, p.date); }
+  // them; how many came back later"). Converted = a payment went through: within a day of the trial's end ("paid"),
+  // or later ("came-back" — a retry that went through, a card put in later, a return), one that left since still
+  // converted — and it carries what it paid, for the cost of a customer (2026-12-03). Not converted = canceled
+  // before the end; a first charge still failing ("retrying" inside its two-week retry window — told apart, and
+  // converted the day it pays; "unpaid" after it); paid and refunded in full; a cancel booked during the trial.
+  // Stripe not read: paying today = paid, the rest by status — so nothing tells a customer that left from a trial
+  // that never paid, and the page says Stripe was not read.
   const outcomeOf = (r: (typeof rows)[number]): EndedTrial => {
     const base = { date: dayIn(r.createdAt), cohort: cohortOf(r.orgId), payingNow: r.state === "paying" };
     const end = r.trialEndsAt ? dayIn(r.trialEndsAt) : null;
     const first = r.customer ? firstPaid.get(r.customer) : undefined;
     if (first) {
       const after = end ? daysBetween(end, first) : 0;
-      return after >= 2 ? { ...base, outcome: "came-back", afterDays: after } : { ...base, outcome: "paid" };
+      const gone = base.payingNow ? {} : { paid: (r.customer ? keptBy.get(r.customer) : undefined) ?? [] };
+      return after >= 2 ? { ...base, ...gone, outcome: "came-back", afterDays: after } : { ...base, ...gone, outcome: "paid" };
     }
     if (base.payingNow) return { ...base, outcome: "paid" };
+    if (refundedAll(r.customer)) return { ...base, outcome: "refunded" };
     const status = (r.sub?.status ?? "").toUpperCase();
-    // A first charge still failing: converted inside the two-week retry window, never paid after it — until it pays.
+    // A first charge still failing: "retrying" inside the two-week retry window, "unpaid" after it — neither is
+    // converted; the day it pays it reads "came-back".
     if (status === "PAST_DUE") return r.trialEndsAt && Date.now() - r.trialEndsAt.getTime() > RETRY_DAYS * 86_400_000 ? { ...base, outcome: "unpaid" } : { ...base, outcome: "retrying" };
+    if (status === "TRIALING" && r.canceledAt) return { ...base, outcome: "canceled" };
     if (status === "CANCELED" && (!r.trialEndsAt || !r.canceledAt || r.canceledAt.getTime() <= r.trialEndsAt.getTime())) return { ...base, outcome: "canceled" };
     return { ...base, outcome: "unpaid" };
   };
@@ -444,10 +625,13 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   // the no-card trials that pay now, and the ones paying from before the start day.
   const wonCustomers = new Set(rows.filter((r) => onCard(r) && r.customer).map((r) => r.customer as string));
   const countedCustomers = new Set([...wonCustomers, ...rows.filter((r) => !onCard(r) && r.state === "paying" && r.customer).map((r) => r.customer as string), ...beforeRows.map((r) => r.customer).filter((c): c is string => !!c)]);
-  const sum = (only: (customer: string) => boolean) => (paid.ok ? paid.payments.filter((p) => only(p.customer)).reduce((a, p) => a + p.cents, 0) : 0);
+  const sum = (only: (customer: string) => boolean, of: (p: { cents: number; refundedCents: number }) => number = (p) => p.cents - p.refundedCents) => (paid.ok ? paid.payments.filter((p) => only(p.customer)).reduce((a, p) => a + of(p), 0) : 0);
   const collected = paid.ok
-    ? { read: true, error: null, cents: sum((c) => countedCustomers.has(c)), invoices: paid.payments.filter((p) => countedCustomers.has(p.customer)).length, wonCents: sum((c) => wonCustomers.has(c)) }
-    : { read: false, error: paid.error, cents: 0, invoices: 0, wonCents: 0 };
+    ? { read: true, error: null, cents: sum((c) => countedCustomers.has(c)), invoices: paid.payments.filter((p) => countedCustomers.has(p.customer)).length, wonCents: sum((c) => wonCustomers.has(c)), refundedCents: sum((c) => countedCustomers.has(c), (p) => p.refundedCents), readAt: paid.at ? new Date(paid.at).toISOString() : null }
+    : { read: false, error: paid.error, cents: 0, invoices: 0, wonCents: 0, refundedCents: 0, readAt: null };
+
+  const wisetackPaid = await db.payment.findMany({ where: { provider: "WISETACK", status: "PAID" }, select: { proposalId: true, amount: true } }).catch(() => []);
+  const financed = { jobs: new Set(wisetackPaid.map((p) => p.proposalId ?? "")).size, cents: Math.round(wisetackPaid.reduce((a, p) => a + p.amount, 0) * 100) };
 
   const cut = splitApart({ ...modelInput, visitors, outcomes }, whole);
   const figures = cut.card;
@@ -462,11 +646,111 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   // Only the signups the figures count (a trial, a paying account, a lapsed trial, on a card day with a card) — the same rows as "Signed up".
   const counted = new Set(rows.filter((r) => (r.state === "trial" || r.state === "paying" || r.state === "lapsed") && onCard(r)).map((r) => r.orgId));
   const signupsByDay = new Map<string, number>();
-  for (const o of orgs) { if (!counted.has(o.id)) continue; const d = dayIn(o.createdAt); signupsByDay.set(d, (signupsByDay.get(d) ?? 0) + 1); }
+  for (const o of orgs) { if (!counted.has(o.id)) continue; const d = dayIn(madeAt(o)); signupsByDay.set(d, (signupsByDay.get(d) ?? 0) + 1); }
   const clicksByDay = new Map((insights?.days ?? []).map((d) => [d.date, d.clicks]));
   const from30 = addDays(today, -29);
   const dailyRows = whole.curve.filter((p) => !p.projected && p.date >= from30 && p.date >= cardSince && p.date <= today && !apartSet.has(p.date)).map((p) => ({
     date: p.date, spendCents: p.spendDayCents, source: p.spendSource === "projected" ? ("none" as const) : p.spendSource, clicks: clicksByDay.has(p.date) ? (clicksByDay.get(p.date) ?? 0) : null, signups: signupsByDay.get(p.date) ?? 0,
   }));
-  return { figures, settings, startDay: since, spend: { entries, byPlatform }, visitorsKnown: visitors !== null, payingUnpriced, before, firstAdDay, meta: { configured: metaAdsConfigured(), ...metaStatus }, periods, insights, dailyRows, collected, launch: launchDay(settings.launchDate ?? since, today, settings.launchDate !== null), at: new Date().toISOString() };
+  // RECURRING REVENUE — MRR AND ARR (owner, 2026-11-02; lib/investorRecurring): what Stripe bills, by the MRR rule
+  // (billing-metrics, as Admin → Revenue reads it), over every account counted here — hidden and test accounts out,
+  // both kinds of trial in, a subscription no account claims out — and a day at a time back to the start day: each
+  // account from the day it started paying (payRowOf) to the end of its last paid period. Ahead: the card days' pace.
+  const subs = await subsRead;
+  let recurring: RecurringInput | null = null;
+  let billedByOrg: Map<string, number> | null = null;
+  if (subs) {
+    const countedOrgs = new Set([...listed, ...listedBefore].map((r) => r.orgId));
+    const mine = subs.rows.filter((x) => x.organizationId !== null && countedOrgs.has(x.organizationId));
+    const metrics = computeMetrics(mine, subs.metrics.currency);
+    // YEARLY PLANS, PAID UP FRONT (owner, 2026-12-02; lib/yearlyPlans): of these same rows — how many, what they paid,
+    // their part of the MRR (each a twelfth of its year's bill), the day each one's year ends. No name in it.
+    const yearly = yearlySummary(mine, new Date(), metrics.mrrCents, dayIn);
+    const yearEnds = new Map<string, string>();
+    for (const x of mine) if (x.countsTowardMrr && isYearly(x.term) && x.currentPeriodEnd) yearEnds.set(x.organizationId!, dayIn(x.currentPeriodEnd));
+    const billedNow = new Map<string, number>();
+    for (const x of mine) if (x.countsTowardMrr) billedNow.set(x.organizationId!, (billedNow.get(x.organizationId!) ?? 0) + x.amountCents);
+    if (subs.stripeLive) billedByOrg = billedNow;
+    // What an account is (or was, or will be after its trial) billed a month: its own subscription's, else its newest.
+    const billOf = (r: (typeof rows)[number]) => {
+      const own = mine.filter((x) => x.organizationId === r.orgId);
+      const row = own.find((x) => x.externalSubId !== null && x.externalSubId === r.sub?.externalSubId) ?? own.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+      return row && row.amountCents > 0 ? row.amountCents : (values.get(r.orgId)?.monthlyCents ?? 0);
+    };
+    const keptFirst = (r: (typeof rows)[number]) => (r.customer ? firstPaid.get(r.customer) : undefined);
+    const streams: Array<{ start: string; end: string | null; cents: number }> = [];
+    for (const [r, preexisting] of [...rows.map((r) => [r, false] as const), ...listedBefore.map((r) => [r, true] as const)]) {
+      const now = billedNow.get(r.orgId) ?? 0;
+      const start = payRowOf(r, preexisting).startedAt;
+      if (now > 0) streams.push({ start: start < today ? start : today, end: null, cents: now });
+      else if (keptFirst(r)) {
+        const end = dayIn(r.currentPeriodEnd ?? r.canceledAt ?? new Date());
+        if (end > start && end <= today) streams.push({ start, end, cents: billOf(r) });
+      }
+    }
+    const on = (d: string) => streams.filter((x) => x.start <= d && (x.end === null || x.end > d));
+    const history: RecurringInput["history"] = [];
+    for (let d = since; d <= today; d = addDays(d, 1)) { const live = on(d); history.push({ date: d, mrrCents: live.reduce((a, x) => a + x.cents, 0), customers: live.length }); }
+    const from = addDays(today, -29) > since ? addDays(today, -29) : since;
+    const began = streams.filter((x) => x.start >= from && x.start <= today);
+    const left = streams.filter((x) => x.end !== null && x.end >= from && x.end <= today);
+    // The trials running now on the card days — the ones the measured rate is applied to — by the day each ends.
+    const ending = new Map<string, { cents: number; count: number }>();
+    for (const r of rows.filter((r) => r.state === "trial" && onCard(r))) {
+      const end = r.trialEndsAt ? dayIn(r.trialEndsAt) : addDays(dayIn(r.createdAt), figures.trials.lengthDays);
+      const e = ending.get(end) ?? { cents: 0, count: 0 };
+      ending.set(end, { cents: e.cents + billOf(r), count: e.count + 1 });
+    }
+    const trialsEnding = [...ending].map(([date, e]) => ({ date, ...e })).sort((a, b) => a.date.localeCompare(b.date));
+    const trialCents = trialsEnding.reduce((a, t) => a + t.cents, 0);
+    const trialCount = trialsEnding.reduce((a, t) => a + t.count, 0);
+    // First-month churn: the accounts of the period whose first payment kept is over a month old, and who of them pays
+    // no more; else the first renewal still to come.
+    const firsts = rows.map((r) => ({ r, first: keptFirst(r) })).filter((x): x is { r: (typeof rows)[number]; first: string } => !!x.first);
+    // Whoever paid a year up front has not been up for a renewal while that year runs: no part of the monthly churn
+    // until it ends (their MRR is held till then — lib/investorRecurring), and their renewal is that day, not day 30.
+    const yearRuns = (orgId: string) => (yearEnds.get(orgId) ?? "") > today;
+    const due = firsts.filter((x) => !yearRuns(x.r.orgId) && x.first <= addDays(today, -31));
+    const renewals = firsts.filter((x) => (billedNow.get(x.r.orgId) ?? 0) > 0).map((x) => (yearRuns(x.r.orgId) ? yearEnds.get(x.r.orgId)! : addDays(x.first, 30))).filter((d) => d > today).sort();
+    recurring = {
+      since, today,
+      basis: subs.stripeLive ? "stripe" : "record",
+      error: subs.stripeError,
+      mrrCents: metrics.mrrCents,
+      customers: metrics.mrrSubCount,
+      history,
+      moved: { from, days: daysBetween(from, today) + 1, startCents: on(addDays(from, -1)).reduce((a, x) => a + x.cents, 0), newCents: began.reduce((a, x) => a + x.cents, 0), newCount: began.length, lostCents: left.reduce((a, x) => a + x.cents, 0), lostCount: left.length },
+      trialsEnding,
+      signupsPerDay: figures.unit.signupsPerDay,
+      spendPerDayCents: figures.spend.perDayProjectedCents,
+      trialDays: figures.trials.lengthDays,
+      newCustomerCents: trialCount > 0 && trialCents > 0 ? Math.round(trialCents / trialCount) : metrics.mrrSubCount > 0 ? Math.round(metrics.mrrCents / metrics.mrrSubCount) : figures.trials.avgMonthlyCents,
+      converted: figures.rate.paid,
+      ended: figures.rate.ended,
+      churn: { left: due.filter((x) => (billedNow.get(x.r.orgId) ?? 0) === 0).length, due: due.length, firstRenewal: renewals[0] ?? null },
+      yearly,
+    };
+  }
+  // WHAT THE ADS' CUSTOMERS PAY A MONTH, ON AVERAGE: the card days' customers paying today, each at what Stripe bills
+  // it a month now; with Stripe not read, at its plan price. One not billed yet (a first charge still on its way) waits.
+  // Of them, the ones on the plans new sign-ups get today (Base + Tools, lib/toolPlans): what a customer won now pays.
+  const adsPaying = rows.filter((r) => r.state === "paying" && onCard(r));
+  const billedEach = billedByOrg ? adsPaying.map((r) => ({ cents: billedByOrg!.get(r.orgId) ?? 0, fresh: isToolsSlug(r.sub?.plan ?? "") })).filter((x) => x.cents > 0) : [];
+  const pricedEach = adsPaying.map((r) => ({ cents: values.get(r.orgId)?.monthlyCents ?? 0, fresh: isToolsSlug(r.sub?.plan ?? "") })).filter((x) => x.cents > 0);
+  const each = billedEach.length ? billedEach : pricedEach;
+  const mean = (xs: ReadonlyArray<{ cents: number }>) => Math.round(xs.reduce((a, x) => a + x.cents, 0) / xs.length);
+  const freshEach = each.filter((x) => x.fresh);
+  const subscription: SubscriptionAverage | null = each.length
+    ? { avgMonthlyCents: mean(each), customers: each.length, basis: billedEach.length ? "stripe" : "plan", newPlans: freshEach.length ? { avgMonthlyCents: mean(freshEach), customers: freshEach.length } : null }
+    : null;
+  // What is kept apart, for the admin's page: the complimentary-only companies and the giveaway's ads since the start day.
+  const apartDays = (insights?.apart?.days ?? []).filter((d) => d.date >= since && d.date <= today);
+  const compAccounts = await db.organization.count({ where: { deletedAt: null, ...COMP_ONLY_ORG } }).catch(() => 0);
+  const keptApart = compAccounts > 0 || apartDays.length
+    ? { accounts: compAccounts, adSpendCents: apartDays.reduce((a, d) => a + d.spendCents, 0), adClicks: apartDays.reduce((a, d) => a + d.clicks, 0), campaigns: (insights?.apart?.campaigns ?? []).map((c) => c.name).filter(Boolean) }
+    : null;
+  // The sales the page's cost took off: the card days' own, from the figures' first day.
+  const oneTimeSales = oneTimeRead.sales.filter((x) => x.date >= cardSince && x.date <= today && !apartSet.has(x.date)).length;
+  const oneTime = figures.unit.offsetCents > 0 ? { cents: figures.unit.offsetCents, sales: oneTimeSales } : null;
+  return { figures, settings, startDay: since, keptApart, oneTime, spend: { entries, byPlatform }, visitorsKnown: visitors !== null, payingUnpriced, before, firstAdDay, meta: { configured: metaAdsConfigured(), ...metaStatus }, periods, insights, dailyRows, collected, recurring, subscription, financed, launch: launchDay(settings.launchDate ?? since, today, settings.launchDate !== null), usage: await usageRead, at: new Date().toISOString() };
 }

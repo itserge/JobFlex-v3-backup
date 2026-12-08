@@ -170,12 +170,16 @@ body:has(.jf-homeowner-landing)::before { content: none; }
    ============================================================ */
 .jf-homeowner-landing .nav { display: grid; grid-template-columns: auto auto 1fr auto; border-bottom: var(--border);
   background: var(--ink); color: var(--paper); position: relative; z-index: 20; }
-.jf-homeowner-landing .brand { display: flex; align-items: center; gap: calc(11px * var(--s)); padding: calc(15px * var(--s)) calc(24px * var(--s));
+/* The lockup's text (components/brand/BrandLockup). The bar keeps the height the old mark's box
+   (--mk × 0.4253 + 1px) gave it, the lockup centred in it. */
+.jf-homeowner-landing .brand { --lk-name: calc(17px * var(--s)); --mk: calc(80px * var(--s)); --brand-py: calc(15px * var(--s));
+  display: flex; align-items: center; min-height: calc(var(--mk) * 0.4253 + 1px + 2 * var(--brand-py));
+  padding: var(--brand-py) calc(24px * var(--s));
   border-right: var(--border-paper); }
-.jf-homeowner-landing .nav .brand-mark { background: var(--paper); color: var(--ink); }
-.jf-homeowner-landing .brand-mark { width: calc(26px * var(--s)); height: calc(26px * var(--s)); display: grid; place-items: center; border-radius: var(--radius);
-  background: var(--paper); color: var(--ink); font-size: calc(13px * var(--s)); font-weight: 900; letter-spacing: -0.04em; }
-.jf-homeowner-landing .brand-txt { font-size: calc(17px * var(--s)); font-weight: 900; letter-spacing: -0.02em; }
+/* …and its width: the old mark's box and 11px gap less the new mark and its gap, as room after
+   the word, so Homeowner Portal beside it does not move. */
+.jf-homeowner-landing .brand > .jf-lockup { margin-right: max(0px, calc(var(--mk) * 0.3462 + 1px + var(--brand-gap, calc(11px * var(--s))) - var(--lk-h) * 1.4693)); }
+.jf-homeowner-landing .brand-txt { font-weight: 900; letter-spacing: -0.02em; }
 .jf-homeowner-landing .nav-tag { display: flex; align-items: center; padding: calc(15px * var(--s)) calc(22px * var(--s));
   border-right: var(--border-paper);
   font-size: calc(10px * var(--s)); font-weight: 700; letter-spacing: 0.24em; text-transform: uppercase;
@@ -191,9 +195,12 @@ body:has(.jf-homeowner-landing)::before { content: none; }
    2. HERO — центрированная колонка с мастером
       (centred column holding the wizard)
    ============================================================ */
-.jf-homeowner-landing .hero { position: relative; padding: clamp(calc(30px * var(--s)), 5.4vh, calc(62px * var(--s))) clamp(calc(18px * var(--s)), 4vw, calc(54px * var(--s))) clamp(calc(20px * var(--s)), 3vh, calc(34px * var(--s)));
+/* First screen (2026-10-31): the whole describe box — ink header to Continue — fits 1440×900 and 1366×768 at the top.
+   The rhythm in true px: badge 40 under the nav → 20 → H1 (64) → 16 → two-line lead → 28 → the tiles' kicker → tiles
+   → 16 → the box (three-line field, 10px footer padding): Continue ends at y≈762 on both. */
+.jf-homeowner-landing .hero { position: relative; padding: 40px clamp(calc(18px * var(--s)), 4vw, calc(54px * var(--s))) clamp(calc(20px * var(--s)), 3vh, calc(34px * var(--s)));
   border-bottom: var(--border); min-height: calc(100vh - 58px);
-  display: flex; flex-direction: column; justify-content: center; }
+  display: flex; flex-direction: column; justify-content: flex-start; }
 .jf-homeowner-landing .hero > * { width: 100%; }
 .jf-homeowner-landing .hero-in { max-width: calc(1180px * var(--s)); margin: 0 auto; }
 .jf-homeowner-landing .hero-top { display: flex; flex-direction: column; align-items: center; text-align: center; }
@@ -201,12 +208,12 @@ body:has(.jf-homeowner-landing)::before { content: none; }
   border: var(--border); border-radius: var(--radius); background: var(--success-soft);
   box-shadow: calc(3px * var(--s)) calc(3px * var(--s)) 0 var(--shadow);
   font-size: calc(10px * var(--s)); font-weight: 800; letter-spacing: 0.2em; text-transform: uppercase; }
-.jf-homeowner-landing .h1 { margin-top: calc(22px * var(--s)); font-size: clamp(calc(31px * var(--s)), 5.6vw, calc(78px * var(--s))); font-weight: 900;
+.jf-homeowner-landing .h1 { margin-top: 20px; font-size: clamp(calc(31px * var(--s)), 5.6vw, 64px); font-weight: 900;
   letter-spacing: -0.05em; line-height: 0.98; text-transform: uppercase; text-wrap: balance; }
 .jf-homeowner-landing .h1 .inv { display: inline-block; padding: 0 calc(13px * var(--s)) calc(3px * var(--s)); border-radius: var(--radius);
   background: var(--ink); color: var(--paper); }
 .jf-homeowner-landing .h1-nw { white-space: nowrap; }
-.jf-homeowner-landing .h1-sub { margin-top: calc(16px * var(--s)); max-width: 46ch; font-size: calc(16px * var(--s)); font-weight: 500;
+.jf-homeowner-landing .h1-sub { margin-top: 16px; max-width: calc(760px * var(--s)); font-size: calc(16px * var(--s)); font-weight: 500;
   line-height: 1.6; color: var(--ink-soft); }
 
 /* ---- окно мастера ---- (the wizard window) */
@@ -219,7 +226,7 @@ body:has(.jf-homeowner-landing)::before { content: none; }
 
 /* окно мастера — консоль: чернильная шапка, небесный прогресс
    (wizard window as a console: ink header, sky progress) */
-.jf-homeowner-landing .win-wrap { position: relative; max-width: calc(760px * var(--s)); margin: clamp(calc(24px * var(--s)), 4vh, calc(46px * var(--s))) auto 0; }
+.jf-homeowner-landing .win-wrap { position: relative; max-width: calc(760px * var(--s)); margin: 28px auto 0; }
 .jf-homeowner-landing .win-head { display: flex; align-items: center; justify-content: space-between; gap: calc(14px * var(--s));
   padding: calc(13px * var(--s)) calc(20px * var(--s)); border-bottom: var(--border-thin);
   background: var(--ink); border-bottom-color: var(--ink); color: var(--paper); }
@@ -247,9 +254,14 @@ body:has(.jf-homeowner-landing)::before { content: none; }
 .jf-homeowner-landing .think-t { font-family: var(--font-mono); font-size: calc(11px * var(--s)); font-weight: 600;
   letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
 
-.jf-homeowner-landing .desc { display: block; width: 100%; min-height: calc(138px * var(--s)); resize: none; border: none;
+/* Three lines at rest (2026-10-31, the first-screen fit); five once the visitor is in it, and longer with the words
+   where the browser sizes a field to its content — never to the typewriter's placeholder, so the field stays still. */
+.jf-homeowner-landing .desc { display: block; width: 100%; min-height: calc(3lh + 24px * var(--s)); max-height: calc(12lh + 24px * var(--s));
+  resize: none; border: none;
   background: transparent; outline: none; padding: calc(18px * var(--s)) calc(20px * var(--s)) calc(6px * var(--s));
-  font-size: calc(16px * var(--s)); line-height: 1.6; color: var(--ink); }
+  font-size: calc(16px * var(--s)); line-height: 1.6; color: var(--ink); transition: min-height .2s var(--ease-out); }
+.jf-homeowner-landing .desc:focus { min-height: calc(138px * var(--s)); }
+.jf-homeowner-landing .desc:focus, .jf-homeowner-landing .desc:not(:placeholder-shown) { field-sizing: content; }
 .jf-homeowner-landing .desc::placeholder { color: var(--muted); }
 /* The typewriter's fades (use-placeholder-cycle.ts): opacity only, so the
    field never moves; still under reduced motion. */
@@ -283,7 +295,7 @@ body:has(.jf-homeowner-landing)::before { content: none; }
 .jf-homeowner-landing .done-files .ups { padding: 0; justify-content: center; }
 
 .jf-homeowner-landing .tools { display: flex; flex-wrap: wrap; align-items: center; gap: calc(9px * var(--s));
-  padding: calc(13px * var(--s)) calc(20px * var(--s)); border-top: var(--border-thin); }
+  padding: 10px calc(20px * var(--s)); border-top: var(--border-thin); }
 .jf-homeowner-landing .tool { display: inline-flex; align-items: center; gap: calc(8px * var(--s)); height: calc(40px * var(--s)); padding: 0 calc(14px * var(--s));
   border: var(--border-thin); border-radius: var(--radius); background: var(--paper);
   font-size: calc(11px * var(--s)); font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase;
@@ -404,7 +416,9 @@ body:has(.jf-homeowner-landing)::before { content: none; }
   font-size: calc(11px * var(--s)); font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
 .jf-homeowner-landing .tr:hover { transform: translate(calc(-1px * var(--s)),calc(-1px * var(--s))); box-shadow: calc(4px * var(--s)) calc(4px * var(--s)) 0 var(--shadow); }
 .jf-homeowner-landing .tr .ic { width: calc(20px * var(--s)); height: calc(20px * var(--s)); flex-shrink: 0; }
-.jf-homeowner-landing .tr span { white-space: nowrap; }
+/* The words wrap rather than run past the frame (owner, 2026-10-30: "A price range in about a minute" pushed its icon
+   and text out of the card from ~1100px up); every size stays the donor's. */
+.jf-homeowner-landing .tr span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .jf-homeowner-landing .tr:nth-child(1) svg { color: var(--warning); }
 .jf-homeowner-landing .tr:nth-child(2) svg { color: var(--blueprint); }
 .jf-homeowner-landing .tr:nth-child(3) svg { color: var(--success); }
@@ -462,6 +476,8 @@ body:has(.jf-homeowner-landing)::before { content: none; }
   background: var(--paper); font-size: calc(11px * var(--s)); font-weight: 700;
   transition: background .3s var(--ease), color .3s var(--ease), border-color .3s var(--ease); }
 .jf-homeowner-landing .v-chip.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+/* The price on the roof card (2026-10-28): the range for the house, re-priced as the material changes. */
+.jf-homeowner-landing .v-price { margin-top: calc(6px * var(--s)); font-family: var(--font-mono); font-size: calc(19px * var(--s)); font-weight: 700; letter-spacing: -0.02em; color: var(--blueprint); font-variant-numeric: tabular-nums; }
 /* виньетка 3 — превращение в смету (vignette 3 — turning into an estimate) */
 .jf-homeowner-landing .v-s { padding: calc(14px * var(--s)); }
 .jf-homeowner-landing .v-raw { font-size: calc(10.5px * var(--s)); line-height: 1.45; font-style: italic; color: var(--muted-faint); }
@@ -567,6 +583,8 @@ body:has(.jf-homeowner-landing)::before { content: none; }
       (an arch of photo plates + three reviews)
    ============================================================ */
 .jf-homeowner-landing .revs { padding: clamp(calc(38px * var(--s)), 6.4vh, calc(78px * var(--s))) clamp(calc(18px * var(--s)), 4vw, calc(54px * var(--s))); border-bottom: var(--border); }
+/* The photo arch's outer columns ran ~60px past a 1280 window and the page scrolled sideways (seen 2026-10-28): clipped here. */
+.jf-homeowner-landing .revs { overflow-x: clip; }
 .jf-homeowner-landing .arch { position: relative; display: flex; justify-content: center; gap: calc(14px * var(--s));
   padding-bottom: clamp(calc(96px * var(--s)), 12vh, calc(138px * var(--s))); }
 .jf-homeowner-landing .arch-col { display: flex; flex-direction: column; gap: calc(14px * var(--s)); width: calc(118px * var(--s)); flex-shrink: 0; }
@@ -640,12 +658,11 @@ body:has(.jf-homeowner-landing)::before { content: none; }
 .jf-homeowner-landing .cta-btn .ic { width: calc(15px * var(--s)); height: calc(15px * var(--s)); }
 .jf-homeowner-landing .foot { display: grid; grid-template-columns: 1fr auto; gap: calc(20px * var(--s)); align-items: center;
   padding: calc(22px * var(--s)) clamp(calc(18px * var(--s)), 4vw, calc(54px * var(--s))) calc(32px * var(--s)); background: var(--ink); }
-.jf-homeowner-landing .foot-b { display: flex; align-items: center; gap: calc(10px * var(--s)); }
+.jf-homeowner-landing .foot-b { --lk-name: calc(10.5px * var(--s)); --mk: calc(80px * var(--s)); display: flex; align-items: center; min-height: calc(var(--mk) * 0.4253 + 1px); gap: calc(10px * var(--s)); }
 .jf-homeowner-landing .foot-links { display: flex; flex-wrap: wrap; gap: calc(22px * var(--s)); }
 .jf-homeowner-landing .foot-links a, .jf-homeowner-landing .foot span { font-size: calc(10.5px * var(--s)); font-weight: 700; letter-spacing: 0.18em;
   text-transform: uppercase; color: rgba(242,240,235,.55); }
 .jf-homeowner-landing .foot-links a:hover { color: var(--paper); }
-.jf-homeowner-landing .foot span.brand-mark { color: var(--ink); }
 .jf-homeowner-landing .foot-links a.lead { color: var(--sky); }
 
 .jf-homeowner-landing .nojs { padding: calc(14px * var(--s)) calc(20px * var(--s)); border-bottom: var(--border); background: var(--warning);
@@ -674,8 +691,7 @@ body:has(.jf-homeowner-landing)::before { content: none; }
 @media (max-width: 700px) {
   .jf-homeowner-landing .nav { grid-template-columns: auto 1fr auto; }
   .jf-homeowner-landing .nav-tag { display: none; }
-  .jf-homeowner-landing .brand { padding: calc(13px * var(--s)) calc(15px * var(--s)); gap: calc(9px * var(--s)); }
-  .jf-homeowner-landing .brand-txt { font-size: calc(15px * var(--s)); }
+  .jf-homeowner-landing .brand { --brand-py: calc(13px * var(--s)); --brand-gap: calc(9px * var(--s)); --lk-name: calc(15px * var(--s)); padding: var(--brand-py) calc(15px * var(--s)); }
   .jf-homeowner-landing .nav-cta { padding: calc(13px * var(--s)) calc(14px * var(--s)); font-size: calc(9.5px * var(--s)); letter-spacing: 0.08em; gap: calc(7px * var(--s)); }
   .jf-homeowner-landing .nav-cta .ic-sm { width: calc(13px * var(--s)); height: calc(13px * var(--s)); }
 
@@ -789,43 +805,18 @@ body:has(.jf-homeowner-landing)::before { content: none; }
 .jf-homeowner-landing .consent-box:checked::after { opacity: 1; }
 .jf-homeowner-landing .consent-box:focus-visible { outline: calc(2px * var(--s)) solid var(--blueprint); outline-offset: calc(2px * var(--s)); }
 
-/* ── Brand mark: the shared house asset (/jobflex-mark.png), replacing the
-   donor's "JF" plate. Same clip geometry as landing-d.css .lp-mark-box /
-   .lp-mark-img (the asset carries a wide transparent margin, so the box crops
-   it and the image is pulled up by the asset's own inset). Inverted to paper —
-   both the nav bar and the footer are ink. Scales with --s like everything. */
-.jf-homeowner-landing .brand-mark,
-.jf-homeowner-landing .nav .brand-mark,
-.jf-homeowner-landing .foot span.brand-mark {
-  --mk: calc(80px * var(--s)); /* the lockup box — the top-bar plate keeps its original size */
-  --mki: calc(58px * var(--s)); /* the mark itself, scaled down independently */
-  width: calc(var(--mk) * 0.3462 + 1px);
-  height: calc(var(--mk) * 0.4253 + 1px);
-  position: relative;
-  overflow: hidden;
-  display: block;
-  background: transparent;
-  border-radius: 0;
-}
-.jf-homeowner-landing .brand-mark-img {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: var(--mki);
-  height: var(--mki);
-  transform: translate(-50%, -50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
-}
+/* ── Brand mark: the JobFlex lockup (components/brand/BrandLockup) in .brand and .foot-b; the mark is sized
+   from the words beside it. */
 
-/* Press and speak, under the description (2026-09-21) — the Smart Proposal's
-   microphone in this page's kit. Hidden where the browser cannot listen. */
-.jf-homeowner-landing .dictate { display: flex; align-items: center; flex-wrap: wrap; gap: calc(8px * var(--s)) calc(12px * var(--s)); margin: calc(6px * var(--s)) calc(20px * var(--s)) calc(8px * var(--s)); }
-.jf-homeowner-landing .mic { display: inline-flex; align-items: center; gap: calc(8px * var(--s)); min-height: calc(36px * var(--s)); padding: 0 calc(12px * var(--s)); border: calc(1.5px * var(--s)) solid var(--ink); border-radius: var(--radius); background: #fff; font-family: var(--font-mono); font-size: calc(11px * var(--s)); font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink); cursor: pointer; }
+/* Press and speak (2026-09-21) — the Smart Proposal's microphone in this page's kit. Hidden where the browser cannot
+   listen. In the footer bar beside Photos since 2026-10-31: the button is one of the row's items, the note a row of its
+   own under it. */
+.jf-homeowner-landing .dictate { display: contents; }
+.jf-homeowner-landing .mic { display: inline-flex; align-items: center; gap: calc(8px * var(--s)); min-height: calc(36px * var(--s)); height: calc(40px * var(--s)); padding: 0 calc(12px * var(--s)); border: calc(1.5px * var(--s)) solid var(--ink); border-radius: var(--radius); background: #fff; font-family: var(--font-mono); font-size: calc(11px * var(--s)); font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink); cursor: pointer; }
 .jf-homeowner-landing .mic:hover { background: var(--ink); color: var(--paper); }
 .jf-homeowner-landing .mic .ic { width: calc(15px * var(--s)); height: calc(15px * var(--s)); }
 .jf-homeowner-landing .mic.on { border-color: var(--danger, #a83232); color: var(--danger, #a83232); background: #fff; }
 .jf-homeowner-landing .mic.on .ic { animation: jfho-mic-pulse 1.2s ease-in-out infinite; }
-.jf-homeowner-landing .dictate-note { flex: 1 1 100%; font-size: calc(12.5px * var(--s)); color: var(--danger, #a83232); }
+.jf-homeowner-landing .dictate-note { order: 9; flex: 1 1 100%; font-size: calc(12.5px * var(--s)); color: var(--danger, #a83232); }
 @keyframes jfho-mic-pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.25); opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) { .jf-homeowner-landing .mic.on .ic { animation: none; } }

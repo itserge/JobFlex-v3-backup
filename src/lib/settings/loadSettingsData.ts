@@ -19,27 +19,24 @@
 // directory coexist. Node/TS extension resolution takes the FILE for
 // `@/lib/settings`, and this module is only ever reached by its full path.
 
-import { trialExtensionOffer } from "@/lib/trialExtensionServer";
 import { db } from "@/lib/db";
-import { readHeldDeckAddon } from "@/lib/deckAddonBilling";
-import { deckAddonHeldWords } from "@/lib/deckAddon";
+import { accountDeletionPlan } from "@/lib/accountDeletion";
 import { appBaseUrl } from "@/lib/appUrl";
 import { longDate } from "@/lib/format";
 import { isOwnerOrManager, isOwnerRole, type requireOrg } from "@/lib/orgContext";
 import { titleCaseSlug } from "@/lib/planCatalog";
 import { getOrgPlanContext } from "@/lib/planCatalogServer";
 import { getOrgLimitUsage } from "@/lib/limitsEngine";
-import { DEFAULT_FREE_LIMITS, isUnlimited, parsePlanLimits } from "@/lib/planLimits";
 import { readCustomPages } from "@/lib/customPageAccess";
-import { CUSTOM_PLAN_LIMITS_SLUG, CUSTOM_PLAN_SLUG, customPriceCents } from "@/lib/customPlan";
+import { CUSTOM_PLAN_SLUG, customPriceCents } from "@/lib/customPlan";
+import { compPlanOnSafe } from "@/lib/compPlan/server";
+import { COMP_PLAN_NAME } from "@/lib/compPlan/shared";
 import { planLapsed } from "@/lib/planStatus";
 import { planTermState } from "@/lib/planChange";
 import { getStripeClient, isStripeEnabled } from "@/lib/sdk/stripe";
 import { subscriptionCard, trialCardLine } from "@/lib/trialCardLine";
 import {
   FREE_PLAN_NAME,
-  LIVE_STATUSES,
-  freePlanLosses,
   freeSwitchBooked,
   freeSwitchDate,
   onFreePlan,
@@ -50,13 +47,18 @@ import type { SmsRegistrationView } from "@/lib/sms/registrationShared";
 import { isSecretBoxConfigured } from "@/lib/crypto/secretBox";
 import { metaAllowed } from "@/lib/meta/graph";
 import { metaConnectionView } from "@/lib/meta/connections";
+import { rampConnectionView } from "@/lib/ramp/connection";
+import { qboConnectionView } from "@/lib/quickbooks/connection";
 import { getPaymentConnectionStatus } from "@/lib/payments/connections";
 import { parseNotificationPrefs } from "@/lib/notificationPrefsShared";
+import { financingReadiness, orgFinancingView } from "@/lib/financing/service";
+import { deskAnswerState } from "@/lib/financing/desk";
 import {
   parseGmailSettings,
+  parseMetaSettings,
   parsePaymentSettings,
 } from "@/lib/settings";
-import type { Badge, BillingData, DeskSettingsData, SettingsData, SmsRosterRow, SmsSettingsData } from "@/components/v3/settings-blueprint/settings-data";
+import type { Badge, BillingData, DeskSettingsData, DeskTaskFacts, SettingsData, SmsRosterRow, SmsSettingsData } from "@/components/v3/settings-blueprint/settings-data";
 
 /** Emails allowed to use the Gmail connector while the Google app is still in
  *  Testing — GMAIL_OAUTH_TEST_USERS, comma-separated, case-insensitive. */
@@ -96,6 +98,15 @@ export function statusBadge(status: string | null): Badge | null {
 /** `billingLive`: the page opened on the Billing pane — only then does the
  *  owner's manage window read Stripe (price term, card). Every other pane,
  *  and every other role, costs Stripe nothing. */
+/** Settings → Payments → Financing (lib/financing): null while JobFlex's switch keeps the account out or Wisetack is
+ *  not connected on this deployment — the tab does not exist then. */
+async function loadFinancingSettings(organizationId: string, role: string): Promise<SettingsData["payments"]["financing"]> {
+  const view = await orgFinancingView(organizationId);
+  if (!view.letIn || !view.available) return null;
+  const [readiness, deskAnswer] = await Promise.all([financingReadiness(organizationId, view.rec), deskAnswerState(organizationId)]);
+  return { rec: view.rec, readiness, canManage: isOwnerOrManager(role), deskAnswer };
+}
+
 export async function loadSettingsData(ctx: SettingsOrgContext, opts: { billingLive?: boolean } = {}): Promise<SettingsData | null> {
   const { organizationId, user, role } = ctx;
 
@@ -145,7 +156,9 @@ export async function loadSettingsData(ctx: SettingsOrgContext, opts: { billingL
   // Ended (CANCELED) reads as the Free plan (lib/freePlan); a grant is not one.
   const granted = sub?.provider === "MANUAL";
   const onFree = onFreePlan(sub);
-  const planName = onFree ? FREE_PLAN_NAME : wasName;
+  // The complimentary plan (lib/compPlan, 2026-11-19): named for what it is — never "Free", which is what comes after it.
+  const onComp = onFree ? !!(await compPlanOnSafe(organizationId)) : false;
+  const planName = onComp ? COMP_PLAN_NAME : onFree ? FREE_PLAN_NAME : wasName;
   const seatStatus = usage.find((u) => u.resource === "teamSeats");
   const seatsUsed = seatStatus?.used ?? 0;
   const seats =
@@ -154,25 +167,21 @@ export async function loadSettingsData(ctx: SettingsOrgContext, opts: { billingL
   // Nothing more is billed once the switch to Free is booked, or on Free.
   const nextBillAt = onFree || booked ? null : (sub?.currentPeriodEnd ?? sub?.trialEndsAt ?? null);
   const isOwnerHere = isOwnerRole(role);
-  // Lapsed access can still leave Stripe renewing: the window then cancels
-  // only the renewal (the subscription page's rule, moved here 2026-10-17).
+  // Lapsed access can still leave Stripe renewing (the manage window's price
+  // and date read it). Cancelling itself is on the Subscription page since
+  // 2026-11-09 (lib/cancelOfferServer) — Billing has no way out any more.
   const lapsed = planLapsed(sub);
   const stripeSub = sub?.provider === "STRIPE" && Boolean(sub.externalSubId) && isStripeEnabled();
-  const cancellable =
-    isOwnerHere && !granted && !booked && !!sub && (LIVE_STATUSES as readonly string[]).includes(sub.status) && (!lapsed || stripeSub);
-  const [offer, manage, extension] = await Promise.all([
-    cancellable && sub ? cancelOffer(organizationId, sub.plan, lapsed ? null : freeSwitchDate(sub), wasName, lapsed) : null,
-    isOwnerHere ? manageView(organizationId, sub, { planDto: planContext.plan, onFree, granted, booked, lapsed, stripeSub, live: opts.billingLive === true }) : null,
-    // "Request a trial extension" on Before you go (owner, 2026-10-20): on the
-    // trial, or within 14 days after it (lib/trialExtension).
-    cancellable && sub && !lapsed ? trialExtensionOffer(organizationId, sub) : null,
-  ]);
-  const cancel = offer ? { ...offer, extension } : null;
+  const manage = isOwnerHere
+    ? await manageView(organizationId, sub, { planDto: planContext.plan, onFree, granted, booked, lapsed, stripeSub, live: opts.billingLive === true })
+    : null;
 
   /* ── settings blobs ── */
   const payment = parsePaymentSettings(org.paymentSettingsJson);
   const gmail = parseGmailSettings(org.gmailSettingsJson);
   const meta = await metaConnectionView(organizationId, user.id);
+  const ramp = await rampConnectionView(organizationId);
+  const quickbooks = await qboConnectionView(organizationId, user.id);
   const gmailConnected = Boolean(org.gmailTokensJson);
 
   const isOwner = isOwnerRole(role);
@@ -203,6 +212,9 @@ export async function loadSettingsData(ctx: SettingsOrgContext, opts: { billingL
         sessionsDesc: "Logs out every device, including this one.",
       },
       forgotHref: "/auth/forgot",
+      // The Delete account step says what goes, for this account (2026-11-20).
+      deleteTakesCompany:
+        (await accountDeletionPlan(user.id).catch(() => [])).find((f) => f.orgId === organizationId)?.deletesOrg ?? true,
     },
     payments: {
       connections,
@@ -210,10 +222,11 @@ export async function loadSettingsData(ctx: SettingsOrgContext, opts: { billingL
       depositPct: String(payment.depositPct),
       receiptsOnPayment: payment.receiptsOnPayment,
       platformFeePct: connections.platformFeePct,
+      financing: await loadFinancingSettings(organizationId, role),
     },
     billing: {
       planName,
-      planBadge: onFree ? { label: FREE_PLAN_NAME, tone: "bg-off" } : statusBadge(sub?.status ?? null),
+      planBadge: onComp ? { label: COMP_PLAN_NAME, tone: "bg-off" } : onFree ? { label: FREE_PLAN_NAME, tone: "bg-off" } : statusBadge(sub?.status ?? null),
       nextBill: nextBillAt ? longDate(nextBillAt) : "",
       seats,
       billingEmail: org.billingEmail ?? "",
@@ -222,8 +235,7 @@ export async function loadSettingsData(ctx: SettingsOrgContext, opts: { billingL
       subscriptionHref: "/dashboard/subscription",
       onFree,
       freeSwitch: booked ? { at: freeSwitchDate(sub)?.toISOString() ?? null, planName: wasName } : null,
-      cancel,
-      manage: manage ? { ...manage, noCancel: cancel || booked ? null : manage.noCancel } : null,
+      manage,
     },
     integrations: {
       gmail: {
@@ -256,7 +268,10 @@ export async function loadSettingsData(ctx: SettingsOrgContext, opts: { billingL
         orgName: org.name,
         defaultPage: meta.pageName,
         formCategory: "auto",
+        autoImport: meta.connected && parseMetaSettings(org.metaSettingsJson).autoCreate,
       },
+      ramp: { ...ramp, canManage: isOwnerOrManager(role) },
+      quickbooks: { ...quickbooks, canManage: isOwnerOrManager(role) },
       stripe: {
         key: "stripe",
         // Usable by OAuth (Connect configured) or by a pasted key (secret box).
@@ -284,7 +299,20 @@ export async function loadSettingsData(ctx: SettingsOrgContext, opts: { billingL
       sms: await loadSmsSettings(organizationId, me?.smsPhone ?? null, me?.smsVerifiedAt ?? null, role, sub?.plan ?? null, user.id),
     },
     desk: await loadDeskSettings(organizationId, role),
+    website: { visible: await websiteVisible() },
+    assistant: { visible: await assistantSettingsVisible(organizationId, user.id, role) },
   };
+}
+
+/** Settings → Assistant (2026-11-04): those who have the Assistant (lib/assistant/open, never the field crew). */
+async function assistantSettingsVisible(organizationId: string, userId: string, role: string): Promise<boolean> {
+  try {
+    const { actorFor, refusal } = await import("@/lib/assistant/actor");
+    const actor = await actorFor(organizationId, userId, "app");
+    return actor ? (await refusal({ ...actor, role }, "today", false)) === null : false;
+  } catch {
+    return false;
+  }
 }
 
 /** "(206) 555-0100" for a stored E.164 number. */
@@ -299,6 +327,9 @@ function prettyPhone(e164: string): string {
 async function loadSmsSettings(organizationId: string, smsPhone: string | null, smsVerifiedAt: Date | null, role: string, plan: string | null, myUserId: string | null = null): Promise<SmsSettingsData> {
   const { isTwilioEnabled } = await import("@/lib/sdk/twilio");
   const { smsAllowanceFor } = await import("@/lib/entitlements");
+  // The new plans' allowance (Text messaging held or not — lib/toolPlans/allowances); null keeps the Classic tier's.
+  const { toolsSmsAllowance } = await import("@/lib/toolPlans/allowances");
+  const toolsAllowance = await toolsSmsAllowance(organizationId).catch(() => null);
   const base: SmsSettingsData = {
     configured: await isTwilioEnabled(),
     phone: smsPhone ? prettyPhone(smsPhone) : null,
@@ -306,7 +337,7 @@ async function loadSmsSettings(organizationId: string, smsPhone: string | null, 
     stopped: false,
     extras: [],
     monthCount: 0,
-    allowance: smsAllowanceFor(plan),
+    allowance: toolsAllowance ?? smsAllowanceFor(plan),
     canManage: ["OWNER", "ADMIN", "MANAGER"].includes(role),
     clientsOn: true,
     ownNumber: null,
@@ -421,7 +452,7 @@ async function houseNumber(organizationId: string): Promise<string | null> {
 /** The company's own texting number (2026-10-02, lib/sms/registration): its state in words, the form prefilled. */
 async function loadRegistrationView(organizationId: string, myUserId: string | null): Promise<SmsRegistrationView | null> {
   try {
-    const { companyIsPaying, refreshRegistration } = await import("@/lib/sms/registration");
+    const { numberAccess, refreshRegistration } = await import("@/lib/sms/registration");
     const { prefillDetails, smsPagesFor, isTollFree } = await import("@/lib/sms/registrationShared");
     const { settingsOf } = await import("@/lib/bookingBook");
     const { readDeskSettings, numbersAssignedTo } = await import("@/lib/aiDesk/numbers");
@@ -430,9 +461,10 @@ async function loadRegistrationView(organizationId: string, myUserId: string | n
     const { toE164 } = await import("@/lib/phone");
     const { jobflexSender } = await import("@/lib/sms/jobflexSender");
     const { houseLineFor } = await import("@/lib/sms/houseLine");
-    const [state, paying, org, me, desk, phoneLocked, lent, jobflexOwn] = await Promise.all([
+    const [state, access, org, me, desk, phoneLocked, lent, jobflexOwn] = await Promise.all([
       refreshRegistration(organizationId),
-      companyIsPaying(organizationId),
+      // A paying company — or a new plan's free days with a card and the AI desk or Text messaging (2026-11-22).
+      numberAccess(organizationId).catch(() => ({ ok: false as const, error: "Your own number comes with a paid plan." })),
       db.organization.findUnique({ where: { id: organizationId }, select: { name: true, website: true, address: true, phone: true, slug: true, smsFromNumber: true, tradeTypesJson: true, bookingSettingsJson: true } }),
       myUserId ? db.user.findUnique({ where: { id: myUserId }, select: { name: true, email: true } }) : Promise.resolve(null),
       readDeskSettings(organizationId),
@@ -462,7 +494,8 @@ async function loadRegistrationView(organizationId: string, myUserId: string | n
       editUntil: state.editUntil ?? null,
       canEdit,
       error: state.error ?? null,
-      paying,
+      paying: access.ok,
+      blocked: access.ok ? null : access.error,
       legacy,
       bookingOn: settingsOf(org).enabled,
       calls,
@@ -473,40 +506,6 @@ async function loadRegistrationView(organizationId: string, myUserId: string | n
   } catch {
     return null;
   }
-}
-
-/** What the owner's two cancel windows say (lib/freePlan): the plan's lines
- *  Free does not keep, and the company's own numbers (proposals sent, what
- *  they quoted, clients). */
-async function cancelOffer(organizationId: string, plan: string, keepsUntil: Date | null, planName: string, accessAlreadyFree: boolean): Promise<NonNullable<BillingData["cancel"]>> {
-  const slug = plan.toLowerCase();
-  const [pages, catalog, sent, clients, deck] = await Promise.all([
-    readCustomPages(organizationId, plan).catch(() => null),
-    db.pricingPlan.findMany({ select: { slug: true, limitsJson: true } }),
-    db.proposal.groupBy({ by: ["currency"], where: { organizationId, sentAt: { not: null } }, _count: { _all: true }, _sum: { total: true } }),
-    db.client.count({ where: { organizationId, deletedAt: null } }),
-    // The Deck Studio add-on on the subscription (lib/deckAddonBilling): the cancel ends it with the plan — named at
-    // the price its line bills ($49/mo for one bought before 2026-10-26).
-    readHeldDeckAddon(organizationId).catch(() => null),
-  ]);
-  const limitsOf = (s: string) => {
-    const row = catalog.find((p) => p.slug.toLowerCase() === s);
-    return row ? parsePlanLimits(row.limitsJson) : null;
-  };
-  const cap = (n: number | null | undefined) => (isUnlimited(n) ? null : (n as number));
-  const own = limitsOf(slug === CUSTOM_PLAN_SLUG ? CUSTOM_PLAN_LIMITS_SLUG : slug);
-  const free = limitsOf("free") ?? DEFAULT_FREE_LIMITS;
-  return {
-    planName,
-    keepsUntil: keepsUntil?.toISOString() ?? null,
-    losses: freePlanLosses({ pages, planProposals: cap(own?.proposalsCreated), freeProposals: cap(free.proposalsCreated), deckAddon: deck ? deckAddonHeldWords(deck.cents, deck.interval, { mark: false }) : null }),
-    tally: {
-      proposalsSent: sent.reduce((n, g) => n + g._count._all, 0),
-      quoted: sent.length === 1 ? { amount: sent[0]._sum.total ?? 0, currency: sent[0].currency.toUpperCase() } : null,
-      clients,
-    },
-    ...(accessAlreadyFree ? { accessAlreadyFree: true } : {}),
-  };
 }
 
 type SubRow = Awaited<ReturnType<typeof db.subscription.findUnique>>;
@@ -589,29 +588,22 @@ async function manageView(
   const canUpdateCard =
     s.stripeSub && !!sub?.externalCustomerId && ["ACTIVE", "TRIALING", "PAST_DUE", "UNPAID"].includes(sub.status) && !trialCard?.addHref;
 
-  // Why there is no cancel button (the subscription page's words, 2026-10-17).
-  const noCancel = s.granted
-    ? "Your plan is a complimentary grant from JobFlex — nothing is billed, so there is nothing to cancel."
-    : s.onFree
-      ? "You're on the Free plan — there is no paid subscription to cancel."
-      : s.lapsed || (sub && sub.status === "EXPIRED")
-        ? "Your plan has ended — there is nothing to cancel."
-        : "There is no paid subscription on this account to cancel. Plans set up by JobFlex are canceled through support.";
-
-  return { live: s.live, price, date, card, canUpdateCard: canUpdateCard && card !== null, noCancel };
+  return { live: s.live, price, date, card, canUpdateCard: canUpdateCard && card !== null };
 }
 
 /** The AI desk (2026-10-13, lib/aiDesk): who answers and what the desk knows. A missing piece costs the pane, never the page. */
 /** The AI Desk workspace reuses the same reads without loading unrelated billing/integration settings. */
 export async function loadDeskWorkspace(ctx: SettingsOrgContext) {
+  // The calls the desk has promised to place (2026-11-23): on the Calls tab for everyone the page opens for.
+  const scheduled = await import("@/lib/aiDesk/callBack").then((m) => m.scheduledCalls(ctx.organizationId)).catch(() => []);
   if (!["OWNER", "ADMIN", "MANAGER"].includes(ctx.role)) {
-    return { desk: null, registration: null };
+    return { desk: null, registration: null, scheduled };
   }
   const [desk, registration] = await Promise.all([
     loadDeskSettings(ctx.organizationId, ctx.role),
     loadRegistrationView(ctx.organizationId, ctx.user.id),
   ]);
-  return { desk, registration };
+  return { desk, registration, scheduled };
 }
 
 /** The Texting page (2026-10-16: texting moved out of Settings onto /dashboard/texting, desk and handheld). The same
@@ -643,8 +635,10 @@ async function loadDeskSettings(organizationId: string, role: string): Promise<D
   const { numbersAssignedTo } = await import("@/lib/aiDesk/numbers");
   const { readRegistration } = await import("@/lib/sms/registration");
   const { settingsOf } = await import("@/lib/bookingBook");
+  const { leadCallReadiness } = await import("@/lib/aiDesk/leadCalls");
+  const { companyClockView } = await import("@/lib/companyClockServer");
   const canManage = ["OWNER", "ADMIN", "MANAGER"].includes(role);
-  const [settings, facts, phoneLocked, use, minutes, assignedNumbers, registration, orgRow] = await Promise.all([
+  const [settings, facts, phoneLocked, use, minutes, assignedNumbers, registration, orgRow, leadCallsReady, clock] = await Promise.all([
     readDeskSettings(organizationId).catch(() => null),
     companyFacts(organizationId).catch(() => null),
     isPageLocked(organizationId, "phone").catch(() => true),
@@ -653,8 +647,26 @@ async function loadDeskSettings(organizationId: string, role: string): Promise<D
     numbersAssignedTo(organizationId),
     readRegistration(organizationId).catch(() => null),
     db.organization.findUnique({ where: { id: organizationId }, select: { phone: true, timezone: true, tradeTypesJson: true, bookingSettingsJson: true } }).catch(() => null),
+    leadCallReadiness(organizationId).catch(() => ({ ok: false as const, why: "The desk can't place calls right now." })),
+    companyClockView(organizationId).catch(() => null),
   ]);
   const bookingSettings = orgRow ? settingsOf(orgRow) : null;
+  // WHAT THE DESK CAN DO ON A CALL RIGHT NOW (2026-11-26, the desk audit: "readiness per task instead of 4 of 4").
+  // The four setup steps said "Booking: done" the moment booking was switched on — also with "Only hours we reserve"
+  // and nothing reserved, or a calendar with no open time. Asked here the way a call asks: the same open_times.
+  const [{ readDeskHours }, { openTimes, canTextCallers }, { voiceServerConfigured, voiceStreamUrl }] = await Promise.all([import("@/lib/bookingBook"), import("@/lib/aiDesk/liveCall"), import("@/lib/aiDesk/voiceToken")]);
+  const [deskHours, open, canText] = await Promise.all([
+    readDeskHours(organizationId).catch(() => null),
+    bookingSettings?.enabled ? openTimes(organizationId, null, 14).catch(() => null) : Promise.resolve(null),
+    canTextCallers(organizationId).catch(() => false),
+  ]);
+  const tasks: DeskTaskFacts = {
+    live: voiceServerConfigured() && !!voiceStreamUrl(),
+    hoursMode: deskHours?.mode === "reserved" ? "reserved" : "open-hours",
+    reserved: deskHours?.windows.length ?? 0,
+    openTimes: !bookingSettings?.enabled || !open ? null : open.ok ? open.times.length : 0,
+    canText,
+  };
   const { callsGo, parseDeskSettings, prettyPhone } = await import("@/lib/aiDesk/shared");
   const d = settings ?? parseDeskSettings(null);
   // A line JobFlex assigned to this company on /admin/health: its number for calls, with no registration of its own.
@@ -665,15 +677,20 @@ async function loadDeskSettings(organizationId: string, role: string): Promise<D
     assistantOnPlan: !phoneLocked,
     mode: d.mode,
     voice: d.voice,
+    listen: d.listen,
     forwarding: d.forwarding,
     businessPhone: orgRow?.phone?.trim() || null,
     timezone: orgRow?.timezone || "America/New_York",
+    clock: clock ?? { zone: orgRow?.timezone || "America/New_York", ask: false, pending: [] },
     booking: {
       enabled: bookingSettings?.enabled ?? false,
       hoursWords: facts?.hoursWords ?? "",
       services: facts?.services ?? [],
-      url: "/dashboard/booking",
+      hours: (bookingSettings?.hours ?? []).map((h) => (h ? { open: h.open, close: h.close } : null)),
+      visits: (bookingSettings?.services ?? []).map((v) => ({ key: v.key, label: v.label, minutes: v.minutes, priceText: v.priceText })),
     },
+    paused: d.paused,
+    answerHours: d.answerHours,
     steps: {
       number: Boolean(registration?.number || assignedNumbers[0]),
       profile: Boolean(d.profile),
@@ -688,8 +705,27 @@ async function loadDeskSettings(organizationId: string, role: string): Promise<D
     profileUpdatedAt: d.profileUpdatedAt,
     questions: d.questions,
     business: d.business || businessFromTrades(facts?.trades ?? []),
+    savedBusiness: d.profile ? d.business : "",
+    sayName: d.sayName,
+    accountName: facts?.accountName ?? "",
     review: d.profile ? d.review : [],
     forwardCheck: forwardCheckView(await readForwardCheck(organizationId).catch(() => null), { forwarding: d.forwarding, phone: toE164(orgRow?.phone ?? ""), desk: toE164(registration?.number ?? "") ?? toE164(assignedNumbers[0] ?? "") }),
     facts: facts ?? factsFor({ name: "", phone: null, address: null, website: null, trades: [], hours: [], services: [], bookingUrl: null, timezone: null }),
+    leadCalls: { ...d.leadCalls, ready: leadCallsReady.ok, why: leadCallsReady.ok ? null : leadCallsReady.why },
+    callBacks: { on: d.callBacks.on, ready: leadCallsReady.ok, why: leadCallsReady.ok ? null : leadCallsReady.why },
+    tasks,
   };
+}
+
+/** Website estimators (2026-10-27): every account once the owner opens the feature; until then platform admins only. */
+async function websiteVisible(): Promise<boolean> {
+  const { webEstimatorOpen } = await import("@/lib/webEstimatorServer");
+  if (await webEstimatorOpen()) return true;
+  try {
+    const { requirePlatformAdmin } = await import("@/lib/orgContext");
+    await requirePlatformAdmin();
+    return true;
+  } catch {
+    return false;
+  }
 }

@@ -7,9 +7,15 @@
 //   readLawnSettings / saveLawnSettings — the company's lawn rates, SyncState `lawnsettings:<org>`.
 //   findLawnClients — the client picker.
 //   convertLawnToProposal — the priced yard → a draft proposal (trade "lawn"), the yard riding along as an activity.
+//   loadLawnFromProposal / updateLawnProposal — that proposal opened again in the estimator (the map with its areas,
+//     or the yard typed in; the job, the ticks, the prices) and re-priced from it instead of making a second one.
 //   createLawnPlan — the season's calendar → a service plan for the client (trade "lawn", billed monthly), its visits
 //     kept beside it for the plan engine to book; sent to the client to accept when asked.
-//   loadRouteWeek / balanceMowingDays / rainDelay — the route days: a week's lawn visits in driving order, the yards
+//   loadLawnBoard / lawnTabCounts / setLawnPlanPrice — the lawn clients (2026-11-17): who is active and paying, who hasn't said yes, who
+//     owes, the one-time jobs — the estimator's "My clients".
+//   lawnQuickWhere / lawnClientById — the quick estimate (no map): the state and the city's price index from an
+//     address or the company's own; a client opened from My clients.
+//   loadRouteWeek / startLawnPlan / scheduleLawnJob / moveLawnStop / doneLawnStop / balanceMowingDays / rainDelay — the schedule: a week's lawn visits in driving order, the yards
 //     given a mowing weekday by where they are, a rained-out day pushed to the next.
 import { cleanShapes } from "@/lib/lawn/shapes";
 import { randomUUID } from "node:crypto";
@@ -18,37 +24,37 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { checkPlanLimit } from "@/lib/limitsEngine";
 import { PLAN_LIMIT_MESSAGE } from "@/lib/planLimits";
-import { ProposalStatus } from "@/lib/prismaEnums";
-import { clearFilingContext, filedClientId, leadProposalText, readFilingContext } from "@/lib/filingContext";
-import { stateTaxRate } from "@/lib/pricing/salesTax";
-import { applyMemberDiscount } from "@/lib/servicePlanBook";
+import { clearFilingContext, readFilingContext } from "@/lib/filingContext";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { isLimitedRole, requireOrg } from "@/lib/orgContext";
 import { logServerError } from "@/lib/server-events";
 import { enforceRateLimit, HOUR, RateLimitError } from "@/lib/rateLimit";
-import { canUseLawnEstimator } from "@/lib/lawn/access";
+import { lawnOpenFor } from "@/lib/lawn/access";
 import { readProperty, ReadError } from "@/lib/lawn/read";
 import type { LawnSite } from "@/lib/lawn/site";
 import { cleanLawnSettings, cleanOptions, DEFAULT_LAWN_SETTINGS, type LawnSettings, type ServiceOptions } from "@/lib/lawn/pricing";
-import { lawnTaxed } from "@/lib/lawn/tax";
 import { toSchedule, type PlanVisit } from "@/lib/lawn/calendar";
-import { readLawnSchedule, writeLawnSchedule } from "@/lib/lawn/planStore";
-import { balanceDays, driveMinutes, nextWorkday, onWeekday, orderStops } from "@/lib/lawn/routes";
+import { writeLawnSchedule } from "@/lib/lawn/planStore";
+import { balanceDays, driveMinutes, nearStart, nextWorkday, onWeekday, orderStops } from "@/lib/lawn/routes";
+import { lawnClientState, type LawnClientState } from "@/lib/lawn/job";
 import { atLocalHour } from "@/lib/servicePlans";
-import { geocodePlace } from "@/lib/maps";
-import { censusGeocode } from "@/lib/hvac/publicGeo";
-import { sendPlan } from "@/lib/servicePlanBook";
+import { activatePlan, markVisitDone, sendPlan } from "@/lib/servicePlanBook";
+import { DAY_MS, dayStops, jobPlace, lawnPlans, localDay, placeLawnPlan, pointOf, retimeDay, shopAt, tzOf } from "@/lib/lawn/routeServer";
+import { locationIndex } from "@/lib/estimate/location-index";
+import { stateFromAddress } from "@/lib/pricing/salesTax";
+import { lawnConvertSchema, openLawnProposal, rewriteLawnProposal, writeLawnProposal, type LawnLinked } from "@/lib/lawn/proposalWrite";
 
 type Gate = { ok: true; organizationId: string; userId: string; role: string } | { ok: false; error: string };
 
 async function gate(): Promise<Gate> {
   try {
     const ctx = await requireOrg();
-    if (isLimitedRole(ctx.role)) return { ok: false, error: "The lawn estimator isn't open to this role." };
-    if (!(await canUseLawnEstimator(ctx.user))) return { ok: false, error: "The lawn estimator is in preview for admins." };
+    if (isLimitedRole(ctx.role)) return { ok: false, error: "Yard and Lawn Works isn't open to this role." };
+    // On sale since 2026-11-20: the tool on a new plan, a Classic shop's add-on, or a preview account (lib/lawn/access).
+    if (!(await lawnOpenFor(ctx.user, ctx.organizationId))) return { ok: false, error: "Yard and Lawn Works isn't on your plan. Add it on the Subscription page." };
     return { ok: true, organizationId: ctx.organizationId, userId: ctx.user.id, role: String(ctx.role) };
   } catch {
-    return { ok: false, error: "Sign in again to use the lawn estimator." };
+    return { ok: false, error: "Sign in again to use Yard and Lawn Works." };
   }
 }
 
@@ -228,104 +234,102 @@ export async function findLawnClients(q: string): Promise<{ ok: true; clients: L
   }
 }
 
+/** A client of this company by id — the estimator opened from My clients. */
+export async function lawnClientById(id: string): Promise<{ ok: true; client: LawnClient } | { ok: false; error: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  const c = await db.client.findFirst({ where: { id: String(id).slice(0, 64), organizationId: g.organizationId, deletedAt: null }, select: { id: true, name: true, email: true, phone: true, address: true, city: true, state: true, zip: true } }).catch(() => null);
+  if (!c) return { ok: false, error: "That client was not found." };
+  return { ok: true, client: { id: c.id, name: c.name, email: c.email, phone: c.phone, address: [c.address, c.city, [c.state, c.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ") || null } };
+}
+
+/** THE QUICK ESTIMATE'S PLACE (2026-11-17 — owner: "instead of looking into the address … just add like a manual simple
+ *  estimate"): the state (for the season and the sales tax) and the city's price index from the address typed — or,
+ *  with none, from the company's own address. No aerial photo, no lot: one line of text. `at` is the point, when
+ *  the address is looked up, for the route days. */
+export async function lawnQuickWhere(input: { address?: string | null; locate?: boolean }): Promise<{ ok: true; address: string; state: string | null; factor: number; placeName: string; at: { lat: number; lng: number } | null; own: boolean } | { ok: false; error: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const typed = String(input.address ?? "").trim().slice(0, 300);
+    const org = typed ? null : await db.organization.findUnique({ where: { id: g.organizationId }, select: { address: true } });
+    const text = typed || org?.address?.trim() || "";
+    const loc = locationIndex(text);
+    const at = typed && input.locate ? await pointOf(typed) : null;
+    return { ok: true, address: typed, state: stateFromAddress(text) ?? null, factor: loc.factor, placeName: loc.place ?? "", at, own: !typed };
+  } catch (err) {
+    logServerError("lawn-quick-where", err, { kind: "action", organizationId: g.organizationId });
+    return { ok: false, error: "That address couldn't be read." };
+  }
+}
+
 /* ── The proposal ────────────────────────────────────────────────────────────────────────────────────────────── */
 
-const lineSchema = z.object({
-  key: z.string().max(40),
-  name: z.string().trim().min(1).max(200),
-  description: z.string().max(1500).default(""),
-  quantity: z.number().min(0).max(1_000_000),
-  unit: z.enum(["visit", "application", "sqft", "cu yd", "ea", "ln ft", "lot", "push"]),
-  unitPrice: z.number().min(0).max(10_000_000),
-  labor: z.number().min(0).max(1),
-  taxClass: z.enum(["service", "install"]),
-});
-const convertSchema = z.object({
-  title: z.string().trim().min(1).max(160),
-  clientId: z.string().max(64).nullable().optional(),
-  address: z.string().max(300).nullable().optional(),
-  state: z.string().max(4).nullable().optional(),
-  scope: z.string().max(6000).default(""),
-  lines: z.array(lineSchema).min(1).max(60),
-  draftId: z.string().max(64).nullable().optional(),
-  site: z.unknown().optional(),
-  measures: z.unknown().optional(),
-});
+// The line and convert schemas and the proposal itself live in lib/lawn/proposalWrite (2026-11-05), shared with the AI Operator.
 
-const UNIT_TYPE: Record<z.infer<typeof lineSchema>["unit"], string> = { visit: "UNIT", application: "UNIT", "cu yd": "UNIT", ea: "UNIT", push: "UNIT", sqft: "SQFT", "ln ft": "LINEAR_FT", lot: "LUMP_SUM" };
-const UNIT_WORD: Record<z.infer<typeof lineSchema>["unit"], string> = { visit: "per visit", application: "per application", "cu yd": "per cubic yard", ea: "each", push: "per snowfall", sqft: "per sq ft", "ln ft": "per linear ft", lot: "" };
-const LAWN_SITE_EVENT = "LAWN_SITE";
-
-export async function convertLawnToProposal(raw: unknown): Promise<{ ok: true; id: string } | { ok: false; error: string; code?: string }> {
+export async function convertLawnToProposal(raw: unknown): Promise<{ ok: true; id: string; ref: string } | { ok: false; error: string; code?: string }> {
   const g = await gate();
   if (!g.ok) return g;
   const quota = await checkPlanLimit(g.organizationId, "proposalsCreated");
   if (!quota.allowed) return { ok: false, code: "PLAN_LIMIT_REACHED", error: PLAN_LIMIT_MESSAGE };
-  const parsed = convertSchema.safeParse(raw);
+  const parsed = lawnConvertSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, error: `The estimate didn't validate — ${parsed.error.issues[0]?.path.join(".") ?? ""} ${parsed.error.issues[0]?.message ?? ""}`.trim() };
   const data = parsed.data;
   try {
-    const named = data.clientId ? ((await db.client.findFirst({ where: { id: data.clientId, organizationId: g.organizationId, deletedAt: null }, select: { id: true } }))?.id ?? null) : null;
+    // Started from a project, a client's page or a lead, the picker recorded where this estimate files (lib/filingContext).
     const filing = await readFilingContext(g.organizationId);
-    const clientId = named ?? (await filedClientId(g.organizationId, g.role, filing));
-    const projectId = filing?.projectId ?? null;
-    const text = leadProposalText(filing?.lead ?? null, data.scope);
-    const round2 = (n: number) => Math.round(n * 100) / 100;
-    // The estimator's prices are selling prices: the proposal is the ticket, no markup on top.
-    const lines = data.lines.map((l, i) => {
-      const unitPrice = round2(l.unitPrice);
-      const laborCost = round2(unitPrice * l.labor);
-      const word = UNIT_WORD[l.unit];
-      return { name: word ? `${l.name} (${word})` : l.name, description: l.description || null, measurementType: UNIT_TYPE[l.unit], quantity: l.quantity, unitPrice, materialCost: round2(unitPrice - laborCost), laborCost, total: round2(l.quantity * unitPrice), position: i };
-    });
-    const subtotal = round2(lines.reduce((a, l) => a + l.total, 0));
-    const address = data.address?.trim() || null;
-    // Sales tax only on what the state taxes (lawn care, installation, or neither — lib/lawn/tax).
-    const org = await db.organization.findUnique({ where: { id: g.organizationId }, select: { defaultTaxRate: true } });
-    const rate = stateTaxRate(data.state ?? null) ?? org?.defaultTaxRate ?? 0;
-    const taxable = data.lines.reduce((s, l, i) => s + (lawnTaxed(data.state ?? null, l.taxClass) ? lines[i].total : 0), 0);
-    const taxTotal = round2(taxable * rate);
-    const taxRate = subtotal > 0 ? Math.round((taxTotal / subtotal) * 1e6) / 1e6 : 0;
-    const proposal = await db.proposal.create({
-      data: {
-        trade: "lawn",
-        publicId: randomUUID(),
-        organizationId: g.organizationId,
-        ownerId: g.userId,
-        clientId,
-        projectId,
-        title: data.title,
-        scopeOfWork: text.scopeOfWork,
-        description: text.overview,
-        address,
-        status: ProposalStatus.DRAFT,
-        subtotal,
-        taxRate,
-        taxTotal,
-        total: round2(subtotal + taxTotal),
-        materialMarkupPct: 0,
-        laborMarkupPct: 0,
-        validUntil: new Date(Date.now() + 1000 * 60 * 60 * 24 * 30),
-        lineItems: { create: lines },
-        installments: { create: [{ label: "Season agreement", amount: 100, isPercent: true, position: 0 }] },
-      },
-    });
-    await applyMemberDiscount(proposal.id).catch(() => {});
-    // The yard rides along: the lot, the photo it was read from, the classes as left — to open it again.
-    try {
-      const meta = JSON.stringify({ v: 1, draftId: data.draftId ?? null, site: data.site ?? null, measures: data.measures ?? null });
-      if (meta.length < 900_000) await db.activityEvent.create({ data: { organizationId: g.organizationId, actorId: g.userId, proposalId: proposal.id, kind: LAWN_SITE_EVENT, summary: `Measured in the lawn estimator — ${address ?? data.title}`, meta } });
-    } catch {
-      /* the yard never blocks the proposal */
-    }
-    await logActivity({ organizationId: g.organizationId, actorId: g.userId, kind: TRAIL_KINDS.ESTIMATE, proposalId: proposal.id, summary: `Priced a lawn — ${address ?? data.title}, $${Math.round(subtotal).toLocaleString("en-US")}`, meta: { trade: "lawn", amount: Math.round(subtotal) } });
+    const id = await writeLawnProposal({ organizationId: g.organizationId, userId: g.userId, role: g.role }, data, filing);
     if (filing) await clearFilingContext();
-    if (projectId) revalidatePath(`/dashboard/projects/${projectId}`);
-    revalidatePath("/dashboard/proposals");
-    return { ok: true, id: proposal.id };
+    const made = await db.proposal.findUnique({ where: { id }, select: { publicId: true } }).catch(() => null);
+    return { ok: true, id, ref: made ? `PRO-${made.publicId.slice(-4).toUpperCase()}` : "" };
   } catch (err) {
     logServerError("lawn-convert", err, { kind: "action", organizationId: g.organizationId });
     return { ok: false, error: "The proposal could not be saved. Try again in a moment." };
+  }
+}
+
+/** A lawn proposal opened again in the estimator (2026-11-17 — owner: "when the proposal is already converted … give
+ *  me the option to edit — to come back with the map and options to add like clearing or gutter"): the yard kept
+ *  with it and what the estimator had picked. */
+export type LawnFromProposal = { ok: true; linked: LawnLinked; site: LawnSite | null; manual: unknown; options: ServiceOptions; picked: string[] | null; client: LawnClient | null };
+
+export async function loadLawnFromProposal(proposalId: string): Promise<LawnFromProposal | { ok: false; error: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const o = await openLawnProposal(g.organizationId, String(proposalId).slice(0, 64));
+    if (!o) return { ok: false, error: "That proposal was not found." };
+    const plan = (o.plan && typeof o.plan === "object" ? o.plan : {}) as Record<string, unknown>;
+    const s = o.site as LawnSite | null;
+    const site = s && typeof s === "object" && s.v === 1 && typeof s.labels === "string" && !!s.grid && Array.isArray(s.lot?.ring) ? { ...s, shapes: cleanShapes(s.shapes) } : null;
+    const manual = plan.manual && typeof plan.manual === "object" ? plan.manual : null;
+    if (!site && !manual) return { ok: false, error: "This proposal has no yard kept with it — it was made outside the estimator. Measure the address again." };
+    const options = cleanOptions(plan.options);
+    if (o.jobType) options.jobType = o.jobType;
+    const picked = Array.isArray(plan.picked) ? plan.picked.filter((x): x is string => typeof x === "string" && x.length < 40).slice(0, 30) : null;
+    const c = o.linked.clientId ? await db.client.findFirst({ where: { id: o.linked.clientId, organizationId: g.organizationId, deletedAt: null }, select: { id: true, name: true, email: true, phone: true, address: true } }).catch(() => null) : null;
+    return { ok: true, linked: o.linked, site, manual, options, picked, client: c };
+  } catch (err) {
+    logServerError("lawn-from-proposal", err, { kind: "action", organizationId: g.organizationId });
+    return { ok: false, error: "The proposal could not be opened right now." };
+  }
+}
+
+/** The estimator's lines put on THAT proposal again: its own lines replaced, lines added in the builder kept, a
+ *  signed or paid one refused (lib/lawn/proposalWrite rewriteLawnProposal). */
+export async function updateLawnProposal(raw: unknown): Promise<{ ok: true; id: string; ref: string; kept: number; seen: boolean } | { ok: false; error: string; code?: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  const id = raw && typeof raw === "object" ? String((raw as { proposalId?: unknown }).proposalId ?? "").slice(0, 64) : "";
+  const parsed = lawnConvertSchema.safeParse(raw);
+  if (!id || !parsed.success) return { ok: false, error: "The estimate didn't validate — check the lines." };
+  try {
+    const r = await rewriteLawnProposal({ organizationId: g.organizationId, userId: g.userId }, id, parsed.data);
+    if (!r.ok) return { ok: false, error: r.error, code: r.code };
+    return { ok: true, id: r.id, ref: r.ref, kept: r.kept, seen: r.seen };
+  } catch (err) {
+    logServerError("lawn-update", err, { kind: "action", organizationId: g.organizationId });
+    return { ok: false, error: "The proposal could not be updated. Try again in a moment." };
   }
 }
 
@@ -348,11 +352,13 @@ const planSchema = z.object({
   visits: z.array(visitSchema).min(1).max(120),
   benefits: z.array(z.string().max(200)).max(20).default([]),
   send: z.boolean().default(false),
+  /** The client already said yes: the plan starts now — no email to accept (2026-11-17). */
+  start: z.boolean().default(false),
   place: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).nullable().optional(),
 });
 
 /** The season → a service plan: monthly billing at a twelfth of the season, every visit booked when it starts. */
-export async function createLawnPlan(raw: unknown): Promise<{ ok: true; planId: string; sent: boolean; emailed: boolean; acceptHref: string | null } | { ok: false; error: string }> {
+export async function createLawnPlan(raw: unknown): Promise<{ ok: true; planId: string; sent: boolean; emailed: boolean; acceptHref: string | null; started: boolean; visits: number; weekday: number | null; why: "near" | "light" | "first" | null; near: number } | { ok: false; error: string }> {
   const g = await gate();
   if (!g.ok) return g;
   const parsed = planSchema.safeParse(raw);
@@ -380,8 +386,17 @@ export async function createLawnPlan(raw: unknown): Promise<{ ok: true; planId: 
         propertyAddress: d.address?.trim() || null,
       },
     });
-    await writeLawnSchedule(plan.id, toSchedule(d.visits as PlanVisit[], d.place ? { lat: d.place.lat, lng: d.place.lng, address: d.address?.trim() || null } : null));
+    // Where the yard is, for the route days: the map's own point, else (a quick estimate) the address looked up.
+    const at = d.place ?? (await pointOf(d.address));
+    await writeLawnSchedule(plan.id, toSchedule(d.visits as PlanVisit[], at ? { lat: at.lat, lng: at.lng, address: d.address?.trim() || null } : null));
     await logActivity({ organizationId: g.organizationId, actorId: g.userId, kind: TRAIL_KINDS.ESTIMATE, summary: `Put ${client.name} on a lawn plan — ${d.visits.length} visits, $${Math.round(d.monthly).toLocaleString("en-US")} a month`, meta: { trade: "lawn", planId: plan.id } }).catch(() => {});
+    if (d.start) {
+      const r = await activatePlan(plan.id, { acceptedName: "Agreed with the crew", actorId: g.userId });
+      const placed = r.ok ? await placeLawnPlan(plan.id).catch(() => null) : null;
+      revalidatePath("/dashboard/service-plans");
+      revalidatePath("/dashboard/calendar");
+      return { ok: true, planId: plan.id, sent: false, emailed: false, acceptHref: null, started: r.ok, visits: r.visits, weekday: placed?.weekday ?? null, why: placed?.why ?? null, near: placed?.near ?? 0 };
+    }
     let sent = false;
     let emailed = false;
     let acceptHref: string | null = null;
@@ -392,84 +407,298 @@ export async function createLawnPlan(raw: unknown): Promise<{ ok: true; planId: 
       acceptHref = r.href || null;
     }
     revalidatePath("/dashboard/service-plans");
-    return { ok: true, planId: plan.id, sent, emailed, acceptHref };
+    return { ok: true, planId: plan.id, sent, emailed, acceptHref, started: false, visits: 0, weekday: null, why: null, near: 0 };
   } catch (err) {
     logServerError("lawn-plan", err, { kind: "action", organizationId: g.organizationId });
     return { ok: false, error: "The plan could not be saved. Try again in a moment." };
   }
 }
 
-/* ── Route days ──────────────────────────────────────────────────────────────────────────────────────────────── */
+/* ── My clients ──────────────────────────────────────────────────────────────────────────────────────────────── */
 
-const DAY_MS = 86400000;
-const localDay = (d: Date, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+// THE LAWN CLIENTS (2026-11-17 — owner: "fully adjustable client base, how many clients they have … make verbiage very
+// understandable which client is active and paying"). Each lawn plan is one client in one plain state:
+//   paying  — the plan is running and nothing is past due;
+//   late    — the plan is running and a bill is past its due date;
+//   waiting — sent, the client hasn't said yes;
+//   unsent  — made, never sent;
+//   stopped — canceled or run out.
+// And the one-time jobs: the lawn estimates (proposals), by where they stand.
+export type LawnClientRow = {
+  planId: string;
+  clientId: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  state: LawnClientState;
+  /** Dollars a month. */
+  monthly: number;
+  /** Bills sent and not paid: their sum, how many, the oldest one (to mark paid) and when it was due. */
+  owed: number;
+  /** Of that, what is past its due date. */
+  lateOwed: number;
+  owedCount: number;
+  oldestInvoiceId: string | null;
+  oldestDue: string | null;
+  nextBill: string | null;
+  nextVisit: { label: string; at: string } | null;
+  visitsDone: number;
+  visitsTotal: number;
+  sentAt: string | null;
+  startedAt: string | null;
+  stoppedAt: string | null;
+  /** The page where the client says yes (a plan that is waiting or unsent). */
+  acceptHref: string | null;
+};
+export type LawnJobState = "unsent" | "sent" | "seen" | "won" | "done" | "paid" | "lost";
+export type LawnJobRow = { id: string; title: string; client: string | null; address: string | null; total: number; state: LawnJobState; at: string };
+/** A client of the company with no lawn plan yet (2026-11-17 — owner: "it says 0 when I have clients"). */
+export type LawnOtherRow = { clientId: string; name: string; phone: string | null; email: string | null; address: string | null };
+export type LawnBoard = {
+  clients: LawnClientRow[];
+  /** The rest of the company's clients — no lawn plan yet — the 300 touched last. */
+  others: LawnOtherRow[];
+  jobs: LawnJobRow[];
+  /** `owed` is what is past due; `billed` is what was billed and isn't due yet. */
+  stats: { /** Every client of the company. */ total: number; /** Those with no lawn plan. */ noPlan: number; paying: number; monthly: number; late: number; owed: number; billed: number; waiting: number; unsent: number; stopped: number; jobsOpen: number; jobsWon: number };
+  timeZone: string;
+};
 
-/** Where the crew starts: the shop's address, geocoded once and kept. */
-async function shopAt(organizationId: string): Promise<{ lat: number; lng: number } | null> {
-  const key = `lawnshop:${organizationId}`;
-  const row = await db.syncState.findUnique({ where: { key }, select: { cursor: true } }).catch(() => null);
-  if (row) {
-    try {
-      const p = JSON.parse(row.cursor) as { lat?: number; lng?: number; address?: string };
-      if (Number.isFinite(p.lat) && Number.isFinite(p.lng)) return { lat: p.lat!, lng: p.lng! };
-    } catch {
-      /* look it up again */
+const JOB_STATE: Record<string, LawnJobState> = { DRAFT: "unsent", SENT: "sent", VIEWED: "seen", ACCEPTED: "won", COMPLETED: "done", PAID: "paid", DECLINED: "lost", EXPIRED: "lost" };
+
+export async function loadLawnBoard(): Promise<{ ok: true; board: LawnBoard } | { ok: false; error: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const now = new Date();
+    const [org, plans, proposals] = await Promise.all([
+      db.organization.findUnique({ where: { id: g.organizationId }, select: { timezone: true } }),
+      db.servicePlan.findMany({
+        where: { organizationId: g.organizationId, trade: "lawn" },
+        orderBy: { createdAt: "desc" },
+        take: 400,
+        select: {
+          id: true, status: true, priceCents: true, billing: true, propertyAddress: true, acceptToken: true, sentAt: true, startsAt: true, canceledAt: true, endsAt: true, nextBillingAt: true,
+          client: { select: { id: true, name: true, phone: true, email: true } },
+          invoices: { where: { status: "PENDING" }, orderBy: { dueDate: "asc" }, select: { id: true, amount: true, dueDate: true } },
+          visits: { select: { status: true, label: true, dueAt: true, appointment: { select: { startsAt: true } } } },
+        },
+      }),
+      db.proposal.findMany({ where: { organizationId: g.organizationId, trade: "lawn", status: { not: "ARCHIVED" } }, orderBy: { updatedAt: "desc" }, take: 80, select: { id: true, title: true, address: true, total: true, status: true, updatedAt: true, client: { select: { name: true } } } }),
+    ]);
+    const clients: LawnClientRow[] = [];
+    for (const p of plans) {
+      const state = lawnClientState(p.status, p.invoices.map((i) => i.dueDate), now);
+      const ahead = p.visits.filter((v) => v.status === "SCHEDULED" && (v.appointment?.startsAt ?? v.dueAt).getTime() >= now.getTime() - 86400000).sort((a, b) => (a.appointment?.startsAt ?? a.dueAt).getTime() - (b.appointment?.startsAt ?? b.dueAt).getTime())[0];
+      clients.push({
+        planId: p.id,
+        clientId: p.client.id,
+        name: p.client.name,
+        phone: p.client.phone,
+        email: p.client.email,
+        address: p.propertyAddress,
+        state,
+        monthly: Math.round(p.billing === "YEARLY" ? p.priceCents / 12 : p.priceCents) / 100,
+        owed: Math.round(p.invoices.reduce((a, i) => a + i.amount, 0) * 100) / 100,
+        lateOwed: Math.round(p.invoices.reduce((a, i) => a + (i.dueDate && i.dueDate.getTime() < now.getTime() ? i.amount : 0), 0) * 100) / 100,
+        owedCount: p.invoices.length,
+        oldestInvoiceId: p.invoices[0]?.id ?? null,
+        oldestDue: p.invoices[0]?.dueDate?.toISOString() ?? null,
+        nextBill: state === "paying" || state === "late" ? (p.nextBillingAt?.toISOString() ?? null) : null,
+        nextVisit: ahead && (state === "paying" || state === "late") ? { label: ahead.label, at: (ahead.appointment?.startsAt ?? ahead.dueAt).toISOString() } : null,
+        visitsDone: p.visits.filter((v) => v.status === "DONE").length,
+        visitsTotal: p.visits.filter((v) => v.status !== "SKIPPED").length,
+        sentAt: p.sentAt?.toISOString() ?? null,
+        startedAt: p.startsAt?.toISOString() ?? null,
+        stoppedAt: (p.canceledAt ?? (p.status === "EXPIRED" ? p.endsAt : null))?.toISOString() ?? null,
+        acceptHref: state === "waiting" || state === "unsent" ? `/plan/${p.acceptToken}` : null,
+      });
     }
+    const order: Record<LawnClientState, number> = { late: 0, paying: 1, waiting: 2, unsent: 3, stopped: 4 };
+    clients.sort((a, b) => order[a.state] - order[b.state] || a.name.localeCompare(b.name));
+    const jobs: LawnJobRow[] = proposals.map((p) => ({ id: p.id, title: p.title, client: p.client?.name ?? null, address: p.address, total: p.total, state: JOB_STATE[p.status] ?? "unsent", at: p.updatedAt.toISOString() }));
+    const running = clients.filter((c) => c.state === "paying" || c.state === "late");
+    const onPlan = [...new Set(clients.map((c) => c.clientId))];
+    const [rest, total] = await Promise.all([
+      db.client.findMany({ where: { organizationId: g.organizationId, deletedAt: null, id: { notIn: onPlan } }, orderBy: { updatedAt: "desc" }, take: 300, select: { id: true, name: true, phone: true, email: true, address: true, city: true, state: true } }),
+      db.client.count({ where: { organizationId: g.organizationId, deletedAt: null } }),
+    ]);
+    const others: LawnOtherRow[] = rest.map((c) => ({ clientId: c.id, name: c.name, phone: c.phone, email: c.email, address: [c.address, c.city, c.state].filter(Boolean).join(", ") || null }));
+    return {
+      ok: true,
+      board: {
+        clients,
+        others,
+        jobs,
+        stats: {
+          total,
+          noPlan: Math.max(0, total - onPlan.length),
+          paying: running.length,
+          monthly: Math.round(running.reduce((a, c) => a + c.monthly, 0) * 100) / 100,
+          late: clients.filter((c) => c.state === "late").length,
+          owed: Math.round(running.reduce((a, c) => a + c.lateOwed, 0) * 100) / 100,
+          billed: Math.round(running.reduce((a, c) => a + c.owed - c.lateOwed, 0) * 100) / 100,
+          waiting: clients.filter((c) => c.state === "waiting").length,
+          unsent: clients.filter((c) => c.state === "unsent").length,
+          stopped: clients.filter((c) => c.state === "stopped").length,
+          jobsOpen: jobs.filter((j) => j.state === "unsent" || j.state === "sent" || j.state === "seen").length,
+          jobsWon: jobs.filter((j) => j.state === "won" || j.state === "done" || j.state === "paid").length,
+        },
+        timeZone: org?.timezone || "America/New_York",
+      },
+    };
+  } catch (err) {
+    logServerError("lawn-board", err, { kind: "action", organizationId: g.organizationId });
+    return { ok: false, error: "Your lawn clients couldn't be listed right now." };
   }
-  const org = await db.organization.findUnique({ where: { id: organizationId }, select: { address: true } });
-  const a = org?.address?.trim();
-  if (!a) return null;
-  const g = (await geocodePlace(a).catch(() => null)) ?? (await censusGeocode(a).catch(() => null));
-  if (!g) return null;
-  await db.syncState.upsert({ where: { key }, create: { key, cursor: JSON.stringify({ lat: g.lat, lng: g.lng, address: a }) }, update: { cursor: JSON.stringify({ lat: g.lat, lng: g.lng, address: a }) } }).catch(() => {});
-  return { lat: g.lat, lng: g.lng };
 }
 
-export type RouteStop = { visitId: string; appointmentId: string; client: string; phone: string | null; address: string | null; label: string; minutes: number; startsAt: string; driveFromPrev: number; located: boolean };
+/** A lawn client's monthly price, changed on their row ("fully adjustable client base"): the plan's price from the next
+ *  bill on — bills already sent keep their amount; a plan not yet accepted is accepted at the new price. */
+export async function setLawnPlanPrice(input: { planId: string; monthly: number }): Promise<{ ok: true; monthly: number } | { ok: false; error: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  const monthly = Math.round(Number(input.monthly) * 100) / 100;
+  if (!Number.isFinite(monthly) || monthly <= 0 || monthly > 100_000) return { ok: false, error: "Type the new price a month, in dollars." };
+  try {
+    const plan = await db.servicePlan.findFirst({ where: { id: String(input.planId), organizationId: g.organizationId, trade: "lawn" }, select: { id: true, status: true, billing: true, priceCents: true, clientId: true, client: { select: { name: true } } } });
+    if (!plan) return { ok: false, error: "That plan was not found." };
+    if (plan.status === "CANCELED" || plan.status === "EXPIRED") return { ok: false, error: "That plan is stopped — start a new one from the estimator." };
+    const priceCents = Math.round(monthly * 100) * (plan.billing === "YEARLY" ? 12 : 1);
+    await db.servicePlan.update({ where: { id: plan.id }, data: { priceCents } });
+    const was = Math.round(plan.billing === "YEARLY" ? plan.priceCents / 12 : plan.priceCents) / 100;
+    await logActivity({ organizationId: g.organizationId, actorId: g.userId, kind: TRAIL_KINDS.ESTIMATE, clientId: plan.clientId, summary: `Changed ${plan.client.name}'s lawn plan from $${was.toLocaleString("en-US")} to $${monthly.toLocaleString("en-US")} a month`, meta: { trade: "lawn", planId: plan.id } }).catch(() => {});
+    revalidatePath("/dashboard/service-plans");
+    return { ok: true, monthly };
+  } catch (err) {
+    logServerError("lawn-plan-price", err, { kind: "action", organizationId: g.organizationId });
+    return { ok: false, error: "The price could not be changed right now." };
+  }
+}
+
+/** The numbers on the estimator's tabs: clients on a running plan, and those who haven't answered. */
+export async function lawnTabCounts(): Promise<{ ok: true; clients: number; paying: number; waiting: number; monthly: number } | { ok: false; error: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const rows = await db.servicePlan.findMany({ where: { organizationId: g.organizationId, trade: "lawn", status: { in: ["ACTIVE", "SENT"] } }, select: { status: true, priceCents: true, billing: true }, take: 1000 });
+    const active = rows.filter((r) => r.status === "ACTIVE");
+    const clients = await db.client.count({ where: { organizationId: g.organizationId, deletedAt: null } });
+    return { ok: true, clients, paying: active.length, waiting: rows.length - active.length, monthly: Math.round(active.reduce((a, r) => a + (r.billing === "YEARLY" ? r.priceCents / 12 : r.priceCents), 0)) / 100 };
+  } catch {
+    return { ok: true, clients: 0, paying: 0, waiting: 0, monthly: 0 };
+  }
+}
+
+/* ── The schedule ────────────────────────────────────────────────────────────────────────────────────────────── */
+
+// THE SCHEDULE (route days 2026-10-18; made plain and smart 2026-11-17 — owner: "how is this work? The scheduling. Make
+// it more understandable … make smart scheduling"). A week of lawn stops, day by day in driving order: the running
+// plans' visits AND the one-time jobs put on a day. Beside the week: what is coming after it, who is not on the
+// schedule yet (plans waiting for a yes, estimates with no day), and what each stop can do — done, another day.
+// A plan that starts is given its mowing weekday by where the yard is (lib/lawn/routeServer placeLawnPlan).
+export type RouteStop = {
+  appointmentId: string;
+  /** The plan's visit; null for a one-time job. */
+  visitId: string | null;
+  kind: "visit" | "job";
+  proposalId: string | null;
+  client: string;
+  phone: string | null;
+  address: string | null;
+  label: string;
+  minutes: number;
+  startsAt: string;
+  driveFromPrev: number;
+  located: boolean;
+};
 export type RouteDay = { date: string; stops: RouteStop[]; driveMinutes: number; crewMinutes: number };
+export type RouteWaiting = { planId: string; client: string; monthly: number; state: "waiting" | "unsent" };
+export type RouteJob = { proposalId: string; client: string | null; title: string; address: string | null; total: number; won: boolean };
+export type RouteComing = { date: string; client: string; label: string };
+export type RouteWeekData = {
+  days: RouteDay[];
+  plans: number;
+  unlocated: number;
+  shop: boolean;
+  timeZone: string;
+  /** The day of the next lawn stop from now (YYYY-MM-DD in the company's zone), for a week with nothing in it. */
+  next: string | null;
+  /** The stops after the week shown. */
+  coming: RouteComing[];
+  /** Not on the schedule yet: plans the client hasn't said yes to, and estimates with no day. */
+  waiting: RouteWaiting[];
+  jobs: RouteJob[];
+};
 
-async function lawnPlans(organizationId: string) {
-  const plans = await db.servicePlan.findMany({ where: { organizationId, trade: "lawn", status: "ACTIVE" }, select: { id: true, name: true, propertyAddress: true, client: { select: { name: true, phone: true } } } });
-  const places = new Map<string, { lat: number; lng: number } | null>();
-  for (const p of plans) places.set(p.id, (await readLawnSchedule(p.id))?.place ?? null);
-  return { plans, places };
-}
-
-/** The week's lawn visits, day by day, each day in driving order from the shop. */
-export async function loadRouteWeek(input: { weekStart: string }): Promise<{ ok: true; days: RouteDay[]; plans: number; unlocated: number; shop: boolean; timeZone: string } | { ok: false; error: string }> {
+/** The week's lawn stops, day by day, each day in driving order from the shop. */
+export async function loadRouteWeek(input: { weekStart: string }): Promise<({ ok: true } & RouteWeekData) | { ok: false; error: string }> {
   const g = await gate();
   if (!g.ok) return g;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.weekStart)) return { ok: false, error: "That week couldn't be read." };
   try {
-    const org = await db.organization.findUnique({ where: { id: g.organizationId }, select: { timezone: true } });
-    const tz = org?.timezone || "America/New_York";
+    const tz = await tzOf(g.organizationId);
     const from = atLocalHour(new Date(`${input.weekStart}T00:00:00Z`), 0, tz);
     const to = new Date(from.getTime() + 7 * DAY_MS);
+    const now = new Date();
     const { plans, places } = await lawnPlans(g.organizationId);
     const byPlan = new Map(plans.map((p) => [p.id, p]));
-    const visits = plans.length
-      ? await db.servicePlanVisit.findMany({ where: { planId: { in: plans.map((p) => p.id) }, status: "SCHEDULED", appointment: { startsAt: { gte: from, lt: to }, status: { not: "CANCELED" } } }, select: { id: true, planId: true, label: true, appointment: { select: { id: true, startsAt: true, endsAt: true } } } })
-      : [];
-    const shop = await shopAt(g.organizationId);
-    const groups = new Map<string, typeof visits>();
+    const [{ visits, jobs }, shop, comingRows, waitingRows, openJobs] = await Promise.all([
+      dayStops(g.organizationId, from, to),
+      shopAt(g.organizationId),
+      plans.length
+        ? db.servicePlanVisit.findMany({
+            where: { planId: { in: plans.map((p) => p.id) }, status: "SCHEDULED", appointment: { startsAt: { gte: now }, status: { not: "CANCELED" } } },
+            orderBy: { dueAt: "asc" },
+            take: 60,
+            select: { planId: true, label: true, appointment: { select: { startsAt: true } } },
+          })
+        : Promise.resolve([]),
+      db.servicePlan.findMany({ where: { organizationId: g.organizationId, trade: "lawn", status: { in: ["SENT", "DRAFT"] } }, orderBy: { createdAt: "desc" }, take: 30, select: { id: true, status: true, priceCents: true, billing: true, client: { select: { name: true } } } }),
+      db.proposal.findMany({
+        where: { organizationId: g.organizationId, trade: "lawn", status: { in: ["SENT", "VIEWED", "ACCEPTED"] }, appointments: { none: { status: { in: ["SCHEDULED", "COMPLETED"] } } } },
+        orderBy: { updatedAt: "desc" },
+        take: 30,
+        select: { id: true, title: true, address: true, total: true, status: true, client: { select: { name: true } } },
+      }),
+    ]);
+    type Raw = { id: string; at: { lat: number; lng: number }; located: boolean; minutes: number; stop: Omit<RouteStop, "driveFromPrev" | "located"> };
+    const groups = new Map<string, Raw[]>();
+    const add = (day: string, r: Raw) => groups.set(day, [...(groups.get(day) ?? []), r]);
+    const mins = (a: { startsAt: Date; endsAt: Date }) => Math.round((a.endsAt.getTime() - a.startsAt.getTime()) / 60000);
     for (const v of visits) {
       if (!v.appointment) continue;
-      const k = localDay(v.appointment.startsAt, tz);
-      groups.set(k, [...(groups.get(k) ?? []), v]);
+      const p = byPlan.get(v.planId);
+      if (!p) continue;
+      const at = places.get(v.planId) ?? null;
+      add(localDay(v.appointment.startsAt, tz), {
+        id: v.id,
+        at: at ?? { lat: 0, lng: 0 },
+        located: !!at,
+        minutes: mins(v.appointment),
+        stop: { appointmentId: v.appointment.id, visitId: v.id, kind: "visit", proposalId: null, client: p.client.name, phone: p.client.phone, address: p.propertyAddress, label: v.label, minutes: mins(v.appointment), startsAt: v.appointment.startsAt.toISOString() },
+      });
+    }
+    for (const j of jobs) {
+      const at = j.proposal ? await jobPlace(j.proposal.id, j.proposal.address) : null;
+      add(localDay(j.startsAt, tz), {
+        id: j.id,
+        at: at ?? { lat: 0, lng: 0 },
+        located: !!at,
+        minutes: mins(j),
+        stop: { appointmentId: j.id, visitId: null, kind: "job", proposalId: j.proposal?.id ?? null, client: j.proposal?.client?.name ?? j.title, phone: j.proposal?.client?.phone ?? null, address: j.proposal?.address ?? null, label: j.proposal?.title ?? j.title, minutes: mins(j), startsAt: j.startsAt.toISOString() },
+      });
     }
     const days: RouteDay[] = [];
     for (let i = 0; i < 7; i++) {
       const date = localDay(new Date(from.getTime() + i * DAY_MS + 12 * 3600000), tz);
       const list = groups.get(date) ?? [];
-      const stops = list.map((v) => {
-        const p = byPlan.get(v.planId)!;
-        const at = places.get(v.planId) ?? null;
-        return { id: v.id, at: at ?? { lat: 0, lng: 0 }, located: !!at, minutes: Math.round((v.appointment!.endsAt.getTime() - v.appointment!.startsAt.getTime()) / 60000), v, p };
-      });
-      const located = stops.filter((s) => s.located);
-      const { order, driveMinutes: drive } = orderStops(shop, located);
-      const all = [...order, ...stops.filter((s) => !s.located)];
-      let prev = shop;
+      // A shop nowhere near the day's stops (a wrong address, a yard far from home) is not the day's start.
+      const base = nearStart(shop, list.filter((s) => s.located));
+      const { order, driveMinutes: drive } = orderStops(base, list.filter((s) => s.located));
+      const all = [...order, ...list.filter((s) => !s.located)];
+      let prev = base;
       days.push({
         date,
         driveMinutes: drive,
@@ -477,34 +706,139 @@ export async function loadRouteWeek(input: { weekStart: string }): Promise<{ ok:
         stops: all.map((s) => {
           const d = s.located && prev ? driveMinutes(prev, s.at) : 0;
           if (s.located) prev = s.at;
-          return { visitId: s.v.id, appointmentId: s.v.appointment!.id, client: s.p.client.name, phone: s.p.client.phone, address: s.p.propertyAddress, label: s.v.label, minutes: s.minutes, startsAt: s.v.appointment!.startsAt.toISOString(), driveFromPrev: d, located: s.located };
+          return { ...s.stop, driveFromPrev: d, located: s.located };
         }),
       });
     }
-    return { ok: true, days, plans: plans.length, unlocated: [...places.values()].filter((x) => !x).length, shop: !!shop, timeZone: tz };
+    const first = comingRows.find((v) => v.appointment);
+    return {
+      ok: true,
+      days,
+      plans: plans.length,
+      unlocated: [...places.values()].filter((x) => !x).length,
+      shop: !!shop,
+      timeZone: tz,
+      next: first?.appointment ? localDay(first.appointment.startsAt, tz) : null,
+      coming: comingRows
+        .filter((v) => v.appointment && v.appointment.startsAt.getTime() >= to.getTime())
+        .slice(0, 8)
+        .map((v) => ({ date: localDay(v.appointment!.startsAt, tz), client: byPlan.get(v.planId)?.client.name ?? "", label: v.label })),
+      waiting: waitingRows.map((p) => ({ planId: p.id, client: p.client.name, monthly: Math.round(p.billing === "YEARLY" ? p.priceCents / 12 : p.priceCents) / 100, state: p.status === "SENT" ? "waiting" : "unsent" })),
+      jobs: openJobs.map((p) => ({ proposalId: p.id, client: p.client?.name ?? null, title: p.title, address: p.address, total: p.total, won: p.status === "ACCEPTED" })),
+    };
   } catch (err) {
     logServerError("lawn-routes", err, { kind: "action", organizationId: g.organizationId });
-    return { ok: false, error: "The route days couldn't be read right now." };
+    return { ok: false, error: "The schedule couldn't be read right now." };
   }
 }
 
-/** Re-time one local day's lawn visits along their route: the first at `startHour`, each after the last plus the drive. */
-async function retimeDay(organizationId: string, date: string, tz: string, shop: { lat: number; lng: number } | null, places: Map<string, { lat: number; lng: number } | null>, startHour: number) {
-  const from = atLocalHour(new Date(`${date}T00:00:00Z`), 0, tz);
-  const to = new Date(from.getTime() + DAY_MS);
-  const visits = await db.servicePlanVisit.findMany({ where: { organizationId, status: "SCHEDULED", plan: { trade: "lawn", status: "ACTIVE" }, appointment: { startsAt: { gte: from, lt: to }, status: { not: "CANCELED" } } }, select: { id: true, planId: true, appointment: { select: { id: true, startsAt: true, endsAt: true } } } });
-  const stops = visits.filter((v) => v.appointment && places.get(v.planId)).map((v) => ({ id: v.id, at: places.get(v.planId)!, minutes: Math.round((v.appointment!.endsAt.getTime() - v.appointment!.startsAt.getTime()) / 60000), v }));
-  const { order } = orderStops(shop, stops);
-  let t = atLocalHour(new Date(`${date}T00:00:00Z`), startHour, tz).getTime();
-  let prev = shop;
-  for (const s of order) {
-    if (prev) t += driveMinutes(prev, s.at) * 60000;
-    prev = s.at;
-    const start = new Date(t);
-    const end = new Date(t + s.minutes * 60000);
-    await db.appointment.update({ where: { id: s.v.appointment!.id }, data: { startsAt: start, endsAt: end } });
-    await db.servicePlanVisit.update({ where: { id: s.v.id }, data: { dueAt: start } });
-    t = end.getTime();
+/** The client said yes (by phone, at the door): the plan starts today, its visits land on the calendar, and its
+ *  mowing day is picked by where the yard is. */
+export async function startLawnPlan(input: { planId: string }): Promise<{ ok: true; visits: number; weekday: number | null; why: "near" | "light" | "first" | null; near: number } | { ok: false; error: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const plan = await db.servicePlan.findFirst({ where: { id: String(input.planId), organizationId: g.organizationId, trade: "lawn" }, select: { id: true, status: true } });
+    if (!plan) return { ok: false, error: "That plan was not found." };
+    if (plan.status !== "DRAFT" && plan.status !== "SENT") return { ok: false, error: "That plan is already running or stopped." };
+    const r = await activatePlan(plan.id, { acceptedName: "Agreed with the crew", actorId: g.userId });
+    if (!r.ok) return { ok: false, error: "The plan could not be started." };
+    const placed = await placeLawnPlan(plan.id).catch(() => null);
+    revalidatePath("/dashboard/calendar");
+    revalidatePath("/dashboard/service-plans");
+    return { ok: true, visits: r.visits, weekday: placed?.weekday ?? null, why: placed?.why ?? null, near: placed?.near ?? 0 };
+  } catch (err) {
+    logServerError("lawn-plan-start", err, { kind: "action", organizationId: g.organizationId });
+    return { ok: false, error: "The plan could not be started right now." };
+  }
+}
+
+const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+/** A one-time job (a lawn estimate) put on a day: an appointment for it, as long as its price says the crew is there,
+ *  in the day's driving order. Put on a day again, it moves. */
+export async function scheduleLawnJob(input: { proposalId: string; date: string }): Promise<{ ok: true; date: string; minutes: number } | { ok: false; error: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  if (!dateSchema.safeParse(input.date).success) return { ok: false, error: "Pick the day." };
+  try {
+    const p = await db.proposal.findFirst({ where: { id: String(input.proposalId), organizationId: g.organizationId, trade: "lawn" }, select: { id: true, title: true, address: true, total: true, client: { select: { name: true } }, appointments: { where: { status: "SCHEDULED" }, select: { id: true, startsAt: true } } } });
+    if (!p) return { ok: false, error: "That estimate was not found." };
+    const tz = await tzOf(g.organizationId);
+    const row = await db.syncState.findUnique({ where: { key: settingsKey(g.organizationId) }, select: { cursor: true } }).catch(() => null);
+    let rates = DEFAULT_LAWN_SETTINGS;
+    try {
+      if (row) rates = cleanLawnSettings(JSON.parse(row.cursor));
+    } catch {
+      /* the defaults */
+    }
+    // The crew is there as long as the price pays for: the total over the crew's hour, to the five minutes.
+    const minutes = Math.max(30, Math.min(480, Math.round(((p.total / (rates.ratePerPersonHour * rates.crewSize)) * 60) / 5) * 5));
+    const start = atLocalHour(new Date(`${input.date}T00:00:00Z`), 8, tz);
+    const end = new Date(start.getTime() + minutes * 60000);
+    const old = p.appointments[0];
+    const oldDay = old ? localDay(old.startsAt, tz) : null;
+    if (old) await db.appointment.update({ where: { id: old.id }, data: { startsAt: start, endsAt: end } });
+    else await db.appointment.create({ data: { organizationId: g.organizationId, proposalId: p.id, createdById: g.userId, title: `Lawn job · ${p.client?.name ?? p.title}`, startsAt: start, endsAt: end, status: "SCHEDULED", notes: p.title } });
+    await jobPlace(p.id, p.address);
+    const [shop, { places }] = await Promise.all([shopAt(g.organizationId), lawnPlans(g.organizationId)]);
+    await retimeDay(g.organizationId, input.date, tz, shop, places, 8);
+    if (oldDay && oldDay !== input.date) await retimeDay(g.organizationId, oldDay, tz, shop, places, 8);
+    await logActivity({ organizationId: g.organizationId, actorId: g.userId, kind: TRAIL_KINDS.ESTIMATE, proposalId: p.id, summary: `Put "${p.title}" on the lawn schedule — ${input.date}`, meta: { trade: "lawn" } }).catch(() => {});
+    revalidatePath("/dashboard/calendar");
+    return { ok: true, date: input.date, minutes };
+  } catch (err) {
+    logServerError("lawn-job-day", err, { kind: "action", organizationId: g.organizationId });
+    return { ok: false, error: "The job could not be put on that day right now." };
+  }
+}
+
+/** A lawn stop of this company: the appointment, with its plan visit or its estimate. */
+async function lawnStop(organizationId: string, appointmentId: string) {
+  const a = await db.appointment.findFirst({ where: { id: String(appointmentId), organizationId }, select: { id: true, startsAt: true, endsAt: true, status: true, planVisit: { select: { id: true, plan: { select: { trade: true } } } }, proposal: { select: { trade: true } } } });
+  return a && (a.planVisit?.plan.trade === "lawn" || (!a.planVisit && a.proposal?.trade === "lawn")) ? a : null;
+}
+
+/** A stop moved to another day: same length, in that day's driving order; the day it left is put in order again. */
+export async function moveLawnStop(input: { appointmentId: string; date: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  if (!dateSchema.safeParse(input.date).success) return { ok: false, error: "Pick the day." };
+  try {
+    const a = await lawnStop(g.organizationId, input.appointmentId);
+    if (!a || a.status !== "SCHEDULED") return { ok: false, error: "That stop was not found." };
+    const tz = await tzOf(g.organizationId);
+    const was = localDay(a.startsAt, tz);
+    if (was === input.date) return { ok: true };
+    const start = atLocalHour(new Date(`${input.date}T00:00:00Z`), 8, tz);
+    await db.appointment.update({ where: { id: a.id }, data: { startsAt: start, endsAt: new Date(start.getTime() + (a.endsAt.getTime() - a.startsAt.getTime())) } });
+    if (a.planVisit) await db.servicePlanVisit.update({ where: { id: a.planVisit.id }, data: { dueAt: start } });
+    const [shop, { places }] = await Promise.all([shopAt(g.organizationId), lawnPlans(g.organizationId)]);
+    await retimeDay(g.organizationId, input.date, tz, shop, places, 8);
+    await retimeDay(g.organizationId, was, tz, shop, places, 8);
+    revalidatePath("/dashboard/calendar");
+    return { ok: true };
+  } catch (err) {
+    logServerError("lawn-stop-move", err, { kind: "action", organizationId: g.organizationId });
+    return { ok: false, error: "The stop could not be moved right now." };
+  }
+}
+
+/** A stop done: the plan's visit closed (its report and the client's notice follow as from the calendar), or the
+ *  one-time job's appointment completed. */
+export async function doneLawnStop(input: { appointmentId: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const a = await lawnStop(g.organizationId, input.appointmentId);
+    if (!a) return { ok: false, error: "That stop was not found." };
+    if (a.planVisit) await markVisitDone(a.planVisit.id, g.organizationId, g.userId);
+    else await db.appointment.update({ where: { id: a.id }, data: { status: "COMPLETED" } });
+    revalidatePath("/dashboard/calendar");
+    return { ok: true };
+  } catch (err) {
+    logServerError("lawn-stop-done", err, { kind: "action", organizationId: g.organizationId });
+    return { ok: false, error: "The stop could not be closed right now." };
   }
 }
 
@@ -516,11 +850,10 @@ export async function balanceMowingDays(input: { days?: number; startHour?: numb
   const days = Math.max(1, Math.min(6, Math.round(input.days ?? 5)));
   const startHour = Math.max(5, Math.min(11, Math.round(input.startHour ?? 8)));
   try {
-    const org = await db.organization.findUnique({ where: { id: g.organizationId }, select: { timezone: true } });
-    const tz = org?.timezone || "America/New_York";
+    const tz = await tzOf(g.organizationId);
     const { plans, places } = await lawnPlans(g.organizationId);
     const located = plans.filter((p) => places.get(p.id));
-    if (!located.length) return { ok: false, error: "No lawn plan has its property's location yet — plans made from the lawn estimator carry it." };
+    if (!located.length) return { ok: false, error: "No lawn plan has its property's location yet — plans made in Yard and Lawn Works carry it." };
     const now = new Date();
     const mows = await db.servicePlanVisit.findMany({ where: { planId: { in: located.map((p) => p.id) }, status: "SCHEDULED", dueAt: { gt: now }, label: { startsWith: "Mow" } }, select: { id: true, planId: true, dueAt: true, appointment: { select: { id: true, startsAt: true, endsAt: true } } } });
     const minutesOf = new Map<string, number>();
@@ -558,28 +891,34 @@ export async function balanceMowingDays(input: { days?: number; startHour?: numb
   }
 }
 
-/** Rained out: the day's lawn visits move to the next working day, after that day's own route. */
+/** Rained out: the day's lawn stops — visits and one-time jobs — move to the next working day, after that day's own
+ *  route. */
 export async function rainDelay(input: { date: string }): Promise<{ ok: true; moved: number; to: string } | { ok: false; error: string }> {
   const g = await gate();
   if (!g.ok) return g;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) return { ok: false, error: "That day couldn't be read." };
+  if (!dateSchema.safeParse(input.date).success) return { ok: false, error: "That day couldn't be read." };
   try {
-    const org = await db.organization.findUnique({ where: { id: g.organizationId }, select: { timezone: true } });
-    const tz = org?.timezone || "America/New_York";
+    const tz = await tzOf(g.organizationId);
     const from = atLocalHour(new Date(`${input.date}T00:00:00Z`), 0, tz);
-    const visits = await db.servicePlanVisit.findMany({ where: { organizationId: g.organizationId, status: "SCHEDULED", plan: { trade: "lawn", status: "ACTIVE" }, appointment: { startsAt: { gte: from, lt: new Date(from.getTime() + DAY_MS) }, status: { not: "CANCELED" } } }, select: { id: true, appointment: { select: { id: true, startsAt: true, endsAt: true } } } });
+    const { visits, jobs } = await dayStops(g.organizationId, from, new Date(from.getTime() + DAY_MS));
     const toDay = nextWorkday(new Date(`${input.date}T00:00:00Z`));
     const to = toDay.toISOString().slice(0, 10);
+    const shift = toDay.getTime() - new Date(`${input.date}T00:00:00Z`).getTime();
+    let moved = 0;
     for (const v of visits) {
       if (!v.appointment) continue;
-      const shift = toDay.getTime() - new Date(`${input.date}T00:00:00Z`).getTime();
       await db.appointment.update({ where: { id: v.appointment.id }, data: { startsAt: new Date(v.appointment.startsAt.getTime() + shift), endsAt: new Date(v.appointment.endsAt.getTime() + shift) } });
       await db.servicePlanVisit.update({ where: { id: v.id }, data: { dueAt: new Date(v.appointment.startsAt.getTime() + shift) } });
+      moved++;
+    }
+    for (const j of jobs) {
+      await db.appointment.update({ where: { id: j.id }, data: { startsAt: new Date(j.startsAt.getTime() + shift), endsAt: new Date(j.endsAt.getTime() + shift) } });
+      moved++;
     }
     const { places } = await lawnPlans(g.organizationId);
     await retimeDay(g.organizationId, to, tz, await shopAt(g.organizationId), places, 8);
     revalidatePath("/dashboard/calendar");
-    return { ok: true, moved: visits.length, to };
+    return { ok: true, moved, to };
   } catch (err) {
     logServerError("lawn-rain", err, { kind: "action", organizationId: g.organizationId });
     return { ok: false, error: "The day couldn't be moved right now." };

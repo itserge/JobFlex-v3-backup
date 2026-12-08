@@ -136,6 +136,8 @@
 }
 
 .bp :global(.sb-head) {
+  /* The lockup's text sizes (components/brand/BrandLockup sizes the mark from them). */
+  --lk-name: 16px; --lk-sub: 9.5px; --lk-lines: 3px;
   display: flex;
   align-items: center;
   gap: var(--lockup-gap);
@@ -146,48 +148,18 @@
   color: var(--paper);
   flex-shrink: 0;
 }
-/* .sb-mark is the retired drawn "J" sketch. The live shell no longer renders
-   it, but /v3/proposals-v2 and /v3/proposals-v3 still do, so the rule stays. */
-.bp :global(.sb-mark) { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: square; flex-shrink: 0; }
-/* The real product mark — see the twin of this block in
-   dashboard-blueprint/blueprint.module.css for the full rationale. Both .bp
-   classes are always applied to the shell root, so these two must agree. */
-.bp :global(.sb-mark-box) {
-  position: relative;
-  /* Top-anchored, not centred: --mark-top IS where the ink's top edge sits,
-     measured from the bar's top. The -0.5px is the hair of clearance the box
-     carries so antialiasing is not clipped. */
-  align-self: flex-start;
-  margin-top: calc(var(--mark-top) - 0.5px);
-  width: calc(var(--mark-size) * 0.3462 + 1px);
-  height: calc(var(--mark-size) * 0.4253 + 1px);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-.bp :global(.sb-mark-img) {
-  position: absolute;
-  left: 50%;
-  /* Pull the oversized square up by the asset's own top inset so the INK, not
-     the image, starts at the box top. Only translateX here — a translateY would
-     re-centre it and undo the anchoring. */
-  top: calc(var(--mark-size) * -0.2876 + 0.5px);
-  width: var(--mark-size);
-  height: var(--mark-size);
-  transform: translateX(-50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
-}
-.bp :global(.sb-head-txt) {
-  display: flex; flex-direction: column; justify-content: center; gap: 3px;
-}
+/* The mark beside JOBFLEX / CONTRACTOR OS is sized by BrandLockup from the
+   sizes above (cap top of JOBFLEX to the baseline of the second line). The
+   folded rail's mark alone keeps the old box (blueprint-global.css). Both .bp
+   classes are always applied to the shell root, so this and the twin in
+   dashboard-blueprint/blueprint.module.css must agree. */
 .bp :global(.sb-head-name) {
-  white-space: nowrap; font-size: 16px; font-weight: 900; letter-spacing: 0.01em; line-height: 1; }
+  white-space: nowrap; font-weight: 900; letter-spacing: 0.01em; }
 .bp :global(.sb-head-sub) {
   white-space: nowrap;
-  font-size: 9.5px; font-weight: 800;
+  font-weight: 800;
   letter-spacing: 0.26em; text-transform: uppercase;
   color: var(--sky);
-  line-height: 1;
 }
 
 .bp :global(.sb-scroll) {
@@ -1901,6 +1873,17 @@
 .bp :global(.content .ptabs-row) { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 16px; }
 .bp :global(.content .ptabs-row .ptabs) { margin-bottom: 0; }
 .bp :global(.content .ptabs-row .flt-drop) { margin-left: auto; }
+/* Type and Made with share the row's right end (audit WORK-009, 2026-11-30); on a phone they wrap under the tabs. */
+.bp :global(.content .ptabs-row .ptabs-drops) { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; min-width: 0; }
+.bp :global(.content .ptabs-row .ptabs-drops .flt-drop) { margin-left: 0; }
+.bp :global([data-tool]) { --fam: var(--muted); }
+.bp :global([data-tool="deck"]) { --fam: var(--tool-deck); }
+.bp :global([data-tool="roof"]) { --fam: var(--tool-roof); }
+.bp :global([data-tool="fence"]) { --fam: var(--tool-fence); }
+.bp :global([data-tool="hvac"]) { --fam: var(--tool-hvac); }
+.bp :global([data-tool="smart"]) { --fam: var(--tool-smart); }
+.bp :global([data-tool="video"]) { --fam: var(--tool-video); }
+.bp :global([data-tool="blueprint"]) { --fam: var(--tool-plan); }
 
 .bp :global(.content .pjob .pjob-title), .bp :global(.content .psheet .pjob-title) { white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
 
@@ -2023,6 +2006,10 @@
 .bp :global(.content .ppl-st--closed) { text-decoration: line-through; }
 .bp :global(.content .ppl-note) { margin-left: auto; font-size: 12.5px; color: var(--muted); }
 .bp :global(.content .ppl-note--ok) { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--success-dark); }
+/* Wisetack financing (2026-10-28): the loan line and Send financing link, under the side actions. */
+.bp :global(.content .ppl-fin) { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 8px; }
+.bp :global(.content .ppl-fin .ppl-note) { margin-left: 0; display: inline-flex; align-items: center; gap: 6px; }
+.bp :global(.content .ppl-fin .ppl-note .ic) { width: 14px; height: 14px; }
 .bp :global(.content .ppl-note--ok .ic) { width: 14px; height: 14px; }
 .bp :global(.content .ppl-acts) { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .bp :global(.content .ppl-note b) { font-weight: 800; font-variant-numeric: tabular-nums; color: var(--warning-dark); }
@@ -2043,3 +2030,248 @@
 .bp :global(.content .ppl-act:disabled) { opacity: 0.45; cursor: not-allowed; }
 .bp :global(.content .ppl-act:focus-visible) { outline: 2px solid var(--blueprint); outline-offset: 2px; }
 .bp :global(.content .ppl-act.is-flashed) { color: #fff; background: var(--success); border-color: var(--success); }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   EVERY PROPOSAL ITS OWN CARD (owner, 2026-10-28: "have individual proposals not together but separated, and add a
+   lower section divided by a bold line, a section with all the action buttons from the 3 dots"). The ALL table keeps
+   its rows (the writes patch them in place) but draws each proposal as a framed card: its row, a bold ink line, the
+   payments, its action bar, a 2 px ink line to close it, and a gap before the next. The row's ⋮ menu is gone;
+   everything it held is on the bar. */
+.bp :global(.content #allCard.card) { border: 0; box-shadow: none; background: transparent; overflow: visible; }
+.bp :global(.content #allCard .ptable) { border-collapse: separate; border-spacing: 0; }
+.bp :global(.content #allCard .ptable th) { border-bottom: 0; padding-bottom: 10px; }
+.bp :global(.content #allCard .ptable tbody tr:hover) { background: transparent; }
+/* The card: the proposal's own row, framed in ink on three sides. */
+.bp :global(.content #allCard .ptable tr.prow td) { background: #fff; border-top: 2px solid var(--ink); border-bottom: 0; padding-top: 16px; padding-bottom: 16px; }
+.bp :global(.content #allCard .ptable tr.prow td:first-child) { border-left: 2px solid var(--ink); }
+.bp :global(.content #allCard .ptable tr.prow td:last-child),
+.bp :global(.content #allCard .ptable.is-solo tr.prow td:nth-last-child(2)) { border-right: 2px solid var(--ink); }
+.bp :global(.content #allCard .ptable tr.prow:hover td) { background: var(--paper-deep); }
+.bp :global(.content #allCard .ptable tr.prow-pay td),
+.bp :global(.content #allCard .ptable tr.prow-bar td) { padding: 0; border-left: 2px solid var(--ink); border-right: 2px solid var(--ink); border-bottom: 0; }
+/* The lower section begins under a bold line: the payments when there are any, else the action bar. */
+.bp :global(.content #allCard .ptable tr.prow-pay td) { background: #fff; border-top: 2px solid var(--ink); }
+.bp :global(.content #allCard .ptable tr.prow-pay + tr.prow-bar td) { border-top: 1.5px solid var(--ink-line); }
+.bp :global(.content #allCard .ptable tr.prow.no-pay + tr.prow-bar td) { border-top: 2px solid var(--ink); }
+/* The card's last line: bold ink. */
+.bp :global(.content #allCard .ptable tr.prow-bar td) { background: var(--paper-deep); border-bottom: 2px solid var(--ink); }
+.bp :global(.content #allCard .ptable tr.prow-gap td) { height: 16px; padding: 0; border: 0; background: transparent; }
+.bp :global(.content #allCard .ptable tr.prow-grp td) { padding: 18px 4px 10px; }
+/* A project's chain keeps its rail down the cards. */
+.bp :global(.content #allCard .ptable tr.prow--chain td:first-child::before) { top: -2px; bottom: -2px; }
+
+/* ── The payments, redrawn: one heading line with the money at a glance, every stage its own column, the actions
+   in equal columns at the right ── */
+.bp :global(.content #allCard .ppl) { display: block; padding: 16px 20px 18px; border: 0; border-radius: 0; background: transparent; }
+.bp :global(.content #allCard .ppl-head) { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
+.bp :global(.content #allCard .ppl-lbl) { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.14em; color: var(--ink); }
+.bp :global(.content #allCard .ppl-sum) { font-size: 14px; font-weight: 600; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.bp :global(.content #allCard .ppl-sum b) { font-weight: 800; color: var(--warning-dark); }
+.bp :global(.content #allCard .ppl-meter) { flex: 0 0 200px; height: 8px; margin-left: auto; border: 1.5px solid var(--ink); background: #fff; }
+.bp :global(.content #allCard .ppl-meter > span) { display: block; height: 100%; background: var(--success); }
+.bp :global(.content #allCard .ppl-body) { display: flex; align-items: stretch; gap: 16px; }
+.bp :global(.content #allCard .ppl-stages) { flex: 1 1 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0; margin: 0; padding: 0; border: 1.5px solid var(--ink-line); }
+.bp :global(.content #allCard .ppl-st) {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0;
+  padding: 12px 14px; border: 0; border-left: 1.5px solid var(--ink-line); border-radius: 0;
+  background: #fff; white-space: normal; box-shadow: inset 0 3px 0 var(--ink-line);
+}
+.bp :global(.content #allCard .ppl-st:first-child) { border-left: 0; }
+.bp :global(.content #allCard .ppl .ppl-st-k) { font: 700 11px/1.2 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-soft); }
+.bp :global(.content #allCard .ppl .ppl-st-k em) { margin-left: 6px; font-style: normal; color: var(--muted); }
+.bp :global(.content #allCard .ppl .ppl-st-v) { font-size: 20px; font-weight: 900; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--ink); }
+.bp :global(.content #allCard .ppl .ppl-st-s) { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-style: normal; font-weight: 600; color: var(--muted); }
+.bp :global(.content #allCard .ppl .ppl-st-s .ic) { width: 13px; height: 13px; }
+.bp :global(.content #allCard .ppl-st--paid) { box-shadow: inset 0 3px 0 var(--success); background: var(--success-soft); }
+.bp :global(.content #allCard .ppl-st--paid .ppl-st-v), .bp :global(.content #allCard .ppl-st--paid .ppl-st-s) { color: var(--success-dark); }
+.bp :global(.content #allCard .ppl-st--next) { box-shadow: inset 0 3px 0 var(--blueprint); }
+.bp :global(.content #allCard .ppl-st--next .ppl-st-v) { color: var(--blueprint); }
+.bp :global(.content #allCard .ppl-st--next .ppl-st-s) { color: var(--ink-soft); }
+.bp :global(.content #allCard .ppl-st--next.is-late) { box-shadow: inset 0 3px 0 var(--danger); }
+.bp :global(.content #allCard .ppl-st--next.is-late .ppl-st-v), .bp :global(.content #allCard .ppl-st--next.is-late .ppl-st-s) { color: var(--danger); }
+.bp :global(.content #allCard .ppl-st--closed .ppl-st-v) { text-decoration: line-through; color: var(--muted); }
+.bp :global(.content #allCard .ppl-side) { flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; min-width: 240px; }
+.bp :global(.content #allCard .ppl-note) { margin-left: 0; font-size: 14px; font-weight: 600; color: var(--ink-soft); text-align: right; }
+/* Mark paid · Send invoice · Remind — equal columns (owner, 2026-10-28: "make the buttons in columns"). */
+.bp :global(.content #allCard .ppl-acts) { display: grid; grid-template-columns: repeat(3, minmax(118px, 1fr)); gap: 8px; margin: 0; }
+.bp :global(.content #allCard .ppl-act) { height: 44px; justify-content: center; padding: 0 12px; font-size: 13px; }
+.bp :global(.content #allCard .ppl-act .ic) { width: 14px; height: 14px; }
+@media (max-width: 1280px) {
+  .bp :global(.content #allCard .ppl-body) { flex-direction: column; }
+  .bp :global(.content #allCard .ppl-side) { justify-content: flex-start; }
+  .bp :global(.content #allCard .ppl-note) { text-align: left; }
+}
+
+/* ── The action bar ── */
+.bp :global(.content .pbar) { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 20px; }
+.bp :global(.content .pbar-l) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bp :global(.content .pbar .pbar-btn) {
+  display: inline-flex; align-items: center; gap: 7px; height: 40px; padding: 0 14px;
+  border: 1.5px solid var(--ink); border-radius: var(--radius); background: #fff; color: var(--ink);
+  font: 700 13px/1 var(--font); letter-spacing: 0; text-transform: none; text-decoration: none; white-space: nowrap; cursor: pointer;
+  transition: background 0.12s, transform 0.12s, box-shadow 0.12s;
+}
+.bp :global(.content .pbar .pbar-btn .ic) { width: 14px; height: 14px; }
+.bp :global(.content .pbar .pbar-btn span) { display: inline; }
+.bp :global(.content .pbar .pbar-btn:hover) { background: var(--paper-deep); transform: translate(-1px, -1px); box-shadow: 2px 2px 0 var(--ink); }
+.bp :global(.content .pbar .pbar-btn:focus-visible) { outline: 2px solid var(--blueprint); outline-offset: 2px; }
+.bp :global(.content .pbar .pbar-btn--open) { background: var(--blueprint); color: #fff; }
+.bp :global(.content .pbar .pbar-btn--open:hover) { background: var(--blueprint-dark); }
+.bp :global(.content .pbar .pbar-btn--view) { color: var(--blueprint); }
+.bp :global(.content .pbar .pbar-btn.pact--send) { background: var(--success); color: #fff; }
+.bp :global(.content .pbar .pbar-btn.pact--send:hover) { background: var(--success-dark); }
+.bp :global(.content .pbar .pbar-btn.pact--sent) { background: var(--success-soft); color: var(--success-dark); }
+.bp :global(.content .pbar .pbar-btn.pact--sent.is-static) { border-color: transparent; background: transparent; cursor: default; padding-inline: 4px; }
+.bp :global(.content .pbar .pbar-btn.pact--sent.is-static:hover) { transform: none; box-shadow: none; }
+.bp :global(.content .pbar .pbar-btn.pact--sent small) { font: 600 11px/1 var(--font-mono); }
+.bp :global(.content .pbar .pbar-btn--del) { flex: none; border-color: var(--danger); color: var(--danger); }
+.bp :global(.content .pbar .pbar-btn--del:hover) { background: var(--danger-soft); box-shadow: 2px 2px 0 var(--danger); }
+
+/* ── The accepted card (owner, 2026-10-28): each stage's Mark paid · Send invoice · Remind in three equal columns
+   under the stage, each in its colour; the footer's two dividers — the line that closes Copy client link and the
+   line that opens Un-accept — bold ink, the card's frame too. ── */
+.bp :global(.content .pjob) { border: 2px solid var(--ink); }
+.bp :global(.content .pjob .pcol > .pinst-acts) {
+  grid-column: 1 / -1; grid-row: 3; align-self: stretch;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0 0;
+}
+.bp :global(.content .pjob .pcol > .pinst-acts .pinst-paid) { grid-column: 1 / span 2; }
+.bp :global(.content .pjob .pinst-acts .btn.btn--sm) { justify-content: center; min-height: 40px; height: 40px; font-size: 11px; }
+.bp :global(.content .pjob .pjob-foot .pjob-foot-l .btn.btn--sm:last-child) { border-right: 2px solid var(--ink); }
+.bp :global(.content .pjob .pjob-foot .pjob-foot-r) { border-left: 2px solid var(--ink); }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   THE CARD, SECOND PASS (owner, 2026-10-28): "the proposal, status, total text attached to every card, with the
+   white background and border line, bold" · "buttons a bit smaller" · "the payments a bit smaller, more contrasting,
+   better structured — the important information above looks smaller than that middle section" · "$5,173 · 2
+   payments below Payments" · "Mark paid, invoice, reminder in a single column" · "a bolder line between the buttons
+   and the payments". The clarity order this sets: what the proposal is (row, largest), what is owed (payments,
+   framed and quieter), what can be done (bar, smallest). ── */
+
+/* Each card its own column labels; the table's shared head keeps only its widths (and its meaning for a reader). */
+.bp :global(.pt-lbl) { display: none; }
+.bp :global(.content #allCard .ptable thead th) { height: 0; padding-top: 0; padding-bottom: 0; border: 0; font-size: 0; line-height: 0; color: transparent; }
+.bp :global(.content #allCard .ptable tr.prow td) { vertical-align: top; padding-top: 0; padding-bottom: 18px; }
+.bp :global(.content #allCard .ptable tr.prow .pt-lbl) {
+  display: block; margin: 0 -20px 14px; padding: 9px 20px 8px;
+  background: #fff; border-bottom: 1.5px solid var(--ink);
+  font: 800 11px/1.2 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink); text-align: left;
+}
+.bp :global(.content #allCard .ptable tr.prow td.c .pt-lbl) { text-align: center; }
+.bp :global(.content #allCard .ptable tr.prow:hover .pt-lbl) { background: #fff; }
+/* The row is the headline of the card: the title and the money the largest type in it. */
+.bp :global(.content #allCard .ptable tr.prow .pt-title) { font-size: 15px; font-weight: 800; }
+.bp :global(.content #allCard .ptable tr.prow .pt-total .pt-money) { font-size: 19px; font-weight: 900; }
+
+/* ── Payments: framed, one step quieter than the row ── */
+.bp :global(.content #allCard .ppl) { padding: 14px 20px 16px; }
+.bp :global(.content #allCard .ppl-head) { align-items: flex-end; gap: 16px; margin-bottom: 10px; }
+.bp :global(.content #allCard .ppl-title) { display: grid; gap: 4px; min-width: 0; }
+.bp :global(.content #allCard .ppl-lbl) { font: 800 11px/1.2 var(--font-mono); letter-spacing: 0.14em; color: var(--ink); }
+.bp :global(.content #allCard .ppl-sum) { font-size: 14px; font-weight: 700; color: var(--ink); }
+.bp :global(.content #allCard .ppl-meter) { flex: 0 0 180px; align-self: center; height: 8px; }
+.bp :global(.content #allCard .ppl-body) { gap: 20px; align-items: flex-start; }
+.bp :global(.content #allCard .ppl-stages) { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); border: 1.5px solid var(--ink); }
+.bp :global(.content #allCard .ppl-st) { gap: 3px; padding: 10px 12px; border-left-color: var(--ink-line); }
+.bp :global(.content #allCard .ppl .ppl-st-k) { font-size: 10.5px; color: var(--ink); }
+.bp :global(.content #allCard .ppl .ppl-st-k em) { color: var(--ink-soft); }
+.bp :global(.content #allCard .ppl .ppl-st-v) { font-size: 16px; font-weight: 800; }
+.bp :global(.content #allCard .ppl .ppl-st-s) { font-size: 12.5px; color: var(--ink-soft); }
+.bp :global(.content #allCard .ppl-side) { min-width: 0; align-items: stretch; }
+.bp :global(.content #allCard .ppl-note) { align-self: center; font-size: 13.5px; }
+/* Mark paid · Send invoice · Remind — one column under what they collect; Mark paid the filled one. */
+.bp :global(.content #allCard .ppl-acts) { display: flex; flex-direction: column; gap: 6px; width: 210px; margin: 0; }
+.bp :global(.ppl-acts-k) { display: none; }
+.bp :global(.content #allCard .ppl-acts-k) { display: block; margin-bottom: 2px; font: 700 10.5px/1.3 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bp :global(.content #allCard .ppl-act) { width: 100%; height: 34px; justify-content: flex-start; gap: 8px; padding: 0 12px; font-size: 12.5px; font-weight: 700; }
+.bp :global(.content #allCard .ppl-act .ic) { width: 13px; height: 13px; }
+.bp :global(.content #allCard .ppl-act--paid) { background: var(--success); border-color: var(--success); color: #fff; }
+.bp :global(.content #allCard .ppl-act--paid:hover:not(:disabled)) { background: var(--success-dark); }
+.bp :global(.content #allCard .ppl-act--inv) { background: #fff; }
+.bp :global(.content #allCard .ppl-act--rem) { background: #fff; }
+@media (max-width: 1280px) {
+  .bp :global(.content #allCard .ppl-acts) { width: 100%; max-width: 420px; }
+}
+
+/* ── The bar: a bold line above it, smaller buttons ── */
+.bp :global(.content #allCard .ptable tr.prow-pay + tr.prow-bar td) { border-top: 2px solid var(--ink); }
+.bp :global(.content .pbar) { padding: 10px 20px; }
+.bp :global(.content .pbar-l) { gap: 6px; }
+.bp :global(.content .pbar .pbar-btn) { height: 34px; padding: 0 12px; gap: 6px; font-size: 12.5px; }
+.bp :global(.content .pbar .pbar-btn .ic) { width: 13px; height: 13px; }
+
+/* ── The accepted card: a little more room under Mark paid · Send invoice · Remind ── */
+.bp :global(.content .pjob .pcol > .pinst-acts) { gap: 10px; margin: 12px 0 16px; }
+
+/* ── PAYMENTS, THIRD PASS (owner, 2026-10-28: "keep only three buttons"; the accepted card's paid line under the
+   title instead of the sum and the empty meter). Paid on the left, due and the total on the right, the bar under. ── */
+.bp :global(.content #allCard .ppl-title) { flex: 1 1 auto; max-width: calc(100% - 230px); gap: 8px; }
+@media (max-width: 1280px) { .bp :global(.content #allCard .ppl-title) { max-width: none; } }
+.bp :global(.content #allCard .ppl-title .ppay-line) {
+  display: grid; grid-template-columns: auto auto; justify-content: space-between; align-items: baseline; gap: 7px 18px;
+  padding: 0; font: 600 13px/1.3 var(--font-sans, inherit); letter-spacing: 0; text-transform: none; color: var(--ink-soft);
+}
+.bp :global(.content #allCard .ppl-title .ppay-line b) { font-weight: 800; color: var(--ink); }
+.bp :global(.content #allCard .ppl-title .ppay-paid) { grid-column: 1; grid-row: 1; }
+.bp :global(.content #allCard .ppl-title .ppay-tag) { grid-column: 2; grid-row: 1; justify-self: end; }
+.bp :global(.content #allCard .ppl-title .ppay-tag b:first-child) { color: var(--warning-dark); }
+.bp :global(.content #allCard .ppl--paid .ppl-title .ppay-tag b:first-child) { color: var(--success-dark); }
+.bp :global(.content #allCard .ppl-title .ppay-bar) { grid-column: 1 / -1; grid-row: 2; width: 100%; min-width: 0; height: 10px; border: 1.5px solid var(--ink); border-radius: 0; background: #fff; }
+.bp :global(.content #allCard .ppl-head) { align-items: flex-start; }
+.bp :global(.content #allCard .ppl-acts-k) { display: none; }
+/* The accepted day rides on the status badge. */
+.bp :global(.pstatus-d) { margin-left: 6px; padding-left: 6px; border-left: 1.5px solid currentColor; font-style: normal; font-family: var(--font-mono); letter-spacing: 0.06em; }
+/* SENT TURNS INTO RESEND (owner, 2026-10-29: "the sent message when hovered turns into a resend button, and it
+   has to be visible you can hover over it"). One button, two faces stacked in the same cell so the plate keeps its
+   width: Sent and when, in green; on hover or keyboard focus the plate goes blueprint blue and reads Resend. The
+   send icon at the plate's end says there is more under it. Without a hover (touch) both faces show, side by side. */
+.bp :global(.content .pbar .pbar-btn.pact--swap) { display: inline-grid; grid-template-columns: auto; align-items: center; padding: 0 12px; cursor: pointer; border-color: var(--success); }
+.bp :global(.content .pbar .pbar-btn.pact--swap > .pswap) { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 6px; transition: opacity 0.12s var(--ease); }
+.bp :global(.content .pbar .pbar-btn.pact--swap > .pswap--resend) { opacity: 0; justify-content: center; }
+.bp :global(.content .pbar .pbar-btn.pact--swap > .pswap--sent::after) { content: ""; width: 0; height: 0; margin-left: 2px; border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; opacity: 0.55; }
+.bp :global(.content .pbar .pbar-btn.pact--swap:hover),
+.bp :global(.content .pbar .pbar-btn.pact--swap:focus-visible) { background: var(--blueprint); border-color: var(--blueprint); color: #fff; }
+.bp :global(.content .pbar .pbar-btn.pact--swap:hover > .pswap--sent),
+.bp :global(.content .pbar .pbar-btn.pact--swap:focus-visible > .pswap--sent) { opacity: 0; }
+.bp :global(.content .pbar .pbar-btn.pact--swap:hover > .pswap--resend),
+.bp :global(.content .pbar .pbar-btn.pact--swap:focus-visible > .pswap--resend) { opacity: 1; }
+@media (hover: none) {
+  .bp :global(.content .pbar .pbar-btn.pact--swap) { grid-template-columns: auto auto; column-gap: 10px; }
+  .bp :global(.content .pbar .pbar-btn.pact--swap > .pswap--resend) { grid-area: 1 / 2; opacity: 1; padding-left: 10px; border-left: 1.5px solid currentColor; color: var(--blueprint); }
+  .bp :global(.content .pbar .pbar-btn.pact--swap > .pswap--sent::after) { display: none; }
+}
+
+/* ── Payments lined up (owner, 2026-10-28: "the payment cards and the buttons more inlined"): the stage boxes and
+   the three buttons share one top and one bottom; the buttons a step shorter so the column is the boxes' height. ── */
+.bp :global(.content #allCard .ppl-body) { align-items: stretch; }
+.bp :global(.content #allCard .ppl-stages) { align-self: stretch; }
+.bp :global(.content #allCard .ppl-st) { justify-content: center; }
+.bp :global(.content #allCard .ppl-side) { display: flex; flex-direction: column; justify-content: flex-start; }
+.bp :global(.content #allCard .ppl-acts) { gap: 5px; }
+.bp :global(.content #allCard .ppl-act) { height: 30px; }
+
+/* THE TABS, BIGGER AND IN COLOUR (owner, 2026-10-29: "make the All / Completed / Accepted buttons a bit bigger, and
+   add a bit of colour"). Each tab carries its own colour — All the blueprint blue, Accepted green as its status
+   badge, Completed the darker paid green — as a bar at its left edge and on its count; the open tab fills with a
+   tint of it and takes its offset shadow. */
+.bp :global(.content .ptabs .ptab) {
+  --tab: var(--blueprint);
+  gap: 10px; min-height: 46px; padding: 11px 20px 11px 17px;
+  border-left: 4px solid var(--tab);
+  font-size: 14.5px;
+}
+.bp :global(.content .ptabs .ptab[data-tab="accepted"]) { --tab: var(--success); }
+.bp :global(.content .ptabs .ptab[data-tab="completed"]) { --tab: var(--success-dark); }
+.bp :global(.content .ptabs .ptab .ptab-count) {
+  padding: 3px 7px; border-radius: var(--radius);
+  background: color-mix(in srgb, var(--tab) 11%, #fff); color: var(--tab);
+  font-size: 12px; font-weight: 700;
+}
+.bp :global(.content .ptabs .ptab:hover) { background: color-mix(in srgb, var(--tab) 6%, #fff); color: var(--ink); }
+.bp :global(.content .ptabs .ptab.active) {
+  padding: 10.5px 19.5px 10.5px 17px;
+  border: 2px solid var(--tab); border-left-width: 4px;
+  background: color-mix(in srgb, var(--tab) 9%, #fff); color: var(--ink);
+  box-shadow: 2px 2px 0 var(--tab);
+}
+.bp :global(.content .ptabs .ptab.active .ptab-count) { background: var(--tab); color: #fff; }

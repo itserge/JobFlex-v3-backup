@@ -10,12 +10,14 @@ import { Building2, Info, KeyRound, Megaphone, MousePointerClick, PlayCircle, Re
 import { getLiveTraffic, getMapHistory, nameAdTag } from "@/actions/trafficDashboard";
 import { MAP_HISTORY_LIMIT, MAP_SPANS, isAdId, mapSpanLabel, prospectsOf, type LiveReport, type LiveStage, type LiveVisitor, type MapHistory, type MapSpan, type SignupLedger } from "@/lib/traffic-live";
 import { TRAFFIC_SINCE_LABEL, TRAFFIC_SINCE_MS, TRAFFIC_SINCE_SHORT } from "@/lib/traffic-visitor";
-import { staleLabel } from "@/lib/traffic-contract";
+import { asOfLabel, staleLabel, type StaleNote } from "@/lib/traffic-contract";
 import { dollars } from "@/lib/investorModel";
 import { perAdSignupCents, type AdSpendToday } from "@/lib/adSpendTodayShared";
 import { LivePlatforms } from "./live-platforms";
 import { Ago, setClockPeriod } from "./ticker";
 import { sameReport } from "./live-diff";
+import { inScope, scopeLiveReport, type LiveScope } from "@/lib/ads/liveScope";
+import { possessive } from "@/lib/ads/attributionRules";
 import { liveChimes, type ChimeMemory } from "@/lib/live-chimes";
 import { armSound, playChime, readSoundOn, serverSoundOn, subscribeSoundOn, writeSoundOn } from "./live-sound";
 
@@ -30,10 +32,12 @@ import rail from "./signup-rail.module.css";
 import s from "./traffic.module.css";
 
 /** Live mode (2026-09-30): the owner watches this while an ad runs, so the
- *  panel refreshes every 15 s instead of 45. It costs PostHog queries, so it
- *  is a switch — remembered per browser — and it only ticks while this tab is
- *  actually in front. The heavy site-wide totals are NOT on this clock; the
- *  server caches those for minutes (lib/traffic-server fetchLiveTotals). */
+ *  panel asks this server every 15 s instead of 45 — a switch, remembered per
+ *  browser, ticking only while this tab is in front. PostHog is NOT on this
+ *  clock (2026-11-02, after its query limit ran out in a quarter hour): the
+ *  server asks it for the window at most once a minute and for the totals
+ *  every five, whoever is watching (lib/posthog-cache), so a tick between
+ *  reads brings the same answer and "updated" says when PostHog gave it. */
 const LIVE_POLL_MS = 15_000;
 const POLL_MS = 45_000;
 const LIVE_MODE_KEY = "jf.traffic.liveMode";
@@ -59,33 +63,46 @@ const FUNNEL: Array<[LiveStage, string]> = [
   ["signed-up", "signed up"],
   ["member", "members"],
 ];
-const STAGE: Record<LiveStage, string> = { browsing: "Looking around", "signing-in": "Signing in", registering: "On the sign-up form", checkout: "At checkout", "signed-up": "Signed up", member: "In the app · member" };
+const STAGE: Record<LiveStage, string> = { browsing: "Looking around", "signing-in": "Signing in", registering: "On the sign-up form", checkout: "At checkout · not signed up yet", "signed-up": "Signed up", member: "In the app · member" };
 
-/** "Spent on ads today": Meta's figure (as of its last read), or what was booked, or the daily budget said as one. */
-function AdSpendTile({ spend, adSignups, timezone }: { spend: AdSpendToday | null; adSignups: number; timezone: string }) {
+/** "Spent on ads today": Meta's figure (as of its last read), or what was booked, or the daily budget said as one.
+ *  All traffic: every connected ad account; a product's page: its own campaigns (lib/ads/spendToday, 2026-11-23). */
+function AdSpendTile({ spend, adSignups, timezone, label = "Spent on ads today", scoped = false }: { spend: AdSpendToday | null; adSignups: number; timezone: string; label?: string; scoped?: boolean }) {
   const per = perAdSignupCents(spend?.cents ?? null, adSignups);
   const asOf = spend?.asOf ? clock(spend.asOf, timezone) : "";
   const note = !spend ? "spend unavailable"
     : spend.source === "budget" ? "the daily budget — Meta isn't connected"
-    : spend.source === "none" ? "nothing booked — add it on Investors"
-    : spend.cents === null ? (spend.error ? `Meta didn't answer${asOf ? ` · last read ${asOf}` : ""}` : "reading Meta…")
+    : spend.source === "none" ? (scoped ? "no ad account runs these ads" : "nothing booked — add it on Investors")
+    : spend.cents === null ? (spend.error ? `Meta not read yet today${asOf ? ` · last read ${asOf}` : ""}` : "reading Meta…")
     : [per !== null ? `${dollars(per)} per ad signup` : adSignups === 0 && spend.cents > 0 ? "no ad signup yet" : "",
        spend.source === "meta" ? `Meta${asOf ? `, as of ${asOf}` : ""}` : "booked on Investors"].filter(Boolean).join(" · ");
   return (
-    <div data-tone="spend" data-spend-source={spend?.source ?? "none"} data-ad-spend>
-      <span>{spend?.source === "budget" ? "Ad budget today" : "Spent on ads today"}</span>
-      <strong>{spend && spend.cents !== null ? dollars(spend.cents) : "—"}</strong>
+    <div data-tone="spend" data-spend-source={spend?.source ?? "none"} data-ad-spend title={spend?.cents !== null && spend?.error ? spend.error : undefined}>
+      <span>{spend?.source === "budget" ? "Ad budget today" : label}</span>
+      {/* To the cent (owner, 2026-11-23: "the exact budget spent"). */}
+      <strong>{spend && spend.cents !== null ? exactDollars(spend.cents) : "—"}</strong>
       <small>{note}</small>
     </div>
   );
+}
+
+const EXACT = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const exactDollars = (cents: number) => EXACT.format(cents / 100);
+
+/** "as of 9:41 PM" under a figure that is PostHog's last answer — why, on hover. */
+function AsOf({ note, timezone }: { note?: StaleNote; timezone: string }) {
+  return note ? <small data-as-of title={note.reason}>{asOfLabel(note, timezone)}</small> : null;
 }
 
 function clock(iso: string, timezone: string): string {
   try { return new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit" }).format(new Date(iso)); } catch { return ""; }
 }
 
-export function LivePanel({ initial, timezone, fullHistory = false, ledger = null }: { initial: LiveReport; timezone: string; fullHistory?: boolean; ledger?: SignupLedger | null }) {
-  const [report, setReport] = useState(initial);
+export function LivePanel({ initial, timezone, fullHistory = false, ledger = null, scope = null }: { initial: LiveReport; timezone: string; fullHistory?: boolean; ledger?: SignupLedger | null; /** One product's visitors only (its Traffic page, lib/ads/liveScope, 2026-11-17); the same read, narrowed here. */ scope?: LiveScope | null }) {
+  const [raw, setReport] = useState(initial);
+  const scopeKey = scope?.key ?? null;
+  // A product's page shows its own visitors: every count below is counted again from them (lib/ads/liveScope).
+  const report = useMemo(() => (scope ? scopeLiveReport(raw, scope) : raw), [raw, scope]);
   const [includeDev, setIncludeDev] = useState(false);
   const [adsOnly, setAdsOnly] = useState(false);
   const [pending, setPending] = useState(false);
@@ -125,11 +142,13 @@ export function LivePanel({ initial, timezone, fullHistory = false, ledger = nul
   const request = useRef(0);
   // Stable: it takes the one thing that changes as an argument, so the poll
   // below is armed once per setting, not once per tick of the clock.
-  const load = useCallback(async (dev: boolean, fast = false) => {
+  // `force` is the Refresh button: the server asks PostHog again unless it did in the last 30 s.
+  const load = useCallback(async (dev: boolean, force = false) => {
     const id = ++request.current;
     setPending(true);
     try {
-      const next = await getLiveTraffic({ includeDevelopment: dev, fast, fullHistory });
+      // A product's page reads its own sign-ups and spend (actions/trafficDashboard, 2026-11-23).
+      const next = await getLiveTraffic({ includeDevelopment: dev, force, fullHistory, ...(scopeKey ? { product: scopeKey } : {}) });
       // Only what changed is handed down: an answer with the same visitors
       // keeps the same objects, so the map, the cards and the rows skip their
       // render (2026-10-01).
@@ -137,18 +156,18 @@ export function LivePanel({ initial, timezone, fullHistory = false, ledger = nul
       // poll goes on; an empty panel with a banner is for a page that has
       // nothing to show. The server does the same from its own memory — this
       // covers the instance that has none.
-      if (id === request.current) { setReport((prev) => (next.status === "error" && prev.status === "ok" ? { ...prev, stale: { since: prev.fetchedAt, reason: next.message ?? "" } } : sameReport(prev, next))); setError(""); }
+      if (id === request.current) { setReport((prev) => (next.status === "error" && prev.status === "ok" ? { ...prev, stale: prev.stale ?? { since: prev.fetchedAt, reason: next.message ?? "" }, totalsStale: prev.totalsStale ?? (prev.totals ? { since: prev.fetchedAt, reason: next.message ?? "" } : undefined) } : sameReport(prev, next))); setError(""); }
     } catch (err) {
       if (id === request.current) setError(err instanceof Error ? err.message : "Could not refresh the live view.");
     } finally {
       if (id === request.current) setPending(false);
     }
-  }, [fullHistory]);
+  }, [fullHistory, scopeKey]);
   // "Show full history" turned on or off above: the totals are counted again at once.
   const firstWindow = useRef(true);
   useEffect(() => {
     if (firstWindow.current) { firstWindow.current = false; return; }
-    void load(includeDev, liveMode);
+    void load(includeDev);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the window switch reloads here
   }, [fullHistory]);
 
@@ -163,17 +182,18 @@ export function LivePanel({ initial, timezone, fullHistory = false, ledger = nul
   const toggleLiveMode = (on: boolean) => {
     setLiveMode(on);
     try { window.localStorage.setItem(LIVE_MODE_KEY, on ? "on" : "off"); } catch { /* not worth a word to the user */ }
-    if (on) void load(includeDev, true);
+    if (on) void load(includeDev);
   };
-  // Poll while the tab is in front — or, with the sound on, behind; a tab brought back refreshes at once.
-  // The "n s ago" figures tick on their own, ten seconds at a time.
+  // Poll while the tab is in front — paused behind it, unless the sound is on (owner, 2026-10-23: the chime is for
+  // a tab nobody looks at); a tab brought back refreshes at once. Either way PostHog is asked on the server's
+  // clock, not this one. The "n s ago" figures tick on their own, ten seconds at a time.
   useEffect(() => {
     const every = liveMode ? LIVE_POLL_MS : POLL_MS;
-    const poll = window.setInterval(() => { if (document.visibilityState === "visible" || soundOn) void load(includeDev, liveMode); }, every);
+    const poll = window.setInterval(() => { if (document.visibilityState === "visible" || soundOn) void load(includeDev); }, every);
     // In live mode the "n s ago" figures keep up with the poll; the shared
     // clock (./ticker) moves only those labels, and stops in a hidden tab.
     setClockPeriod(liveMode ? 1_000 : 10_000);
-    const onVisible = () => { if (document.visibilityState === "visible") void load(includeDev, liveMode); };
+    const onVisible = () => { if (document.visibilityState === "visible") void load(includeDev); };
     document.addEventListener("visibilitychange", onVisible);
     return () => { window.clearInterval(poll); document.removeEventListener("visibilitychange", onVisible); };
   }, [includeDev, liveMode, load, soundOn]);
@@ -213,12 +233,12 @@ export function LivePanel({ initial, timezone, fullHistory = false, ledger = nul
   const loadHistory = useCallback(async (minutes: MapSpan, dev: boolean) => {
     const id = ++historyRequest.current;
     try {
-      const next = await getMapHistory({ minutes, includeDevelopment: dev, fullHistory });
+      const next = await getMapHistory({ minutes, includeDevelopment: dev, fullHistory, ...(scopeKey ? { product: scopeKey } : {}) });
       if (id === historyRequest.current) setHistory((prev) => (next.status === "error" && prev?.status === "ok" && prev.minutes === minutes ? { ...prev, stale: { since: prev.fetchedAt, reason: next.message ?? "" } } : next));
     } catch (err) {
       if (id === historyRequest.current) setHistory({ status: "error", message: err instanceof Error ? err.message : "Could not load the map.", minutes, visitors: [], truncated: false, adNames: {}, fetchedAt: new Date().toISOString() });
     }
-  }, [fullHistory]);
+  }, [fullHistory, scopeKey]);
   useEffect(() => {
     if (span < 60) return;
     const first = window.setTimeout(() => void loadHistory(span, includeDev), 0);
@@ -244,14 +264,14 @@ export function LivePanel({ initial, timezone, fullHistory = false, ledger = nul
     if (longSpan) {
       // The span's people, through the same filters as the list; their own
       // converts are already among them, so nothing is merged in.
-      const spanRows = (historyReady && history ? history.visitors : []).filter((v) => (!adsOnly || v.fromAd || v.stage === "signed-up") && (!platform || v.platform === platform));
+      const spanRows = (historyReady && history ? (scope ? history.visitors.filter((v) => inScope(scope, history.scopeKey, v)) : history.visitors) : []).filter((v) => (!adsOnly || v.fromAd || v.stage === "signed-up") && (!platform || v.platform === platform));
       return mapView === "prospects" ? prospectsOf(spanRows, []) : spanRows;
     }
     const inWindow = rows.filter((v) => span === 30 || v.active);
     if (mapView !== "prospects") return inWindow;
     // The day's converts follow the platform card, never the span: they stay a day.
     return prospectsOf(inWindow, report.converted.filter((v) => !platform || v.platform === platform));
-  }, [longSpan, historyReady, history, adsOnly, rows, span, mapView, report.converted, platform]);
+  }, [longSpan, historyReady, history, adsOnly, rows, span, mapView, report.converted, platform, scope]);
   const converts = useMemo(() => onMap.filter((v) => v.stage === "signed-up").length, [onMap]);
   // The signups the live poll knows — the window's and the day's — for the
   // rail beside the map (2026-10-04): a new one there makes the rail re-read.
@@ -272,11 +292,11 @@ export function LivePanel({ initial, timezone, fullHistory = false, ledger = nul
     <div className={s.liveHead}>
       <div className={s.liveTitle}><span className={s.livePulse} data-on={live && c.onSite > 0}/><h2>Live now</h2><span className={s.micro}>Last {report.activeMinutes} minutes on the site · seen within {report.windowMinutes} · {liveMode ? `live — every ${LIVE_POLL_MS / 1000} s` : `every ${POLL_MS / 1000} s`} {soundOn ? "— sound on, also in the background" : "while this tab is open"} · updated <Ago iso={report.fetchedAt}/></span></div>
       <div className={s.liveTools}>
-        <label className={s.liveToggle} data-live={liveMode} title={`Refresh every ${LIVE_POLL_MS / 1000} seconds instead of ${POLL_MS / 1000}`}><input type="checkbox" checked={liveMode} onChange={(e) => toggleLiveMode(e.target.checked)}/>Live · {LIVE_POLL_MS / 1000} s</label>
+        <label className={s.liveToggle} data-live={liveMode} title={`Refresh every ${LIVE_POLL_MS / 1000} seconds instead of ${POLL_MS / 1000} — PostHog itself is read once a minute`}><input type="checkbox" checked={liveMode} onChange={(e) => toggleLiveMode(e.target.checked)}/>Live · {LIVE_POLL_MS / 1000} s</label>
         <label className={s.liveToggle} data-live={soundOn} data-sound-toggle title="A chime when someone reaches the checkout (entering a card), a ka-ching when someone signs up — and it keeps checking while this tab is in the background"><input type="checkbox" checked={soundOn} onChange={(e) => toggleSound(e.target.checked)}/>Sound</label>
         <label className={s.liveToggle}><input type="checkbox" checked={adsOnly} onChange={(e) => setAdsOnly(e.target.checked)}/>From ads only</label>
-        <label className={s.liveToggle}><input type="checkbox" checked={includeDev} onChange={(e) => { setIncludeDev(e.target.checked); void load(e.target.checked, liveMode); }}/>Include localhost</label>
-        <button type="button" className={s.iconButton} aria-label="Refresh live view" onClick={() => void load(includeDev, liveMode)} disabled={pending}><RefreshCw size={16} className={pending ? s.spin : ""}/></button>
+        <label className={s.liveToggle}><input type="checkbox" checked={includeDev} onChange={(e) => { setIncludeDev(e.target.checked); void load(e.target.checked); }}/>Include localhost</label>
+        <button type="button" className={s.iconButton} aria-label="Refresh live view" title="Ask PostHog again now (at most every 30 s)" onClick={() => void load(includeDev, true)} disabled={pending}><RefreshCw size={16} className={pending ? s.spin : ""}/></button>
       </div>
     </div>
     {/* ONE stat row (2026-10-01). It used to be two — four totals over six
@@ -287,11 +307,15 @@ export function LivePanel({ initial, timezone, fullHistory = false, ledger = nul
       <div data-tone="now">
         <span>On the site now</span>
         <strong>{fmt(c.onSite)}</strong>
+        <AsOf note={report.stale} timezone={timezone}/>
         <small>{c.fromAds > 0 ? `${fmt(c.fromAds)} from ads` : "none from ads"}{c.signingUp > 0 ? ` · ${fmt(c.signingUp)} signing up` : ""}</small>
       </div>
-      <div data-tone="lead">
+      {/* A product's page (owner, 2026-11-23: "it's copying everything from the main"): its own figures only — no
+          whole-site tiles; its sign-ups today and what its ads spent today. */}
+      {scope ? null : <div data-tone="lead">
         <span>Visitors today</span>
         <strong>{t ? fmt(t.today) : "—"}</strong>
+        <AsOf note={report.totalsStale} timezone={timezone}/>
         <small data-trend={trend === null ? "flat" : trend > 0 ? "up" : trend < 0 ? "down" : "flat"}>
           {!t ? "totals unavailable"
             : youngDay ? `the day is ${dayAge} old`
@@ -299,19 +323,22 @@ export function LivePanel({ initial, timezone, fullHistory = false, ledger = nul
             : trend === 0 ? "level with this time yesterday"
             : `${trend > 0 ? "+" : "−"}${Math.abs(trend)}% vs this time yesterday`}
         </small>
-      </div>
-      <div data-tone="ok">
-        <span>Signed up today</span>
+      </div>}
+      <div data-tone="ok" data-signed-today={report.today.signups}>
+        <span>{scope?.comp ? "Complimentary sign-ups today" : "Signed up today"}</span>
         <strong>{fmt(report.today.signups)}</strong>
-        <small>{report.today.signups > 0 ? `${fmt(report.today.fromAds)} from ads` : t && t.today > 0 ? `${fmt(t.today)} visitors, none yet` : "none yet"}</small>
+        <small>{report.today.signups > 0
+          ? [`${fmt(report.today.fromAds)} from ads`, !scope && report.today.complimentary ? `${fmt(report.today.complimentary)} complimentary` : ""].filter(Boolean).join(" · ")
+          : !scope && t && t.today > 0 ? `${fmt(t.today)} visitors, none yet` : "none yet"}</small>
       </div>
-      {/* Spent on ads today (owner, 2026-10-15), right after the signups it bought. */}
-      <AdSpendTile spend={report.adSpend ?? null} adSignups={report.today.fromAds} timezone={timezone}/>
-      <div data-tone="mute">
+      {/* Spent on ads today (owner, 2026-10-15), right after the signups it bought — every account, or the product's. */}
+      <AdSpendTile spend={report.adSpend ?? null} adSignups={report.today.fromAds} timezone={timezone} scoped={!!scope} label={scope ? `Spent on ${possessive(scope.name)} ads today` : "Spent on ads today"}/>
+      {scope ? null : <div data-tone="mute">
         <span>Visitors since {TRAFFIC_SINCE_SHORT}</span>
         <strong>{t ? fmt(t.allTime) : "—"}</strong>
+        <AsOf note={report.totalsStale} timezone={timezone}/>
         <small>{t ? `${fmt(t.last7Days)} in the last 7 days · ${fmt(t.yesterday)} yesterday` : "totals unavailable"}</small>
-      </div>
+      </div>}
     </div>
     {/* What all of that actually means, in a sentence. */}
     {live && report.headline && <p className={s.liveHeadline}>{report.headline}</p>}
@@ -324,7 +351,6 @@ export function LivePanel({ initial, timezone, fullHistory = false, ledger = nul
         return <span key={stage} className={s.liveFunnelStep} data-stage={stage} data-zero={n === 0}><i aria-hidden="true"/>{label}<b>{fmt(n)}</b></span>;
       })}
     </div>}
-    {report.stale && <div className={s.notice} role="status" data-stale><Info size={16}/><div><strong>{staleLabel(report.stale, timezone)}</strong><p>{report.stale.reason} Still asking every {(liveMode ? LIVE_POLL_MS : POLL_MS) / 1000} s.</p></div></div>}
     {(error || (report.message && !report.stale)) && <div className={s.notice} role="status"><Info size={16}/><div><strong>{error || report.message}</strong></div></div>}
     {live && <>
       {/* The platforms: a card each, the ad platforms always; pressed, a filter. */}
@@ -367,7 +393,7 @@ export function LivePanel({ initial, timezone, fullHistory = false, ledger = nul
     {report.otherSignups.length > 0 && <div className={s.liveOthers}><span className={s.micro}>Signed up today, outside the last {report.windowMinutes} minutes or with analytics blocked — the live list above only holds the window, this holds the day:</span>{report.otherSignups.map((o) => <span key={o.orgName + o.at} className={s.liveOther}><b>{o.orgName}</b> · {o.ownerEmail || "no owner yet"} · {o.source} · {clock(o.at, timezone)} <b className={s.livePlan}>{o.planLabel}</b></span>)}</div>}
     </div>
     {live && <div className={rail.railCol}>
-      <SignupRail initial={ledger} timezone={timezone} fullHistory={fullHistory} liveSignups={liveSignups} adNames={adNames}/>
+      <SignupRail initial={ledger} timezone={timezone} fullHistory={fullHistory} liveSignups={liveSignups} adNames={adNames} product={scopeKey} title={scope?.comp ? "Complimentary sign-ups" : scope ? `${possessive(scope.name)} sign-ups` : "Signed up"}/>
     </div>}
     </div>
     <p className={s.footnote}>One line per browser (a PostHog person), newest move first, signups on top; a click on a line shows it on the map. Source is what the first page of the visit carried: it is from an ad only when it carried utm_source or fbclid — a Facebook, Instagram or TikTok link with neither is that platform&apos;s link, not an ad. Colour is how far they got, and each stage has its own: crimson looking around, cyan signing in, amber on the sign-up form or at checkout, green signed up, near-black already a member. A visitor at the login, forgot-password or reset screen is an existing customer, counted as signing in rather than browsing; "locked out" means they asked for a reset link. Places come from PostHog&apos;s GeoIP reading of the browser&apos;s address — the town is usually right, the street never known. A signup is named after the organization created within fifteen minutes of it with the same campaign tag.</p>

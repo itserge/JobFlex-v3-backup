@@ -67,10 +67,17 @@ import { useJobDetailMotion } from "./job-detail-motion";
 import { useJobDetailActions } from "./use-job-detail-actions";
 import { onSiteLine } from "@/lib/jobProgressShared";
 import { ChangeOrderSheet } from "@/components/changeOrders/ChangeOrderSheet";
+import { makeProjectFromJob } from "@/actions/projectStages";
 import { useRouter } from "next/navigation";
-import { JD_ASSIGN, ST, STATUS_BUTTONS, fmt, type JobDetailRecord, KEY_TO_STATUS } from "./job-detail-data";
+import { JD_ASSIGN, ST, STATUS_BUTTONS, completeWords, fmt, type JobDetailRecord, KEY_TO_STATUS } from "./job-detail-data";
 import { Who } from "@/components/v3/who/who";
 import { CrewActions, CrewDays, CrewPendingBanner, CrewReceipts } from "@/components/v3/crew-board/crew-board";
+import { CrewField } from "@/components/v3/crew-board/crew-field";
+import { openRepairSheet } from "@/components/v3/repairs/repair-sheet";
+import { openPaymentsPanel } from "@/components/v3/payments-panel/payments-sheet";
+import { setRepairCauseAction } from "@/actions/repairs";
+import { REPAIR_CAUSES } from "@/lib/repairs/shared";
+import { BillingRecovery } from "@/components/v3/payment-ribbon/billing-recovery";
 
 /** Hashed module class, or the literal name when the module has none — which is
  *  how the fleet's global `rv` / `rv-in` / `pressed` pass through. */
@@ -104,6 +111,8 @@ export function JobDetailContent({ record }: { record: JobDetailRecord }) {
   const [tab, setTab] = useState<TabKey>("overview");
   const [rosterOpen, setRosterOpen] = useState(false);
   const [coOpen, setCoOpen] = useState(false);
+  // "Make it a project" (2026-11-05): busy, or why it was refused.
+  const [making, setMaking] = useState<string | null>(null);
   const router = useRouter();
 
   const a = useJobDetailActions(
@@ -149,12 +158,42 @@ export function JobDetailContent({ record }: { record: JobDetailRecord }) {
       {/* PAGE HEAD */}
       <div className={cx("page-head")}>
         <div>
+          {/* A project's job leads back to its project (2026-11-04); any other office job can become one (2026-11-05). */}
+          {record.project ? (
+            <Link className={cx("jd-proj")} href={`/dashboard/projects/${record.project.id}` as Route} data-job-project>
+              ← Project · {record.project.name}
+            </Link>
+          ) : !worker && !record.repair ? (
+            <button
+              type="button"
+              className={cx("jd-proj", "jd-proj--make")}
+              data-job-make-project
+              disabled={making === "busy"}
+              onClick={() => {
+                setMaking("busy");
+                makeProjectFromJob(record.id)
+                  .then((r) => router.push(`/dashboard/projects/${r.id}` as Route))
+                  .catch((e) => setMaking(e instanceof Error ? e.message : "Could not make the project"));
+              }}
+            >
+              {making === "busy" ? "Making the project…" : making ? making : "Make it a project →"}
+            </button>
+          ) : null}
           <div className={cx("kicker", "jd-kick")}>
             Job status ·{" "}
-            <span className={cx("jd-st", ST[a.status].cls)}>{ST[a.status].l}</span>
+            {/* "Scheduled" is where an accepted job starts; with no dates yet the
+                head said "Scheduled" over "Unscheduled". It says what it waits for. */}
+            <span className={cx("jd-st", ST[a.status].cls)}>{a.status === "sch" && record.undated ? "Needs dates" : ST[a.status].l}</span>
           </div>
           <h1 className={cx("page-title")}>{record.title}</h1>
           <div className={cx("jd-dates")}>{record.dates}</div>
+          {record.repair ? <RepairBanner jobId={record.id} repair={record.repair} /> : null}
+          {record.callFirst ? (
+            <div className={cx("jd-callfirst")} data-job-call-first>
+              <Ic id="i-phone" />
+              {record.callFirst} — before starting
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -164,6 +203,9 @@ export function JobDetailContent({ record }: { record: JobDetailRecord }) {
 
       {/* Days that passed without being closed — on top, whatever the tab. */}
       <CrewPendingBanner data={record.board} door={record.door} />
+
+      {/* On site (2026-11-05): the stage's tasks, deliveries due, problems from site, hours. */}
+      {record.field ? <CrewField data={record.field} jobId={record.id} door={record.door} office={!worker} canWork={record.board.canWork} /> : <BillingRecovery isOwner={!worker} pageLabel="Crew field tools" blocked />}
 
       {/* ТАБЫ */}
       <div className={cx("jd-tabbar")}>
@@ -184,15 +226,31 @@ export function JobDetailContent({ record }: { record: JobDetailRecord }) {
         {/* THE PROPOSAL SECTION IS THE LINK, and it exists only when
             `Job.proposalId` resolved. No proposal — no button, not a disabled
             one: there is nothing to open. */}
-        {record.proposal && (
-          <Link
-            className={cx("btn", "btn-ghost", "jd-vp")}
-            href={`/dashboard/manual-blueprint?proposal=${record.proposal.id}` as Route}
-          >
-            <Ic id="i-file" />
-            View proposal · {fmt(record.proposal.total)}
-          </Link>
-        )}
+        <div className={cx("jd-tabacts")}>
+          {/* A repair goes back to this job's house (2026-11-09) — the office's; the sheet is in the shell. */}
+          {record.canWrite && (
+            <button type="button" className={cx("btn", "btn-ghost", "jd-vp")} onClick={() => openRepairSheet({ jobId: record.id })} data-job-repair>
+              <Ic id="i-wrench" />
+              {record.repair ? "Another repair" : record.comebacks?.length ? `Repair · ${record.comebacks.length}` : "Repair"}
+            </button>
+          )}
+          {/* Every payment on the job's contract (2026-11-09) — the office's. */}
+          {record.canWrite && record.proposal && (
+            <button type="button" className={cx("btn", "btn-ghost", "jd-vp")} onClick={() => openPaymentsPanel({ proposalId: record.proposal!.id })} data-job-payments>
+              <Ic id="i-card" />
+              Payments
+            </button>
+          )}
+          {record.proposal && (
+            <Link
+              className={cx("btn", "btn-ghost", "jd-vp")}
+              href={`/dashboard/manual-blueprint?proposal=${record.proposal.id}` as Route}
+            >
+              <Ic id="i-file" />
+              View proposal · {fmt(record.proposal.total)}
+            </Link>
+          )}
+        </div>
       </div>
 
       {/* Write failures land here rather than in an alert() — one line, in the
@@ -255,6 +313,7 @@ export function JobDetailContent({ record }: { record: JobDetailRecord }) {
                   {onSiteLine(record.progress, KEY_TO_STATUS[a.status]) ? (
                     <div className={cx("jd-onsite")} data-onsite>{onSiteLine(record.progress, KEY_TO_STATUS[a.status])}</div>
                   ) : null}
+                  {a.status !== "done" ? <div className={cx("jd-onsite")} data-complete-note>{completeWords(record.contact)}</div> : null}
                 </div>
               )}
 
@@ -314,7 +373,8 @@ export function JobDetailContent({ record }: { record: JobDetailRecord }) {
               <div className={cx("jd-sec")}>
                 <div className={cx("jd-sec-l")}>Scope of work</div>
                 {record.scopeOfWork ? (
-                  <p>{record.scopeOfWork}</p>
+                  // Line breaks kept: a repair's scope is a checklist, then the note (2026-11-09).
+                  <p className={cx("jd-scope")}>{record.scopeOfWork}</p>
                 ) : (
                   <EmptyNote>No scope recorded on this job.</EmptyNote>
                 )}
@@ -381,6 +441,35 @@ export function JobDetailContent({ record }: { record: JobDetailRecord }) {
               )}
             </section>
           </div>
+        )}
+
+        {/* COME-BACKS (2026-11-09): the repairs sent back to this job, what each cost, and why it came back. */}
+        {tab === "overview" && record.comebacks && record.comebacks.length > 0 && (
+          <section className={cx("card")} data-job-comebacks>
+            <div className={cx("jd-h")}>
+              <h2 className={cx("jd-t")}>Come-backs</h2>
+              <span className={cx("jd-s")}>
+                {record.comebacks.length} repair{record.comebacks.length === 1 ? "" : "s"}
+                {record.money && record.money.repairs > 0 ? ` · ${fmt(record.money.repairs)} off this job's profit` : ""}
+              </span>
+            </div>
+            {record.comebacks.map((c) => (
+              <div className={cx("jd-row")} key={c.id} data-comeback>
+                <div>
+                  <div className={cx("jd-row-n")}>
+                    <Link href={`/dashboard/jobs/${c.id}` as Route}>{c.title}</Link>
+                  </div>
+                  <div className={cx("jd-row-m")}>
+                    {c.when}
+                    {c.who ? ` · ${c.who}` : " · nobody on it yet"} · {c.cause.toLowerCase()} · {c.billable ? "billable" : "warranty"} · {c.status === "COMPLETED" ? "done" : c.status === "IN_PROGRESS" ? "in progress" : c.status === "CANCELED" ? "cancelled" : "scheduled"}
+                  </div>
+                </div>
+                <div className={cx("jd-row-act")}>
+                  <b>{c.cost > 0 ? fmt(c.cost) : "—"}</b>
+                </div>
+              </div>
+            ))}
+          </section>
         )}
 
         {/* WHO DID WHAT (2026-09-24): the job's trail — every action a member
@@ -791,22 +880,27 @@ export function JobDetailContent({ record }: { record: JobDetailRecord }) {
             <div className={cx("jd-h")}>
               <h2 className={cx("jd-t")}>What this job makes</h2>
               <span className={cx("jd-s")}>
-                {record.money.costIsPlanned ? "costed from the estimate — nothing booked yet" : "contract against what it has cost"}
+                {record.money.costIsPlanned
+                  ? "costed from its share of the project budget — nothing booked yet"
+                  : record.money.costKnown
+                    ? "contract before tax against what it has cost"
+                    : "nothing booked yet — crew pay, receipts and stock show here"}
               </span>
             </div>
-            {/* The job's own money (lib/jobCosting): the contract with its
-                approved change orders, what the client has paid, and the cost
-                — the crew's pay plus the receipts, or the estimate's own cost
-                side until one is booked. */}
+            {/* The job's own money (lib/jobCosting): the contract before tax
+                with its approved change orders, what the client has paid, and
+                the cost — the crew's pay plus the receipts, or a project job's
+                share of the project budget until one is booked. */}
             <div className={cx("jd-row")}>
               <div>
-                <div className={cx("jd-row-n")}>Contract</div>
+                <div className={cx("jd-row-n")}>Contract · before tax</div>
                 <div className={cx("jd-row-m")}>
+                  {record.money.salesTax > 0 ? `+${fmt(record.money.salesTax)} sales tax, not profit · ` : ""}
                   {fmt(record.money.collected)} collected · {fmt(record.money.outstanding)} to come
                 </div>
               </div>
               <div className={cx("jd-row-act")}>
-                <b>{fmt(record.money.contract)}</b>
+                <b>{fmt(record.money.revenue)}</b>
               </div>
             </div>
             <div className={cx("jd-row")}>
@@ -817,7 +911,9 @@ export function JobDetailContent({ record }: { record: JobDetailRecord }) {
                   {record.money.crewUnpaid > 0 ? ` (${fmt(record.money.crewUnpaid)} unpaid)` : ""} · receipts {fmt(record.money.expenses)}
                   {record.money.expensesPending > 0 ? ` (${fmt(record.money.expensesPending)} on review, not counted)` : ""}
                   {record.money.stock > 0 ? ` · from the warehouse ${fmt(record.money.stock)}` : ""}
-                  {record.money.stockUnpriced.length > 0 ? ` (no price on ${record.money.stockUnpriced.join(", ")} — counted at $0)` : ""} · estimate said {fmt(record.money.plannedCost)}
+                  {record.money.repairsCount > 0 ? ` · repairs ${fmt(record.money.repairs)} (${record.money.repairsCount})` : ""}
+                  {record.money.stockUnpriced.length > 0 ? ` (no price on ${record.money.stockUnpriced.join(", ")} — counted at $0)` : ""}
+                  {record.money.planFrom === "project" ? ` · project budget share ${fmt(record.money.plannedCost)}` : ""}
                 </div>
               </div>
               <div className={cx("jd-row-act")}>
@@ -828,12 +924,26 @@ export function JobDetailContent({ record }: { record: JobDetailRecord }) {
               <div>
                 <div className={cx("jd-row-n")}>Profit</div>
                 <div className={cx("jd-row-m")}>
-                  {record.money.marginPct}% margin · estimate said {fmt(record.money.plannedProfit)}
-                  {record.money.costVariance > 0 ? ` · ${fmt(record.money.costVariance)} over the estimate` : record.money.costVariance < 0 ? ` · ${fmt(-record.money.costVariance)} under the estimate` : ""}
+                  {!record.money.costKnown ? (
+                    "known once a cost is booked"
+                  ) : (
+                    <>
+                      {record.money.marginPct}% margin
+                      {record.money.planFrom === "project" && !record.money.costIsPlanned
+                        ? ` · plan said ${fmt(record.money.plannedProfit)}${
+                            record.money.costVariance > 0
+                              ? ` · ${fmt(record.money.costVariance)} over the plan`
+                              : record.money.costVariance < 0
+                                ? ` · ${fmt(-record.money.costVariance)} under the plan`
+                                : ""
+                          }`
+                        : ""}
+                    </>
+                  )}
                 </div>
               </div>
               <div className={cx("jd-row-act")}>
-                <b>{fmt(record.money.profit)}</b>
+                <b>{record.money.costKnown ? fmt(record.money.profit) : "—"}</b>
               </div>
             </div>
           </section>
@@ -843,5 +953,60 @@ export function JobDetailContent({ record }: { record: JobDetailRecord }) {
         {tab === "expenses" && <CrewReceipts data={record.board} door={record.door} />}
       </div>
     </>
+  );
+}
+
+/** "Repair of <job> · why it came back · who pays" under a repair's title (2026-11-09). The office can change why —
+ *  the crew's come-back count reads it. */
+function RepairBanner({ jobId, repair }: { jobId: string; repair: NonNullable<JobDetailRecord["repair"]> }) {
+  const router = useRouter();
+  const [cause, setCause] = useState<string | null>(repair.cause);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className={cx("jd-repair")} data-job-repair-banner>
+      <span className={cx("jd-repair-tag")}>
+        <Ic id="i-wrench" />
+        Repair
+      </span>
+      {repair.of ? (
+        <span>
+          of{" "}
+          <Link href={`/dashboard/jobs/${repair.of.id}` as Route} data-job-repair-of>
+            {repair.of.title}
+          </Link>
+        </span>
+      ) : null}
+      <label className={cx("jd-repair-why")}>
+        <span>Why it came back</span>
+        <select
+          value={cause ?? ""}
+          disabled={busy}
+          onChange={(e) => {
+            const next = e.target.value || null;
+            setBusy(true);
+            setRepairCauseAction(jobId, next)
+              .then((r) => {
+                setCause(r.cause);
+                router.refresh();
+              })
+              .finally(() => setBusy(false));
+          }}
+          data-job-repair-cause
+        >
+          {REPAIR_CAUSES.map((c) => (
+            <option key={c.key} value={c.key}>
+              {c.label}
+            </option>
+          ))}
+          <option value="">Not sure yet</option>
+        </select>
+      </label>
+      <span>{repair.whoPays}</span>
+      {repair.changeOrder ? (
+        <span>
+          · change order{repair.changeOrder.number ? ` #${repair.changeOrder.number}` : ""} {repair.changeOrder.status.toLowerCase()}
+        </span>
+      ) : null}
+    </div>
   );
 }

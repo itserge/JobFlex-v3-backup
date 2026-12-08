@@ -21,11 +21,14 @@ export async function sendWelcomeFirstEstimate(i: {
   cardless?: boolean;
   /** The custom plan's pages, or null on a catalog plan (lib/firstEstimate). */
   pages?: readonly string[] | null;
+  /** `name` is the company standing in for the person's (lib/ownerName): greeted whole. */
+  nameIsCompany?: boolean;
 }) {
   const target = firstEstimateTarget(i.tradeTypes, i.landingIndustry, i.pages);
   const base = (await appBaseUrl()).replace(/\/$/, "");
   const doc = buildWelcomeFirstEstimate({
     name: i.name,
+    nameIsCompany: i.nameIsCompany,
     href: base + target.href,
     ctaLabel: target.label,
     trade: target.trade,
@@ -34,5 +37,5 @@ export async function sendWelcomeFirstEstimate(i: {
     cardless: i.cardless,
   });
   const { subject, html } = renderEmail(doc);
-  return sendEmail({ to: i.to, subject, html, kind: "welcome" });
+  return sendEmail({ mailClass: "marketing", to: i.to, subject, html, kind: "welcome" });
 }

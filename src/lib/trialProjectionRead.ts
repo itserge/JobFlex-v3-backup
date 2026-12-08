@@ -20,11 +20,14 @@ import { CUSTOM_PLAN_SLUG, customPriceCents, normalizeCustomPages } from "@/lib/
 import { cardlessKey, type CardlessRecord } from "@/lib/trialState";
 import { currentTrialPlan, type TrialPlanChoice } from "@/lib/trialPlan";
 import { calibrate, monthlyCents, projectTrials, trialTier, valueTrial, type TrialProjection, type TrialValue } from "@/lib/trialProjection";
+import { toolsMonthlyCentsByOrg } from "@/lib/toolPlans/numbersServer";
+import { isToolsSlug } from "@/lib/toolPlans/shared";
 
 export interface ValueInput {
   orgId: string;
   createdAt: Date;
-  state: "trial" | "paying" | "lapsed" | "free" | "unknown";
+  /** "admin-trial" (lib/adminTrial) is neither a trial nor a payer here: no price, no odds. */
+  state: "trial" | "paying" | "lapsed" | "free" | "unknown" | "admin-trial";
   sub: { plan: string; status: string; trialEndsAt: Date | null; stripePriceId: string | null; externalSubId: string | null; provider: string; canceledAt?: Date | null } | null;
 }
 
@@ -89,6 +92,18 @@ export async function valueSignups(rows: readonly ValueInput[], now = Date.now()
   }
   const calibration = calibrate({ converted, lapsed });
 
+  // THE NEW PLANS (Base + Tools, 2026-11-17): a "tools-…" shop is billed its plan AND its tools and extra people — one
+  // Stripe line each — so neither the plan line's price nor a catalog row names its bill. Its whole monthly bill at the
+  // prices in force (lib/toolPlans/numbersServer), for the trial's after-trial bill and a paying shop's month alike.
+  // A shop billed by the year counts as a twelfth of its year's bill (2026-12-02, lib/yearlyPlans): its own plan price
+  // says so, or the card-less trial's pick.
+  const toolsCents = await toolsMonthlyCentsByOrg(
+    priced.flatMap((r): Array<{ organizationId: string; plan: string; stripePriceId?: string | null; yearly?: boolean }> => {
+      if (r.sub && isToolsSlug(r.sub.plan)) return [{ organizationId: r.orgId, plan: r.sub.plan, stripePriceId: r.sub.stripePriceId }];
+      const pick = trialPlans.get(r.orgId);
+      return pick && isToolsSlug(pick.planSlug) ? [{ organizationId: r.orgId, plan: pick.planSlug, yearly: pick.interval === "YEAR" }] : [];
+    }),
+  );
   const priceById = new Map(planPrices.map((p) => [p.stripePriceId, p]));
   const catalogBySlug = new Map(catalog.map((c) => [c.slug.toUpperCase(), c]));
   const pagesByOrg = new Map(pageRows.map((r) => [r.key.slice("orgPages:".length), normalizeCustomPages(parse<string[]>(r.cursor) ?? [])]));
@@ -115,10 +130,13 @@ export async function valueSignups(rows: readonly ValueInput[], now = Date.now()
     const trialPlan = sub.externalSubId === cardless.get(r.orgId)?.subId ? trialPlans.get(r.orgId) : undefined;
     if (trialPlan) {
       const { planSlug, interval, customPages } = trialPlan;
+      if (isToolsSlug(planSlug) && toolsCents.has(r.orgId)) return toolsCents.get(r.orgId) ?? null;
       if (planSlug === CUSTOM_PLAN_SLUG) return monthlyCents(customPriceCents(customPages, interval), interval);
       const row = catalogBySlug.get(planSlug.toUpperCase());
       if (row) return interval === "YEAR" && row.yearlyPriceCents ? monthlyCents(row.yearlyPriceCents, "YEAR") : row.priceCents;
     }
+    // A new-plans shop: its whole bill (plan + tools + people), never the plan line's price alone.
+    if (isToolsSlug(sub.plan) && toolsCents.has(r.orgId)) return toolsCents.get(r.orgId) ?? null;
     const price = sub.stripePriceId ? priceById.get(sub.stripePriceId) : undefined;
     if (price) return monthlyCents(price.unitAmountCents, price.interval);
     const plan = sub.plan.toUpperCase();

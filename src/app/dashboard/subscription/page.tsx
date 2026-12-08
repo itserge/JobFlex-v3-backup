@@ -46,6 +46,8 @@ import { loadSubscriptionData } from "@/app/(dashboard)/dashboard/subscription/s
 import { SubscriptionResponsive } from "./subscription-responsive";
 import { finishCardUpdate } from "@/lib/cardUpdate";
 import { CardUpdateNotice, type CardUpdateNoticeKind } from "@/components/v3/payment-ribbon/payment-ribbon";
+import { finishCompUpgrade } from "@/lib/compPlan/upgrade";
+import { CompUpgradeNotice, type CompPlanView } from "@/components/v3/comp-plan/comp-plan";
 
 export const dynamic = "force-dynamic";
 
@@ -97,10 +99,20 @@ export default async function SubscriptionPage({
   } else if (sp.card === "cancelled") {
     cardNotice = { kind: "cancelled" };
   }
+  // THE COMPLIMENTARY PLAN'S UPGRADE (lib/compPlan/upgrade): back from Stripe's card page — the plan is mirrored
+  // before the page is read, so the page that draws is already the paid plan's.
+  let upgradeNotice: NonNullable<CompPlanView["notice"]> | null = null;
+  if (sp.upgrade === "done" && typeof sp.session_id === "string") {
+    const done = await finishCompUpgrade(organizationId, sp.session_id);
+    if (done) upgradeNotice = { kind: "done", plan: done.plan, trialEndsAt: done.trialEndsAt };
+  } else if (sp.upgrade === "cancelled") {
+    upgradeNotice = { kind: "cancelled" };
+  }
   const data = await loadSubscriptionData(organizationId);
 
   return (
     <>
+      {upgradeNotice ? <CompUpgradeNotice notice={upgradeNotice} /> : null}
       {cardNotice ? <CardUpdateNotice kind={cardNotice.kind} detail={cardNotice.detail} /> : null}
       <SubscriptionResponsive {...data} />
     </>

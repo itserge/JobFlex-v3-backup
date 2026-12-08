@@ -12,6 +12,10 @@
 // It is a fixture: it has no recordings, so its player never renders.
 
 import type { CallsGo, DeskMode, DeskOutcomeWord, DeskVoice } from "@/lib/aiDesk/shared";
+import type { CapturedRow } from "@/lib/aiDesk/intakeNotes";
+import type { CallResultView } from "@/lib/aiDesk/callResult";
+import type { CallTest } from "@/lib/aiDesk/callsReport";
+import type { CallQuality } from "@/lib/aiDesk/callQuality";
 
 /** One transcript line: [who, text], where `who` is 'caller', 'agent' or
  *  'desk' (the AI desk's side of a call it answered). */
@@ -29,8 +33,8 @@ export type Call = {
   status: string;
   /** Duration in seconds; null while a call is still in progress. */
   dur: number | null;
-  /** `AiPhoneCall.recordingUrl` — the audio the sheet's player streams, or
-   *  null when Twilio has not posted a recording yet. */
+  /** The address the sheet's player plays: JobFlex's own `/api/phone/recording/<call>` (lib/aiDesk/recording), never
+   *  Twilio's — that one asks the browser for the account's sign-in. Null when Twilio has not posted a recording yet. */
   rec: string | null;
   /** `AiPhoneCall.leadId` — a real Lead cuid once the call has been converted,
    *  null otherwise. Non-null is what flips the sheet from "Create lead" to a
@@ -47,20 +51,36 @@ export type Call = {
   /** What the AI desk did on this call (2026-10-13) — null when the desk did
    *  not take it (forwarded, voicemail before the live desk, outbound). */
   desk: CallDesk | null;
+  /** What the desk captured on the call, a row each (2026-11-21): the job, the customer, how to reach them, where,
+   *  how soon, the visit — from the lead the call is on (lib/aiDesk/intakeNotes capturedRows). Empty or absent: the
+   *  desk did not take the call, or took nothing down. */
+  captured?: CapturedRow[];
+  /** The person on the other end (2026-11-11), from the lead the call is on — so the log reads "Mark Ellison",
+   *  not "+15095550173". Absent or null: the number is all we know. */
+  name?: string | null;
 };
 
 /** How the live desk handled a call: read from `SyncState callout:<sid>`
  *  (lib/aiDesk/liveCall CallOutcome), put in words by lib/aiDesk/shared. */
 export type CallDesk = {
   word: DeskOutcomeWord;
-  /** "booked a visit", "took a message", "handed to you", "answered". */
+  /** "booked a visit", "took a message", "wanted a visit — not booked", "handed to you", "answered". */
   label: string;
+  /** The result card (2026-11-25, lib/aiDesk/callResult): the result, why, the next step, who does it, by when —
+   *  and whether that step is still open. Absent on a fixture row. */
+  result?: CallResultView | null;
   /** Seconds the desk was on the line — the minutes the company is charged. */
   seconds: number;
-  /** The visit it booked, with the calendar link's two halves. */
-  appointment: { id: string; when: string; date: string } | null;
+  /** The visit it booked, with the calendar link's two halves — and who it is with, when the visit is a person's. */
+  appointment: { id: string; when: string; date: string; with?: string | null } | null;
   /** Why it could not take the call, when it could not (OpenAI's words, or the session never opening). */
   error: string | null;
+  /** A TEST call (2026-11-26, lib/aiDesk/callsReport): from the team's own number, or marked by hand — tagged here
+   *  and left out of Reports; nothing else about the call changes. Absent on a fixture row. */
+  test?: CallTest;
+  /** The call's quality check, worked out as it ended (2026-11-26, lib/aiDesk/callQuality): the checks that apply,
+   *  each passed or missed with what to do. Absent on calls from before it was kept. */
+  quality?: CallQuality | null;
 };
 
 /** Stat-strip figures, counted server-side over the whole table rather than
@@ -92,12 +112,17 @@ export type PhoneDeskStrip = {
   low: boolean;
   /** The live desk is wired (VOICE_SERVER_URL + secret) — else callers get the recording. */
   live: boolean;
+  /** The owner paused the desk (2026-11-11): calls ring the company phone, or take a message. */
+  paused?: boolean;
+  /** The company phone forwards every call to the desk, so a paused desk can't send calls back to it. */
+  forwardsAll?: boolean;
 };
 
 /** The strip's sentence. */
 export function deskStripWords(d: PhoneDeskStrip): string {
   if (!d.number) return "No number yet — the desk answers once your company has one.";
   if (!d.on) return `${d.number} — not taking calls yet.`;
+  if (d.paused) return `${d.number} — the desk is paused: calls ${d.companyPhone && !d.forwardsAll ? `ring ${d.companyPhone}` : "take a message"} until you turn it back on in AI desk setup.`;
   const live = d.live ? "" : " (the live desk is not connected yet — callers are asked to leave a message)";
   if (d.out && (d.go === "assistant" || d.go === "phone")) return `${d.number} — out of minutes: calls ${d.companyPhone ? `ring ${d.companyPhone}` : "take a message"} until you add minutes.`;
   if (d.go === "assistant") return `${d.number} — the desk answers every call${live}, in the ${d.voice} voice.`;

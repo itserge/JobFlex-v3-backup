@@ -10,6 +10,7 @@
 // graph-paper parallax — all disabled under prefers-reduced-motion.
 
 import Link from "next/link";
+import { BrandMark } from "@/components/brand/BrandMark";
 import type { Route } from "next";
 import { useEffect, useMemo, useRef, useState } from "react";
 import styles from "./proposals-v2.module.css";
@@ -507,9 +508,7 @@ export function ProposalsDesk({ rows, won30, userName, roleLabel, dateLabel }: P
         }}
       >
         <div className={styles.sbHead}>
-          <svg className={styles.sbMark} viewBox="0 0 24 24" aria-hidden>
-            <use href="#i-logo" />
-          </svg>
+          <BrandMark tone="paper" className={styles.sbMark} />
           <div className={styles.sbHeadTxt}>
             <div className={styles.sbHeadName}>JOBFLEX</div>
             <div className={styles.sbHeadSub}>Contractor OS</div>
@@ -913,10 +912,6 @@ function Sprite() {
   return (
     <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden>
       <defs>
-        <symbol id="i-logo" viewBox="0 0 24 24">
-          <path d="M15 4v11a4 4 0 0 1-4 4 4 4 0 0 1-4-4" />
-          <path d="M11 4h6" />
-        </symbol>
         <symbol id="i-search" viewBox="0 0 24 24">
           <circle cx="11" cy="11" r="7" />
           <path d="m21 21-4.3-4.3" />

@@ -4,6 +4,7 @@
 // a server action, so it stays open while the workspace is read-only after
 // the trial (lib/trialLock locks server-action writes only).
 import { NextResponse } from "next/server";
+import { appBaseUrl } from "@/lib/appUrl";
 import { requireOwner, UnauthorizedError, NoOrgError } from "@/lib/orgContext";
 import { isStripeEnabled } from "@/lib/sdk/stripe";
 import { openCardCheckout } from "@/lib/cardlessTrial";
@@ -22,7 +23,7 @@ export async function POST(req: Request) {
   }
   if (!isStripeEnabled()) return NextResponse.json({ error: "Billing is not configured." }, { status: 503 });
   try {
-    const opened = await openCardCheckout(organizationId, new URL(req.url).origin);
+    const opened = await openCardCheckout(organizationId, await appBaseUrl());
     if (!opened) return NextResponse.json({ error: "There is no trial to add a card to." }, { status: 409 });
     return NextResponse.json({ url: opened.url, purpose: opened.purpose });
   } catch (err) {

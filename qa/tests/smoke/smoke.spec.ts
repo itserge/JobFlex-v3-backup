@@ -360,7 +360,7 @@ test.describe("signed in", () => {
 test("sign-up with the emailed code reaches Stripe Checkout @smoke @writes", async ({ page, qa }) => {
   const email = qaEmail("smoke");
   await open(page, "/auth/register?flow=otp", { settleMs: 1200 });
-  await page.fill("#name", "QA Smoke");
+  await page.fill("#company", "QA Smoke Co");
   await page.fill("#email", email);
   const asked = Date.now();
   await page.click("#nextBtn");

@@ -6,7 +6,9 @@
 
 import { SEO_TRADES, type SeoTrade } from "./trades";
 import { SEO_PHRASES } from "./keywords";
-import { sameStateCities, citiesInState, rankIn, SEO_CITIES, type SeoCity } from "./cities";
+import { nearbyCities, citiesInState, rankIn, SEO_CITIES, type SeoCity } from "./cities";
+import { censusParagraphs } from "./census";
+import { CENSUS_ACS_YEARS, CENSUS_CBP_YEAR } from "./city-census.data";
 import { quote, costModel, bookSources, calibration } from "./pricing";
 import { stateFacts, permitFor, LUMBER_WORDS } from "./local";
 import { usd, unitUsd, roundMoney, type CalcModel } from "./calc";
@@ -200,6 +202,7 @@ export function costPage(trade: SeoTrade, city: SeoCity): CostPage {
     text: `Of the ${nationally.of} U.S. cities in JobFlex's index, ${city.city} ranks ${ordinal(nationally.rank)} from the most expensive. The job that averages ${usd(q.avg)} here averages ${usd(nat.avg)} at the national rate.`,
   });
   items.push(...tradeFacts(trade, city));
+  items.push(...censusFacts(trade, city, q.avg));
   if (facts.salesTax != null) {
     items.push({
       title: `Sales tax in ${city.stateName}`,
@@ -214,11 +217,11 @@ export function costPage(trade: SeoTrade, city: SeoCity): CostPage {
   const profile = TRADES.find((t) => t.id === trade.tradeId);
   const questions = { heading: `What a ${city.city} contractor will ask before quoting`, items: profile?.keyQuestions ?? [] };
 
-  // ── Other cities of the state ──
-  const others = sameStateCities(city);
+  // ── Nearby cities ──
+  const others = nearbyCities(city);
   const compare = others.length
     ? {
-        heading: `${cap(trade.lower)} cost in other ${city.stateName} cities`,
+        heading: `${cap(trade.lower)} cost in cities near ${city.city}`,
         intro: `${cap(sizeWords)} with ${lc(variant.label)} averages ${usd(q.avg)} in ${city.city}; ${others
           .slice(0, 3)
           .map((o) => `${usd(typicalAvg(trade, o))} in ${o.city}`)
@@ -241,6 +244,7 @@ export function costPage(trade: SeoTrade, city: SeoCity): CostPage {
   const method = [
     `Every price on this page comes from JobFlex's contractor price book: what a homeowner pays a licensed contractor for each step of the job, as a U.S. national average per unit, with the contractor's overhead and profit included and sales tax left out. The ${trade.lower} is priced step by step, then multiplied by ${city.city}'s construction cost index of ${city.factor.toFixed(2)}.`,
     ...calibrationNote(trade),
+    ...(city.census ? [`Facts about ${city.city}'s homes come from the Census Bureau's American Community Survey (${CENSUS_ACS_YEARS} 5-year estimates); contractor counts from its County Business Patterns (${CENSUS_CBP_YEAR}).`] : []),
     `The index weighs local construction wages (BLS Occupational Employment and Wage Statistics, May 2025) at 60% and the area's material prices (Craftsman ZIP-area factors) at 40%.${checks.length ? ` Published indices for ${city.city}, each on its own base: ${checks.join(", ")}.` : ""} Treat any city figure as about ±5%; a contractor's quote for your house is the number to plan with.`,
   ];
 
@@ -287,6 +291,16 @@ function calibrationNote(trade: SeoTrade): string[] {
   return [
     `Where the price book's steps for an option add up to more than 20% over the installed price a published source gives for the whole job, every step but a permit fee is scaled down to the middle of that range: ${items.join("; ")}.`,
   ];
+}
+
+/** The city's Census paragraphs for this work (./census censusParagraphs): bucketed wording, set against the nearest city, in the work's own order. */
+function censusFacts(trade: SeoTrade, city: SeoCity, avg: number): CostFact[] {
+  if (!city.census) return [];
+  const n = nearbyCities(city, 1)[0];
+  const near = n?.census ? { city: n.city, census: n.census } : null;
+  const list = citiesInState(city.state).flatMap((o) => (o.slug !== city.slug && o.census ? [o.census] : []));
+  const peers = { stateName: city.stateName, list };
+  return censusParagraphs(city.census, { slug: city.slug, city: city.city, trade: trade.slug, lower: trade.lower, avg, usd, cbpYear: CENSUS_CBP_YEAR, near, peers });
 }
 
 function typicalAvgAt(trade: SeoTrade, factor: number): number {

@@ -26,6 +26,7 @@
 .alerts { display: grid; gap: 4px; }
 .alertFail { padding: 6px 10px; border-left: 4px solid var(--danger); background: var(--danger-soft); font-size: 12px; }
 .alertWarn { padding: 6px 10px; border-left: 4px solid var(--warning); background: var(--warning-soft); font-size: 12px; }
+.alertHint { padding: 6px 10px; border-left: 4px solid var(--hair); background: #fff; font-size: 12px; color: var(--ink); }
 .sitePanel { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .siteGroup { display: grid; gap: 6px; align-content: start; min-width: 0; }
 .siteGroupTitle { font-size: 11px; font-weight: 900; letter-spacing: 0.12em; text-transform: uppercase; border-bottom: 1.5px solid var(--ink); padding-bottom: 3px; }
@@ -33,6 +34,13 @@
 .field { display: grid; gap: 2px; font-size: 11px; color: var(--ink-soft); }
 .field input { height: 32px; border: 1.5px solid var(--ink); padding: 0 8px; font: inherit; font-size: 13px; color: var(--ink); background: #fff; min-width: 0; }
 .northRow { display: flex; align-items: center; gap: 8px; }
+/* The lot's lines, typed from the survey (2026-11-19): as many boxes as the lot has lines. */
+.lotLines { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; margin: 6px 0; }
+/* The deck's turn buttons (2026-11-18): a sign and its degrees on one line, a finger's width on a phone. */
+.turnRow { flex-wrap: wrap; }
+.turnRow .btnSm { width: auto; min-width: 52px; padding: 0 8px; white-space: nowrap; font-size: 13px; }
+.turnRow b { min-width: 3.5em; text-align: center; }
+@media (max-width: 760px) { .turnRow .btnSm { min-height: 44px; } }
 .siteBtns { display: flex; flex-wrap: wrap; gap: 6px; }
 .siteSaid { margin: 0; font-size: 11.5px; color: var(--ink-soft); }
 .siteHow { grid-column: 1 / -1; padding: 8px 12px; border-left: 4px solid var(--blueprint); background: rgba(24, 84, 160, 0.06); font-size: 12px; line-height: 1.5; color: var(--ink-soft); }
@@ -109,6 +117,23 @@
 .siteEdge { fill: var(--ink); font-family: var(--font-mono); font-weight: 700; }
 .siteHouse { stroke: var(--ink); }
 .siteDeck { fill: #efe6d2; stroke: var(--ink); }
+/* The deck moved by hand (2026-11-18): grabbed on screen, a dashed box round it while held or picked; never printed. */
+.siteDeckMove { cursor: grab; outline: none; }
+.siteDeckMove:hover .siteDeck { fill: #e6d7b6; }
+.siteDeckMoving { cursor: grabbing; }
+.siteDeckMoving .siteDeck { fill: #e6d7b6; }
+.siteDeckFocus { fill: none; stroke: var(--blueprint); }
+/* The house and the lot's corners by hand (2026-11-19): grabbed on screen; the handles never print. */
+.siteHouseMove { cursor: grab; outline: none; }
+.siteHouseMove:hover .siteHouse { stroke: var(--blueprint); }
+.siteHit { fill: transparent; stroke: none; }
+.siteCorner { cursor: grab; outline: none; }
+.siteCorner circle:not(.siteHit) { fill: #fff; stroke: var(--blueprint); }
+.siteCorner:hover circle:not(.siteHit), .siteCornerOn circle:not(.siteHit) { fill: var(--blueprint); }
+.siteMid { cursor: copy; outline: none; }
+.siteMid circle:not(.siteHit) { fill: #fff; stroke: var(--blueprint); opacity: 0.75; }
+.siteMid:hover circle:not(.siteHit), .siteMid:focus-visible circle:not(.siteHit) { fill: var(--blueprint); opacity: 1; }
+@media print { .siteDeckFocus, .siteLotHandles { display: none; } .siteDeckMove:hover .siteDeck { fill: #efe6d2; } .siteHouseMove:hover .siteHouse { stroke: var(--ink); } }
 .siteStair { fill: #f6f1e6; stroke: var(--ink); }
 .siteRoof { fill: none; stroke: var(--ink-soft); }
 .siteLabel { fill: var(--ink); font-family: var(--font); font-weight: 900; letter-spacing: 0.06em; paint-order: stroke; stroke: #fff; stroke-width: 0.35em; stroke-linejoin: round; }
@@ -152,6 +177,10 @@
   .sheet { background: #fff; padding: 0; min-height: 0; }
   .panel { display: none; }
   .sheets { display: block; zoom: 1 !important; }
+  /* The screen's zoom is never the print's (2026-11-13): the wrapper had no class, so the shrink went to the printer. */
+  .sheetsZoom { zoom: 1 !important; }
+  .sheetsScroll { overflow: visible !important; }
+  .zoomBar { display: none !important; }
   .page { margin: 0; border: 0; box-shadow: none; break-after: page; page-break-after: always; }
   .page:last-child { break-after: auto; page-break-after: auto; }
   @page { size: 17in 11in; margin: 0; }
@@ -167,3 +196,61 @@
 .roofPlan { width: 8.6in; height: 8.9in; display: grid; place-items: center; }
 .roofPlan > svg { width: 100%; height: 100%; }
 .panelActions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+/* The sheets on screen: zoomed, and scrolled sideways when they are wider than the window. */
+.zoomBar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 16px; margin: 10px auto 12px; font: 700 12px/1.3 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-soft); }
+.zoomNote { font-weight: 500; text-transform: none; letter-spacing: 0; }
+.sheetsScroll { overflow-x: auto; padding-bottom: 8px; }
+.sheetsZoom { width: max-content; margin: 0 auto; }
+
+/* ── The set's Edit (2026-11-09): the panel's part and the bar at the foot (screen only) ── */
+@media screen { .sheetEditing { padding-bottom: 180px; } }
+.btnOn { background: var(--ink); color: #fff; border-color: var(--ink); }
+.btnDanger { background: var(--danger); color: #fff; border-color: var(--danger); }
+.linkBtn { border: 0; background: none; padding: 0; font: inherit; font-weight: 800; color: var(--blueprint); text-decoration: underline; cursor: pointer; }
+.askRow { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border-left: 4px solid var(--warning); background: var(--warning-soft); font-size: 12px; }
+.editPanel { display: grid; gap: 10px; padding: 12px 14px; border: 2px solid var(--blueprint); background: rgba(24, 84, 160, 0.04); }
+.editHead { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.editHead > div:first-child { display: grid; gap: 4px; max-width: 760px; min-width: 0; }
+.editLine { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12.5px; }
+.editStatus { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); }
+.sheetRows { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px 14px; }
+.sheetRow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-width: 0; }
+.sheetRow .askRow { grid-column: 1 / -1; }
+.sheetOut .sheetName { text-decoration: line-through; color: var(--muted); }
+.sheetTick { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; cursor: pointer; }
+.sheetTick input { width: 18px; height: 18px; margin: 0; accent-color: var(--blueprint); }
+.sheetTick b { font-family: var(--font-mono); font-size: 11.5px; min-width: 44px; }
+.sheetName { height: 32px; min-width: 0; border: 1.5px solid var(--ink); padding: 0 8px; font: inherit; font-size: 13px; color: var(--ink); background: #fff; }
+.sheetMark { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--danger); }
+/* The contractor's own templates (2026-11-10): the save row and the list, in the Edit's panel. */
+.tplSave { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 10px; border-left: 4px solid var(--blueprint); background: #fff; font-size: 12.5px; }
+.tplSave .sheetName { flex: 1 1 220px; max-width: 340px; }
+.tplSave p { flex: 1 1 100%; margin: 0; font-size: 11.5px; color: var(--ink-soft); }
+.tplRows { display: grid; gap: 0; }
+.tplRow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; padding: 7px 0; border-top: 1px solid var(--hair); font-size: 12.5px; }
+.tplRow:first-child { border-top: 0; }
+.tplRow > span:first-child { display: grid; gap: 1px; min-width: 0; }
+.tplRow em { font-style: normal; font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); }
+.tplRow .askRow { flex: 1 1 100%; }
+.tplMark { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--blueprint); }
+.editBar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 60; width: min(1080px, calc(100vw - 24px)); box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 10px 12px; background: #fff; border: var(--border); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18); }
+.barWhat { display: grid; gap: 1px; min-width: 0; flex: 1 1 260px; }
+.barWhat span { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--blueprint); }
+.barWhat b { font-size: 14px; font-weight: 900; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.barWhat em { font-style: normal; font-size: 12px; color: var(--ink-soft); }
+.barActs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+@media print {
+  .editBar { display: none !important; }
+}
+@media (max-width: 768px) {
+  .editBar { bottom: 0; width: 100vw; border-width: 2px 0 0; box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.14); padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
+  .editBar .btn, .editBar .btnSm, .editPanel .btn { min-height: 44px; }
+  .editBar .btnSm { width: 44px; }
+  .barActs { width: 100%; }
+  .barActs .btn { flex: 1 1 auto; }
+  .sheetRows { grid-template-columns: minmax(0, 1fr); }
+  .sheetName { height: 44px; }
+  .sheetTick { min-height: 44px; }
+  .tplSave .sheetName { max-width: none; }
+  .tplRow .siteBtns .btn { flex: 1 1 auto; }
+}

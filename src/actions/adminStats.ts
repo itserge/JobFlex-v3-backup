@@ -11,10 +11,13 @@
 import { requirePlatformAdmin } from "@/lib/orgContext";
 import { db } from "@/lib/db";
 import { statsHiddenIds } from "@/lib/statsHidden";
+import { COMP_ONLY_ORG } from "@/lib/compPlan/shared";
+import { compCountedFrom, signupAt, signupsBetween } from "@/lib/compPlan/stats";
 import { QA_EMAIL_DOMAIN } from "@/lib/qaEmail";
 import { QUOTA_KEY as PARCEL_QUOTA_KEY } from "@/lib/parcelLookup";
 import { QUOTA_ALLTIME as PARCEL_QUOTA_TOTAL } from "@/lib/reportall";
 import { getSubscribersData } from "@/actions/subscribers";
+import type { PlanParts } from "@/lib/planParts";
 import type {
   ChangeKind,
   MatchedBy,
@@ -69,6 +72,8 @@ export interface AdminOverviewData {
   /** Organizations created since the 1st — the signup unit everywhere on this
    *  page is an organization, never a person. */
   orgsThisMonth: number;
+  /** Companies on the complimentary plan that have bought nothing: in none of the counts here (lib/compPlan/stats). */
+  complimentary: number;
   supportUnread: number;
   /** THE PARCEL ALLOWANCE. ReportAll sells a fixed number of point lookups for
    *  the life of the account — ALLTIME, not monthly — and the only statement of
@@ -98,6 +103,8 @@ export interface AdminOverviewData {
     plan: string;
     /** Catalog name (what the chip prints); `plan` is the slug. */
     planName: string;
+    /** The same name as parts, for the Plan cell (admin-overview/plan-stack). */
+    planParts: PlanParts;
     status: string;
     changedAt: string;
     changeKind: ChangeKind;
@@ -165,7 +172,9 @@ const ADMIN_EMAIL_DOMAIN = "@platform.jobflex.local";
 function signedUpPeopleCount(hidden: readonly string[] = []) {
   return db.user.count({
     where: {
-      memberships: hidden.length ? { some: { organizationId: { notIn: [...hidden] } } } : { some: {} },
+      // …in a company the statistics count: not a hidden one, and not one that only ever held the complimentary plan
+      // (owner, 2026-11-19; lib/compPlan/stats).
+      memberships: { some: { organization: { NOT: COMP_ONLY_ORG, ...(hidden.length ? { id: { notIn: [...hidden] } } : {}) } } },
       // and the QA Lab's own accounts (lib/qaTestMode)
       AND: [{ email: { not: { endsWith: ADMIN_EMAIL_DOMAIN } } }, { email: { not: { endsWith: QA_EMAIL_DOMAIN } } }],
     },
@@ -174,6 +183,12 @@ function signedUpPeopleCount(hidden: readonly string[] = []) {
 
 /** Accounts an admin took out of the statistics (lib/statsHidden, 2026-10-05) — out of every count here too. */
 const notHidden = (hidden: readonly string[]) => (hidden.length ? { id: { notIn: [...hidden] } } : {});
+/** …and not a company that only ever held the complimentary plan (owner, 2026-11-19: "do not count complimentary
+ *  accounts into the statistic … only when somebody signs up for any paid tools" — lib/compPlan/stats). */
+const counted = (hidden: readonly string[]) => ({ ...notHidden(hidden), NOT: COMP_ONLY_ORG });
+/** The accounts made since `from`, as the statistics date them: a complimentary company that bought a plan is one of
+ *  the day it bought it. (Deleted accounts stay in these counts, as before.) */
+const madeSince = (hidden: readonly string[], paidFrom: ReadonlyMap<string, Date>, from: Date) => ({ ...signupsBetween(hidden, paidFrom, from), deletedAt: undefined });
 
 export async function getAdminOverview(): Promise<AdminOverviewData> {
   await requirePlatformAdmin();
@@ -190,23 +205,26 @@ export async function getAdminOverview(): Promise<AdminOverviewData> {
   // the overview never re-derives either — it reads the same rows the
   // subscribers page reads, and says which source answered.
   const hidden = await statsHiddenIds();
-  const [organizations, users, orgsThisMonth, supportUnread, recentOrgs, recentCreatedAts, billing] =
+  const paidFrom = await compCountedFrom();
+  const [organizations, users, orgsThisMonth, supportUnread, recentOrgs, recentCreatedAts, billing, complimentary] =
     await Promise.all([
-      db.organization.count({ where: notHidden(hidden) }),
+      db.organization.count({ where: counted(hidden) }),
       signedUpPeopleCount(hidden),
-      db.organization.count({ where: { createdAt: { gte: monthStart }, ...notHidden(hidden) } }),
+      db.organization.count({ where: madeSince(hidden, paidFrom, monthStart) }),
       db.supportTicket.count({ where: { adminReadAt: null } }),
       db.organization.findMany({
-        where: notHidden(hidden),
+        where: counted(hidden),
         orderBy: { createdAt: "desc" },
         take: 5,
         select: { id: true, name: true, createdAt: true, _count: { select: { memberships: true } } },
       }),
       db.organization.findMany({
-        where: { createdAt: { gte: twelveWeeksAgo }, ...notHidden(hidden) },
-        select: { createdAt: true },
+        where: madeSince(hidden, paidFrom, twelveWeeksAgo),
+        select: { id: true, createdAt: true },
       }),
       getSubscribersData(),
+      // Kept apart: the companies on the complimentary plan that have bought nothing — named beside the counts, in none.
+      db.organization.count({ where: { deletedAt: null, ...COMP_ONLY_ORG } }).catch(() => 0),
     ]);
 
   // Subscription activity: the most recently changed subscriptions from
@@ -225,6 +243,7 @@ export async function getAdminOverview(): Promise<AdminOverviewData> {
       matchedBy: r.matchedBy,
       plan: r.plan,
       planName: r.planName,
+      planParts: r.planParts,
       status: r.status,
       changedAt: r.changedAt.toISOString(),
       changeKind: r.changeKind,
@@ -276,7 +295,8 @@ export async function getAdminOverview(): Promise<AdminOverviewData> {
     orgsThisMonth,
     supportUnread,
     parcelQuota,
-    weeks: weekBuckets(recentCreatedAts.map((o) => o.createdAt)),
+    weeks: weekBuckets(recentCreatedAts.map((o) => signupAt(paidFrom, o))),
+    complimentary,
     recentOrgs: recentOrgs.map((o) => ({
       id: o.id,
       name: o.name,
@@ -323,7 +343,8 @@ export async function getAdminTraffic(): Promise<AdminTrafficData> {
 
   const [traffic, orgs, promos, promoTotal] = await Promise.all([
     getTrafficSnapshot(),
-    db.organization.findMany({ where: { createdAt: { gte: since } }, select: { createdAt: true } }),
+    // (a complimentary company is no sign-up until it buys a plan, and then one of that day — lib/compPlan/stats)
+    compCountedFrom().then(async (paidFrom) => (await db.organization.findMany({ where: madeSince([], paidFrom, since), select: { id: true, createdAt: true } })).map((o) => ({ createdAt: signupAt(paidFrom, o) }))),
     db.promoCode.findMany({
       where: { clicks: { gt: 0 } },
       orderBy: { clicks: "desc" },

@@ -1,0 +1,25 @@
+/* THE NEW PLANS' PLAN STEP (tools-card-page.tsx): the plan builder (components/v3/tools-plan/tools-builder) inside the
+   sign-up's sheet. The builder draws itself; this sheet only gives it the step's width and sets the step's own lines
+   (the "free until" line, a promo code's price) inside the builder's summary. */
+.page {
+  padding-top: 4px;
+  min-width: 0;
+  text-align: left;
+}
+.when {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.when:empty { display: none; }
+
+@media (max-width: 768px) {
+  /* The sheet has no side padding on a phone: each block keeps the page's 18px gutter (as the head above). */
+  .page {
+    margin: 0 18px;
+  }
+}

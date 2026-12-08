@@ -15,6 +15,8 @@
 // The writes go through src/actions/followUps.ts from the behavior module, so
 // both editions describe — and mutate — the same records.
 
+import { emailLogoSrc } from "@/lib/orgLogo";
+import { SITE_URL } from "@/lib/siteUrl";
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 import { requireOrg, NoOrgError, UnauthorizedError } from "@/lib/orgContext";
@@ -22,6 +24,8 @@ import { db } from "@/lib/db";
 import { longDate, relative } from "@/lib/format";
 import { isTwilioEnabled } from "@/lib/sdk/twilio";
 import { parseChannel } from "@/lib/followUps/copy";
+import { parseMode, parseWords } from "@/lib/followUps/agent";
+import { readCrmDesk } from "@/lib/crm/deskServer";
 import { ensureDefaultFollowUpRules } from "@/lib/followUps/defaults";
 import { actorsOf, whoOfEvent } from "@/lib/activityLog";
 import { CrmContent } from "@/components/v3/crm-blueprint/crm-content";
@@ -35,6 +39,8 @@ import type {
 } from "@/components/v3/crm-blueprint/crm-data";
 import { STATUS_ORDER } from "@/components/v3/crm-blueprint/crm-data";
 import { readCrmBrief } from "@/lib/crm/briefServer";
+import { smartCrmAccess } from "@/lib/crm/smartAccessServer";
+import { readTalkCounts } from "@/lib/crm/sheetServer";
 
 export const dynamic = "force-dynamic";
 
@@ -89,12 +95,21 @@ export default async function CrmPage() {
 
   // Today's checks and the office figures, read beside the rest.
   const briefP = readCrmBrief({ organizationId, userId, role, now });
+  // Smart CRM on this plan (lib/crm/smartAccess): the basic CRM below is every plan's; the paid parts are drawn only
+  // where it is open, and a closed part with a place of its own shows one card instead (owner, 2026-11-16).
+  const smartCrm = await smartCrmAccess(organizationId, role);
+  // The follow-ups waiting for a yes and the promise tracker (Smart CRM part 4) — the band on the Today tab.
+  // Not drawn without Smart CRM (owner, 2026-11-09; Smart CRM is a paid feature).
+  const deskP = !smartCrm.open ? Promise.resolve(null) : readCrmDesk({ organizationId, userId, role, now }).catch((err) => {
+    console.warn("[crm] desk:", err instanceof Error ? err.message : err);
+    return null;
+  });
 
   const [
     leads,
     freshLeads,
     activityEvents,
-    conversations,
+    talk,
     clients,
     ruleRows,
     org,
@@ -113,9 +128,12 @@ export default async function CrmPage() {
       orderBy: { createdAt: "desc" },
       take: 8,
     }),
-    db.conversation.count({ where: { organizationId } }),
+    // Who is talking (audit WORK-012): this person's own team chats, and — where the plan has the Inbox — the clients
+    // waiting for an answer. It was every team chat in the company under the name "Shared inbox".
+    readTalkCounts(organizationId, userId, smartCrm.open),
     db.client.findMany({
-      where: { organizationId },
+      // A deleted client is out of the book, as on Clients and in Office (it stayed here while it had a proposal).
+      where: { organizationId, deletedAt: null },
       include: {
         proposals: { select: { id: true, total: true, status: true, createdAt: true } },
         payments: { where: { status: "PAID" }, select: { amount: true, paidAt: true } },
@@ -162,6 +180,8 @@ export default async function CrmPage() {
       overdue,
       days: overdue ? Math.floor((now.getTime() - f.runAt.getTime()) / 86_400_000) : 0,
       runAt: f.runAt.getTime(),
+      waiting: f.state === "READY",
+      reason: f.reason,
     };
   });
 
@@ -220,6 +240,8 @@ export default async function CrmPage() {
     enabled: r.enabled,
     channel: parseChannel(r.template),
     isDefault: r.isDefault,
+    mode: parseMode(r.mode),
+    words: parseWords(r.words),
   }));
 
   const data: CrmContentData = {
@@ -229,7 +251,8 @@ export default async function CrmPage() {
       active: leads.filter((l) =>
         ["NEW", "ROUTED", "CLAIMED", "CONTACTED", "QUOTED"].includes(l.status),
       ).length,
-      conversations,
+      teamChats: talk.teamChats,
+      needsAnswer: talk.needsAnswer,
     },
     fresh,
     activity,
@@ -239,12 +262,14 @@ export default async function CrmPage() {
     org: {
       name: org?.name ?? "Your company",
       phone: org?.phone ?? null,
-      logoUrl: org?.logoUrl ?? null,
+      // The mail preview draws the logo as the mail links it (lib/orgLogo emailLogoSrc), not the stored data URL.
+        logoUrl: emailLogoSrc(org?.logoUrl, organizationId, SITE_URL),
     },
     smsEnabled: await isTwilioEnabled(),
+    smartCrm,
     renderedAt: now.getTime(),
   };
 
-  const brief = await briefP;
-  return <CrmContent data={data} brief={brief} />;
+  const [brief, desk] = await Promise.all([briefP, deskP]);
+  return <CrmContent data={data} brief={brief} desk={desk} />;
 }

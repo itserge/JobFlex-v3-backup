@@ -15,13 +15,28 @@
 // picture with every line the read found, each one draggable, and the house that would be built, in words; "Build my
 // house" lays it over the design (lib/deck/houseFromPhoto). The photo stays beside the wall drawing to look back at —
 // never pasted on the wall in the 3D (owner, 2026-10-11).
+//
+// AN OLD DECK IN THE PICTURE IS LEFT OUT (2026-11-13 — owner: "remove the deck, because instead of this deck we're
+// going to build something new"): what the model says stands in front of the wall (an old deck, its stairs, a porch
+// roof — lib/deck/houseInFront) is kept out of every pass that reads the wall off the pixels, shown on the picture as
+// left out, and not built; a door behind the old railing is carried down to the old floor; that floor's height is
+// offered as the new deck's; a porch roof on posts can be kept as an existing cover.
+//
+// ANY BUILDING, AND WHATEVER STANDS IN FRONT OF IT (2026-11-20 — owner, of a client's photo of a row of shops with a
+// van, a car and a hedge along the wall, refused as "not a house's wall": "make sure it accepts all kinds … even if
+// it's a commercial or any other buildings … removes everything, like cars, to open the wall … bushes, trees, stones,
+// railings, fences … and if something is hidden, logically continue it"). A shop, an office, a barn is read like a
+// house; the vehicles, bushes, trees, fences, railings and rocks in front of the wall are marked on the picture as
+// left out, like the old deck; a door or a window cut off at a car's roof is carried on behind it (lib/deck/
+// houseInFront settleBehindThings). Only a room or a picture with no building is refused — and the card then offers
+// to mark the wall by hand, so no picture is a dead end. A picture the browser cannot open says which kind it is.
 
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { Camera, ImagePlus, RotateCcw, Users, X } from "lucide-react";
 import type { DeckDesign } from "@/lib/deck/design";
-import type { DeckPatch } from "@/lib/deck/checks";
-import { isHouseHex, type HousePhoto } from "@/lib/deck/house";
+import { applyDeckPatch, type DeckPatch } from "@/lib/deck/checks";
+import { COVER_LIMITS, COVER_OUT_DEFAULT_FT, PART_ROOFS, PART_ROOF_LABEL, isHouseHex, settleOpenings, type HousePhoto, type PartRoof } from "@/lib/deck/house";
 import {
   addReadDoor,
   addReadJog,
@@ -36,6 +51,8 @@ import {
   mainSection,
   readSections,
   setSectionOut,
+  sectionHeights,
+  setSectionHeight,
   removeReadDoor,
   removeReadJog,
   removeReadWindow,
@@ -48,7 +65,12 @@ import { snapRead, type Gray } from "@/lib/deck/photoSnap";
 import { SQUARE_ON_PCT, levelRead, photoObliqueness, wallStepsReport, type WallStepsReport, type WallStepsWhy } from "@/lib/deck/wallSteps";
 import { type WallJog, AUTO_STRAIGHTEN_PCT, applyHomography, obliqueness, transformRead } from "@/lib/deck/photoFit";
 import { applyDepthVerdicts, type DepthRelief } from "@/lib/deck/houseDepthApply";
-import { deckClientPhotoData, deckClientPhotos, deckPhotoHref, readHouseDepth, readHousePhoto, uploadDeckPhoto, type ClientPhoto, type DeckPhotoResult, type HouseDepthResult, type HousePhotoRead } from "@/actions/deckEstimator";
+import { deckClientPhotoData, deckClientPhotos, deckPhotoHref, readHouseCorner, readHouseDepth, readHousePhoto, uploadDeckPhoto, type ClientPhoto, type DeckPhotoResult, type HouseCornerRead, type HouseDepthResult, type HousePhotoRead } from "@/actions/deckEstimator";
+import { applyCornerVerdict, cornerCrop, unresolvedSteps } from "@/lib/deck/houseCorner";
+import { decidedWords, keepUnseenJogs, settleEave, settleOpenCorners, type CornerDecided, type CornerLean } from "@/lib/deck/houseSettle";
+import { roofClearOfWindows, type RoofFit } from "@/lib/deck/houseFit";
+import { oldDeckOf, outMarks, removeInFront, settleBehindDeck, settleBehindThings } from "@/lib/deck/houseInFront";
+import { HEIC_REFUSAL, isHeicFile } from "@/lib/receiptImage";
 import { cropPhoto, shrinkPhoto, straightenPhoto, trimLetterbox } from "@/components/v3/deck-estimator-blueprint/deck-photo";
 import { NumberInput, Toggle, cx, feetText, parseFeet } from "./deck-v1-parts";
 
@@ -62,12 +84,16 @@ export interface HouseReview {
   wallWidthFt: number | null;
   useHeight: boolean;
   veneer: boolean;
+  /** A porch roof seen in front of the wall stays: drawn as an existing cover (off = left out, like the old deck). */
+  keepCover?: boolean;
+  /** How far that cover comes out from the wall, ft. */
+  coverOutFt?: number;
   /** How far off square the shot was, percent, when it was straightened. */
   straightened: number | null;
   /** The picture could not be read: the lines are a start to drag onto the wall. */
   byHand: string | null;
   /** How it was read: the looks taken, the model, the lines the picture's own edges moved. */
-  how?: { looks: number; model: string; snapped: number; split: number; /** The wall's steps measured off the photo's own pixels (lib/deck/wallSteps) — 0 when the photo didn't show them and the model's read stands. */ stepsFromPhoto?: number; /** Windows read off the picture itself (lib/deck/photoSnap findWindows), 0 when the model's boxes were lined up instead (2026-10-25). */ windowsFromPhoto?: number; /** Why the photo's pixels said nothing about the steps, and how many corners they found anyway (2026-10-24). */ stepsWhy?: WallStepsWhy; cornersFromPhoto?: number; /** The steps were read on the clean picture, before it was straightened (the warp, made from the model's leaning lines, loses the corners). */ stepsBeforeWarp?: boolean; /** The model's lines leaned this much, percent — enough to straighten — but the photo's own rows of windows ran parallel: kept square (2026-10-24). */ squareOn?: number; /** What the depth map did (2026-10-26): how many parts of the wall it set out or back, how many of those it turned round, how many raised or sunk parts it saw. */ depth?: { sections: number; flipped: number; relief: number } } | null;
+  how?: { /** The wall's top line stood at the roof's top and was brought down to the eave; the corners decided at the first read (lib/deck/houseSettle, 2026-11-14). */ eaveDown?: boolean; decided?: CornerDecided[]; looks: number; model: string; snapped: number; split: number; /** The wall's steps measured off the photo's own pixels (lib/deck/wallSteps) — 0 when the photo didn't show them and the model's read stands. */ stepsFromPhoto?: number; /** Windows read off the picture itself (lib/deck/photoSnap findWindows), 0 when the model's boxes were lined up instead (2026-10-25). */ windowsFromPhoto?: number; /** Why the photo's pixels said nothing about the steps, and how many corners they found anyway (2026-10-24). */ stepsWhy?: WallStepsWhy; cornersFromPhoto?: number; /** The steps were read on the clean picture, before it was straightened (the warp, made from the model's leaning lines, loses the corners). */ stepsBeforeWarp?: boolean; /** The model's lines leaned this much, percent — enough to straighten — but the photo's own rows of windows ran parallel: kept square (2026-10-24). */ squareOn?: number; /** What the depth map did (2026-10-26): how many parts of the wall it set out or back, how many of those it turned round, how many raised or sunk parts it saw. */ corners?: { asked: number; set: number; gone: number }; depth?: { sections: number; flipped: number; relief: number }; /** Doors and windows cut off at a car's roof or a hedge's top, carried on behind it (lib/deck/houseInFront settleBehindThings, 2026-11-20). */ behind?: { doors: number; windows: number } } | null;
   /** The wall's relief the depth map found — a bay, a chimney, a recessed entry — as boxes in the picture's fractions, for the 3D's raised and sunk parts. */
   relief?: DepthRelief[];
 }
@@ -81,13 +107,15 @@ export interface HousePhotoApi {
   read: (form: FormData) => Promise<HousePhotoRead>;
   /** The depth map of the picture (2026-10-26): which way each part of the wall stands, and its relief. Absent = no depth pass. */
   depth?: (form: FormData) => Promise<HouseDepthResult>;
+  /** One corner of the wall looked at by itself (2026-11-13): which side of it stands forward. Absent = no corner look. */
+  corner?: (form: FormData) => Promise<HouseCornerRead>;
   upload: (form: FormData) => Promise<DeckPhotoResult>;
   href: (url: string) => Promise<string | null>;
   clientPhotos?: typeof deckClientPhotos;
   clientPhotoData?: typeof deckClientPhotoData;
 }
 
-const STUDIO_API: HousePhotoApi = { read: readHousePhoto, depth: readHouseDepth, upload: uploadDeckPhoto, href: deckPhotoHref, clientPhotos: deckClientPhotos, clientPhotoData: deckClientPhotoData };
+const STUDIO_API: HousePhotoApi = { read: readHousePhoto, depth: readHouseDepth, corner: readHouseCorner, upload: uploadDeckPhoto, href: deckPhotoHref, clientPhotos: deckClientPhotos, clientPhotoData: deckClientPhotoData };
 
 export interface HousePhotoState {
   /** Who it is for: the card's words (the client's page has no clients' photos). */
@@ -97,6 +125,8 @@ export interface HousePhotoState {
   review: HouseReview | null;
   setReview: React.Dispatch<React.SetStateAction<HouseReview | null>>;
   built: PhotoHouse | null;
+  /** A covered deck's roof brought clear of the windows on the house the review shows, when it would cross one (lib/deck/houseFit). */
+  roofFit: RoofFit | null;
   thumb: string | null;
   /** The two hidden file inputs, as callback refs (the elements are kept in state): a picture, and the phone's camera. */
   setFileInput: (el: HTMLInputElement | null) => void;
@@ -111,6 +141,9 @@ export interface HousePhotoState {
   build: () => void;
   lookAgain: () => Promise<void>;
   removePhoto: () => void;
+  /** The picture was refused (a room, no building seen): the card offers to mark the wall on it by hand all the same (2026-11-20). */
+  canMarkByHand: boolean;
+  markByHand: () => Promise<void>;
 }
 
 function loadImg(file: Blob): Promise<{ img: HTMLImageElement; release: () => void }> {
@@ -226,21 +259,36 @@ function depthWords(d: { sections: number; flipped: number; relief: number }): s
 }
 
 /** What the review says when the photo's pixels didn't settle the wall's steps. */
-function stepsWhyWords(why: WallStepsWhy | undefined, corners: number): string {
+function stepsWhyWords(why: WallStepsWhy | undefined, corners: number, decided = false): string {
   const found = corners ? `${corners} corner${corners === 1 ? "" : "s"} found` : "no corner found";
+  const tap = decided ? "" : " — tap a part to set it out or back";
   switch (why) {
     case "no-eave":
       return "the wall's steps as the model read them (no eave line to read the photo by)";
     case "no-corners":
       return "the wall's steps as the model read them (no corner showed up both storeys of the photo)";
     case "no-band":
-      return `${found} in the photo, its eave's shadow not plain enough to tell which way — tap a part to set it out or back`;
+      return `${found} in the photo, its eave's shadow not plain enough to tell which way${tap}`;
     case "flat":
-      return `${found} in the photo, its eave level across them — tap a part to set it out or back`;
+      return `${found} in the photo, its eave level across them${tap}`;
     default:
       return "the wall's steps as the model read them";
   }
 }
+
+/** What the review says was carried on behind a car or a hedge. */
+function behindWords(b: { doors: number; windows: number }): string {
+  const parts = [b.doors ? (b.doors === 1 ? "a door" : `${b.doors} doors`) : "", b.windows ? (b.windows === 1 ? "a window" : `${b.windows} windows`) : ""].filter(Boolean);
+  return parts.length ? `, ${parts.join(" and ")} carried on behind what stood in front` : "";
+}
+
+/** The picture kinds a browser opens (each is re-saved as a JPEG before it is sent); an iPhone's HEIC opens in Safari. */
+const PICTURE_ACCEPT = "image/jpeg,image/png,image/webp,image/avif,image/gif,image/bmp,image/heic,image/heif";
+const PICTURE_NAME = /\.(jpe?g|png|webp|avif|gif|bmp|hei[cf])$/i;
+
+/** What the corner look did, for the review's line. */
+const cornerWords = (c: { asked: number; set: number; gone: number }) =>
+  `, ${c.asked === 1 ? "its corner" : `${c.asked} corners`} looked at closer${c.set ? ` — ${c.set === 1 ? "a step" : `${c.set} steps`} set from ${c.set === 1 ? "it" : "them"}` : c.gone ? " — no step there" : " — still not plain which side comes out: tap the part that does"}`;
 
 /** The form for one look: the picture at the model's size, that size in pixels (the model answers in them), and which look it is. */
 async function lookForm(src: { file: File; w: number; h: number }, look: "wide" | "close"): Promise<FormData> {
@@ -277,6 +325,8 @@ export function useHousePhoto({
   const [thumb, setThumb] = React.useState<string | null>(null);
   const [fileInput, setFileInput] = React.useState<HTMLInputElement | null>(null);
   const [camInput, setCamInput] = React.useState<HTMLInputElement | null>(null);
+  // A picture the reader refused, kept so its wall can still be marked by hand.
+  const [refused, setRefused] = React.useState<{ file: File; w: number; h: number } | null>(null);
   const photo = design.house.photo ?? null;
 
   // The saved picture's link (the stored URL never goes to the browser as is).
@@ -303,24 +353,73 @@ export function useHousePhoto({
             house: design.house,
             wallWidthFt: review.wallWidthFt,
             measured: review.measured,
+            keepCovers: review.keepCover === true,
+            coverOutFt: review.coverOutFt ?? null,
+            // No door seen: the deck is brought down from where it stands now, under the window sills (2026-11-14).
+            deckHeightIn: design.heightIn,
           })
         : null,
-    [review, design.shape.widthFt, design.house],
+    [review, design.shape.widthFt, design.house, design.heightIn],
   );
+  // THE ROOF CLEAR OF THE WINDOWS FROM THE START (2026-11-14, lib/deck/houseFit): on the house the review shows, at
+  // the height it sets, a covered deck's roof that would meet the wall across a window is brought under it.
+  const roofFit = React.useMemo(() => {
+    if (!review || !built || design.structure === "deck") return null;
+    try {
+      return roofClearOfWindows(applyDeckPatch(design, { house: built.house, ...(review.useHeight && built.heightIn ? { heightIn: built.heightIn } : {}) }));
+    } catch {
+      return null;
+    }
+  }, [review, built, design]);
+
+  /** The picture kept on the server and the review opened on it. */
+  const keepAndReview = async (image: { file: File; w: number; h: number }, rest: Omit<HouseReview, "url" | "href" | "w" | "h" | "wallWidthFt" | "useHeight" | "veneer">) => {
+    setBusy("Saving the picture…");
+    const up = new FormData();
+    up.set("file", image.file);
+    up.set("w", String(image.w));
+    up.set("h", String(image.h));
+    const saved = await api.upload(up);
+    if (!saved.ok) {
+      setError(saved.error);
+      return;
+    }
+    setRefused(null);
+    setReview({
+      url: saved.url,
+      // No file store on the server (the client's page): the picture is shown from the browser's own copy, and the
+      // house is built without keeping it.
+      href: saved.href || URL.createObjectURL(image.file),
+      w: saved.w,
+      h: saved.h,
+      wallWidthFt: null,
+      useHeight: true,
+      veneer: true,
+      ...rest,
+    });
+  };
 
   const fromFile = async (file: File) => {
     setBusy("Reading the picture…");
     setError(null);
+    setRefused(null);
     setClientPhotos(null);
     try {
-      const small = await shrinkPhoto(file);
+      // ANY PICTURE A BROWSER OPENS (2026-11-20): it is re-saved as a JPEG on the way; one it cannot open says which
+      // kind it is — an iPhone's HEIC outside Safari, or no picture at all.
+      if (!file.type.startsWith("image/") && !PICTURE_NAME.test(file.name)) throw new Error("That file is not a picture — upload a photo of the wall (JPEG, PNG, WebP or HEIC).");
+      const small = await shrinkPhoto(file).catch((err) => {
+        throw isHeicFile(file) ? new Error(HEIC_REFUSAL) : err;
+      });
       const clean = await trimLetterbox(small.file, small.w, small.h);
-      setBusy("Finding the house's wall…");
+      setBusy("Finding the building's wall…");
       const res = await api.read(await lookForm(clean, "wide"));
-      // NOT A HOUSE (2026-10-26 — owner: "first we gotta make sure it's the house"): a room, a car, a plan drawing gets
-      // the model's word on the card, and nothing to drag lines onto.
-      if (!res.ok && res.reason === "not-a-house") {
+      // NO BUILDING IN IT (2026-10-26 — owner: "first we gotta make sure it's the house"; 2026-11-20: any building is
+      // read, a shop like a house): a room, a car by itself, a plan drawing gets the model's word on the card — and the
+      // offer to mark the wall by hand all the same, should the reader have been wrong about it.
+      if (!res.ok && res.reason === "not-a-building") {
         setError(res.error);
+        setRefused(clean);
         return;
       }
       let image: { file: File; w: number; h: number } = clean;
@@ -332,6 +431,7 @@ export function useHousePhoto({
       let squareOn: number | null = null;
       let levelSlope: number | null = null;
       let stepsFromPhoto = false;
+      let eaveDown = false;
       let relief: DepthRelief[] | undefined;
       let gray0: Awaited<ReturnType<typeof grayOf>> = null;
       if (res.ok) {
@@ -350,12 +450,28 @@ export function useHousePhoto({
             read = merged;
           }
         }
+        // THE DOORS BEHIND THE OLD DECK (2026-11-13): a door boxed only down to the old railing's top rail stands on
+        // the old deck's floor — carried down to it, a whole door again (lib/deck/houseInFront).
+        read = settleBehindDeck(read).read;
+        // …AND BEHIND A CAR, A HEDGE, A FENCE (2026-11-20 — owner: "if something is hidden, logically continue it"): a
+        // garage door cut off at a car's roof goes down to the wall's foot, a door boxed too squat to be a whole door is
+        // made whole, a window in a row takes its neighbours' height.
+        const behindSet = settleBehindThings(read, image.w, image.h);
+        read = behindSet.read;
+        const behind = behindSet.doors || behindSet.windows ? { doors: behindSet.doors, windows: behindSet.windows } : null;
         // A SQUARE-ON SHOT STAYS SQUARE (2026-10-24 — owner, the same photo: "still wrong"). The model's eave and base
         // lines lean a few per cent off the wall's; 3 % made a square-on photo look angled, it was "straightened", its
         // corners leaned and the wall's steps went unread. The photo says which it is (lib/deck/wallSteps
         // photoObliqueness): its rows of window heads run parallel when the shot is square-on. Then the model's lines
         // are turned to the wall's own way across the picture, and nothing is warped.
         gray0 = await grayOf(clean.file).catch(() => null);
+        // THE WALL'S TOP LINE IS THE EAVE, NOT THE ROOF'S TOP (2026-11-14 — owner: "render the whole picture uploaded
+        // with the roof"; the reader had given the roof's top, and a wall sized by its storeys came out a fifth too
+        // small). A line far above the highest windows' heads is brought down to the eave — onto the picture's own
+        // edge there (lib/deck/houseSettle).
+        const eaveSet = settleEave(read, gray0);
+        read = eaveSet.read;
+        eaveDown = eaveSet.moved;
         // THE STEPS OFF THE CLEAN PICTURE FIRST (2026-10-24 — owner, the same photo a fourth time: "it's still wrong"):
         // when the photo's rows of windows can't say the shot is square-on (the model missed some), the model's leaning
         // lines have the square-on photo straightened, and on the warped picture the corner boards lean and no corner
@@ -417,7 +533,8 @@ export function useHousePhoto({
           const steps = straightened !== null && earlyJogs ? earlyJogs : report.steps ? report.steps.jogs : earlyJogs;
           const beforeWarp = !!steps && steps === earlyJogs && straightened !== null;
           stepsFromPhoto = !!steps;
-          if (steps) read = { ...read, jogs: steps };
+          // …beside the model's own where the photo could not look (behind a porch roof, an old deck: lib/deck/houseSettle).
+          if (steps) read = { ...read, jogs: keepUnseenJogs(steps, read.jogs, read) };
           else {
             const dividers = report.dividers.length ? report.dividers : early?.dividers.length ? carry(early.dividers) : [];
             if (dividers.length) read = { ...read, jogs: dividers };
@@ -446,39 +563,50 @@ export function useHousePhoto({
             }
           }
         }
+        // THE CORNER LOOK (2026-11-13 — owner: "it still doesn't understand the jogs — make it more smart"): a corner
+        // the picture shows without saying which side of it stands forward (a divider, built as nothing) is looked at
+        // by itself — a close cut round that one line, one question (lib/deck/houseCorner). The answer makes it a step,
+        // or takes it away when it is no corner at all; "unclear" leaves it to be tapped. From the right, so that one
+        // taken away leaves the others where they were counted.
+        const leans: CornerLean[] = [];
+        if (api.corner) {
+          let asked = 0, set = 0, gone = 0;
+          for (const i of unresolvedSteps(read).slice(-3).reverse()) {
+            const crop = cornerCrop(read, i);
+            if (!crop) continue;
+            setBusy("Looking closer at a corner of the wall…");
+            const cut = await cropPhoto(image.file, crop, image.w, image.h).catch(() => null);
+            if (!cut) continue;
+            const cf = await lookForm(cut, "close");
+            cf.set("x", String(Math.round(Number(cf.get("w")) / 2)));
+            const ans = await api.corner(cf).catch(() => null);
+            asked++;
+            if (!ans?.ok) continue;
+            const cornerX = read.jogs[i]?.x;
+            const applied = applyCornerVerdict(read, i, ans.answer);
+            read = applied.read;
+            if (applied.did === "step") set++;
+            else if (applied.did === "removed") gone++;
+            else if (typeof cornerX === "number") leans.push({ x: cornerX, verdict: ans.answer.verdict, stepFt: ans.answer.stepFt ?? null, confidence: ans.answer.confidence });
+          }
+          if (asked) how = { ...(how ?? { looks, model: res.model, snapped: 0, split: 0 }), corners: { asked, set, gone } };
+        }
+        // EVERY CORNER DECIDED AT THE FIRST READ (2026-11-14 — owner: "it should be at the very first time already
+        // identified, and in some cases you just marked it's out or in"). A corner none of the passes above could say
+        // the way of was left a divider to tap. Now it is decided by the best word there is — the close look's own
+        // leaning, the model's first read of the wall's parts (set aside when the photo's corners replaced its steps),
+        // a roof over one side, the wall's shape — and the review says what was decided (lib/deck/houseSettle).
+        const settled = settleOpenCorners(read, { model: modelSections, leans });
+        read = settled.read;
+        if (eaveDown || settled.decided.length) how = { ...(how ?? { looks, model: res.model, snapped: 0, split: 0 }), ...(eaveDown ? { eaveDown: true } : {}), ...(settled.decided.length ? { decided: settled.decided } : {}) };
+        if (behind) how = { ...(how ?? { looks, model: res.model, snapped: 0, split: 0 }), behind };
       } else
         byHand = res.configured
           ? `${res.error} Drag the lines onto the wall, then add the windows and the door.`
           : "The picture can't be read here — drag the lines onto the wall, then add the windows and the door.";
       setBusy("Matching the colours…");
       const measured = res.ok ? await measureColours(image.file, read) : { siding: null, roof: null };
-      setBusy("Saving the picture…");
-      const up = new FormData();
-      up.set("file", image.file);
-      up.set("w", String(image.w));
-      up.set("h", String(image.h));
-      const saved = await api.upload(up);
-      if (!saved.ok) {
-        setError(saved.error);
-        return;
-      }
-      setReview({
-        url: saved.url,
-        // No file store on the server (the client's page): the picture is shown from the browser's own copy, and the
-        // house is built without keeping it.
-        href: saved.href || URL.createObjectURL(image.file),
-        w: saved.w,
-        h: saved.h,
-        read,
-        measured,
-        wallWidthFt: null,
-        useHeight: true,
-        veneer: true,
-        straightened,
-        byHand,
-        how,
-        relief,
-      });
+      await keepAndReview(image, { read, measured, straightened, byHand, how, relief });
     } catch (err) {
       setError(err instanceof Error ? err.message : "The picture could not be read.");
     } finally {
@@ -489,6 +617,18 @@ export function useHousePhoto({
   };
   const onFile = (file: File | null) => {
     if (file && !busy) void fromFile(file);
+  };
+  /** A refused picture's wall marked by hand: the review opens on it with the lines to drag (2026-11-20). */
+  const markByHand = async () => {
+    if (!refused || busy) return;
+    setError(null);
+    try {
+      await keepAndReview(refused, { read: blankHouseRead(), measured: { siding: null, roof: null }, straightened: null, byHand: "Drag the lines onto the wall, then add the windows and the door.", how: null });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The picture could not be saved.");
+    } finally {
+      setBusy(null);
+    }
   };
 
   const openClientPhotos = async () => {
@@ -533,8 +673,10 @@ export function useHousePhoto({
       deckAtFt: built.deckAtFt,
       at: new Date().toISOString(),
     };
-    const p: DeckPatch = { house: { ...built.house, photo: review.url ? kept : null } };
+    // Built from the photo, the wall is the real one: it is LOCKED (2026-11-14) — the deck moves round it; Unlock to change it.
+    const p: DeckPatch = { house: { ...built.house, photo: review.url ? kept : null, locked: true } };
     if (review.useHeight && built.heightIn) p.heightIn = built.heightIn;
+    if (roofFit) p.roof = roofFit.roof;
     const veneer = built.house.material === "brick" || built.house.material === "stone";
     if (veneer && review.veneer) p.wall = "brick-veneer";
     patch(p, ["house-photo", ...(p.heightIn ? ["height"] : [])]);
@@ -564,6 +706,8 @@ export function useHousePhoto({
       wallWidthFt: photo.by === "width" ? photo.wallFt : null,
       useHeight: false,
       veneer: design.wall === "brick-veneer",
+      keepCover: !!design.house.covers?.length,
+      coverOutFt: design.house.covers?.[0]?.outFt ?? COVER_OUT_DEFAULT_FT,
       straightened: null,
       byHand: photo.read ? null : "Drag the lines onto the wall, then add the windows and the door.",
     });
@@ -577,6 +721,7 @@ export function useHousePhoto({
     review,
     setReview,
     built,
+    roofFit,
     thumb,
     setFileInput,
     setCamInput,
@@ -590,6 +735,8 @@ export function useHousePhoto({
     build,
     lookAgain,
     removePhoto,
+    canMarkByHand: !!refused,
+    markByHand,
   };
 }
 
@@ -603,7 +750,7 @@ function PhotoInputs({ fileInput, camInput, onFile }: { fileInput: (el: HTMLInpu
         ref={fileInput}
         className="v1-file-hidden"
         type="file"
-        accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+        accept={PICTURE_ACCEPT}
         tabIndex={-1}
         aria-hidden="true"
         onChange={(e) => onFile(e.target.files?.[0] ?? null)}
@@ -616,10 +763,12 @@ function PhotoInputs({ fileInput, camInput, onFile }: { fileInput: (el: HTMLInpu
 
 export function HousePhotoCard({ hp, design }: { hp: HousePhotoState; design: DeckDesign }) {
   const photo = design.house.photo ?? null;
-  const n = design.house.openings?.length ?? 0;
-  const wins = design.house.openings?.filter((o) => o.kind === "window").length ?? 0;
+  // Counted as they stand on the wall: a window marked inside a door is the door's own glass (lib/deck/house, 2026-11-13).
+  const stood = design.house.openings ? settleOpenings(design.house.openings) : [];
+  const n = stood.length;
+  const wins = stood.filter((o) => o.kind === "window").length;
   return (
-    <div className="v1-hp-card" data-deck-house-photo={photo ? "built" : "none"}>
+    <div className="v1-hp-card" data-deck-house-photo={photo ? "built" : "none"} data-tour="deck:house-photo">
       {photo ? (
         <div className="v1-hp-built">
           {hp.thumb ? (
@@ -636,14 +785,17 @@ export function HousePhotoCard({ hp, design }: { hp: HousePhotoState; design: De
               ≈ {ftIn(Math.round(photo.wallFt * 2) / 2)} wall · {wins} {wins === 1 ? "window" : "windows"}
               {n - wins ? ` · ${n - wins} ${n - wins === 1 ? "door" : "doors"}` : ""} · {design.house.storeys === 2 ? "two storeys" : "one storey"}
             </span>
-            <div className="v1-row-acts">
-              <button type="button" className="v1-btn v1-btn-sm" onClick={() => void hp.lookAgain()} data-deck-house-photo-again>
-                <RotateCcw size={15} aria-hidden="true" /> Look again
+            {/* A NARROW CARD (2026-11-21 — owner: "the deck map on the left — a lot of space is taken by the upload pic
+                card, fix it"): three tall buttons under the words stood a quarter of the column high over the drawing.
+                The same three as plain words in one line; the picture itself still opens "Look again". */}
+            <div className="v1-hp-links">
+              <button type="button" className="v1-hp-link" onClick={() => void hp.lookAgain()} data-deck-house-photo-again>
+                <RotateCcw size={13} aria-hidden="true" /> Look again
               </button>
-              <button type="button" className="v1-btn v1-btn-sm" onClick={hp.pickFile} disabled={!!hp.busy}>
-                <ImagePlus size={15} aria-hidden="true" /> New photo
+              <button type="button" className="v1-hp-link" onClick={hp.pickFile} disabled={!!hp.busy}>
+                <ImagePlus size={13} aria-hidden="true" /> New photo
               </button>
-              <button type="button" className="v1-btn v1-btn-sm v1-btn-quiet" onClick={hp.removePhoto} title="The house stays as it was built">
+              <button type="button" className="v1-hp-link" onClick={hp.removePhoto} title="The house stays as it was built">
                 Remove the photo
               </button>
             </div>
@@ -655,8 +807,8 @@ export function HousePhotoCard({ hp, design }: { hp: HousePhotoState; design: De
             <b>{hp.audience === "client" ? "Build your house from a photo" : "Build the house from a photo"}</b>
             <span>
               {hp.audience === "client"
-                ? "Stand in the yard and take the back (or side) wall where the deck goes, the whole wall in the picture. Its shape, steps, windows and doors, storeys, roof and colour come off it — then adjust anything."
-                : "The back (or side) wall where the deck goes — the client’s picture or yours. The wall, its steps, the windows and doors, the storeys, the roof and the colour come off it; then adjust anything."}
+                ? "Stand outside and take the whole wall where the deck goes — a house, a shop, any building. Its shape, windows, doors and colour come off the photo; cars or bushes in front are left out."
+                : "A photo of the wall where the deck goes — a house, a shop, any building. Its shape, windows, doors and colour come off it; cars or bushes in front are left out."}
             </span>
           </div>
           <div className="v1-row-acts">
@@ -685,7 +837,16 @@ export function HousePhotoCard({ hp, design }: { hp: HousePhotoState; design: De
           <span>{hp.busy}</span>
         </div>
       ) : null}
-      {hp.error ? <p className="v1-call v1-call-bad">{hp.error}</p> : null}
+      {hp.error ? (
+        <p className="v1-call v1-call-bad" data-deck-house-photo-error>
+          {hp.error}
+          {hp.canMarkByHand ? (
+            <button type="button" className="v1-btn v1-btn-sm v1-hp-by-hand" onClick={() => void hp.markByHand()} disabled={!!hp.busy} data-deck-house-photo-by-hand>
+              It is the wall — mark it by hand
+            </button>
+          ) : null}
+        </p>
+      ) : null}
       {hp.clientPhotos ? (
         <div className="v1-hp-clients" data-deck-house-photo-client-list>
           <div className="v1-pop-head">
@@ -788,6 +949,9 @@ export function HousePhotoReview({ hp, design }: { hp: HousePhotoState; design: 
   const eaveY = (x: number) => (read.eave ? lineY(read.eave, x) : lineY(read.base, x) - 0.25);
   const secSel = sel?.kind === "sec" && sections[sel.i] ? sel.i : null;
   const mainAt = mainSection(sections);
+  // Each part's own height and roof (2026-11-13): one storey under a lower roof of its own, where the house is two.
+  const heights = sectionHeights(read);
+  const twoStoreys = (b?.house.storeys ?? read.storeys) === 2;
   const setOut = (i: number, outFt: number) => {
     const next = setSectionOut(read, i, outFt);
     setRead(next);
@@ -853,6 +1017,16 @@ export function HousePhotoReview({ hp, design }: { hp: HousePhotoState; design: 
   const selectedBox = selectedWindow ? { x0: selectedWindow.x0, x1: selectedWindow.x1, top: selectedWindow.head, bottom: selectedWindow.sill } : selectedDoor;
   const selectedName = sel ? (selectedKind === "win" ? "Window" : "Door") + " " + (sel.i + 1) : "";
   const veneer = b?.house.material === "brick" || b?.house.material === "stone";
+  // What stood in front of the wall (2026-11-13): shown where it is, said to be left out, each one taken back with its ×.
+  const outThings = outMarks(read);
+  // On a phone each mark is a small numbered disc: one that would land on an earlier one is moved a disc's width aside.
+  const outNudge = outThings.map((t, n) => {
+    const x = (t.box.x0 + t.box.x1) / 2;
+    const near = outThings.slice(0, n).filter((u) => Math.abs((u.box.x0 + u.box.x1) / 2 - x) < 0.08 && Math.abs(u.box.y0 - t.box.y0) < 0.09).length;
+    return (x > 0.8 ? -1 : 1) * near * 26;
+  });
+  const oldDeck = oldDeckOf(read);
+  const keptCover = !!b?.house.covers?.length;
   // On the page itself, above the app's sidebar (the studio's own layer sits under it), in the studio's style scope.
   if (typeof document === "undefined") return null;
   return createPortal(
@@ -863,7 +1037,7 @@ export function HousePhotoReview({ hp, design }: { hp: HousePhotoState; design: 
             <div>
               <h3 className="v1-h3">Here&rsquo;s what I see</h3>
               <span className="v1-meta">
-                {r.byHand ? "Marked by hand" : `Read off the photo${r.how ? ` in ${r.how.looks === 2 ? "two looks" : "one look"}${r.how.windowsFromPhoto ? `, its ${r.how.windowsFromPhoto} windows read off the picture` : r.how.snapped ? ", lined up with its edges" : ""}${r.how.stepsFromPhoto ? `, the wall's steps measured off the photo${r.how.stepsBeforeWarp ? " before it was straightened" : ""}` : r.how.stepsFromPhoto === 0 ? `, ${stepsWhyWords(r.how.stepsWhy, r.how.cornersFromPhoto ?? 0)}` : ""}${r.how.squareOn ? ", shot square-on — not straightened" : ""}${r.how.depth ? depthWords(r.how.depth) : ""} (${r.how.model})` : ""}${r.straightened ? ` · straightened (the shot was ${r.straightened}% off square)` : ""}`} — drag any line that&rsquo;s off; tap a part
+                {r.byHand ? "Marked by hand" : `Read off the photo${r.how ? ` in ${r.how.looks === 2 ? "two looks" : "one look"}${r.how.windowsFromPhoto ? `, its ${r.how.windowsFromPhoto} windows read off the picture` : r.how.snapped ? ", lined up with its edges" : ""}${r.how.stepsFromPhoto ? `, the wall's steps measured off the photo${r.how.stepsBeforeWarp ? " before it was straightened" : ""}` : r.how.stepsFromPhoto === 0 ? `, ${stepsWhyWords(r.how.stepsWhy, r.how.cornersFromPhoto ?? 0, !!r.how.decided?.length)}` : ""}${r.how.eaveDown ? ", the wall's top line brought down from the roof's top to the eave" : ""}${r.how.decided ? decidedWords(r.how.decided) : ""}${r.how.squareOn ? ", shot square-on — not straightened" : ""}${r.how.depth ? depthWords(r.how.depth) : ""}${r.how.corners ? cornerWords(r.how.corners) : ""}${r.how.behind ? behindWords(r.how.behind) : ""} (${r.how.model})` : ""}${b?.leftOut ? ` · ${b.leftOut} left out` : ""}${b?.cleared ? ` · ${b.cleared} cleared from the wall` : ""}${r.straightened ? ` · straightened (the shot was ${r.straightened}% off square)` : ""}`} — drag any line that&rsquo;s off; tap a part
                 of the wall to set it out or back. Select a window or door to move it, resize its corners, or change its bounds below.
               </span>
             </div>
@@ -898,6 +1072,10 @@ export function HousePhotoReview({ hp, design }: { hp: HousePhotoState; design: 
                       <line className="v1-hp-l-side" x1={read.base.right.x * 1000} y1={read.base.right.y * 1000} x2={read.eave.right.x * 1000} y2={read.eave.right.y * 1000} />
                     </>
                   ) : null}
+                  {outThings.map(({ i, box }) => (
+                    <rect key={`lp${i}`} className={cx("v1-hp-l-out", box.kind === "porch-roof" && keptCover && "is-kept")} x={box.x0 * 1000} y={box.y0 * 1000} width={(box.x1 - box.x0) * 1000} height={(box.y1 - box.y0) * 1000} />
+                  ))}
+                  {oldDeck?.floor !== undefined ? <line className="v1-hp-l-floor" x1={oldDeck.x0 * 1000} y1={oldDeck.floor * 1000} x2={oldDeck.x1 * 1000} y2={oldDeck.floor * 1000} /> : null}
                   {sections.map((sec, i) => (
                     <polygon
                       key={`s${i}`}
@@ -949,7 +1127,25 @@ export function HousePhotoReview({ hp, design }: { hp: HousePhotoState; design: 
                 {handle("base-right", read.base.right.x, read.base.right.y, "The wall's base, right corner", null, "is-corner")}
                 {read.eave ? handle("eave-left", read.eave.left.x, read.eave.left.y, "The eave, left end", null, "is-corner") : null}
                 {read.eave ? handle("eave-right", read.eave.right.x, read.eave.right.y, "The eave, right end", null, "is-corner") : null}
-                {read.jogs.map((j, i) => handle(`jog-${i}`, j.x, j.y, `Step ${i + 1} in the wall`, { kind: "jog", i }, "is-jog"))}
+                {read.jogs.map((j, i) => handle(`jog-${i}`, j.x, j.y, j.depthFt === 0 ? `A corner in the wall — which side comes out is not known yet` : `Step ${i + 1} in the wall`, { kind: "jog", i }, j.depthFt === 0 ? "is-jog is-open" : "is-jog"))}
+                {read.jogs.map((j, i) =>
+                  j.depthFt === 0 ? (
+                    <span key={`open-${i}`} className="v1-hp-open-step" style={{ left: `${j.x * 100}%`, top: `${j.y * 100}%` }} data-deck-house-open-step>
+                      Step? Tap the part that comes out
+                    </span>
+                  ) : null,
+                )}
+                {outThings.map(({ i, box, tag }, n) => (
+                  <span key={`lpt${i}`} className={cx("v1-hp-out-tag", box.kind === "porch-roof" && keptCover && "is-kept")} style={{ left: pct((box.x0 + box.x1) / 2), top: pct(box.y0), "--nudge": `${outNudge[n]}px` } as React.CSSProperties} data-deck-house-left-out={box.kind}>
+                    {/* on a phone only this number shows on the picture; the names are listed under it */}
+                    <b className="v1-hp-out-n" aria-hidden="true">{n + 1}</b>
+                    <span className="v1-hp-out-name">{tag} — {box.kind === "porch-roof" && keptCover ? "kept" : "left out"}</span>
+                    <button type="button" onClick={() => setRead(removeInFront(read, i))} aria-label={`${tag}: not there — take this mark off`} title="Not there — take this mark off">
+                      {/* a plain ×: an icon here would be an svg, and every svg in the picture is laid over the whole of it */}
+                      <span aria-hidden="true">×</span>
+                    </button>
+                  </span>
+                ))}
                 {read.doors.map((d, i) => (
                   <React.Fragment key={`dh${i}`}>
                     {handle(`door-${i}`, (d.x0 + d.x1) / 2, d.bottom, `${d.kind === "garage" ? "Garage door" : "Door"} ${i + 1} — its ${d.kind === "garage" ? "bottom" : "threshold"}`, { kind: "door", i }, "is-door")}
@@ -975,6 +1171,23 @@ export function HousePhotoReview({ hp, design }: { hp: HousePhotoState; design: 
                   </button>
                 ))}
               </div>
+              {outThings.length ? (
+                // A phone's picture is too narrow for a name on every mark (six stood on top of each other, 2026-11-20):
+                // there each mark carries a number, and the names stand here with their ×.
+                <div className="v1-hp-out-list" data-deck-house-left-out-list>
+                  <span className="v1-lbl">Left out — tap × on one that is wrong</span>
+                  {outThings.map(({ i, box, tag }, n) => (
+                    <span key={`lpc${i}`} className={cx("v1-hp-out-chip", box.kind === "porch-roof" && keptCover && "is-kept")} data-out-kind={box.kind}>
+                      <b>{n + 1}</b>
+                      {tag}
+                      {box.kind === "porch-roof" && keptCover ? " — kept" : ""}
+                      <button type="button" onClick={() => setRead(removeInFront(read, i))} aria-label={`${tag}: not there — take this mark off`} title="Not there — take this mark off">
+                        <span aria-hidden="true">×</span>
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
               <WallTopView sections={sections} selected={secSel} onPick={(i) => setSel(secSel === i ? null : { kind: "sec", i })} />
               {sel && selectedKind && selectedBox ? <div className="v1-hp-opening" data-house-opening-editor>
                 <b>{selectedName}</b>
@@ -1044,6 +1257,45 @@ export function HousePhotoReview({ hp, design }: { hp: HousePhotoState; design: 
                   ) : null}
                     </>
                   )}
+                  {twoStoreys ? (() => {
+                    const cur = heights[secSel];
+                    const low = cur?.storeys === 1;
+                    const out = sections[secSel].outFt > 0;
+                    const set = (to: { storeys: 1 | 2 | null; roof: PartRoof | null; wing: boolean } | null) => setRead(setSectionHeight(read, secSel, to));
+                    return (
+                      <span className="v1-hp-sec-height" data-deck-house-section-height={low ? "one" : "house"}>
+                        <span className="v1-lbl">Its height</span>
+                        <span className="v1-seg" role="group" aria-label="How tall this part is">
+                          <button type="button" className={cx("v1-seg-btn", !low && "is-on")} aria-pressed={!low} onClick={() => set(null)} data-deck-house-section-storeys="house">
+                            As the house
+                          </button>
+                          <button type="button" className={cx("v1-seg-btn", low && "is-on")} aria-pressed={low} onClick={() => set({ storeys: 1, roof: cur?.roof ?? "shed", wing: out ? (cur?.wing ?? false) : true })} data-deck-house-section-storeys="one">
+                            One storey
+                          </button>
+                        </span>
+                        {low ? (
+                          <>
+                            <span className="v1-lbl">Its roof</span>
+                            <span className="v1-seg" role="group" aria-label="This part's own roof">
+                              {PART_ROOFS.map((k) => (
+                                <button key={k} type="button" className={cx("v1-seg-btn", (cur?.roof ?? "shed") === k && "is-on")} aria-pressed={(cur?.roof ?? "shed") === k} onClick={() => set({ storeys: 1, roof: k, wing: cur?.wing ?? !out })} data-deck-house-section-roof={k}>
+                                  {PART_ROOF_LABEL[k]}
+                                </button>
+                              ))}
+                            </span>
+                            {out ? (
+                              <label className="v1-hp-sec-wing">
+                                <input type="checkbox" checked={cur?.wing ?? false} onChange={(e) => set({ storeys: 1, roof: cur?.roof ?? "shed", wing: e.target.checked })} data-deck-house-section-wing />
+                                <span>Nothing of the house above it (a wing)</span>
+                              </label>
+                            ) : (
+                              <span className="v1-hp-sec-note">A one-storey wing beside the taller house, under its own roof.</span>
+                            )}
+                          </>
+                        ) : null}
+                      </span>
+                    );
+                  })() : null}
                 </div>
               ) : null}
               <div className="v1-row-acts v1-hp-tools">
@@ -1074,6 +1326,22 @@ export function HousePhotoReview({ hp, design }: { hp: HousePhotoState; design: 
             </div>
             <div className="v1-hp-side">
               {r.byHand ? <p className="v1-call v1-call-warn">{r.byHand}</p> : null}
+              {b?.leftOut ? (
+                <p className="v1-call v1-call-pass" data-deck-house-left-out-note>
+                  <b>{oldDeck ? "Old deck found — left out" : `${b.leftOut.charAt(0).toUpperCase()}${b.leftOut.slice(1)} — left out`}</b>
+                  <span>
+                    {oldDeck ? `The house is built without ${b.leftOut}: the new deck goes in its place.` : "The house is built without it."} The wall, its doors and its windows are read behind it. Marked in yellow on the picture — tap × on a mark that is wrong.
+                  </span>
+                </p>
+              ) : null}
+              {b?.cleared ? (
+                <p className="v1-call v1-call-pass" data-deck-house-cleared-note>
+                  <b>Cleared from in front of the wall</b>
+                  <span>
+                    The house is built without {b.cleared}. The wall, its doors and its windows are read behind what stood there, and a door or a window partly hidden is drawn whole. Marked in yellow on the picture — tap × on a mark that is wrong.
+                  </span>
+                </p>
+              ) : null}
               {b ? (
                 <ul className="v1-hp-facts" data-deck-house-review-facts>
                   {b.facts.map((f) => (
@@ -1104,8 +1372,42 @@ export function HousePhotoReview({ hp, design }: { hp: HousePhotoState; design: 
               </label>
               {b?.heightIn ? (
                 <Toggle checked={r.useHeight} onChange={(on) => hp.setReview((v) => (v ? { ...v, useHeight: on } : v))}>
-                  Set the deck&rsquo;s floor from the door — {b.heightIn} in. (an inch under its threshold; now {design.heightIn} in.)
+                  {b.heightBy === "old-deck" ? (
+                    <>Set the new deck&rsquo;s floor where the old deck&rsquo;s is — {b.heightIn} in. off the ground (now {design.heightIn} in.)</>
+                  ) : b.heightBy === "ground-door" ? (
+                    <>The door stands at ground level — set the deck as low as it goes, {b.heightIn} in. off the ground, so its boards don&rsquo;t cross the door (now {design.heightIn} in.)</>
+                  ) : b.heightBy === "windows" ? (
+                    <>
+                      No door seen — set the deck low, {b.heightIn} in. off the ground, so its boards stay under the window sills{b.sillIn !== null ? ` (the lowest is ${b.sillIn} in. up)` : ""} — now {design.heightIn} in.
+                    </>
+                  ) : (
+                    <>Set the deck&rsquo;s floor from the door — {b.heightIn} in. (an inch under its threshold; now {design.heightIn} in.)</>
+                  )}
                 </Toggle>
+              ) : null}
+              {hp.roofFit ? (
+                <p className="v1-meta" data-deck-house-roof-fit>
+                  {hp.roofFit.words}
+                </p>
+              ) : null}
+              {b?.porch ? (
+                <div className="v1-hp-cover" data-deck-house-cover={r.keepCover ? "kept" : "out"}>
+                  <Toggle checked={r.keepCover === true} onChange={(on) => hp.setReview((v) => (v ? { ...v, keepCover: on } : v))}>
+                    The porch roof stays — keep it in the 3D as an existing cover (about {ftIn(b.porch.widthFt)} wide)
+                  </Toggle>
+                  {r.keepCover ? (
+                    <span className="v1-hp-sec-depth" data-deck-house-cover-out>
+                      <span className="v1-lbl">How far it comes out</span>
+                      <button type="button" className="v1-btn v1-btn-sm" onClick={() => hp.setReview((v) => (v ? { ...v, coverOutFt: Math.max(COVER_LIMITS.outFt.min, (v.coverOutFt ?? COVER_OUT_DEFAULT_FT) - 1) } : v))} aria-label="A foot less">
+                        −
+                      </button>
+                      <b>{ftIn(r.coverOutFt ?? COVER_OUT_DEFAULT_FT)}</b>
+                      <button type="button" className="v1-btn v1-btn-sm" onClick={() => hp.setReview((v) => (v ? { ...v, coverOutFt: Math.min(COVER_LIMITS.outFt.max, (v.coverOutFt ?? COVER_OUT_DEFAULT_FT) + 1) } : v))} aria-label="A foot more">
+                        +
+                      </button>
+                    </span>
+                  ) : null}
+                </div>
               ) : null}
               {veneer ? (
                 <Toggle checked={r.veneer} onChange={(on) => hp.setReview((v) => (v ? { ...v, veneer: on } : v))}>

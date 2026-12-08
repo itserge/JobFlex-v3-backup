@@ -1055,7 +1055,8 @@ export function MobileMessages() {
         <div className={styles.content} ref={contentRef}>
           {/* PAGE HEAD */}
           <div className={styles.pageHead}>
-            <div className={styles.kicker}>Communication</div>
+            {/* "Team chat" (audit brief 09): the crew and office talk here; clients are in the Inbox. */}
+            <div className={styles.kicker}>Team chat</div>
             <h1 className={styles.pageTitle}>Messages</h1>
             <div className={styles.pageActions}>
               <button className={`${styles.btn} ${styles.btnPrimary}`} type="button" onClick={openNew}>

@@ -88,11 +88,16 @@ import { BillingRecovery } from "../payment-ribbon/billing-recovery";
 import type { SubscriptionViewProps } from "@/app/(dashboard)/dashboard/subscription/subscription-load";
 import { nextChargeLines, usd } from "@/app/(dashboard)/dashboard/subscription/next-charge-lines";
 import { FreeSwitchNotice } from "@/components/billing/FreeSwitch";
+import { CancelFlow } from "@/components/billing/CancelFlow";
 import { UpdatePaymentCardButton } from "@/components/billing/PlanChangeNotes";
 import { MobileUpgradeContent } from "@/components/v3/mobile-upgrade/mobile-upgrade";
 import type { UpgradePlan } from "@/components/v3/upgrade-blueprint/upgrade-content";
+import { Price, PricedText } from "@/components/price/price";
 import "./mobile-subscription.css";
 import { DeckAddonCard } from "@/components/v3/deck-addon/deck-addon";
+import { WebAddonCard } from "@/components/v3/web-estimator/web-addon-card";
+import { ToolsSubscriptionSection } from "@/components/v3/tools-plan/tools-plan";
+import { comeBackWords, CompPlanCard, CompUpgradeBuilder } from "@/components/v3/comp-plan/comp-plan";
 
 /** One enforced-limit row from the limits engine (finite caps only). */
 export interface MobileUsageRow {
@@ -192,6 +197,10 @@ export function MobileSubscription({
   sandbox,
   interval,
   scheduledSwitch,
+  cancel = null,
+  tools = null,
+  compPlan = null,
+  comeBack = null,
 }: MobileSubscriptionProps) {
 
   const scrollRef = useRef<HTMLElement>(null);
@@ -309,7 +318,7 @@ export function MobileSubscription({
      switching on one — never a next bill. A grant that expired: when access
      ended. */
   const billLabel = complimentary
-    ? "Complimentary until"
+    ? complimentary.trial ? "Free trial until" : "Complimentary until"
     : freePlan
       ? "On Free since"
       : freeSwitch
@@ -359,6 +368,42 @@ export function MobileSubscription({
             <div className="jfms-kicker">Account</div>
             <h1 className="jfms-pageTitle">Subscription</h1>
             <p className="jfms-pageSub">Your plan, what it bills, and what it has cost.</p>
+            {/* The head's two actions (owner, 2026-11-09): Upgrade plan, then the
+                way out — one over the other, the width, 44px. Once booked the
+                date stands in Cancel's place; on Free or a grant, nothing. */}
+            <div className="jfms-headActs">
+              {/* The new plans (part 3b) upgrade on this page, in the tools section below. */}
+              {tools ? (
+                <button type="button" className="jfms-btn jfms-btnPrimary" onClick={goToPlans}>
+                  <Icon id="i-arrow" className="jfms-ic" />
+                  Upgrade your plan
+                </button>
+              ) : compPlan ? (
+                /* The complimentary plan (lib/compPlan): the paid plans are on this page, below. */
+                <button type="button" className="jfms-btn jfms-btnPrimary" onClick={goToPlans} data-comp-upgrade-jump="">
+                  <Icon id="i-arrow" className="jfms-ic" />
+                  See paid plans
+                </button>
+              ) : comeBack?.catalog ? (
+                /* A plan that ended (lib/comeBack): the plans to come back on are on this page, below. */
+                <button type="button" className="jfms-btn jfms-btnPrimary" onClick={goToPlans} data-come-back-jump="">
+                  <Icon id="i-arrow" className="jfms-ic" />
+                  Pick a plan
+                </button>
+              ) : (
+                <Link className="jfms-btn jfms-btnPrimary" href={"/dashboard/upgrade" as Route}>
+                  <Icon id="i-arrow" className="jfms-ic" />
+                  Upgrade plan
+                </Link>
+              )}
+              {cancel ? (
+                <CancelFlow offer={cancel} className="jfms-btn jfms-btnLine" />
+              ) : freeSwitch && !complimentary ? (
+                <p className="jfms-headNote" data-cancels-on="">
+                  {freeSwitch.at ? <>Cancels on <b>{longDate(freeSwitch.at)}</b></> : "Cancels at the end of the cycle"}
+                </p>
+              ) : null}
+            </div>
           </div>
 
           <BillingRecovery isOwner status={status} blocked={accessBlocked} />
@@ -400,13 +445,13 @@ export function MobileSubscription({
               <div className="jfms-heroHead">
                 <div className="jfms-heroMeta">Your plan</div>
                 <div className={`jfms-stamp ${complimentary ? "jfms-stOk" : freePlan ? "jfms-stNeutral" : freeSwitch ? "jfms-stWarn" : stampTone(cancellation ? "EXPIRED" : status)}`}>
-                  {complimentary ? "complimentary" : freePlan ? "free" : freeSwitch ? "switching to free" : cancellation ? "ended" : status.replace(/_/g, " ").toLowerCase()}
+                  {complimentary ? (complimentary.trial ? "free trial" : "complimentary") : freePlan ? "free" : freeSwitch ? "switching to free" : cancellation ? "ended" : status.replace(/_/g, " ").toLowerCase()}
                 </div>
               </div>
               <h2 className="jfms-heroName">{planName}</h2>
               <div className="jfms-heroRow">
                 <span className="jfms-heroPrice">
-                  {complimentary ? "$0" : priceCents !== null ? formatPlanPrice(priceCents) : "—"}
+                  {complimentary ? "$0" : priceCents !== null ? <Price cents={priceCents} format={formatPlanPrice} /> : "—"}
                   {complimentary ? <i>free of charge</i> : priceCents !== null ? <i>{interval === "YEAR" ? "/yr" : priceCadence(true)}</i> : null}
                 </span>
               </div>
@@ -440,8 +485,22 @@ export function MobileSubscription({
             ) : null}
           </section>
 
-          {/* The Deck Studio add-on (2026-10-19) — reads its own state. */}
-          <DeckAddonCard />
+          {/* The new plans (Base + Tools, part 3b): the plan, its tools and Upgrade your plan, in place of the Classic
+              add-on cards and the plan cards below. A Classic shop (tools null) gets exactly what it had. */}
+          {compPlan ? (
+            /* The complimentary plan (owner, 2026-11-19 — lib/compPlan): what it holds and what a paid plan adds. */
+            <CompPlanCard view={compPlan} />
+          ) : tools ? (
+            <div ref={plansRef}>
+              <ToolsSubscriptionSection model={tools} comeBack={Boolean(comeBack?.catalog)} />
+            </div>
+          ) : (
+            <>
+              {/* The Deck Studio add-on (2026-10-19) — reads its own state. */}
+              <DeckAddonCard />
+              <WebAddonCard />
+            </>
+          )}
 
           <section className="jfms-card" aria-labelledby="jfmsBillingInfoT">
             <div className="jfms-cardHead">
@@ -458,8 +517,8 @@ export function MobileSubscription({
           </section>
 
           {/* ============ THE SWITCH TO FREE, BOOKED ============
-              The date and the way back (lib/freePlan). Cancelling itself
-              lives in Settings → Billing. */}
+              The date and the way back (lib/freePlan). Cancelling itself is
+              the page head's second button. */}
           {freeSwitch && !complimentary ? (
             <FreeSwitchNotice planName={planName} at={freeSwitch.at} canKeep />
           ) : null}
@@ -531,7 +590,17 @@ export function MobileSubscription({
             </div>
           </details>
 
-          {/* ============ PLANS — the upgrade page's cards, as a carousel ============ */}
+          {/* ============ PLANS — the upgrade page's cards, as a carousel (Classic only) ============ */}
+          {compPlan?.model === "tools" && compPlan.catalog ? (
+            <div ref={plansRef}>
+              <CompUpgradeBuilder catalog={compPlan.catalog} trialDays={compPlan.trialDays} />
+            </div>
+          ) : comeBack?.catalog ? (
+            /* A plan that ended (owner, 2026-11-20 — lib/comeBack): the new plans' builder is the way back. */
+            <div ref={plansRef}>
+              <CompUpgradeBuilder catalog={comeBack.catalog} trialDays={comeBack.trialDays} words={comeBackWords(comeBack)} />
+            </div>
+          ) : tools ? null : (
           <div className="jfms-plansEmbed" ref={plansRef}>
             <MobileUpgradeContent
               embedded
@@ -549,6 +618,7 @@ export function MobileSubscription({
               cancelled={false}
             />
           </div>
+          )}
 
           {/* ============ BILLING HISTORY ============ */}
           <section className="jfms-card" aria-labelledby="jfmsBillT">
@@ -575,17 +645,27 @@ export function MobileSubscription({
                     </div>
                     <div className="jfms-nextR">
                       {nextCharge.amountDueCents < nextCharge.subtotalCents ? (
-                        <s className="jfms-nextWas">{usd(nextCharge.subtotalCents)}</s>
+                        <s className="jfms-nextWas">
+                          <Price cents={nextCharge.subtotalCents} format={usd} />
+                        </s>
                       ) : null}
-                      <span className="jfms-nextAmt">{usd(nextCharge.amountDueCents)}</span>
+                      <span className="jfms-nextAmt">
+                        <Price cents={nextCharge.amountDueCents} format={usd} />
+                      </span>
                     </div>
                   </div>
                   {nextChargeItems.length ? (
                     <ul className="jfms-nextLines">
                       {nextChargeItems.map((l) => (
                         <li key={l.label} className={l.tone === "note" ? "jfms-nextNote" : ""}>
-                          <span>{l.label}</span>
-                          {l.amount ? <b>{l.amount}</b> : null}
+                          <span>
+                            <PricedText text={l.label} />
+                          </span>
+                          {l.amount ? (
+                            <b>
+                              <PricedText text={l.amount} />
+                            </b>
+                          ) : null}
                         </li>
                       ))}
                     </ul>
@@ -692,7 +772,7 @@ function InvoiceRows({ data }: { data: { available: boolean; invoices: Subscript
             <span className="jfms-invBot">
               <span className="jfms-invDate">{longDate(new Date(inv.created * 1000))}</span>
               <span className="jfms-invAmt">
-                {money((inv.status === "open" ? inv.amountDueCents : inv.amountPaidCents) / 100, inv.currency)}
+                <PricedText text={money((inv.status === "open" ? inv.amountDueCents : inv.amountPaidCents) / 100, inv.currency)} />
               </span>
             </span>
           </>

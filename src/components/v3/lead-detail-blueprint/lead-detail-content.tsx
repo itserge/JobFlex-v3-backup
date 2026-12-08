@@ -4,16 +4,21 @@
 // first. Server-rendered; the forms bind server actions (actions/leadEstimate)
 // and only the estimate cards' busy state hydrates (estimate-card-button).
 
-import Link from "next/link";
-import type { Route } from "next";
 import { AirVent, Fence, FilePen, type LucideIcon } from "lucide-react";
 import { startEstimateFromLead, writeLeadScope } from "@/actions/leadEstimate";
+import { openWebLeadInEstimator } from "@/actions/webEstimator";
+import type { WebTrade } from "@/lib/webEstimator";
 import { ESTIMATOR_LABEL, estimatorFor, looksLikeStreetAddress, type EstimatorId } from "@/lib/leadRules";
 import { EstimateCardButton } from "./estimate-card-button";
 import { JobFolder, type JobFolderProps } from "./job-folder";
+import { LeadVisits, type LeadVisitsProps } from "./lead-visits";
+import { LeadEdit } from "./lead-edit";
 import styles from "./lead-detail.module.css";
 import { metaLeadPresentation } from "@/lib/meta/leadPresentation";
 import { leadSourceOf } from "@/lib/leads/sources";
+import { LeadSmartBook } from "@/components/v3/smartbook/lead-smartbook";
+import type { LeadSmartBook as SmartBookView } from "@/lib/smartbook/office";
+import { BackToLeads } from "./back-to-leads";
 
 const cx = (...names: Array<string | false | null | undefined>) =>
   names.filter(Boolean).map((n) => styles[n as string] ?? n).join(" ");
@@ -98,9 +103,20 @@ export type LeadDetailProps = {
   paid?: { amount: string; when: string } | null;
   /** The homeowner's job folder (lib/home/files); null for a lead with none. */
   folder?: JobFolderProps | null;
+  /** A lead from the shop's website estimator (2026-10-27, lib/webEstimator): what the homeowner saw. */
+  website?: { trade: WebTrade; estimator: string; summary: string; choice: string; price: string; show: "range" | "exact"; note: string | null; handoff: string; house: boolean } | null;
+  /** Visits & calls (2026-10-31): the next visit, Schedule visit, Have the AI desk call; null while contacts are locked. */
+  visits?: LeadVisitsProps | null;
+  /** SmartBook with this lead (2026-10-31): where it stands, the conversation, Pause / Restart / Offer times. Null
+   *  for the roles that don't work leads (estimators, workers) and for a lead whose contacts are still locked. */
+  smartbook?: SmartBookView | null;
+  /** Edit details (2026-11-10, lead-edit): the roles that work leads, once the contacts are open. */
+  canEdit?: boolean;
+  /** `?edit=1` — the phone's Leads list asked for the edit sheet straight away. */
+  editOpen?: boolean;
 };
 
-export function LeadDetailContent({ lead, canEstimate, scopeFailed, contactsLocked = false, paid = null, folder = null }: LeadDetailProps) {
+export function LeadDetailContent({ lead, canEstimate, scopeFailed, contactsLocked = false, paid = null, folder = null, website = null, visits = null, smartbook = null, canEdit = false, editOpen = false }: LeadDetailProps) {
   const primary = estimatorFor(lead.aiCategory, lead.description);
   const fullAddress = [lead.address, lead.city, [lead.state, lead.zip].filter(Boolean).join(" ")]
     .filter((s) => s && s.trim())
@@ -124,63 +140,78 @@ export function LeadDetailContent({ lead, canEstimate, scopeFailed, contactsLock
           <h1 className={cx("page-title")}>{lead.name}</h1>
         </div>
         <div className={cx("page-actions")}>
-          <Link className={cx("btn", "btn-ghost")} href={"/dashboard/leads" as Route}>
-            ‹ My leads
-          </Link>
+          <BackToLeads className={cx("btn", "btn-ghost")} />
         </div>
       </div>
 
       <div className={cx("grid")}>
-        <section className={cx("card")} data-lead-contact>
-          <div className={cx("who")}>
-            <span className={cx("av")}>{initials(lead.name)}</span>
-            <div>
-              <div className={cx("who-n")}>{lead.name}</div>
-              <div className={cx("who-s")}>{[lead.city, lead.state].filter(Boolean).join(", ") || lead.zip || "—"}</div>
+        {/* The left column: who it is, the visits and desk calls, then SmartBook's card (2026-10-31). */}
+        <div className={cx("side")}>
+          <section className={cx("card")} data-lead-contact>
+            <div className={cx("who")}>
+              <span className={cx("av")}>{initials(lead.name)}</span>
+              <div>
+                <div className={cx("who-n")}>{lead.name}</div>
+                <div className={cx("who-s")}>{[lead.city, lead.state].filter(Boolean).join(", ") || lead.zip || "—"}</div>
+              </div>
             </div>
-          </div>
-          <dl className={cx("kv")}>
-            <dt>Email</dt>
-            <dd className={cx("mono")}>{contactsLocked ? "Opens when you accept" : (lead.email ?? "—")}</dd>
-            <dt>Phone</dt>
-            <dd className={cx("mono")}>{contactsLocked ? "Opens when you accept" : (lead.phone ?? "—")}</dd>
-            <dt>Job address</dt>
-            <dd data-lead-address>
-              {fullAddress || "Not given"}
-              {contactsLocked ? (
-                <span className={cx("soft")}> — the street opens when you accept</span>
-              ) : (
-                !hasStreet && <span className={cx("soft")}> — no street address yet; a roof or fence quote needs one</span>
-              )}
-            </dd>
-            <dt>Project</dt>
-            <dd>{lead.projectType ?? lead.aiCategory ?? "—"}</dd>
-            <dt>Source</dt>
-            <dd>{source}</dd>
-            <dt>Created</dt>
-            <dd className={cx("mono")}>{lead.created}</dd>
-            {paid ? (
-              <>
-                <dt>Paid</dt>
-                <dd data-lead-paid>
-                  <span className={cx("mono")}>
-                    {paid.amount} · {paid.when}
-                  </span>
-                  {/* No refunds by policy; a dud contact is a support case,
-                      and the lead's id in the subject finds the payment. */}
-                  <span className={cx("soft", "paid-help")}>
-                    Contact not real?{" "}
-                    <a
-                      href={`mailto:support@jobflex.app?subject=${encodeURIComponent(`Lead ${lead.id} — contact not real`)}`}
-                    >
-                      Contact support
-                    </a>
-                  </span>
-                </dd>
-              </>
+            <dl className={cx("kv")}>
+              <dt>Email</dt>
+              <dd className={cx("mono")}>{contactsLocked ? "Opens when you accept" : (lead.email ?? "—")}</dd>
+              <dt>Phone</dt>
+              <dd className={cx("mono")}>{contactsLocked ? "Opens when you accept" : (lead.phone ?? "—")}</dd>
+              <dt>Job address</dt>
+              <dd data-lead-address>
+                {fullAddress || "Not given"}
+                {contactsLocked ? (
+                  <span className={cx("soft")}> — the street opens when you accept</span>
+                ) : (
+                  !hasStreet && (
+                    <span className={cx("soft")}>
+                      {" "}
+                      — no street address yet; a roof or fence quote needs one{canEdit ? ". Add it with Edit details." : ""}
+                    </span>
+                  )
+                )}
+              </dd>
+              <dt>Project</dt>
+              <dd>{lead.projectType ?? lead.aiCategory ?? "—"}</dd>
+              <dt>Source</dt>
+              <dd>{source}</dd>
+              <dt>Created</dt>
+              <dd className={cx("mono")}>{lead.created}</dd>
+              {paid ? (
+                <>
+                  <dt>Paid</dt>
+                  <dd data-lead-paid>
+                    <span className={cx("mono")}>
+                      {paid.amount} · {paid.when}
+                    </span>
+                    {/* No refunds by policy; a dud contact is a support case,
+                        and the lead's id in the subject finds the payment. */}
+                    <span className={cx("soft", "paid-help")}>
+                      Contact not real?{" "}
+                      <a
+                        href={`mailto:support@jobflex.app?subject=${encodeURIComponent(`Lead ${lead.id} — contact not real`)}`}
+                      >
+                        Contact support
+                      </a>
+                    </span>
+                  </dd>
+                </>
+              ) : null}
+            </dl>
+            {canEdit && !contactsLocked ? (
+              <LeadEdit
+                leadId={lead.id}
+                autoOpen={editOpen}
+                initial={{ name: lead.name, phone: lead.phone, email: lead.email, address: lead.address, city: lead.city, state: lead.state, zip: lead.zip, projectType: lead.projectType }}
+              />
             ) : null}
-          </dl>
-        </section>
+          </section>
+          {visits && <LeadVisits {...visits} />}
+          {smartbook && <LeadSmartBook leadId={lead.id} initial={smartbook} className={cx("card")} />}
+        </div>
 
         <section className={cx("card")}>
           <div className={cx("plates")}>
@@ -241,6 +272,27 @@ export function LeadDetailContent({ lead, canEstimate, scopeFailed, contactsLock
               framed card per estimator — icon, name, what it does, Start
               estimate — the lead's own trade first and tagged. Every card is
               a form posting startEstimateFromLead; none waits on an address. */}
+          {/* THE WEBSITE ESTIMATOR'S LEAD (2026-10-27): the homeowner already saw a price on the shop's own site, in
+              the shop's prices; one click opens the estimator with their address, measurement and package. */}
+          {website && (
+            <div className={cx("est")} data-lead-website>
+              <div className={cx("sec-h")}>{website.house ? "Priced by the homeowner on JobFlex" : "From your website estimator"}</div>
+              <p className={cx("est-sub")}>
+                {website.summary} They {website.house ? "priced it on JobFlex, chose" : "chose"} <b>{website.choice}</b> and saw <b>{website.price}</b> before tax{website.show === "range" ? " (a range)" : ""}.
+                {website.note ? ` Their note: "${website.note}"` : ""}
+              </p>
+              {canEstimate && (
+                <form action={openWebLeadInEstimator.bind(null, lead.id)}>
+                  <button type="submit" className={cx("est-card", `est-card--${website.trade === "deck" ? "roof" : website.trade}`)} data-lead-website-open>
+                    <span className={cx("est-txt")}>
+                      <span className={cx("est-n")}>Open in the {website.estimator}</span>
+                      <span className={cx("est-s")}>{website.handoff}</span>
+                    </span>
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
           {canEstimate && (
             <div className={cx("est")} data-lead-estimators>
               <div className={cx("sec-h")}>Estimate this job</div>

@@ -22,6 +22,8 @@ import { signOutEverywhereFor } from "@/lib/sessions";
 import { mergeMatrixSave, parseNotificationPrefs } from "@/lib/notificationPrefsShared";
 import { accountDeletionPlan, removeUserRow, retireOrganization, unwindOrganization } from "@/lib/accountDeletion";
 import { refusal, refused, type ActionResult } from "@/lib/actionResult";
+import { clearOwnerNameDue } from "@/lib/ownerName";
+import { deskFollowsAccountName } from "@/lib/aiDesk/numbers";
 
 const SETTINGS_PATH = "/dashboard/settings";
 
@@ -46,10 +48,14 @@ const profileSchema = z.object({
 export async function updateProfile(raw: unknown) {
   const user = await requireUser();
   const data = profileSchema.parse(raw);
+  const before = await db.user.findUnique({ where: { id: user.id }, select: { name: true } });
   await db.user.update({
     where: { id: user.id },
     data: { name: orNull(data.name), phone: orNull(data.phone) },
   });
+  // A name of one's own typed here (not the company's stand-in saved back as it was): the dashboard stops asking for
+  // it (lib/ownerName).
+  if (data.name.length >= 2 && data.name !== (before?.name ?? "").trim()) await clearOwnerNameDue(db, user.id).catch(() => {});
   revalidatePath(SETTINGS_PATH);
   return { ok: true };
 }
@@ -96,6 +102,8 @@ export async function updateBusiness(raw: unknown): Promise<ActionResult> {
 
   if (Object.keys(patch).length === 0) return { ok: true };
 
+  // The AI desk answers with this name when it has none of its own: its hello follows (reads the old name — before the update).
+  if (patch.name !== undefined) await deskFollowsAccountName(organizationId, patch.name);
   await db.organization.update({ where: { id: organizationId }, data: patch });
   revalidatePath(SETTINGS_PATH);
   return { ok: true };
@@ -204,8 +212,9 @@ const deleteAccountSchema = z.object({ confirmEmail: z.string().trim().max(200) 
 export async function deleteMyAccount(raw: unknown): Promise<ActionResult> {
   const user = await requireUser();
   const { confirmEmail } = deleteAccountSchema.parse(raw);
-  if (confirmEmail.toLowerCase() !== (user.email ?? "").toLowerCase()) {
-    return refused("That doesn't match your email address.");
+  // Case and spaces at the ends do not count — the page's sameEmail compares the same way.
+  if (confirmEmail.toLowerCase() !== (user.email ?? "").trim().toLowerCase()) {
+    return refused("That doesn't match your account email.");
   }
   const uid = user.id;
 

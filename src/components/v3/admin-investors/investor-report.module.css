@@ -17,10 +17,19 @@
 .launchDay span { font: 600 11px var(--rep-mono); letter-spacing: .04em; color: var(--rep-muted); }
 .leadMore { margin: 8px 0 0; max-width: 84ch; font-size: 14.5px; line-height: 1.5; color: var(--rep-soft); text-wrap: pretty; }
 .leadFacts { display: flex; flex-wrap: wrap; gap: 12px 40px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rep-line); }
-.leadFacts > div { display: grid; gap: 3px; }
+/* Four across (2026-12-03: "after what they have paid" beside the cost to win): each takes an even share and its
+   caption wraps inside it, so the row stays one row on a desktop and stacks on a phone. */
+.leadFacts > div { display: grid; gap: 3px; align-content: start; flex: 1 1 220px; min-width: 0; }
 .leadFacts b { font-size: 30px; font-weight: 900; letter-spacing: -.04em; line-height: 1; font-variant-numeric: tabular-nums; color: var(--rep-blue); }
 .lead[data-tone="late"] .leadFacts b { color: var(--rep-amber); }
-.leadFacts span { font: 600 11px var(--rep-mono); letter-spacing: .04em; color: var(--rep-muted); }
+.leadFacts span { font: 600 11px/1.45 var(--rep-mono); letter-spacing: .04em; color: var(--rep-muted); }
+/* BREAK-EVEN ON A CUSTOMER (owner, 2026-12-03: "a green highlighted banner"): the band under the top figures — the
+   time in green, what it divides beside it, the sentence that spells it out. Green whatever the lead's own tone. */
+.breakEven { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; margin-top: 16px; padding: 14px 16px; background: #e9f4eb; background: color-mix(in srgb, var(--rep-green) 12%, #fff); border: 1px solid #b9d9bf; border: 1px solid color-mix(in srgb, var(--rep-green) 40%, #fff); border-left: 5px solid var(--rep-green); border-radius: 2px; }
+.breakEvenMain { display: grid; gap: 4px; min-width: 0; }
+.breakEvenMain b { font-size: 30px; font-weight: 900; letter-spacing: -.04em; line-height: 1; color: var(--rep-green); }
+.breakEvenMain span { font: 700 11px/1.45 var(--rep-mono); letter-spacing: .04em; color: var(--rep-soft); }
+.breakEven p { flex: 1 1 340px; min-width: 0; margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--rep-soft); }
 
 .kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border: 2px solid var(--rep-ink); border-radius: 2px; background: #fff; }
 .kpi { display: grid; gap: 6px; align-content: start; padding: 14px 16px 15px; border-right: 1px solid var(--rep-line); min-width: 0; }
@@ -63,6 +72,26 @@
 .periodValue { font-size: 22px; font-weight: 900; letter-spacing: -.03em; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .period[data-period="today"] .periodValue, .period[data-period="all"] .periodValue { color: var(--rep-blue); }
 .periodNote { font: 600 10.5px/1.4 var(--rep-mono); color: var(--rep-muted); overflow-wrap: anywhere; }
+/* People using JobFlex (2026-11-04): the range buttons, the sentence, one series of bars in the report's blue, the
+   numbers folded away. */
+.usageRanges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.usageRange { min-height: 34px; padding: 0 12px; border: 1.5px solid var(--rep-ink); border-radius: 2px; background: #fff; color: var(--rep-ink); font: 700 11px var(--rep-mono); letter-spacing: .1em; text-transform: uppercase; cursor: pointer; }
+.usageRange:hover { background: var(--rep-paper); }
+.usageRange[aria-pressed="true"] { background: var(--rep-ink); color: #fff; }
+.usageRange:focus-visible { outline: 2px solid var(--rep-blue); outline-offset: 2px; }
+.usageLine { margin: 0 0 10px; max-width: 78ch; font-size: 15px; font-weight: 600; line-height: 1.45; text-wrap: pretty; }
+/* Drawn at its own width: never the report charts' 640px floor and sideways scroll on a phone. */
+.chartInner.usageInner { min-width: 0; }
+.usageBar { fill: var(--rep-blue); }
+.usageBarOn { fill: var(--accent-ink, #0e3d7a); }
+.usageHit { fill: transparent; cursor: pointer; outline: none; }
+.usageHit:focus-visible { fill: var(--rep-line); }
+.usageTable { margin-top: 10px; font: 600 11px/1.5 var(--rep-mono); color: var(--rep-muted); }
+.usageTable summary { cursor: pointer; width: max-content; text-decoration: underline; text-underline-offset: 3px; }
+.usageTable table { margin-top: 8px; width: 100%; border-collapse: collapse; }
+.usageTable th, .usageTable td { padding: 4px 8px; border-bottom: 1px solid var(--rep-line); text-align: right; font-variant-numeric: tabular-nums; }
+.usageTable th:first-child { text-align: left; }
+.usageTable thead th { color: var(--rep-ink); letter-spacing: .06em; text-transform: uppercase; font-size: 10px; }
 .bars { margin: 0 0 6px; }
 .bars svg { display: block; width: 100%; height: auto; }
 .bar { fill: var(--rep-ink); }
@@ -174,6 +203,8 @@
   .leadMore { font-size: 13.5px; }
   .leadFacts { gap: 10px 24px; }
   .leadFacts b { font-size: 24px; }
+  .breakEven { padding: 12px 12px; }
+  .breakEvenMain b { font-size: 24px; }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi { padding: 12px 14px; }
   .cohortBar { padding: 10px 12px; }
@@ -204,3 +235,36 @@
   .cohortSeg .cohortBtn { border-right: 0; border-bottom: 1.5px solid var(--rep-ink); }
   .cohortSeg .cohortBtn:last-child { border-bottom: 0; }
 }
+
+/* WHAT A CUSTOMER COSTS (2026-11-02, customer-cost-chart): the run-rate chart's furniture, plus the dashed run past
+   today, the pace rule, four readings, and the week bars — solid where every trial is over, hatched where some run. */
+.dash { stroke-dasharray: 7 5; }
+.paceRule { stroke: var(--rep-muted); stroke-width: 1.5; stroke-dasharray: 2 4; }
+.sw.paceSw { border-top-style: dotted; border-color: var(--rep-muted); }
+.readings4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.subChartHead { margin: 18px 0 6px; font: 700 11px var(--rep-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--rep-ink); }
+.barCounted { fill: var(--rep-ink); }
+.barTrial { stroke: var(--rep-ink); stroke-width: 1.5; }
+.hatchLine { stroke: var(--rep-ink); stroke-width: 2; opacity: .55; }
+.legend i.swBox { width: 12px; height: 12px; border: 1.5px solid var(--rep-ink); border-radius: 1px; }
+.swBox.barCounted { background: var(--rep-ink); }
+.swHatch { background: repeating-linear-gradient(135deg, rgba(10, 10, 10, .5) 0 2px, #fff 2px 5px); }
+@media (max-width: 1100px) { .readings4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .readings4 { grid-template-columns: minmax(0, 1fr); } }
+
+/* Recurring revenue — MRR and ARR (2026-11-02): the likely range, the milestones. */
+.band { fill: var(--rep-blue); opacity: .12; }
+.legend i.swBox.swBand { background: color-mix(in srgb, var(--rep-blue) 18%, #fff); border-color: transparent; }
+.legend i.swBox.swMark { border-radius: 50%; border: 3px solid var(--rep-blue); background: #fff; }
+.milestones { margin-top: 12px; }
+.milestones td:first-child { color: var(--rep-blue); }
+@media (max-width: 520px) { .milestones .sub { display: block; } }
+.markLabel { paint-order: stroke; stroke: var(--rep-paper); stroke-width: 4px; stroke-linejoin: round; }
+/* The MRR budget slider (2026-11-02): nothing in it changes size while it moves. */
+.whatIf.budget { display: grid; gap: 8px; max-width: 600px; }
+.budgetHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; }
+.budgetValue { display: inline-block; min-width: 6.2ch; font-variant-numeric: tabular-nums; }
+.whatIf.budget .whatIfControl { max-width: none; }
+.budgetSays { margin: 0; min-height: calc(1.45em * 3); font: 600 12px/1.45 var(--rep-mono); color: var(--rep-ink); }
+.budgetSays span { color: var(--rep-muted); font-weight: 500; }
+@media (max-width: 520px) { .budgetSays { min-height: calc(1.45em * 5); } }

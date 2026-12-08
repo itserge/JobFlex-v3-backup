@@ -12,10 +12,11 @@ import { twilioSettings } from "@/lib/sdk/twilio";
 import { jobflexSender } from "@/lib/sms/jobflexSender";
 import { getPlanCatalog } from "@/lib/planCatalogServer";
 import { formatPlanPrice } from "@/lib/planCatalog";
+import { storedTrialOffer } from "@/lib/trialOffer";
 import { signCallToken, voiceServerConfigured, voiceStreamUrl, type CallToken } from "@/lib/aiDesk/voiceToken";
 import { isEmailEnabled, sendEmail } from "@/lib/sdk/resend";
 import { readOptOut, unsubscribeHeaders, unsubscribeUrl } from "@/lib/adminMail/optout";
-import { fromLine } from "@/lib/adminMail/server";
+import { jobflexFrom } from "@/lib/email/senders";
 import { logServerError } from "@/lib/server-events";
 import {
   type ListRow,
@@ -41,6 +42,7 @@ import { sendText } from "@/lib/sms/send";
 import { appBaseUrl } from "@/lib/appUrl";
 import { OUTREACH_SENDER, outreachLetter } from "./letter";
 import { listProspects, newProspectId, optOutId, readProspect, updateProspect, writeProspect } from "./store";
+import { SAY } from "@/lib/sdk/twilioVoice";
 
 /** The company a call token names for these calls: none — JobFlex itself. */
 export const OUTREACH_ORG = "jobflex-outreach";
@@ -327,7 +329,7 @@ export async function outreachAnswered(id: string, params: Record<string, string
   if (answeredBy && /^machine_end/.test(answeredBy)) {
     await updateProspect(id, (x) => withLastCall(x, { status: "voicemail", outcome: "voicemail", answeredBy }));
     const say = outreachVoicemail(p, await outreachFrom(), SITE);
-    return `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="1"/><Say voice="Polly.Joanna">${xmlEsc(say)}</Say><Hangup/></Response>`;
+    return `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="1"/><Say ${SAY}>${xmlEsc(say)}</Say><Hangup/></Response>`;
   }
   if (answeredBy && (/^machine/.test(answeredBy) || answeredBy === "fax")) {
     await updateProspect(id, (x) => withLastCall(x, { status: "no-answer", outcome: "no-answer", answeredBy }));
@@ -379,7 +381,8 @@ export async function outreachStatus(id: string, params: Record<string, string>)
 async function scriptFacts(): Promise<ScriptFacts> {
   const plans = await getPlanCatalog().catch(() => []);
   const onSale = plans.filter((x) => x.active && !x.isFree).sort((a, b) => a.order - b.order);
-  return { plans: onSale.map((x) => ({ name: x.name, price: formatPlanPrice(x.priceCents) })), trialDays: Math.max(0, ...onSale.map((x) => x.trialDays)) || 7, canTransfer: !!transferTo(), site: SITE };
+  // The trial is the sign-up's offer (lib/trialOffer), never the unused PricingPlan.trialDays (2026-10-26).
+  return { plans: onSale.map((x) => ({ name: x.name, price: formatPlanPrice(x.priceCents) })), trialDays: storedTrialOffer().days, canTransfer: !!transferTo(), site: SITE };
 }
 
 export async function outreachBrief(t: CallToken): Promise<{ ok: true; instructions: string; voice: string; maxSeconds: number; callSid: string; tools: ReturnType<typeof outreachTools> } | { ok: false; error: string }> {
@@ -462,7 +465,7 @@ export async function outreachTool(t: CallToken, name: string, args: Record<stri
       const text = `${first ? `Hi ${first},` : "Hi,"}\n\nThanks for taking the call just now. Here is the link to start your free JobFlex trial:\n${link}\n\nIt takes a couple of minutes; the AI desk, the estimates and the proposals are all in it.\n\nJobFlex · jobflex.app`;
       const html = `<div style="max-width:560px;margin:0 auto;padding:24px 18px;font:15px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1a1a1a;"><p>${first ? `Hi ${xmlEsc(first)},` : "Hi,"}</p><p>Thanks for taking the call just now. Here is the link to start your free JobFlex trial:</p><p><a href="${xmlEsc(link)}" style="color:#1854a0;font-weight:600;">Start my JobFlex trial</a></p><p>It takes a couple of minutes; the AI desk, the estimates and the proposals are all in it.</p><p style="color:#6a6a6a;">JobFlex · jobflex.app</p></div>`;
       try {
-        await sendEmail({ to: email, subject: "Your JobFlex trial link", html, text, from: fromLine("JobFlex") });
+        await sendEmail({ mailClass: "transactional", to: email, subject: "Your JobFlex trial link", html, text });
       } catch (err) {
         logServerError("outreach-email-link", err, { kind: "action" });
         return { ok: false, error: "The email didn't go out — give them the site, jobflex.app, instead." };
@@ -544,7 +547,7 @@ export function readCallMeToken(token: string | null | undefined): string | null
 }
 
 /** The one email, to `n` contractors the AI may not call and who were not written to yet (at most EMAILS_PER_DAY a day). */
-export async function emailProspects(n: number, base: string, admin: { name: string | null; email: string }): Promise<{ sent: number; skipped: number; error: string | null }> {
+export async function emailProspects(n: number, base: string): Promise<{ sent: number; skipped: number; error: string | null }> {
   const addr = postal();
   if (!addr) return { sent: 0, skipped: 0, error: "Set JOBFLEX_POSTAL_ADDRESS first — the email law asks for a postal address in every email like this." };
   if (!isEmailEnabled()) return { sent: 0, skipped: 0, error: "Email isn't set up on this server." };
@@ -555,7 +558,7 @@ export async function emailProspects(n: number, base: string, admin: { name: str
   if (!room) return { sent: 0, skipped: 0, error: `${EMAILS_PER_DAY} emails went out today already — the rest go tomorrow.` };
   // Everyone with an address who wasn't written to — a landline too, before its call (lib/outreach/rules emailDue).
   const todo = list.filter(emailDue).slice(0, Math.min(room, Math.max(1, n)));
-  // From "JobFlex Team <app@jobflex.app>" — never an admin's own name; replies still reach the admin (reply-to).
+  // From "JobFlex Team <no-reply@jobflex.app>" — never an admin's own name or address; replies go to support@.
   const sender = OUTREACH_SENDER;
   let sent = 0;
   let skipped = 0;
@@ -567,10 +570,17 @@ export async function emailProspects(n: number, base: string, admin: { name: str
     }
     const token = callMeToken(p.id);
     if (!token) return { sent, skipped, error: "The server has no signing secret (NEXTAUTH_SECRET)." };
-    const unsub = unsubscribeUrl(base, optOutId(p.id));
+    const unsub = unsubscribeUrl(base, optOutId(p.id), p.email);
     const letter = outreachLetter({ p, callMeUrl: `${base}/call-me/${token}`, siteUrl: `${base}/?utm_source=jobflex-email&utm_medium=outreach`, unsubscribeUrl: unsub, postal: addr });
     try {
-      await sendEmail({ to: p.email!, subject: letter.subject, html: letter.html, text: letter.text, from: fromLine(sender), replyTo: admin.email, headers: unsubscribeHeaders(unsub) });
+      // Replies go to support@ (sendEmail's own rule), where a "stop" is read too (lib/supportMail).
+      const left = await sendEmail({ mailClass: "marketing", to: p.email!, subject: letter.subject, html: letter.html, text: letter.text, from: jobflexFrom(sender), headers: unsubscribeHeaders(unsub) });
+      // On the do-not-email list (lib/mailBlock): not sent, and never called either.
+      if (left.skipped && left.id.startsWith("mail-block")) {
+        await writeProspect({ ...p, dnc: p.dnc ?? { at: nowIso(), via: "email" } });
+        skipped++;
+        continue;
+      }
       await writeProspect({ ...p, emailedAt: nowIso() });
       sent++;
     } catch (err) {

@@ -55,11 +55,19 @@ import {
   type SortState,
 } from "./subscriber-sort";
 import so from "./subscriber-sort.module.css";
+import { AdminCancelSubscription } from "@/components/v3/admin-users/admin-cancel-subscription";
+import { PlanStack } from "@/components/v3/admin-overview/plan-stack";
+import type { PlanParts } from "@/lib/planParts";
+import { ByTrade, matchesTradeFilters, mrrText, useTradeQuery, writeTradeQuery, type TradeFields } from "./by-trade";
+import { TradeEdit } from "./trade-edit";
+import bt from "./by-trade.module.css";
 
-export interface SubscriberRowDTO extends BillingFacts {
+export interface SubscriberRowDTO extends BillingFacts, TradeFields {
   id: string;
   /** The plan's catalog name; `plan` (the slug) is only a key and a title. */
   planName: string;
+  /** The same name as parts — the Plan cell lays the tools out under it (admin-overview/plan-stack). */
+  planParts: PlanParts;
   source: "stripe" | "record";
   organizationId: string | null;
   orgName: string;
@@ -109,6 +117,9 @@ export function AdminSubscribersContent({
   const [status, setStatus] = useState("");
   const [promo, setPromo] = useState("");
   const [cardFilter, setCardFilter] = useState<CardFilter>("");
+  // By trade's pick and filters live in the address (by-trade.tsx); the list follows the pick.
+  const tq = useTradeQuery();
+  const trade = tq.trade;
   // ?org=<organizationId> (2026-10-21, the Failed payments page links here): that company's row arrives open.
   const searchParams = useSearchParams();
   const orgParam = searchParams.get("org");
@@ -154,6 +165,7 @@ export function AdminSubscribersContent({
       if (plan && r.plan !== plan) return false;
       if (status && r.status !== status) return false;
       if (promo && r.promoCode !== promo) return false;
+      if (trade && !(r.trade === trade && matchesTradeFilters(r, tq))) return false;
       if (!q) return true;
       return (
         r.orgName.toLowerCase().includes(q) ||
@@ -163,20 +175,27 @@ export function AdminSubscribersContent({
         (r.card?.label ?? "").toLowerCase().includes(q)
       );
     });
-  }, [rows, query, plan, status, promo]);
+  }, [rows, query, plan, status, promo, trade, tq]);
   const filtered = useMemo(
     () =>
       cardFilter === "with" ? narrowed.filter((r) => hasPayment(r.card)) : cardFilter === "none" ? narrowed.filter((r) => hasNoCard(r.card)) : narrowed,
     [narrowed, cardFilter],
   );
   // Display order only: everything counted below reads `filtered`.
-  const sorted = useMemo(() => sortRows(filtered, sort), [filtered, sort]);
+  // Unknown picked with no sort of its own: the paying ones first, the biggest first — the ones to mark by hand.
+  const sorted = useMemo(
+    () =>
+      trade === "Unknown" && !sort
+        ? [...filtered].sort((a, b) => Number(b.paid) - Number(a.paid) || b.amountCents - a.amountCents || a.orgName.localeCompare(b.orgName))
+        : sortRows(filtered, sort),
+    [filtered, sort, trade],
+  );
   const withCard = narrowed.filter((r) => hasPayment(r.card)).length;
   const noCard = narrowed.filter((r) => hasNoCard(r.card)).length;
   const cardUnknown = narrowed.length - withCard - noCard;
   const cardsRead = rows.some((r) => r.card !== null);
 
-  const filtersOn = Boolean(plan || status || promo || query || cardFilter);
+  const filtersOn = Boolean(plan || status || promo || query || cardFilter || trade);
   // Same rule, same function — applied to whichever set is on screen.
   const view = useMemo(
     () => (filtersOn ? computeMetrics(filtered, metrics.currency) : metrics),
@@ -258,7 +277,7 @@ export function AdminSubscribersContent({
       <div className="kpi-grid">
         <div className="kpi">
           <div className="kpi-lbl">MRR</div>
-          <div className="kpi-val accent">{money(view.mrrCents / 100, cur)}</div>
+          <div className="kpi-val accent">{mrrText(view.mrrCents, cur)}</div>
           <div className={s.kpiSrc}>{MRR_RULE}</div>
         </div>
         <div className="kpi">
@@ -304,10 +323,25 @@ export function AdminSubscribersContent({
         )}
       </div>
 
-      <div className="card">
+      <ByTrade
+        rows={rows}
+        currency={metrics.currency}
+        pagePaying={metrics.payingCount}
+        pageMrrCents={metrics.mrrCents}
+      />
+
+      <div className="card" data-all-subs>
         <div className="card-head">
           <div className="card-titles">
-            <div className="card-title">All subscriptions</div>
+            <div className="card-title">
+              All subscriptions
+              {trade && (
+                <button type="button" className={`chip ${bt.tradeChip}`} data-trade-chip onClick={() => writeTradeQuery({ trade: "" })} aria-label={`Clear the trade filter (${trade})`}>
+                  Trade: {trade}
+                  <span className={bt.x} aria-hidden="true">×</span>
+                </button>
+              )}
+            </div>
           </div>
           {/* Each part keeps its words together and the parts wrap, so the
               head never runs past the card on a phone. */}
@@ -479,6 +513,7 @@ export function AdminSubscribersContent({
                 setStatus("");
                 setPromo("");
                 setCardFilter("");
+                writeTradeQuery({ trade: "" });
               }}
             >
               Reset
@@ -491,16 +526,20 @@ export function AdminSubscribersContent({
             {rows.length === 0 ? "No subscriptions yet." : "No subscribers match these filters."}
           </div>
         ) : (
-          <table className={s.tbl}>
+          <div className={so.box}>
+          <table className={`${s.tbl} ${so.subTbl}`}>
             <thead>
               <tr>
                 <SortTh col="subscriber" sort={sort} onSort={setSort} />
-                <SortTh col="plan" sort={sort} onSort={setSort} width="13%" />
-                <SortTh col="monthly" sort={sort} onSort={setSort} width="9%" num />
-                <SortTh col="status" sort={sort} onSort={setSort} width="13%" />
-                <SortTh col="card" sort={sort} onSort={setSort} width="19%" />
-                <SortTh col="promo" sort={sort} onSort={setSort} width="10%" />
-                <SortTh col="renews" sort={sort} onSort={setSort} width="12%" num />
+                {/* The widths live in subscriber-sort.module.css (data-col), two sets by the table's
+                    own width. Plan has a fixed share and its tools wrap under the name (plan-stack),
+                    so every other column keeps its width at any plan length. */}
+                <SortTh col="plan" sort={sort} onSort={setSort} />
+                <SortTh col="monthly" sort={sort} onSort={setSort} num />
+                <SortTh col="status" sort={sort} onSort={setSort} />
+                <SortTh col="card" sort={sort} onSort={setSort} />
+                <SortTh col="promo" sort={sort} onSort={setSort} />
+                <SortTh col="renews" sort={sort} onSort={setSort} num />
               </tr>
             </thead>
             <tbody>
@@ -517,6 +556,7 @@ export function AdminSubscribersContent({
               })}
             </tbody>
           </table>
+          </div>
         )}
       </div>
     </>
@@ -529,20 +569,18 @@ function SortTh({
   col,
   sort,
   onSort,
-  width,
   num = false,
 }: {
   col: SortKey;
   sort: SortState;
   onSort: (next: SortState) => void;
-  width?: string;
   num?: boolean;
 }) {
   const dir = sort?.key === col ? sort.dir : null;
   return (
     <th
       className={num ? s.num : undefined}
-      style={width ? { width } : undefined}
+      data-col={col}
       aria-sort={dir === "asc" ? "ascending" : dir === "desc" ? "descending" : undefined}
     >
       <button
@@ -597,7 +635,7 @@ function RowPair({
           </div>
         </td>
         <td data-l="Plan">
-          <span className={`chip ${s.chipInk}`} title={r.plan}>{r.planName}</span>
+          <PlanStack parts={r.planParts} />
         </td>
         <td className={s.num} data-l="Monthly" title={pricedByLabel(r.pricedBy)}>
           {r.amountCents > 0 ? (
@@ -666,6 +704,12 @@ function Detail({ row }: { row: SubscriberRowDTO }) {
   return (
     <>
       <dl className={s.dl}>
+        <div className={s.dlWide}>
+          <dt>Plan</dt>
+          <dd>
+            <PlanStack parts={row.planParts} all title={`${row.planName} (${row.plan})`} />
+          </dd>
+        </div>
         <div>
           <dt>Owner email</dt>
           <dd>{row.ownerEmail ?? "—"}</dd>
@@ -703,6 +747,7 @@ function Detail({ row }: { row: SubscriberRowDTO }) {
           <dd>{row.source === "stripe" ? "Stripe subscription" : "Platform record"}</dd>
         </div>
       </dl>
+      {row.organizationId && row.trade !== null && <TradeEdit row={row} />}
       {row.matchedBy === "none" && <div className={s.detailNote}>No matching JobFlex org.</div>}
       {row.comped && (
         <div className={s.detailNote}>Admin grant — provider MANUAL, never invoiced.</div>
@@ -759,6 +804,13 @@ function Detail({ row }: { row: SubscriberRowDTO }) {
           </div>
         </dl>
       )}
+
+      {/* Cancel from here too (lib/adminCancel): the strip reads the org's own record. */}
+      {row.organizationId ? (
+        <div className={s.detailCancel}>
+          <AdminCancelSubscription orgId={row.organizationId} orgName={row.orgName} planName={row.planName} provider={row.provider} />
+        </div>
+      ) : null}
     </>
   );
 }

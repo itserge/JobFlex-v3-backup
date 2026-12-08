@@ -28,9 +28,11 @@
 // camera stands in the yard.
 import * as React from "react";
 import * as THREE from "three";
+import { boxPlace, placeRows, placeSeeds, ringPlace } from "@/lib/deck/boardTone";
+import { DOOR_CHOICES, WINDOW_CHOICES, openingChoiceOf } from "@/lib/deck/house";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
-import { SCENE_LAYERS, sceneBuildLayers, memberBoxCorners, memberIsSawn, MEMBER_BOX_FACES, type DeckScene, type SceneHandle, type SceneLayer, type SceneLegend } from "@/lib/deck/scene";
+import { BORDER_BOARD_ROLE, RAIL_CAP_ROLE, RAIL_INFILL_ROLE, SCENE_LAYERS, sceneBuildLayers, memberBoxCorners, memberIsSawn, MEMBER_BOX_FACES, type DeckScene, type SceneHandle, type SceneLayer, type SceneLegend } from "@/lib/deck/scene";
 
 /** Where the camera can be asked to look from. */
 export type DeckLook = "yard" | "top" | "front" | "left" | "right" | "under" | "house" | "spin" | "in" | "out" | "turn-left" | "turn-right";
@@ -40,13 +42,26 @@ export interface DeckEdit {
   kind: SceneHandle["kind"];
   id: string;
   value: number;
+  /** An "xy" handle's second number (an accessory dragged across the deck: out from the house, inches). */
+  value2?: number;
+  /** An accessory turned by its round handle (2026-11-15): its new turn, degrees — `value`/`value2` are then its middle as it was. */
+  turn?: number;
+  /**
+   * A WINDOW OR A DOOR (kind "opening", 2026-11-15): `value` its middle along the house and `value2` its sill, ft. With
+   * `w` or `h` it was sized by an edge (ft); with `choice` it is swapped for that kind (an OpeningChoice's key); with
+   * `remove` it is taken off the wall.
+   */
+  w?: number;
+  h?: number;
+  choice?: string;
+  remove?: boolean;
   /** The pointer came up: the last value of this drag. */
   done: boolean;
 }
 
 /** The short name beside each edit knob, and which names win a crowded spot (the deck's own size first, the house last). */
-const KNOB_NAME: Record<SceneHandle["kind"], string> = { width: "Width", depth: "Depth", height: "Height", eave: "Post height", pitch: "Pitch", "roof-width": "Roof width", "roof-depth": "Roof depth", "lower-depth": "Lower level", stair: "Move stairs", "stair-width": "Stair width", jog: "Wall step", "house-left": "House corner", "house-right": "House corner" };
-const KNOB_RANK: Record<SceneHandle["kind"], number> = { width: 0, depth: 1, height: 2, eave: 3, pitch: 4, "roof-width": 5, "roof-depth": 6, "lower-depth": 7, "stair-width": 8, stair: 9, "house-left": 10, "house-right": 11, jog: 12 };
+const KNOB_NAME: Record<SceneHandle["kind"], string> = { width: "Width", "width-left": "Width", wrap: "Round the house", depth: "Depth", bow: "Bow", height: "Height", eave: "Post height", pitch: "Pitch", "roof-width": "Roof width", "roof-depth": "Roof depth", "lower-depth": "Lower level", stair: "Move stairs", "stair-width": "Stair width", jog: "Wall step", "house-left": "House corner", "house-right": "House corner", post: "Move post", beam: "Move beam", "roof-post": "Move roof post" , builtin: "Accessory", opening: "Window or door" };
+const KNOB_RANK: Record<SceneHandle["kind"], number> = { width: 0, "width-left": 0.5, wrap: 0.7, depth: 1, bow: 1.5, height: 2, eave: 3, pitch: 4, "roof-width": 5, "roof-depth": 6, "lower-depth": 7, "stair-width": 8, stair: 9, "house-left": 10, "house-right": 11, jog: 12, post: 13, beam: 14, "roof-post": 15 , builtin: 20, opening: 21 };
 
 /** What a touch landed on, for the studio's label and the fixture placer. */
 export interface DeckPick {
@@ -57,6 +72,10 @@ export interface DeckPick {
   point: [number, number, number];
   /** What a fixture placed here would be mounted on. */
   mount: "post" | "header" | "rail" | "deck" | "ceiling" | "wall" | "stair" | "peak";
+  /** The scene's box that was touched (lib/deck/parts names the part from it); null for a flat face, the ground or the house. */
+  boxIdx?: number | null;
+  /** A board cut to a shape that was touched (2026-11-14): its ring in the scene's `diagonal` — a step that follows the deck's outline is named from it. */
+  ringIdx?: number | null;
 }
 
 export interface DeckModel3DProps {
@@ -100,6 +119,18 @@ export interface DeckModel3DProps {
    * ground, looking up at the framing; any other view brings it back above.
    */
   viewControls?: "top-right" | "bottom-left" | false;
+  /**
+   * A click on a part flies the camera to it (the default). A host that opens a card on the part — to take it out or
+   * swap it (2026-11-09) — passes false: the picture stays where it is, so the frame is seen re-framing around the
+   * change, and the card's own Zoom flies in when asked.
+   */
+  flyOnClick?: boolean;
+  /**
+   * TAKE THIS ONE IN THE HAND (2026-11-15): a window or a door just put on the wall by a click (or an accessory) — a new
+   * `token` takes it, as a click on it would, as soon as the picture shows it. So "click the wall where the window
+   * goes" leaves the window in the hand, to move or size at once.
+   */
+  hold?: { token: number; kind: "builtin" | "opening"; id: string } | null;
 }
 
 /**
@@ -151,6 +182,7 @@ const JOG_DEFAULT_FT = 2;
 const LAYER_COUNT = SCENE_LAYERS.length;
 const layerIndex = (name: SceneLayer) => SCENE_LAYERS.indexOf(name);
 const DECKING = layerIndex("decking");
+const RAIL = layerIndex("rail");
 const FASCIA = layerIndex("fascia");
 const FOOTING = layerIndex("footing");
 const BRACE = layerIndex("brace");
@@ -174,6 +206,12 @@ const STAIR = layerIndex("stair");
 const STAIR_SKIN = /^(tread|riser|landing tread|box tread)$/;
 /** Legend roles whose ends are plumb cuts (sheared boxes). */
 const PLUMB_CUT = /^(rafter|jack|fly|hip|fascia rake|stringer|stair rail|roof brace|brace|truss top chord)$/;
+/** Hardware drawn as a six-sided head or nut, not a plate (2026-11-06). */
+const HEX_HEAD = /fastener|anchor|bolt|screw/i;
+/** The slab's saw-cut control joints, drawn as dark grooves. */
+const JOINT = /^control joint$/;
+/** A slab's thickness in the 3D, ft (4 in.): the top face sits at the scene's slab height, the sides go down to the ground. */
+const SLAB_THICK_FT = 4 / 12;
 
 /**
  * A scene box's place in the 3D's world — shared by the parts and their highlight, so a lit part lies exactly on its
@@ -255,6 +293,20 @@ function webglSupported(): boolean {
   }
 }
 
+/**
+ * THE LIGHT, SET SO A BOARD IN THE SUN IS THE COLOUR ON THE MAKER'S SWATCH (2026-11-15 — the owner: "get better real
+ * colours to the deck, look more real, as you see the exact deck in real time").
+ * Measured on the stand before: boards came out as bright as the maker's colour but COOLER and GREYER — red 5 to 17
+ * points low, blue 6 to 8 high, a tenth of the saturation gone (Tiki Torch #c76f44 shown #b66e4c; Rainier, a warm
+ * grey, shown a blue grey). Two causes: the filmic tone curve (ACES) pulls colour out of everything bright, and the
+ * fill light was the sky's blue twice over (a blue hemisphere light and the blue sky as the environment).
+ * Now: the Khronos "neutral" tone curve, made for showing a product's own colour; and the sun, the fill and the sky's
+ * share add up to WHITE on a level board — the fill is as warm as the sky is blue, so a board in the sun is its
+ * colour and a board in shadow still leans cool, as it does outdoors.
+ */
+const DAYLIGHT = { exposure: 1, sun: 3, sunColor: 0xfffaf3, fill: 1.1, fillColor: 0xfff1e8, sky: 0.3 } as const;
+const NIGHTLIGHT = { exposure: 1.5, sun: 0.08, sunColor: 0x9fb4ff, fill: 0.2, fillColor: 0x3a4a6a, sky: 0.06 } as const;
+
 /** A little lighter or darker, the same for the same piece every time. */
 function jitter(base: THREE.Color, i: number, amount: number): THREE.Color {
   const n = Math.sin(i * 127.1 + 311.7) * 43758.5453;
@@ -263,6 +315,25 @@ function jitter(base: THREE.Color, i: number, amount: number): THREE.Color {
   base.getHSL(hsl);
   return new THREE.Color().setHSL(hsl.h, hsl.s, Math.min(1, Math.max(0, hsl.l + t)));
 }
+
+/**
+ * A DECK BOARD'S TONE (2026-11-15 — the owner: "there is a line on the floor… don't show any connections, just the
+ * plain colours — not solid, but no connections"). Every piece used to get a shade of its own, up to three quarters
+ * of the way to the line's second tone: a row spliced from two boards was two shades, and a floor of them read as
+ * patches with a line where they met. Now a ROW wears one tone — near the maker's own colour, a third of the way to
+ * the second tone at most, a touch lighter or darker than the row beside it — and the pieces of that row differ by a
+ * hair. The streaks of a blended board are in the board's own grain (boardTexture), on every board alike.
+ */
+function boardShade(base: THREE.Color, second: THREE.Color | null, row: number, piece: number): THREE.Color {
+  const n = Math.sin(row * 78.233 + 12.9898) * 43758.5453;
+  const t = n - Math.floor(n);
+  const c = second ? base.clone().lerp(second, t * t * 0.34) : base.clone();
+  return jitter(jitter(c, row, 0.014), piece + 0.5, 0.004);
+}
+/** How many feet of board one turn of the grain covers: the grain is laid at this scale on every board, long or short. */
+const GRAIN_FT = 6;
+/** The board grain's mean brightness, in linear light (boardTexture). */
+const GRAIN_MEAN = 0.785;
 
 /* ── Procedural textures: lap siding, wood grain, shingles, metal ribs, grass, concrete ── */
 function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
@@ -469,6 +540,74 @@ function grainTexture() {
     }
   });
 }
+/**
+ * A DECK BOARD'S GRAIN (2026-11-15): finer and longer than the framing lumber's, laid at one scale along every board
+ * (GRAIN_FT to a turn — it used to be stretched once over the board's length, so a 4-ft piece and a 20-ft board
+ * looked like two materials). `blended`: the soft darker bands of a streaked composite, in every board alike.
+ * It tiles end to end (every line runs the full width at one height).
+ */
+function boardTexture(blended: boolean) {
+  return canvasTexture(512, 64, (g) => {
+    g.fillStyle = "#ffffff";
+    g.fillRect(0, 0, 512, 64);
+    // The board's broad bands: soft, a few to a board.
+    for (let i = 0; i < (blended ? 7 : 3); i++) {
+      const y = Math.random() * 64;
+      const h = 5 + Math.random() * (blended ? 12 : 7);
+      const a = (blended ? 0.07 : 0.035) + Math.random() * (blended ? 0.1 : 0.04);
+      const band = g.createLinearGradient(0, y - h, 0, y + h);
+      band.addColorStop(0, "rgba(58,40,26,0)");
+      band.addColorStop(0.5, `rgba(58,40,26,${a.toFixed(3)})`);
+      band.addColorStop(1, "rgba(58,40,26,0)");
+      g.fillStyle = band;
+      g.fillRect(0, y - h, 512, 2 * h);
+    }
+    // The grain: fine lines the length of the board, each wandering a little (a whole number of waves, so it tiles).
+    for (let i = 0; i < 70; i++) {
+      const y = Math.random() * 64;
+      const waves = 1 + Math.floor(Math.random() * 3);
+      const amp = 0.4 + Math.random() * 1.1;
+      const phase = Math.random() * Math.PI * 2;
+      g.strokeStyle = `rgba(52,36,22,${(0.03 + Math.random() * 0.075).toFixed(3)})`;
+      g.lineWidth = 0.5 + Math.random() * 1.1;
+      g.beginPath();
+      for (let x = 0; x <= 512; x += 16) {
+        const yy = y + Math.sin((x / 512) * Math.PI * 2 * waves + phase) * amp;
+        if (x === 0) g.moveTo(x, yy);
+        else g.lineTo(x, yy);
+      }
+      g.stroke();
+    }
+    // A few lighter lines: the grain's high side.
+    for (let i = 0; i < 14; i++) {
+      g.strokeStyle = `rgba(255,255,255,${(0.05 + Math.random() * 0.06).toFixed(3)})`;
+      g.lineWidth = 0.6 + Math.random();
+      const y = Math.random() * 64;
+      g.beginPath();
+      g.moveTo(0, y);
+      g.lineTo(512, y);
+      g.stroke();
+    }
+    // AS BRIGHT ON EVERY DRAW: the grain is drawn by chance, and a darker draw made a darker deck. Its mean (in linear
+    // light) is brought to GRAIN_MEAN — the light is set so a board under a grain this bright is the maker's colour.
+    try {
+      const img = g.getImageData(0, 0, 512, 64);
+      const px = img.data;
+      let sum = 0;
+      for (let i = 0; i < px.length; i += 4) sum += 0.2126 * Math.pow(px[i] / 255, 2.2) + 0.7152 * Math.pow(px[i + 1] / 255, 2.2) + 0.0722 * Math.pow(px[i + 2] / 255, 2.2);
+      const k = GRAIN_MEAN / Math.max(0.05, sum / (px.length / 4));
+      const lift = Math.pow(k, 1 / 2.2);
+      for (let i = 0; i < px.length; i += 4) {
+        px[i] = Math.min(255, Math.round(px[i] * lift));
+        px[i + 1] = Math.min(255, Math.round(px[i + 1] * lift));
+        px[i + 2] = Math.min(255, Math.round(px[i + 2] * lift));
+      }
+      g.putImageData(img, 0, 0);
+    } catch {
+      /* a canvas that cannot be read back keeps the grain as drawn */
+    }
+  });
+}
 /** Shingle courses: a shadow line under every course, tabs staggered. */
 function shingleTexture() {
   return canvasTexture(128, 128, (g) => {
@@ -605,13 +744,59 @@ function stoneTexture() {
   });
 }
 
-function concreteTexture() {
-  return canvasTexture(64, 64, (g) => {
-    g.fillStyle = "#ffffff";
-    g.fillRect(0, 0, 64, 64);
-    for (let i = 0; i < 900; i++) {
-      g.fillStyle = `rgba(0,0,0,${Math.random() * 0.12})`;
-      g.fillRect(Math.random() * 64, Math.random() * 64, 1, 1);
+/**
+ * Concrete as it is (owner, 2026-11-06: "more realistic concrete slab"): a warm grey with soft lighter and darker
+ * blotches, the aggregate as fine specks, and — on a new pour — the broom finish's fine parallel lines; an old slab
+ * is a shade darker, blotchier, with a hairline crack or two. 512 px to a 6-ft repeat (the slab's uv scale), the
+ * blotches drawn four times so the tile's seam does not show.
+ */
+function concreteTexture(kind: "new" | "existing" = "new") {
+  const S = 512;
+  return canvasTexture(S, S, (g) => {
+    g.fillStyle = kind === "existing" ? "#d6d3ca" : "#e6e3dc";
+    g.fillRect(0, 0, S, S);
+    for (let i = 0; i < (kind === "existing" ? 36 : 20); i++) {
+      const x = Math.random() * S;
+      const y = Math.random() * S;
+      const r = 40 + Math.random() * 130;
+      const dark = Math.random() < 0.6;
+      const tint = dark ? `rgba(40,38,34,${0.05 + Math.random() * 0.07})` : `rgba(255,255,255,${0.05 + Math.random() * 0.07})`;
+      for (const dx of [0, S, -S]) {
+        for (const dy of [0, S, -S]) {
+          const grd = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r);
+          grd.addColorStop(0, tint);
+          grd.addColorStop(1, "rgba(0,0,0,0)");
+          g.fillStyle = grd;
+          g.fillRect(x + dx - r, y + dy - r, 2 * r, 2 * r);
+        }
+      }
+    }
+    if (kind === "new") {
+      for (let y = 0; y < S; y += 2) {
+        g.fillStyle = `rgba(0,0,0,${0.02 + Math.random() * 0.045})`;
+        g.fillRect(0, y + (Math.random() < 0.5 ? 0 : 1), S, 1);
+      }
+    }
+    for (let i = 0; i < 9000; i++) {
+      g.fillStyle = Math.random() < 0.8 ? `rgba(0,0,0,${Math.random() * 0.14})` : `rgba(255,255,255,${Math.random() * 0.2})`;
+      const sz = Math.random() < 0.85 ? 1 : 2;
+      g.fillRect(Math.random() * S, Math.random() * S, sz, sz);
+    }
+    if (kind === "existing") {
+      g.strokeStyle = "rgba(30,28,25,0.38)";
+      g.lineWidth = 1;
+      for (let c = 0; c < 3; c++) {
+        let x = Math.random() * S;
+        let y = Math.random() * S * 0.5;
+        g.beginPath();
+        g.moveTo(x, y);
+        for (let k = 0; k < 14; k++) {
+          x += (Math.random() - 0.5) * 40;
+          y += 10 + Math.random() * 22;
+          g.lineTo(x, y);
+        }
+        g.stroke();
+      }
     }
   });
 }
@@ -684,6 +869,8 @@ interface Built {
   callouts: THREE.Sprite[];
   /** The edit handles, one mesh each, with the handle they stand for. */
   handles: THREE.Mesh[];
+  /** Each accessory's unseen box, turned with it (2026-11-15): taken in the hand by a click, in Edit in 3D or not. */
+  liveBoxes: THREE.Mesh[];
   /** The DOM knob over each handle (same order). */
   knobs: HTMLButtonElement[];
   /** Each knob's short name, and the dashed leader back to its handle when the knob is pushed off it (same order). */
@@ -696,7 +883,7 @@ interface Built {
   dispose: () => void;
 }
 
-export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = false, night = false, connections = false, placing = false, className, label, resetToken = 0, onPick, focus = null, look = null, edit = false, onEdit, backdrop = null , highlight = null, viewControls = false }: DeckModel3DProps) {
+export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = false, night = false, connections = false, placing = false, className, label, resetToken = 0, onPick, focus = null, look = null, edit = false, onEdit, backdrop = null , highlight = null, viewControls = false, flyOnClick = true, hold = null }: DeckModel3DProps) {
   const mountRef = React.useRef<HTMLDivElement>(null);
   /** Where the view bar sits, read when the scene is set up (a host keeps one place). */
   const viewControlsRef = React.useRef(viewControls);
@@ -708,6 +895,7 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
   const nightRef = React.useRef(night);
   const connRef = React.useRef(connections);
   const placingRef = React.useRef(placing);
+  const flyRef = React.useRef(flyOnClick);
   const editRef = React.useRef(edit);
   const pickRef = React.useRef(onPick);
   const editCbRef = React.useRef(onEdit);
@@ -716,7 +904,7 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
     editCbRef.current = onEdit;
   }, [onPick, onEdit]);
   /** Set by the mount effect: rebuild from the scene, re-apply what is standing, go back to the first view, fly somewhere. */
-  const api = React.useRef<{ rebuild: () => void; rebuildSoon: () => void; apply: () => void; reset: () => void; flyTo: (p: [number, number, number], size?: number) => void; lookFrom: (from: DeckLook) => void; highlight: () => void } | null>(null);
+  const api = React.useRef<{ rebuild: () => void; rebuildSoon: () => void; apply: () => void; reset: () => void; flyTo: (p: [number, number, number], size?: number) => void; lookFrom: (from: DeckLook) => void; highlight: () => void; hold: (key: string) => void } | null>(null);
 
   React.useEffect(() => {
     if (resetToken) api.current?.reset();
@@ -738,6 +926,13 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
     if (lookToken && lookSide) api.current?.lookFrom(lookSide);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new token moves the camera; the side alone does not
   }, [lookToken]);
+  // A new token takes that window, door or accessory in the hand.
+  const holdToken = hold?.token ?? 0;
+  const holdKey = hold ? `${hold.kind}:${hold.id}` : "";
+  React.useEffect(() => {
+    if (holdToken && holdKey) api.current?.hold(holdKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new token takes it; the same one is not taken twice
+  }, [holdToken]);
   // The lit part follows its value, not the parent's fresh object.
   const highlightRef = React.useRef(highlight);
   const highlightKey = highlight ? JSON.stringify(highlight) : "";
@@ -758,9 +953,10 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
     nightRef.current = night;
     connRef.current = connections;
     placingRef.current = placing;
+    flyRef.current = flyOnClick;
     editRef.current = edit;
     api.current?.apply();
-  }, [built, xray, night, connections, placing, edit]);
+  }, [built, xray, night, connections, placing, edit, flyOnClick]);
 
   React.useEffect(() => {
     const mount = mountRef.current;
@@ -787,8 +983,8 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
     // refit): it is redrawn then, not on every frame of an orbit or of a lit field's breathing (2026-10-18, perf).
     renderer.shadowMap.autoUpdate = false;
     let shadowsDirty = true;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.9;
+    renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.toneMappingExposure = DAYLIGHT.exposure;
     renderer.domElement.style.display = "block";
     renderer.domElement.style.width = "100%";
     renderer.domElement.style.height = "100%";
@@ -826,8 +1022,80 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
 .dk-views svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 @media (pointer:coarse){.dk-views button{min-width:44px;height:44px;padding:0 9px}.dk-views button[data-view^="turn-"]{display:none}}
 @media (prefers-reduced-motion:reduce){.dk-views button{transition:none}}
+[data-deck-knobs] .dk-turn{position:absolute;left:0;top:0;width:calc(var(--dk) + 4px);height:calc(var(--dk) + 4px);margin:calc((var(--dk) + 4px) / -2) 0 0 calc((var(--dk) + 4px) / -2);box-sizing:border-box;border-radius:50%;border:2px solid #fff;background:#f5a623;color:#0f2747;display:none;place-items:center;padding:0;box-shadow:0 0 0 1px rgba(10,34,70,.45),0 2px 6px rgba(0,0,0,.32);pointer-events:auto;touch-action:none;cursor:grab}
+[data-deck-knobs] .dk-turn svg{width:62%;height:62%;display:block;pointer-events:none}
+[data-deck-knobs] .dk-turn:hover,[data-deck-knobs] .dk-turn[data-active]{background:#ffbf47;box-shadow:0 0 0 4px rgba(245,166,35,.35),0 2px 8px rgba(0,0,0,.38)}
+[data-deck-knobs] .dk-turn[data-active]{cursor:grabbing}
+[data-deck-knobs] .dk-turn:focus-visible{outline:2px solid #1854a0;outline-offset:3px}
+[data-deck-knobs] .dk-live{position:absolute;left:10px;bottom:10px;display:none;align-items:center;gap:8px;max-width:min(560px,calc(100% - 150px));box-sizing:border-box;padding:7px 7px 7px 12px;border-radius:2px;background:rgba(15,39,71,.95);color:#fff;font:600 12.5px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.3);pointer-events:auto}
+[data-deck-knobs] .dk-live span{min-width:0}
+[data-deck-knobs] .dk-live b{font-weight:800}
+[data-deck-knobs] .dk-live button{flex:none;height:32px;padding:0 14px;border:0;border-radius:2px;background:#fff;color:#0f2747;font:800 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.06em;text-transform:uppercase;cursor:pointer}
+[data-deck-knobs] .dk-live{flex-wrap:wrap}
+[data-deck-knobs] .dk-choices{display:none;flex-wrap:wrap;gap:4px;flex:1 1 100%}
+[data-deck-knobs] .dk-live .dk-choices button{height:28px;padding:0 9px;background:transparent;color:#fff;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.55);text-transform:none;letter-spacing:0;font-weight:700}
+[data-deck-knobs] .dk-live .dk-choices button[aria-pressed="true"]{background:#f5a623;color:#0f2747;box-shadow:none}
+[data-deck-knobs] .dk-live button[data-deck-live-remove]{background:transparent;color:#ffd0c8;box-shadow:inset 0 0 0 1.5px rgba(255,160,140,.8);padding:0 10px}
+[data-deck-knobs] .dk-size{position:absolute;left:0;top:0;width:var(--dk);height:var(--dk);margin:calc(var(--dk) / -2) 0 0 calc(var(--dk) / -2);box-sizing:border-box;border-radius:50%;border:2px solid #fff;background:#f5a623;color:#0f2747;display:none;place-items:center;padding:0;box-shadow:0 0 0 1px rgba(10,34,70,.45),0 2px 6px rgba(0,0,0,.32);pointer-events:auto;touch-action:none}
+[data-deck-knobs] .dk-size[data-deck-size="w"]{cursor:ew-resize}
+[data-deck-knobs] .dk-size[data-deck-size="h"]{cursor:ns-resize}
+[data-deck-knobs] .dk-size svg{width:62%;height:62%;display:block;pointer-events:none}
+[data-deck-knobs] .dk-size:hover,[data-deck-knobs] .dk-size[data-active]{background:#ffbf47;box-shadow:0 0 0 4px rgba(245,166,35,.35),0 2px 8px rgba(0,0,0,.38)}
+[data-deck-knobs] .dk-size:focus-visible{outline:2px solid #1854a0;outline-offset:3px}
+@media (pointer:coarse){[data-deck-knobs] .dk-live .dk-choices button{height:38px}}
+[data-deck-knobs] .dk-live button[data-deck-live-more]{background:transparent;color:#fff;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.7);padding:0 10px}
+[data-deck-knobs] .dk-live button:focus-visible{outline:2px solid #f5a623;outline-offset:2px}
+@media (pointer:coarse){[data-deck-knobs] .dk-live button{height:44px}}
 </style><svg class="dk-leaders" aria-hidden="true"></svg>`;
     const leaderLayer = knobLayer.querySelector("svg") as SVGSVGElement;
+    // The accessory in the hand: its round turn handle, and the bar that names it with Done (2026-11-15).
+    const turnKnob = document.createElement("button");
+    turnKnob.type = "button";
+    turnKnob.className = "dk-turn";
+    turnKnob.dataset.deckTurn = "";
+    turnKnob.setAttribute("aria-label", "Turn it — drag round, or press the arrow keys");
+    turnKnob.title = "Drag round to turn it";
+    turnKnob.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4.5h-4.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    knobLayer.appendChild(turnKnob);
+    const liveBar = document.createElement("div");
+    liveBar.className = "dk-live";
+    liveBar.dataset.deckLiveBar = "";
+    liveBar.setAttribute("role", "status");
+    const liveText = document.createElement("span");
+    const liveMore = document.createElement("button");
+    liveMore.type = "button";
+    liveMore.textContent = "Options";
+    liveMore.title = "Its boards, or remove it";
+    liveMore.dataset.deckLiveMore = "";
+    const liveDone = document.createElement("button");
+    liveDone.type = "button";
+    liveDone.textContent = "Done";
+    liveDone.dataset.deckLiveDone = "";
+    // A window or a door in the hand (2026-11-15): what it can be swapped for, Remove — and a handle on its side and
+    // one on its top that size it.
+    const liveChoices = document.createElement("div");
+    liveChoices.className = "dk-choices";
+    liveChoices.dataset.deckLiveChoices = "";
+    const liveRemove = document.createElement("button");
+    liveRemove.type = "button";
+    liveRemove.textContent = "Remove";
+    liveRemove.dataset.deckLiveRemove = "";
+    liveRemove.style.display = "none";
+    liveBar.append(liveText, liveMore, liveRemove, liveDone, liveChoices);
+    knobLayer.appendChild(liveBar);
+    const sizeKnob = (which: "w" | "h") => {
+      const k = document.createElement("button");
+      k.type = "button";
+      k.className = "dk-size";
+      k.dataset.deckSize = which;
+      k.setAttribute("aria-label", which === "w" ? "Its width — drag, or press the left and right arrow keys" : "Its height — drag, or press the up and down arrow keys");
+      k.title = which === "w" ? "Drag to make it wider or narrower" : "Drag to make it taller or shorter";
+      k.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(${which === "w" ? 0 : 90}deg)"><path d="M4 12h16M8 7.5 3.5 12 8 16.5M16 7.5l4.5 4.5-4.5 4.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      knobLayer.appendChild(k);
+      return k;
+    };
+    const sizeW = sizeKnob("w");
+    const sizeH = sizeKnob("h");
     mount.appendChild(knobLayer);
     // The canvas is the picture; with a view bar beside it the box is a group, so the buttons are read too.
     if (viewControlsRef.current) {
@@ -853,9 +1121,9 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
     sky.scale.setScalar(3000);
     tuneSky(sky, false);
     world.add(sky);
-    const hemi = new THREE.HemisphereLight(0xcfe0ff, 0x8a8468, 0.75);
+    const hemi = new THREE.HemisphereLight(DAYLIGHT.fillColor, 0x8a8468, DAYLIGHT.fill);
     world.add(hemi);
-    const key = new THREE.DirectionalLight(0xfff4e6, 2.3);
+    const key = new THREE.DirectionalLight(DAYLIGHT.sunColor, DAYLIGHT.sun);
     key.castShadow = true;
     key.shadow.mapSize.set(coarse ? 1024 : 2048, coarse ? 1024 : 2048);
     key.shadow.bias = -0.0004;
@@ -871,7 +1139,7 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
       envScene.add(envSky);
       envTex = pmrem.fromScene(envScene).texture;
       world.environment = envTex;
-      world.environmentIntensity = 0.45;
+      world.environmentIntensity = DAYLIGHT.sky;
       envSky.geometry.dispose();
       (envSky.material as THREE.Material).dispose();
       pmrem.dispose();
@@ -956,6 +1224,41 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
     let sceneSpan = 20;
     /** The house is out of the picture while the camera is under the lawn. */
     let houseHidden = false;
+    // THE CAMERA STAYS OUT OF THE HOUSE (2026-11-21 — owner, of a wide house built from a photo, turning the picture
+    // in "Edit in 3D": "in 3D you can see from inside — ugly look, fix it, make smart"). The house is drawn as closed
+    // blocks seen from outside: a camera turned or zoomed in past the wall stood INSIDE one, where a block's own
+    // faces are not drawn — the windows hung in the air, the roof's underside overhead, the deck seen through the
+    // wall. The blocks the house is made of are kept here (the picture's own feet), and after every move of the
+    // camera one that has gone in is put back out by the nearest way: the wall it came through, a side, the roof.
+    let houseSolids: Array<{ x0: number; x1: number; z0: number; z1: number; top: number }> = [];
+    /** How near the house's wall the camera may stand, ft: close enough for a look at the ledger, not in the siding. */
+    const HOUSE_CLEAR_FT = 0.6;
+    const keepOutOfHouse = (): boolean => {
+      if (!houseSolids.length || houseHidden) return false;
+      const p = camera.position;
+      // Under the lawn (the Under view) the house is out of the picture: nothing to stay out of.
+      if (p.y < groundAt(p.x, p.z) - 0.05) return false;
+      let moved = false;
+      for (let pass = 0; pass < 6; pass++) {
+        const b = houseSolids.find((h) => p.x > h.x0 - HOUSE_CLEAR_FT && p.x < h.x1 + HOUSE_CLEAR_FT && p.z > h.z0 - HOUSE_CLEAR_FT && p.z < h.z1 + HOUSE_CLEAR_FT && p.y < h.top + HOUSE_CLEAR_FT);
+        if (!b) break;
+        const ways: Array<[number, () => void]> = [
+          [b.z1 + HOUSE_CLEAR_FT - p.z, () => { p.z = b.z1 + HOUSE_CLEAR_FT; }],
+          [p.x - (b.x0 - HOUSE_CLEAR_FT), () => { p.x = b.x0 - HOUSE_CLEAR_FT; }],
+          [b.x1 + HOUSE_CLEAR_FT - p.x, () => { p.x = b.x1 + HOUSE_CLEAR_FT; }],
+          [p.z - (b.z0 - HOUSE_CLEAR_FT), () => { p.z = b.z0 - HOUSE_CLEAR_FT; }],
+          [b.top + HOUSE_CLEAR_FT - p.y, () => { p.y = b.top + HOUSE_CLEAR_FT; }],
+        ];
+        ways.sort((a, c) => a[0] - c[0])[0][1]();
+        moved = true;
+      }
+      if (moved) {
+        camera.lookAt(orbit.target);
+        // (for the QA walk: how many times the camera was put back out)
+        mount.dataset.deck3dKeptOut = String(Number(mount.dataset.deck3dKeptOut ?? 0) + 1);
+      }
+      return moved;
+    };
 
     // THE VIEW BAR (2026-10-22): the camera's moves on the scene itself, for every pointer and keyboard.
     let viewBar: HTMLDivElement | null = null;
@@ -1008,32 +1311,64 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
 
     const unitBox = new THREE.BoxGeometry(1, 1, 1);
     const unitCyl = new THREE.CylinderGeometry(0.5, 0.5, 1, 24);
+    // A bolt's head and a nut are six-sided (2026-11-06): a hex prism in the box's place — its axis along the box's
+    // depth for a head on a ledger's face, upright for an anchor's nut on a base plate.
+    const unitHexZ = new THREE.CylinderGeometry(0.5, 0.5, 1, 6).rotateX(Math.PI / 2);
+    const unitHexY = new THREE.CylinderGeometry(0.5, 0.5, 1, 6);
     const siding = sidingTexture();
     const grain = grainTexture();
+    // The deck boards' own grain (2026-11-15): a plain board's, and a blended (streaked) composite's.
+    const boardGrain = boardTexture(false);
+    const boardGrainBlended = boardTexture(true);
     const shingles = shingleTexture();
     const ribs = ribTexture();
-    const concrete = concreteTexture();
+    const concrete = concreteTexture("new");
+    const concreteOld = concreteTexture("existing");
     const cladding: Record<string, THREE.CanvasTexture> = { brick: brickTexture(), stucco: stuccoTexture(), "board-batten": battenTexture(), stone: stoneTexture() };
     let dirty = true;
     let requestFrame = () => {};
     const invalidate = () => { dirty = true; requestFrame(); };
     let content: Built | null = null;
     // A handle drag: the pointer's movement along the handle's axis, read on a plane through the handle; `last` is the value last sent.
-    let drag: { handle: SceneHandle; plane: THREE.Plane; start: THREE.Vector3; last: number } | null = null;
+    let drag: { handle: SceneHandle; plane: THREE.Plane; start: THREE.Vector3; last: number; last2?: number } | null = null;
+    // A post or a beam the pointer went down on (SceneHandle.grab), not yet pulled: a pull moves it, letting go is a click.
+    let grabDown: { mesh: THREE.Mesh; x: number; y: number } | null = null;
+    // THE ACCESSORY IN THE HAND (2026-11-15 — the owner: "if I click on the accessory, everything gets frozen, and I just
+    // drag it on the deck wherever I want it… when I unclick, everything starts working again"; no Turn buttons): its id
+    // while it is held. The camera stands still; it is outlined, with a round turn handle on a ring round it; a press on
+    // the deck moves it there and it follows the pointer; a click off the deck, Done or Esc lets it go.
+    // (A WINDOW OR A DOOR too, 2026-11-15 — "double click on the window and move it anywhere I want it": named by its
+    // kind and id, "builtin:b1" or "opening:w3". It is dragged along the wall and up it, sized by a handle on its side
+    // and one on its top, swapped from the bar; a press on the wall sends it there.)
+    let live: string | null = null;
+    let sizing: { which: "w" | "h"; last: number } | null = null;
+    // Pressed on an accessory, not yet pulled: a pull drags it at once; letting go leaves it in the hand. (No card opens
+    // on that click: a card under the picture would re-size it, and the accessory would slip from under the pointer —
+    // its card, with its boards and Remove, opens from Options on the bar.)
+    let liveDown: { mesh: THREE.Mesh; x: number; y: number } | null = null;
+    // Its round handle held: the turn the pointer gives now, and the one last sent (degrees).
+    let turning: { id: string; angle: number; last: number } | null = null;
+    // Set further down, once the picking is: outline the accessory in the hand after a rebuild (or let it go when it is gone).
+    let showLive = () => {};
+    // One the host asked to be taken in the hand (the `hold` prop): taken as soon as the picture shows it.
+    let pendingHold: string | null = null;
+    let tryHold = () => {};
     // THE GRABBED EDGE STAYS UNDER THE POINTER (owner, 2026-10-18). The scene stands on the deck's centre, so a wider
     // deck used to slide the house one way and the knob the other: the knob fell behind the pointer and the size ran
     // ahead of the hand. While a knob is held the origin is pinned where the drag began, so only the grabbed edge
     // moves — by exactly the drag; the rebuild after letting go re-centres (and re-frames) as before.
     let pinned: { ox: number; oz: number } | null = null;
-    const origin = (s: { widthFt: number; depthFt: number }) => pinned ?? { ox: s.widthFt / 2, oz: s.depthFt / 2 };
+    // (The deck's LEFT end, 2026-11-14: the scene is measured from that end, so while it is pulled the pinned origin
+    // goes with it by as much as the deck has grown — the house stays where it was and the end stays under the hand.)
+    const origin = (s: { widthFt: number; depthFt: number }) => (pinned ? { ox: pinned.ox + (drag && drag.handle.kind === "width-left" ? s.widthFt - drag.handle.value : 0), oz: pinned.oz } : { ox: s.widthFt / 2, oz: s.depthFt / 2 });
     // The knob that had the keyboard, so a rebuild hands it back.
     let focusedKnob: string | null = null;
     // The knob under the pointer, focused or held: its name shows first, with its size, in blue.
     let hotKnob: string | null = null;
     const textRuler = document.createElement("canvas").getContext("2d");
     const setKnobLabel = (tag: HTMLSpanElement, h: SceneHandle, hot: boolean) => {
-      const sized = h.kind === "width" || h.kind === "depth" || h.kind === "height" || h.kind === "eave" || h.kind === "pitch" || h.kind === "roof-width" || h.kind === "roof-depth" || h.kind === "lower-depth" || h.kind === "stair-width";
-      const now = h.kind === "pitch" ? `${Math.round(h.value)}:12` : h.perUnit === 1 ? `${Math.round(h.value * 2) / 2} ft` : `${Math.round(h.value)} in`;
+      const sized = h.kind === "width" || h.kind === "width-left" || h.kind === "wrap" || h.kind === "depth" || h.kind === "bow" || h.kind === "height" || h.kind === "eave" || h.kind === "pitch" || h.kind === "roof-width" || h.kind === "roof-depth" || h.kind === "lower-depth" || h.kind === "stair-width";
+      const now = h.kind === "pitch" ? `${Math.round(h.value)}:12` : h.kind === "bow" ? `${Math.round(h.value * 4) / 4} ft` : h.perUnit === 1 ? `${Math.round(h.value * 2) / 2} ft` : `${Math.round(h.value)} in`;
       tag.textContent = hot && sized ? `${KNOB_NAME[h.kind]} · ${now}` : KNOB_NAME[h.kind];
       if (hot) tag.dataset.hot = "";
       else delete tag.dataset.hot;
@@ -1175,6 +1510,7 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
     };
 
     const build = (): Built => {
+      houseSolids = [];
       const s = sceneRef.current;
       const group = new THREE.Group();
       const { ox, oz } = origin(s);
@@ -1182,7 +1518,30 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
       const fade: THREE.Material[] = [];
       const centres: Array<[THREE.Vector3, number]> = [];
       const frameColor = new THREE.Color(s.colors.frame);
+      // A roof over an OC (black composite) frame is sawn wood: its own colour (2026-11-12).
+      const roofFrameColor = s.colors.roofFrame ? new THREE.Color(s.colors.roofFrame) : frameColor;
       const deckColor = new THREE.Color(s.colors.decking);
+      const deckColor2 = s.colors.decking2 ? new THREE.Color(s.colors.decking2) : null;
+      // A picture-frame border in a second colour of the line (2026-11-10).
+      const borderColor = s.colors.border ? new THREE.Color(s.colors.border) : null;
+      const borderColor2 = s.colors.border2 ? new THREE.Color(s.colors.border2) : null;
+      const borderRings = new Set(s.diagonal?.border ?? []);
+      // BOARDS OF THEIR OWN (2026-11-14; lib/deck/finish): a stair's treads and risers, a built-in's boards, in the line
+      // and colour picked for them — each board still a touch lighter or darker than the next, as the deck's are.
+      const paintBox = new Map<number, { c: THREE.Color; c2: THREE.Color | null }>();
+      const paintRing = new Map<number, { c: THREE.Color; c2: THREE.Color | null }>();
+      for (const pt of s.paints ?? []) {
+        const look = { c: new THREE.Color(pt.hex), c2: pt.hex2 ? new THREE.Color(pt.hex2) : null };
+        for (const i of pt.boxes) paintBox.set(i, look);
+        for (const i of pt.rings) paintRing.set(i, look);
+      }
+      /** A box's colour when it is a board of its own: the deck's boards streaked, a riser or an apron a shade under. */
+      const ownPaint = (bi: number, L: number): THREE.Color | null => {
+        const own = paintBox.get(bi);
+        if (!own) return null;
+        if (L === DECKING) return boardShade(own.c, own.c2, boardRow.get(bi) ?? bi + L * 97, boardSeed.get(bi) ?? bi);
+        return jitter(tone(own.c, L === FASCIA ? -0.05 : -0.02), bi + L * 97, 0.03);
+      };
       const roofColor = new THREE.Color(s.colors.roofing ?? "#565250");
       const railColor = new THREE.Color(s.colors.rail ?? s.colors.frame);
       const metalRoof = s.colors.roofing === "#6f7478" || s.colors.roofing === "#3f4a55";
@@ -1197,13 +1556,17 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
           case "slab":
             return new THREE.Color(CONCRETE);
           case "beam":
-          case "header":
             return tone(frameColor, -0.05);
+          case "header":
+            return tone(roofFrameColor, -0.05);
           case "post":
-          case "roof-post":
             return tone(frameColor, -0.08);
+          case "roof-post":
+            return tone(roofFrameColor, -0.08);
           case "ridge":
-            return tone(frameColor, -0.03);
+            return tone(roofFrameColor, -0.03);
+          case "rafter":
+            return roofFrameColor;
           case "stair":
             return tone(deckColor, -0.02);
           case "rail":
@@ -1245,7 +1608,10 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
           color: tinted ? 0xffffff : base,
           roughness: i === DECKING ? 0.72 : i === GUTTER ? 0.5 : i === HARDWARE ? 0.45 : i === ROOFING ? 0.85 : i === GLASS ? 0.1 : i === LIGHT ? 0.4 : 0.9,
           metalness: i === GUTTER ? 0.4 : i === HARDWARE ? 0.65 : i === GLASS ? 0.2 : 0,
-          map: woodLayer(i) ? grain : i === FOOTING || i === SLAB ? concrete : null,
+          envMapIntensity: i === HARDWARE ? 1.6 : i === GUTTER ? 1.2 : 1,
+          map: i === DECKING ? (deckColor2 ? boardGrainBlended : boardGrain) : woodLayer(i) ? grain : i === FOOTING || i === SLAB ? concrete : null,
+          // (A board's grain is pressed into it: the light catches it a little.)
+          ...(i === DECKING ? { bumpMap: deckColor2 ? boardGrainBlended : boardGrain, bumpScale: 0.35 } : {}),
           transparent: i === GLASS || i === SCREEN,
           opacity: i === GLASS ? 0.35 : i === SCREEN ? 0.55 : 1,
           side: i === GLASS || i === SCREEN ? THREE.DoubleSide : THREE.FrontSide,
@@ -1265,6 +1631,41 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
       const rank = SCENE_LAYERS.map((name) => order.indexOf(name));
       const legendOf = (i: number): SceneLegend | null => (s.tags.length === s.boxes.length && s.tags[i] >= 0 ? s.legend[s.tags[i]] ?? null : null);
 
+      // EVERY BOARD'S SHADE GOES WITH ITS PLACE (owner, 2026-11-14: "when moving the deck, reshaping and cutting the
+      // corners, the decking on the 3D gets discoloured… keep the decking material steady in colour"). It went with the
+      // board's number in this list — which changes whenever anything before it does (a joist more, a post moved, a
+      // corner cut) — so every change dealt the floor a new hand of shades. Now: its row and which board of that row it
+      // is (lib/deck/boardTone), the square boards and the cut ones worked out together.
+      const deckBoxes: number[] = [];
+      s.boxes.forEach((b, i) => {
+        if (b[0] === DECKING) deckBoxes.push(i);
+      });
+      const cutBoards = (s.diagonal?.boards ?? []).map((ring, i) => ringPlace(ring, s.diagonal?.zs?.[i] ?? s.heightFt));
+      const floorSeeds = placeSeeds([...deckBoxes.map((i) => boxPlace(s.boxes[i][1], s.boxes[i][2], s.boxes[i][4], s.boxes[i][5], s.boxes[i][3])), ...cutBoards.map((c) => c.place)]);
+      const boardSeed = new Map<number, number>(deckBoxes.map((i, k) => [i, floorSeeds[k]]));
+      const cutSeeds = floorSeeds.slice(deckBoxes.length);
+      // (Its row's own number: the pieces of one row wear one tone — boardShade.)
+      const floorRows = placeRows([...deckBoxes.map((i) => boxPlace(s.boxes[i][1], s.boxes[i][2], s.boxes[i][4], s.boxes[i][5], s.boxes[i][3])), ...cutBoards.map((c) => c.place)]);
+      const boardRow = new Map<number, number>(deckBoxes.map((i, k) => [i, floorRows[k]]));
+      const cutRows = floorRows.slice(deckBoxes.length);
+      // THE GRAIN AT ONE SCALE ON EVERY BOARD (2026-11-15): the boards are one mesh of unit boxes, each stretched to its
+      // board, and the grain was stretched with it. Each board now says how many turns of the grain its length takes
+      // and where it starts (`uvRep`: turns, start along, 1 when the board runs out from the house — its length is then
+      // the box's other side — and start across: no two boards wear the same bands), and the boards' material lays
+      // the grain by that.
+      const deckBoardMat = mats[DECKING].clone();
+      deckBoardMat.userData.base = mats[DECKING].userData.base;
+      deckBoardMat.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader
+          .replace("#include <uv_pars_vertex>", "#include <uv_pars_vertex>\nattribute vec4 uvRep;")
+          .replace(
+            "#include <uv_vertex>",
+            "#include <uv_vertex>\n#ifdef USE_MAP\n{ vec2 along = uvRep.z > 0.5 ? vMapUv.yx : vMapUv; vMapUv = vec2( along.x * uvRep.x + uvRep.y, along.y + uvRep.w ); }\n#endif\n#ifdef USE_BUMPMAP\n{ vec2 along = uvRep.z > 0.5 ? vBumpMapUv.yx : vBumpMapUv; vBumpMapUv = vec2( along.x * uvRep.x + uvRep.y, along.y + uvRep.w ); }\n#endif",
+          );
+      };
+      deckBoardMat.customProgramCacheKey = () => "deck-board-grain";
+      owned.push(deckBoardMat);
+      fade.push(deckBoardMat);
       const layers: Built["layers"] = SCENE_LAYERS.map(() => []);
       const braces: THREE.Mesh[] = [];
       const m4 = new THREE.Matrix4();
@@ -1278,7 +1679,9 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
           if (b[0] === L && b[7] === 0 && !memberIsSawn(b, legendOf(i)?.role ?? null)) idx.push(i);
         });
         // The stairs: the treads and risers on a material of their own that the x-ray fades, the framing on the layer's.
-        const groups: Array<{ idx: number[]; mat: THREE.MeshStandardMaterial }> = [];
+        // The hardware: bolt heads, nuts and screws as hex prisms, the rest as plates. The slab: its control joints as
+        // dark grooves on a material of their own.
+        const groups: Array<{ idx: number[]; mat: THREE.MeshStandardMaterial; geo?: THREE.BufferGeometry }> = [];
         if (L === STAIR && idx.some((bi) => STAIR_SKIN.test(legendOf(bi)?.role ?? ""))) {
           const skinMat = mats[L].clone();
           skinMat.userData.base = mats[L].userData.base;
@@ -1288,9 +1691,72 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
           const rest = idx.filter((bi) => !STAIR_SKIN.test(legendOf(bi)?.role ?? ""));
           if (rest.length) groups.push({ idx: rest, mat: mats[L] });
           groups.push({ idx: skin, mat: skinMat });
+        } else if (L === RAIL && (s.colors.railInfill || s.colors.railCap) && idx.some((bi) => RAIL_INFILL_ROLE.test(legendOf(bi)?.role ?? "") || RAIL_CAP_ROLE.test(legendOf(bi)?.role ?? ""))) {
+          // THE INFILL IN ITS OWN COLOUR (2026-11-09): stainless cable, black metal balusters or a wire mesh in a rail of
+          // another colour — smooth metal, no wood grain. A DECK BOARD ON TOP (2026-11-10): a kit rail's drink rail is
+          // the deck's own board, in the deck's colour.
+          const isInfill = (bi: number) => !!s.colors.railInfill && RAIL_INFILL_ROLE.test(legendOf(bi)?.role ?? "");
+          const isCap = (bi: number) => !!s.colors.railCap && RAIL_CAP_ROLE.test(legendOf(bi)?.role ?? "");
+          const infill = idx.filter(isInfill);
+          const caps = idx.filter(isCap);
+          const rest = idx.filter((bi) => !isInfill(bi) && !isCap(bi));
+          if (rest.length) groups.push({ idx: rest, mat: mats[L] });
+          if (infill.length) {
+            const infillMat = mats[L].clone();
+            infillMat.map = null;
+            infillMat.roughness = 0.42;
+            infillMat.metalness = 0.55;
+            infillMat.userData.base = new THREE.Color(s.colors.railInfill);
+            owned.push(infillMat);
+            groups.push({ idx: infill, mat: infillMat });
+          }
+          if (caps.length) {
+            const capMat = mats[DECKING].clone();
+            capMat.userData.base = new THREE.Color(s.colors.railCap);
+            owned.push(capMat);
+            groups.push({ idx: caps, mat: capMat });
+          }
+        } else if (L === HARDWARE && idx.some((bi) => HEX_HEAD.test(legendOf(bi)?.role ?? ""))) {
+          const heads = idx.filter((bi) => HEX_HEAD.test(legendOf(bi)?.role ?? ""));
+          const upright = heads.filter((bi) => s.boxes[bi][6] > s.boxes[bi][4]);
+          const across = heads.filter((bi) => !(s.boxes[bi][6] > s.boxes[bi][4]));
+          const rest = idx.filter((bi) => !HEX_HEAD.test(legendOf(bi)?.role ?? ""));
+          if (rest.length) groups.push({ idx: rest, mat: mats[L] });
+          if (across.length) groups.push({ idx: across, mat: mats[L], geo: unitHexZ });
+          if (upright.length) groups.push({ idx: upright, mat: mats[L], geo: unitHexY });
+        } else if (L === SLAB && idx.some((bi) => JOINT.test(legendOf(bi)?.role ?? ""))) {
+          const jointMat = new THREE.MeshStandardMaterial({ color: 0x6b6862, roughness: 1, metalness: 0 });
+          jointMat.userData.base = new THREE.Color(0x6b6862);
+          owned.push(jointMat);
+          const joints = idx.filter((bi) => JOINT.test(legendOf(bi)?.role ?? ""));
+          const rest = idx.filter((bi) => !JOINT.test(legendOf(bi)?.role ?? ""));
+          if (rest.length) groups.push({ idx: rest, mat: mats[L] });
+          groups.push({ idx: joints, mat: jointMat });
         } else if (idx.length) groups.push({ idx, mat: mats[L] });
-        for (const { idx, mat } of groups) {
-          const mesh = new THREE.InstancedMesh(unitBox, mat, idx.length);
+        for (const { idx, mat: groupMat, geo: groupGeo } of groups) {
+          let mat = groupMat;
+          let geo = groupGeo;
+          if (L === DECKING && mat === mats[DECKING] && !geo) {
+            const own = unitBox.clone();
+            const uvRep = new Float32Array(idx.length * 4);
+            idx.forEach((bi, k) => {
+              const b = s.boxes[bi];
+              const turned = b.length >= 10 && (b[8] !== 0 || b[9] !== 0);
+              const outFromHouse = !turned && b[5] > b[4];
+              const seed = boardSeed.get(bi) ?? bi;
+              const start = Math.sin(seed * 12.9898 + 4.1414) * 43758.5453;
+              const across = Math.sin(seed * 39.3468 + 1.7) * 43758.5453;
+              uvRep[k * 4] = Math.max(0.05, (outFromHouse ? b[5] : b[4]) / GRAIN_FT);
+              uvRep[k * 4 + 1] = start - Math.floor(start);
+              uvRep[k * 4 + 2] = outFromHouse ? 1 : 0;
+              uvRep[k * 4 + 3] = across - Math.floor(across);
+            });
+            own.setAttribute("uvRep", new THREE.InstancedBufferAttribute(uvRep, 4));
+            owned.push(own);
+            geo = own;
+            mat = deckBoardMat;
+          }
+          const mesh = new THREE.InstancedMesh(geo ?? unitBox, mat, idx.length);
           mesh.castShadow = L !== HARDWARE && L !== WIRE && L !== LIGHT && L !== GLASS && L !== SCREEN;
           mesh.receiveShadow = true;
           const base = mat.userData.base as THREE.Color;
@@ -1300,7 +1766,7 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
             // slid by depth²÷length and the ends stood square, so rafters met at the ridge overlapping, 2026-10-11).
             boxMatrix(b, legendOf(bi)?.role ?? null, ox, oz, m4);
             mesh.setMatrixAt(k, m4);
-            mesh.setColorAt(k, L === LIGHT && s.glows.some((g) => Math.abs(g[0] - b[1]) < 0.05 && Math.abs(g[1] - b[2]) < 0.05 && Math.abs(g[2] - b[3]) < 0.05) ? new THREE.Color(s.glows.find((g) => Math.abs(g[0] - b[1]) < 0.05 && Math.abs(g[1] - b[2]) < 0.05 && Math.abs(g[2] - b[3]) < 0.05)![3]).lerp(new THREE.Color(0xffffff), 0.45) : jitter(base, bi + L * 97, L === DECKING ? 0.045 : L === TRIM || L === GUTTER || L === HARDWARE ? 0.01 : 0.03));
+            mesh.setColorAt(k, ownPaint(bi, L) ?? (L === LIGHT && s.glows.some((g) => Math.abs(g[0] - b[1]) < 0.05 && Math.abs(g[1] - b[2]) < 0.05 && Math.abs(g[2] - b[3]) < 0.05) ? new THREE.Color(s.glows.find((g) => Math.abs(g[0] - b[1]) < 0.05 && Math.abs(g[1] - b[2]) < 0.05 && Math.abs(g[2] - b[3]) < 0.05)![3]).lerp(new THREE.Color(0xffffff), 0.45) : L === DECKING ? (borderColor && BORDER_BOARD_ROLE.test(legendOf(bi)?.role ?? "") ? boardShade(borderColor, borderColor2, boardRow.get(bi) ?? bi, boardSeed.get(bi) ?? bi) : boardShade(base, deckColor2, boardRow.get(bi) ?? bi, boardSeed.get(bi) ?? bi)) : jitter(base, bi + L * 97, L === TRIM || L === GUTTER || L === HARDWARE ? 0.01 : 0.03)));
             centres[bi] = [new THREE.Vector3(b[1] - ox, b[3], b[2] - oz), Math.max(b[4], b[5], b[6])];
           });
           mesh.instanceMatrix.needsUpdate = true;
@@ -1371,7 +1837,7 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
       }
 
       /** Flat rings into one geometry: a fan per ring, both faces, planar UVs, a range of the index per ring. */
-      const fanGeometry = (rings: Array<{ pts: Array<[number, number, number]>; color: THREE.Color }>, uvScale: number): { geo: THREE.BufferGeometry; ends: number[] } => {
+      const fanGeometry = (rings: Array<{ pts: Array<[number, number, number]>; color: THREE.Color; depth?: number; sideColor?: THREE.Color }>, uvScale: number): { geo: THREE.BufferGeometry; ends: number[] } => {
         const positions: number[] = [];
         const colors: number[] = [];
         const uvs: number[] = [];
@@ -1397,6 +1863,25 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
             uvs.push(pv.dot(e1) * uvScale, pv.dot(e2) * uvScale);
           }
           for (let k = 1; k + 1 < ring.pts.length; k++) index.push(start, start + k, start + k + 1);
+          // A ring with depth is a slab, not a sheet (2026-11-06): a side face down from every edge, so it has an
+          // edge to catch the light and a shadow to cast, the way 4 in. of concrete does.
+          if (ring.depth && ring.depth > 0) {
+            const side = ring.sideColor ?? ring.color;
+            const n = ring.pts.length;
+            for (let k = 0; k < n; k++) {
+              const a = ring.pts[k];
+              const b = ring.pts[(k + 1) % n];
+              const s0 = positions.length / 3;
+              const len = Math.hypot(b[0] - a[0], b[2] - a[2]);
+              const quad: Array<[number, number, number]> = [a, b, [b[0], b[1] - ring.depth, b[2]], [a[0], a[1] - ring.depth, a[2]]];
+              quad.forEach((p, qi) => {
+                positions.push(p[0], p[1], p[2]);
+                colors.push(side.r, side.g, side.b);
+                uvs.push((qi === 1 || qi === 2 ? len : 0) * uvScale, (qi >= 2 ? ring.depth! : 0) * uvScale);
+              });
+              index.push(s0, s0 + 2, s0 + 1, s0, s0 + 3, s0 + 2);
+            }
+          }
           ends.push(index.length);
         }
         const geo = new THREE.BufferGeometry();
@@ -1409,10 +1894,16 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
       };
 
       // Boards cut to a shape (a bow, a clip, a diagonal): each ring a thin prism, all in one geometry.
+      // THE SAME BOARD AS THE SQUARE ONES (owner, 2026-11-14: "when reshaping and cutting the corners the decking on the
+      // 3D gets discoloured… keep the decking material steady in colour"). These were painted in the bare colour while
+      // the square boards wear the grain — a pale, flat patch wherever the deck was cut. They take the boards' own
+      // material now, the grain laid along each board (lib/deck/boardTone ringPlace), and a shade that goes with the
+      // board's place on the deck, as a square board's does — not with its number in the list.
       let diagonal: Built["diagonal"] = null;
       if (s.diagonal && s.diagonal.boards.length) {
         const positions: number[] = [];
         const colors: number[] = [];
+        const uvs: number[] = [];
         const index: number[] = [];
         const ends: number[] = [];
         s.diagonal.boards.forEach((ring, bi) => {
@@ -1420,11 +1911,23 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
           const bottom = top - s.diagonal!.thickFt;
           const n = ring.length / 2;
           const start = positions.length / 3;
-          const c = jitter(deckColor, bi, 0.045);
+          const place = cutBoards[bi];
+          const seed = cutSeeds[bi] ?? bi;
+          // (A step's own board — lib/deck/finish — before the border's and the deck's colour.)
+          const ringOwn = paintRing.get(bi);
+          const row = cutRows[bi] ?? bi;
+          const c = ringOwn ? boardShade(ringOwn.c, ringOwn.c2, row, seed) : borderColor && borderRings.has(bi) ? boardShade(borderColor, borderColor2, row, seed) : boardShade(deckColor, deckColor2, row, seed);
+          // (The grain at the boards' own scale: so many turns over this board's length, begun where a board of its place begins.)
+          const turns = Math.max(0.05, Math.abs(place.place.endFt - place.place.startFt) / GRAIN_FT);
+          const begin = Math.sin(seed * 12.9898 + 4.1414) * 43758.5453;
+          const from = begin - Math.floor(begin);
+          const acrossAt = Math.sin(seed * 39.3468 + 1.7) * 43758.5453;
+          const fromAcross = acrossAt - Math.floor(acrossAt);
           for (const y of [top, bottom]) {
             for (let k = 0; k < n; k++) {
               positions.push(ring[k * 2] - ox, y, ring[k * 2 + 1] - oz);
               colors.push(c.r, c.g, c.b);
+              uvs.push(place.uv[k * 2] * turns + from, place.uv[k * 2 + 1] + fromAcross);
             }
           }
           for (let k = 1; k + 1 < n; k++) {
@@ -1441,9 +1944,15 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
         const geo = new THREE.BufferGeometry();
         geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
         geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+        geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
         geo.setIndex(index);
         geo.computeVertexNormals();
-        const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0, flatShading: true, side: THREE.DoubleSide });
+        // The boards' material (white under the grain, as rough, as bright), told its colour corner by corner.
+        const mat = mats[DECKING].clone();
+        mat.vertexColors = true;
+        mat.flatShading = true;
+        mat.side = THREE.DoubleSide;
+        mat.userData.base = mats[DECKING].userData.base;
         owned.push(geo, mat);
         fade.push(mat);
         const mesh = new THREE.Mesh(geo, mat);
@@ -1452,7 +1961,8 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
         mesh.userData.layer = DECKING;
         group.add(mesh);
         diagonal = { mesh, ends };
-      }
+        mount.dataset.deck3dCutBoards = `${s.diagonal.boards.length}:${mat.map ? "grain" : "plain"}`;
+      } else delete mount.dataset.deck3dCutBoards;
 
       // The roof's faces, the ceiling, the soffit, a slab, glass, screens, walls: flat polygons, one geometry per layer.
       const polys: Built["polys"] = SCENE_LAYERS.map(() => null);
@@ -1463,6 +1973,10 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
         });
         if (!mine.length) continue;
         const base = mats[L].userData.base as THREE.Color;
+        // An old slab (the "existing" floor) reads a shade darker and wears its own texture; a new pour is light and
+        // broom-finished. Either stands 4 in. proud of the ground, with sides.
+        const oldSlab = L === SLAB && mine.some((pi) => (s.polyTags?.[pi] ?? -1) >= 0 && s.legend[s.polyTags[pi]]?.nominal === "existing concrete");
+        const slabBase = oldSlab ? new THREE.Color(0xaaa79e) : base;
         const rings = mine.map((pi, i) => {
           const p = s.polys[pi];
           const pts: Array<[number, number, number]> = [];
@@ -1470,16 +1984,17 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
           // The spa's water pane is the one poly that is not its layer's
           // colour: still, blue, a touch glossy.
           const water = SCENE_LAYERS[L] === "spa";
+          if (L === SLAB) return { pts, color: jitter(slabBase, i + L * 31, 0.012), depth: SLAB_THICK_FT, sideColor: slabBase.clone().multiplyScalar(0.86) };
           return { pts, color: water ? new THREE.Color(0x6fb3cb) : jitter(base, i + L * 31, L === ROOFING ? 0.03 : 0.015) };
         });
-        const { geo, ends } = fanGeometry(rings, L === ROOFING ? (metalRoof ? 1 / 3 : 1 / 2.7) : L === SLAB ? 0.5 : 0.25);
+        const { geo, ends } = fanGeometry(rings, L === ROOFING ? (metalRoof ? 1 / 3 : 1 / 2.7) : L === SLAB ? 1 / 6 : 0.25);
         const mat = new THREE.MeshStandardMaterial({
           vertexColors: true,
-          roughness: L === ROOFING ? (metalRoof ? 0.45 : 0.9) : L === GLASS ? 0.1 : SCENE_LAYERS[L] === "spa" ? 0.15 : 0.9,
+          roughness: L === ROOFING ? (metalRoof ? 0.45 : 0.9) : L === GLASS ? 0.1 : SCENE_LAYERS[L] === "spa" ? 0.15 : L === SLAB ? 0.95 : 0.9,
           metalness: L === ROOFING && metalRoof ? 0.4 : L === GLASS ? 0.2 : 0,
           flatShading: true,
           side: THREE.DoubleSide,
-          map: L === ROOFING ? (metalRoof ? ribs : shingles) : L === SLAB ? concrete : null,
+          map: L === ROOFING ? (metalRoof ? ribs : shingles) : L === SLAB ? (oldSlab ? concreteOld : concrete) : null,
           transparent: L === GLASS || L === SCREEN,
           opacity: L === GLASS ? 0.35 : L === SCREEN ? 0.5 : 1,
         });
@@ -1539,18 +2054,20 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
           g.fillRect(0, 0, 8, 64);
         });
         const glassMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: glassTex, roughness: 0.28, metalness: 0, envMapIntensity: 1.1 });
-        // The jamb — the rim between the casing and the pane, a shade of shadow, so the glass reads set back into the
-        // wall (the wall is one solid block: its depth is drawn, not cut).
-        const jambMat = new THREE.MeshStandardMaterial({ color: 0x3d4148, roughness: 0.9 });
+        // A knob, a sliding door's pull: dark metal, so it reads on a white door.
+        const handleMat = new THREE.MeshStandardMaterial({ color: 0x2c2e33, roughness: 0.45, metalness: 0.55 });
         owned.push(glassTex);
         const trimMat = new THREE.MeshStandardMaterial({ color: TRIM_WHITE, roughness: 0.8 });
         const doorMat = new THREE.MeshStandardMaterial({ color: 0xf1eee6, roughness: 0.7 });
         // A garage door's rails: a shade under its panel, so the sections read without a lite (2026-10-26).
         const railMat = new THREE.MeshStandardMaterial({ color: 0xd9d5cc, roughness: 0.85 });
-        owned.push(wallMat, baseMat, roofMat, glassMat, jambMat, trimMat, doorMat, railMat);
+        owned.push(wallMat, baseMat, roofMat, glassMat, handleMat, trimMat, doorMat, railMat);
         const height = H.heightFt;
-        const band = Math.min(1.5, Math.max(0.5, s.heightFt - 0.6));
+        // The wall's foot is foundation: a band under the siding — and, where the house was brought up with the deck
+        // (lib/deck/houseRaise, 2026-11-21), all the way up to the floor it was raised to.
+        const band = H.raisedFt && H.raisedFt > 0.75 ? H.raisedFt : Math.min(1.5, Math.max(0.5, s.heightFt - 0.6));
         const blocks = H.blocks.map((b) => ({ x0: b[0], y0: b[1], x1: b[2], y1: b[3], h: b[4] ?? height }));
+        houseSolids = blocks.map((b) => ({ x0: b.x0 - ox, x1: b.x1 - ox, z0: b.y0 - oz, z1: b.y1 - oz, top: b.h }));
         mount.dataset.deck3dHouse = `${H.storeys ?? 1}:${H.roof ?? "hip"}:${blocks.length}:${H.windows?.length ?? 0}:${H.siding ?? ""}:${H.roofColour ?? ""}:${H.material ?? "lap"}:${H.doors?.length ?? "-"}:${H.roofs?.map((r) => r[0]).join("") ?? "-"}`;
         const part = (geo: THREE.BufferGeometry | null, mat: THREE.Material, sx: number, sy: number, sz: number, x: number, y: number, z: number, shadow = false) => {
           const m = new THREE.Mesh(geo ?? unitBox, mat);
@@ -1626,72 +2143,137 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
           part(geo.slopes, roofMat, 1, 1, 1, cx, eave, cz, true);
           if (geo.ends) {
             owned.push(geo.ends);
-            part(geo.ends, wallMat, 1, 1, 1, cx, eave, cz);
+            // an existing cover (9) is open at its ends: no wall under its slope
+            if (kind !== 9) part(geo.ends, wallMat, 1, 1, 1, cx, eave, cz);
+          }
+          // AN EXISTING COVER (9, 2026-11-13 — a porch roof kept from the photo): its posts under the front edge, one
+          // at each end and no more than 10 ft apart, and the beam they carry.
+          if (kind === 9) {
+            const n = Math.max(2, Math.ceil(w / 10) + 1);
+            for (let i = 0; i < n; i++) part(null, trimMat, 0.5, eave - 0.7, 0.5, x0 + 0.25 + ((w - 0.5) * i) / (n - 1) - ox, (eave - 0.7) / 2, y1 - 0.25 - oz, true);
+            part(null, trimMat, w, 0.7, 0.45, cx, eave - 0.35, y1 - 0.25 - oz, true);
           }
           // Fascia along the eaves: along the house where the slopes come down to it; along the sides of a hip, of a
           // gable to the yard and of a bump-out's gable.
-          const along = kind === 0 || kind === 1 || kind === 3 || kind === 5 || kind === 7;
+          const along = kind === 0 || kind === 1 || kind === 3 || kind === 5 || kind === 7 || kind === 9;
           const sides = kind === 0 || kind === 2 || kind === 5 || kind === 6;
           if (along) part(null, trimMat, rw, 0.55, 0.16, cx, eave - 0.05, cz + rd / 2);
           if (along && !bump && kind !== 3) part(null, trimMat, rw, 0.55, 0.16, cx, eave - 0.05, cz - rd / 2);
           if (sides) for (const sx of [-1, 1]) part(null, trimMat, 0.16, 0.55, rd, cx + (sx * rw) / 2, eave - 0.05, cz);
         }
-        // The door onto the deck and the windows: trim, glass, mullions.
-        const opening = (x: number, w: number, h: number, y: number, door: boolean, face: number) => {
-          const z0 = face - oz;
-          part(null, trimMat, w + 0.5, h + 0.5, 0.12, x - ox, y + h / 2, z0 + 0.03);
-          part(null, jambMat, w + 0.14, h + 0.14, 0.13, x - ox, y + h / 2, z0 + 0.035);
-          part(null, glassMat, w, h, 0.14, x - ox, y + h / 2, z0 + 0.04);
-          // A window's mullions: one up the middle to about 5 ft wide, then one every sash of about 3 ft (a long
-          // window read off a photo is one frame with its sashes, 2026-10-27), and the meeting rail across.
-          const sashes = door ? 1 : Math.max(1, Math.round(w / 3.2));
-          const bars: number[][] = door ? [[x - ox, y + h / 2, 0.1, h]] : [[x - ox, y + h / 2, w, 0.08]];
-          if (!door) {
-            if (sashes === 1) bars.push([x - ox, y + h / 2, 0.08, h]);
-            else for (let i = 1; i < sashes; i++) bars.push([x - ox - w / 2 + (w * i) / sashes, y + h / 2, 0.08, h]);
-          }
-          for (const [bx, by, bw, bh] of bars) part(null, trimMat, bw, bh, 0.16, bx, by, z0 + 0.05);
-          if (door) part(null, glassMat, 0.08, 0.5, 0.2, x - ox + 0.35, y + 3, z0 + 0.12);
-          else {
-            // A head cap over the casing, the sill with its nose, the apron under it.
-            part(null, trimMat, w + 0.62, 0.22, 0.22, x - ox, y + h + 0.3, z0 + 0.08);
-            part(null, trimMat, w + 0.7, 0.18, 0.34, x - ox, y - 0.09, z0 + 0.14);
-            part(null, trimMat, w + 0.46, 0.3, 0.1, x - ox, y - 0.33, z0 + 0.02);
-          }
+        // THE DOORS AND THE WINDOWS (drawn again 2026-11-13 — owner: "the glass and doors on the 3D are messy"). Every part
+        // stands at a depth of its own off the wall, so no face lies on another and nothing flickers: the glass 0.06 ft
+        // out, a sash's bars and a door leaf's frame 0.1, the casing 0.16, the head cap 0.2, the sill's nose 0.34. The
+        // casing is a FRAME of boards round the glass, not a plate behind it: the pane sits back in it by real depth.
+        const CASING = 0.25;
+        /** A box on the wall whose face is at z0: centred on (x, y), w × h, from `back` to `front` off that face. */
+        const onWall = (mat: THREE.Material, x: number, y: number, w: number, h: number, z0: number, back: number, front: number) => part(null, mat, w, h, front - back, x - ox, y, z0 + (back + front) / 2);
+        /** The casing round an opening x wide from y0 up to y1: its two sides and its head board. */
+        const casing = (x: number, w: number, y0: number, y1: number, z0: number) => {
+          for (const side of [-1, 1]) onWall(trimMat, x + side * (w / 2 + CASING / 2), (y0 + y1 + CASING) / 2, CASING, y1 + CASING - y0, z0, -0.02, 0.16);
+          onWall(trimMat, x, y1 + CASING / 2, w, CASING, z0, -0.02, 0.16);
         };
-        if (H.doors) {
-          // The doors where the photo showed them, on their own thresholds: a sliding door is glass with its meeting
-          // rail; a door is a painted slab with a glass lite in its top half, its knob on the latch side.
-          for (const [dx, face, dw, dh, sill, kind] of H.doors) {
-            if (kind === 1) opening(dx, dw, dh, sill, true, face);
-            else if (kind === 2) {
-              // A garage door (2026-10-26): one flat panel the width of the opening, its rails as shaded lines, no lite.
-              const z0 = face - oz;
-              part(null, trimMat, dw + 0.5, dh + 0.3, 0.12, dx - ox, sill + (dh + 0.3) / 2, z0 + 0.03);
-              part(null, doorMat, dw - 0.1, dh - 0.05, 0.14, dx - ox, sill + dh / 2, z0 + 0.04);
-              const rails = Math.max(2, Math.round(dh / 1.75));
-              for (let i = 1; i < rails; i++) part(null, railMat, dw - 0.3, 0.07, 0.16, dx - ox, sill + (dh * i) / rails, z0 + 0.05);
-            } else {
-              const z0 = face - oz;
-              part(null, trimMat, dw + 0.5, dh + 0.3, 0.12, dx - ox, sill + (dh + 0.3) / 2, z0 + 0.03);
-              part(null, doorMat, dw - 0.1, dh - 0.05, 0.14, dx - ox, sill + dh / 2, z0 + 0.04);
-              part(null, glassMat, dw * 0.55, dh * 0.38, 0.16, dx - ox, sill + dh * 0.7, z0 + 0.05);
-              part(null, trimMat, 0.08, 0.3, 0.2, dx - ox + dw * 0.36, sill + 3, z0 + 0.12);
+        /** A door's threshold, out over the deck's boards. */
+        const threshold = (x: number, w: number, y: number, z0: number) => onWall(railMat, x, y + 0.04, w + 2 * CASING, 0.08, z0, -0.02, 0.24);
+        /**
+         * A window. Its bars: the meeting rail across when it is tall enough to be two sashes, one bar up the middle to
+         * about 5 ft wide, then one every sash of about 3 ft (a long window read off a photo is one frame with its
+         * sashes, 2026-10-27) — a small pane (a transom, a bath window) keeps its glass clear. `over` = it stands right
+         * over another opening (a transom): a plain board under it, no sill and apron across that opening's head;
+         * `under` = another stands right over it: no head cap.
+         */
+        const windowAt = (x: number, w: number, h: number, y: number, face: number, over = false, under = false, panels?: number) => {
+          const z0 = face - oz;
+          onWall(glassMat, x, y + h / 2, w, h, z0, -0.02, 0.06);
+          const bar = (bx: number, by: number, bw: number, bh: number) => onWall(trimMat, bx, by, bw, bh, z0, 0.03, 0.1);
+          // (Set by hand, 2026-11-15: a single, double or triple window shows that many sashes whatever its width.)
+          const sashes = panels && panels >= 1 ? Math.min(4, Math.round(panels)) : Math.max(1, Math.round(w / 3.2));
+          if (h >= 2.5) bar(x, y + h / 2, w, 0.08);
+          if (sashes > 1) for (let i = 1; i < sashes; i++) bar(x - w / 2 + (w * i) / sashes, y + h / 2, 0.08, h);
+          else if (w >= 2 && h >= 1.5) bar(x, y + h / 2, 0.08, h);
+          if (over) {
+            casing(x, w, y - 0.12, y + h, z0);
+            onWall(trimMat, x, y - 0.06, w, 0.12, z0, -0.02, 0.16);
+          } else {
+            casing(x, w, y, y + h, z0);
+            // The sill with its nose and horns, the apron under it.
+            onWall(trimMat, x, y - 0.09, w + 0.66, 0.18, z0, -0.02, 0.34);
+            onWall(trimMat, x, y - 0.33, w + 0.46, 0.3, z0, -0.02, 0.1);
+          }
+          if (!under) onWall(trimMat, x, y + h + 0.3, w + 0.62, 0.22, z0, -0.02, 0.2);
+        };
+        /** A sliding door: glass in leaves, each in its frame — a stile at both ends, a meeting stile between leaves, the top rail, the taller bottom rail — and the pull on the stile it closes on. */
+        const sliderAt = (x: number, w: number, h: number, y: number, face: number, panels?: number) => {
+          const z0 = face - oz;
+          onWall(glassMat, x, y + h / 2, w, h, z0, -0.02, 0.06);
+          // (Set by hand, 2026-11-15: a sliding door of 2, 3 or 4 panels shows that many leaves whatever its width.)
+          const leaves = panels && panels >= 2 ? Math.min(4, Math.round(panels)) : Math.min(4, Math.max(2, Math.round(w / 3.5)));
+          const stile = Math.min(0.2, w / 8);
+          const frame = (bx: number, by: number, bw: number, bh: number) => onWall(trimMat, bx, by, bw, bh, z0, 0.03, 0.1);
+          for (const side of [-1, 1]) frame(x + side * (w / 2 - stile / 2), y + h / 2, stile, h);
+          for (let i = 1; i < leaves; i++) frame(x - w / 2 + (w * i) / leaves, y + h / 2, stile * 1.2, h);
+          frame(x, y + h - stile / 2, w, stile);
+          frame(x, y + 0.15, w, 0.3);
+          if (h >= 4.5) onWall(handleMat, x + w / 2 - stile / 2, y + 3.1, 0.07, 0.6, z0, 0.08, 0.17);
+          casing(x, w, y, y + h, z0);
+          threshold(x, w, y, z0);
+        };
+        /** A door: a painted slab, a glass lite in its top half in a frame of its own, a panel under it, the knob on the latch side. */
+        const doorAt = (x: number, w: number, h: number, y: number, face: number, panels?: number) => {
+          const z0 = face - oz;
+          onWall(doorMat, x, y + h / 2, w, h, z0, -0.02, 0.07);
+          // A DOUBLE DOOR (2026-11-15, set by hand): two leaves, each with its lite and panel, their knobs where they
+          // meet, a thin astragal between them.
+          const leaves = panels === 2 && w >= 3.5 ? 2 : 1;
+          const lw = w / leaves;
+          for (let i = 0; i < leaves; i++) {
+            const lx = x - w / 2 + lw * (i + 0.5);
+            if (h >= 4.5) {
+              onWall(trimMat, lx, y + h * 0.7, lw * 0.56 + 0.14, h * 0.36 + 0.14, z0, 0.03, 0.1);
+              onWall(glassMat, lx, y + h * 0.7, lw * 0.56, h * 0.36, z0, 0.05, 0.13);
+              onWall(railMat, lx, y + h * 0.26, lw * 0.62, h * 0.3, z0, 0.03, 0.1);
+              onWall(handleMat, lx + (leaves === 2 ? (i === 0 ? 1 : -1) : 1) * lw * 0.39, y + 3, 0.1, 0.1, z0, 0.05, 0.19);
             }
           }
-        } else if (H.door) {
+          if (leaves === 2) onWall(trimMat, x, y + h / 2, 0.06, h, z0, 0.07, 0.11);
+          casing(x, w, y, y + h, z0);
+          threshold(x, w, y, z0);
+        };
+        /** A garage door (2026-10-26): one flat panel the width of the opening, its rails as shaded lines, no lite. */
+        const garageAt = (x: number, w: number, h: number, y: number, face: number) => {
+          const z0 = face - oz;
+          onWall(doorMat, x, y + h / 2, w, h, z0, -0.02, 0.07);
+          const rails = Math.max(2, Math.round(h / 1.75));
+          for (let i = 1; i < rails; i++) onWall(railMat, x, y + (h * i) / rails, w - 0.3, 0.07, z0, 0.03, 0.1);
+          casing(x, w, y, y + h, z0);
+        };
+        // What stands in the wall: the doors where the photo showed them, on their own thresholds — or the one door onto
+        // the deck, drawn by rule (a wide one slides, a narrow one swings) — and the windows.
+        const openings: Array<{ kind: "window" | "door" | "slider" | "garage"; x: number; w: number; h: number; y: number; face: number; panels?: number }> = [];
+        if (H.doors) for (const [dx, face, dw, dh, sill, kind, panels] of H.doors) openings.push({ kind: kind === 1 ? "slider" : kind === 2 ? "garage" : "door", x: dx, w: dw, h: dh, y: sill, face, panels });
+        else if (H.door) {
           const [dx, dw, dh, face = 0] = H.door;
-          opening(dx, dw, dh, s.heightFt, true, face);
+          openings.push({ kind: dw >= 5 ? "slider" : "door", x: dx, w: dw, h: dh, y: s.heightFt, face });
           if (!H.windows) {
             // An older scene: a window each side of the door.
             const main = H.blocks[0];
             for (const side of [-1, 1]) {
               const wx = dx + side * (dw / 2 + 4.5);
-              if (wx - 1.5 > Math.max(main[0], 0) && wx + 1.5 < Math.min(main[2], s.widthFt)) opening(wx, 3, 4, s.heightFt + 2.7, false, 0);
+              if (wx - 1.5 > Math.max(main[0], 0) && wx + 1.5 < Math.min(main[2], s.widthFt)) openings.push({ kind: "window", x: wx, w: 3, h: 4, y: s.heightFt + 2.7, face: 0 });
             }
           }
         }
-        for (const [wx, face, ww, wh, sill] of H.windows ?? []) opening(wx, ww, wh, sill, false, face);
+        for (const [wx, face, ww, wh, sill, panels] of H.windows ?? []) openings.push({ kind: "window", x: wx, w: ww, h: wh, y: sill, face, panels });
+        /** Two openings in one column of the same face, the first right under the second. */
+        const stacked = (lower: (typeof openings)[number], upper: (typeof openings)[number]) =>
+          lower !== upper && Math.abs(lower.face - upper.face) < 0.05 && Math.min(lower.x + lower.w / 2, upper.x + upper.w / 2) - Math.max(lower.x - lower.w / 2, upper.x - upper.w / 2) > -CASING && upper.y >= lower.y + lower.h - 0.01 && upper.y - (lower.y + lower.h) < 0.6;
+        for (const o of openings) {
+          if (o.kind === "window") windowAt(o.x, o.w, o.h, o.y, o.face, openings.some((l) => stacked(l, o)), openings.some((u) => stacked(o, u)), o.panels);
+          else if (o.kind === "slider") sliderAt(o.x, o.w, o.h, o.y, o.face, o.panels);
+          else if (o.kind === "garage") garageAt(o.x, o.w, o.h, o.y, o.face);
+          else doorAt(o.x, o.w, o.h, o.y, o.face, o.panels);
+        }
+        mount.dataset.deck3dOpenings = openings.map((o) => `${o.kind}${o.panels ? o.panels : ""}@${o.x}`).join(" ");
       }
 
       // The fixtures' light at night: a few real lights, the rest glow.
@@ -1748,9 +2330,25 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
       const handleMat = new THREE.MeshStandardMaterial({ color: 0x1854a0, roughness: 0.35, metalness: 0.1, emissive: new THREE.Color(0x1854a0), emissiveIntensity: 0.25 });
       owned.push(handleGeo, handleMat);
       const handles: THREE.Mesh[] = [];
+      // A POST OR A BEAM IS ITS OWN HANDLE (2026-11-13; SceneHandle.grab): an unseen box around the part, a little
+      // larger than it (a finger's width more on a touch screen), that the pointer takes hold of. No knob.
+      const grabMat = new THREE.MeshBasicMaterial({ visible: false });
+      owned.push(grabMat);
+      const pad = coarse ? 0.3 : 0.06;
       for (const h of s.handles) {
-        const m = new THREE.Mesh(handleGeo, handleMat);
-        m.position.set(h.x - ox, h.z + 0.3, h.y - oz);
+        if (h.kind === "builtin" || h.kind === "opening") continue;
+        let m: THREE.Mesh;
+        if (h.grab) {
+          const [x0, y0, z0, x1, y1, z1] = h.grab;
+          const geo = new THREE.BoxGeometry(Math.max(0.05, x1 - x0) + 2 * pad, Math.max(0.05, z1 - z0) + 2 * pad, Math.max(0.05, y1 - y0) + 2 * pad);
+          owned.push(geo);
+          m = new THREE.Mesh(geo, grabMat);
+          m.position.set((x0 + x1) / 2 - ox, (z0 + z1) / 2, (y0 + y1) / 2 - oz);
+          m.userData.grab = true;
+        } else {
+          m = new THREE.Mesh(handleGeo, handleMat);
+          m.position.set(h.x - ox, h.z + 0.3, h.y - oz);
+        }
         m.userData.handle = h;
         m.userData.layer = -3;
         m.visible = false;
@@ -1758,11 +2356,51 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
         group.add(m);
         handles.push(m);
       }
+      // AN ACCESSORY IS TAKEN IN THE HAND BY ITSELF (2026-11-15): an unseen box over its footprint, turned with it and as
+      // high as it stands — the pointer takes hold of it there, in Edit in 3D or not.
+      const liveBoxes: THREE.Mesh[] = [];
+      for (const h of s.handles) {
+        if (h.kind !== "builtin" || !h.grab) continue;
+        const [gx0, gy0, z0, gx1, gy1, z1] = h.grab;
+        const f = h.foot && h.foot.length === 8 ? h.foot : null;
+        const len = f ? Math.hypot(f[2] - f[0], f[3] - f[1]) : gx1 - gx0;
+        const dep = f ? Math.hypot(f[6] - f[0], f[7] - f[1]) : gy1 - gy0;
+        const geo = new THREE.BoxGeometry(Math.max(0.2, len) + 2 * pad, Math.max(0.2, z1 - z0) + 2 * pad, Math.max(0.2, dep) + 2 * pad);
+        owned.push(geo);
+        const m = new THREE.Mesh(geo, grabMat);
+        m.position.set((f ? (f[0] + f[4]) / 2 : (gx0 + gx1) / 2) - ox, (z0 + z1) / 2, (f ? (f[1] + f[5]) / 2 : (gy0 + gy1) / 2) - oz);
+        m.rotation.y = f ? -Math.atan2(f[3] - f[1], f[2] - f[0]) : 0;
+        m.userData.live = true;
+        m.userData.handle = h;
+        m.userData.layer = -3;
+        m.userData.size = [len, dep, z0];
+        group.add(m);
+        liveBoxes.push(m);
+      }
+      // A WINDOW OR A DOOR likewise (2026-11-15): its box on the wall, from a little behind the wall's face to in front of its trim.
+      for (const h of s.handles) {
+        if (h.kind !== "opening" || !h.grab || !h.open) continue;
+        const [gx0, gy0, z0, gx1, gy1, z1] = h.grab;
+        const geo = new THREE.BoxGeometry(Math.max(0.2, gx1 - gx0) + 2 * pad, Math.max(0.2, z1 - z0) + 2 * pad, Math.max(0.2, gy1 - gy0));
+        owned.push(geo);
+        const m = new THREE.Mesh(geo, grabMat);
+        m.position.set((gx0 + gx1) / 2 - ox, (z0 + z1) / 2, (gy0 + gy1) / 2 - oz);
+        m.userData.live = true;
+        m.userData.handle = h;
+        m.userData.layer = -3;
+        m.userData.size = [gx1 - gx0, gy1 - gy0, z0];
+        group.add(m);
+        liveBoxes.push(m);
+      }
       const knobs: HTMLButtonElement[] = [];
       const knobLabels: HTMLSpanElement[] = [];
       const leaders: SVGGElement[] = [];
-      handles.forEach((m, i) => {
-        const h = s.handles[i];
+      // The post or beam in the hand, read again where it stands now: its place shows as it moves.
+      const held = drag?.handle.grab && drag.handle.kind !== "builtin" && drag.handle.kind !== "opening" ? s.handles.find((q) => q.kind === drag?.handle.kind && q.id === drag?.handle.id) : undefined;
+      if (held) queueMicrotask(() => hoverHandle(held));
+      handles.forEach((m) => {
+        const h = m.userData.handle as SceneHandle;
+        if (h.grab) return;
         const key = `${h.kind}:${h.id}`;
         const leader = document.createElementNS("http://www.w3.org/2000/svg", "g");
         leader.innerHTML = `<line/><circle r="3.5"/>`;
@@ -1967,6 +2605,7 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
         knobs,
         knobLabels,
         leaders,
+        liveBoxes,
         centres,
         scene: s,
         dispose: () => {
@@ -2028,12 +2667,13 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
       tuneSky(sky, nightTime);
       (sky.material as THREE.ShaderMaterial).uniformsNeedUpdate = true;
       (world.fog as THREE.Fog).color.copy(nightTime ? HAZE_NIGHT : HAZE_DAY);
-      hemi.intensity = nightTime ? 0.2 : 0.75;
-      hemi.color.set(nightTime ? 0x3a4a6a : 0xcfe0ff);
-      key.intensity = nightTime ? 0.08 : 2.3;
-      key.color.set(nightTime ? 0x9fb4ff : 0xfff4e6);
-      world.environmentIntensity = nightTime ? 0.06 : 0.45;
-      renderer.toneMappingExposure = nightTime ? 0.95 : 0.9;
+      const light = nightTime ? NIGHTLIGHT : DAYLIGHT;
+      hemi.intensity = light.fill;
+      hemi.color.set(light.fillColor);
+      key.intensity = light.sun;
+      key.color.set(light.sunColor);
+      world.environmentIntensity = light.sky;
+      renderer.toneMappingExposure = light.exposure;
       if (content.lightMat) content.lightMat.emissiveIntensity = nightTime ? 3.2 : 0.15;
       const lightShare = share(LIGHT);
       for (const pl of content.pointLights) pl.intensity = nightTime && lightShare >= 1 ? 55 : 0;
@@ -2044,10 +2684,10 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
         for (const t of content.knobLabels) t.style.display = "none";
         for (const l of content.leaders) l.style.display = "none";
       }
-      if (!editRef.current && drag) {
+      if (!editRef.current && drag && drag.handle.kind !== "builtin" && drag.handle.kind !== "opening") {
         setDragging(null);
         drag = null;
-        orbit.enabled = true;
+        orbit.enabled = !live;
         renderer.domElement.style.cursor = "";
       }
       renderer.domElement.style.cursor = placingRef.current ? "crosshair" : "";
@@ -2214,6 +2854,8 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
       if (resized && !drag) frame(false);
       apply();
       api.current?.highlight();
+      showLive();
+      tryHold();
     };
     /** Rebuild once the page has painted: after the next frame's paint, coalescing every call until then. */
     const rebuildSoon = () => {
@@ -2365,7 +3007,19 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
       invalidate();
     };
 
-    api.current = { rebuild, rebuildSoon, apply, reset: () => frame(true), flyTo, lookFrom, highlight };
+    api.current = {
+      rebuild,
+      rebuildSoon,
+      apply,
+      reset: () => frame(true),
+      flyTo,
+      lookFrom,
+      highlight,
+      hold: (key) => {
+        pendingHold = key;
+        tryHold();
+      },
+    };
     rebuild();
     highlight();
 
@@ -2390,8 +3044,12 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
           return { pick: { legend: lg, layer: null, point: [sp.position.x + ox, sp.position.z + oz, sp.position.y], mount: "deck" }, boxIdx: null, mesh: null, instanceId: null, calloutLegend: sp.userData.legend as number };
         }
       }
-      const hits = ray.intersectObjects(content.group.children.filter((o) => o.visible && !(o instanceof THREE.Sprite) && !(o instanceof THREE.LineSegments) && !o.userData.dims), true);
-      const hit = hits.find((h) => h.object.visible && (h.object as THREE.Mesh).isMesh);
+      const hits = ray.intersectObjects(content.group.children.filter((o) => o.visible && !(o instanceof THREE.Sprite) && !(o instanceof THREE.LineSegments) && !o.userData.dims && !o.userData.grab && !o.userData.live), true);
+      // X-RAY IS SEE-THROUGH TO THE FINGER TOO (2026-11-09): with the boards, the roofing, the trim and the ceiling faded,
+      // a touch goes through them to the frame behind — the rafter tie under the shingles, the beam behind the fascia —
+      // so a part of the frame can be picked (and taken out or swapped) without turning the picture inside out.
+      const through = (o: THREE.Object3D) => xrayRef.current && typeof o.userData.layer === "number" && FADES.has(o.userData.layer as number);
+      const hit = hits.find((h) => h.object.visible && (h.object as THREE.Mesh).isMesh && !through(h.object));
       if (!hit) {
         const g = ray.intersectObject(ground, false)[0];
         if (!g) return null;
@@ -2409,7 +3067,13 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
         const entry = content.layers[L]?.find((e) => e.mesh === obj);
         boxIdx = entry?.boxIdx[hit.instanceId] ?? null;
         if (boxIdx !== null && s.tags.length === s.boxes.length && s.tags[boxIdx] >= 0) legend = s.legend[s.tags[boxIdx]] ?? null;
-        return { pick: { legend, layer: layerName, point, mount: MOUNT_OF[layerName] ?? "deck" }, boxIdx, mesh: obj, instanceId: hit.instanceId, calloutLegend: null };
+        return { pick: { legend, layer: layerName, point, mount: MOUNT_OF[layerName] ?? "deck", boxIdx }, boxIdx, mesh: obj, instanceId: hit.instanceId, calloutLegend: null };
+      }
+      if (content.diagonal && obj === content.diagonal.mesh && hit.faceIndex !== undefined && hit.faceIndex !== null) {
+        // A board cut to a shape: which ring, by the face index (2026-11-14 — a step round a shaped deck is one).
+        const idxEnd = (hit.faceIndex + 1) * 3;
+        const ringIdx = content.diagonal.ends.findIndex((e) => idxEnd <= e);
+        return { pick: { legend, layer: layerName, point, mount: MOUNT_OF[layerName] ?? "deck", boxIdx: null, ringIdx: ringIdx >= 0 ? ringIdx : null }, boxIdx: null, mesh: null, instanceId: null, calloutLegend: null };
       }
       if (typeof obj.userData.boxIdx === "number") {
         boxIdx = obj.userData.boxIdx as number;
@@ -2424,7 +3088,7 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
           if (pi >= 0 && s.polyTags.length === s.polys.length && s.polyTags[pi] >= 0) legend = s.legend[s.polyTags[pi]] ?? null;
         }
       }
-      return { pick: { legend, layer: layerName, point, mount: MOUNT_OF[layerName] ?? "deck" }, boxIdx, mesh: null, instanceId: null, calloutLegend: null };
+      return { pick: { legend, layer: layerName, point, mount: MOUNT_OF[layerName] ?? "deck", boxIdx }, boxIdx, mesh: null, instanceId: null, calloutLegend: null };
     };
     const planePoint = (clientX: number, clientY: number, plane: THREE.Plane): THREE.Vector3 | null => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -2438,27 +3102,496 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
       ray.setFromCamera(pointer, camera);
-      const hits = ray.intersectObjects(content.handles.filter((h) => h.visible), false);
-      return (hits[0]?.object as THREE.Mesh | undefined) ?? null;
+      const hits = ray.intersectObjects(content.handles.filter((h) => h.visible && !h.userData.grab), false);
+      if (hits[0]) return hits[0].object as THREE.Mesh;
+      // A post or a beam, taken hold of by itself — only where it is what the pointer really touches: nothing solid
+      // in front of it (the boards over a post seen from above), X-ray's faded layers aside.
+      const grabs = ray.intersectObjects(content.handles.filter((h) => h.visible && h.userData.grab), false);
+      if (!grabs[0]) return null;
+      const through = (o: THREE.Object3D) => xrayRef.current && typeof o.userData.layer === "number" && FADES.has(o.userData.layer as number);
+      const solid = ray
+        .intersectObjects(content.group.children.filter((o) => o.visible && !(o instanceof THREE.Sprite) && !(o instanceof THREE.LineSegments) && !o.userData.dims && !o.userData.grab && !o.userData.live && o.userData.layer !== -3), true)
+        .find((h) => h.object.visible && (h.object as THREE.Mesh).isMesh && !through(h.object));
+      if (!solid) return null;
+      // The nearest grab whose part is the thing hit: the solid point lies inside its box.
+      const box = new THREE.Box3();
+      for (const g of grabs) {
+        if (g.distance > solid.distance + 0.02) break;
+        box.setFromObject(g.object);
+        if (box.containsPoint(solid.point)) return g.object as THREE.Mesh;
+      }
+      return null;
     };
+    // ── THE ACCESSORY IN THE HAND (2026-11-15) ────────────────────────────────────────────────────────────────────────
+    const liveLine = new THREE.LineBasicMaterial({ color: 0x2f7bff, depthTest: false, transparent: true, opacity: 0.95 });
+    const liveRing = new THREE.LineDashedMaterial({ color: 0xf5a623, depthTest: false, transparent: true, opacity: 0.95, dashSize: 0.32, gapSize: 0.2 });
+    let liveViz: { group: THREE.Group; geos: THREE.BufferGeometry[]; radius: number; surface: number } | null = null;
+    const liveKey = (h: SceneHandle) => `${h.kind}:${h.id}`;
+    const liveBox = (): THREE.Mesh | null => (live && content ? (content.liveBoxes.find((m) => liveKey(m.userData.handle as SceneHandle) === live) ?? null) : null);
+    const clearLiveViz = () => {
+      if (!liveViz) return;
+      liveViz.group.removeFromParent();
+      for (const g of liveViz.geos) g.dispose();
+      liveViz = null;
+    };
+    /** Let it go: the camera works again. */
+    const dropLive = () => {
+      if (!live) return;
+      live = null;
+      liveDown = null;
+      turning = null;
+      sizing = null;
+      clearLiveViz();
+      liveBar.style.display = "none";
+      turnKnob.style.display = "none";
+      sizeW.style.display = "none";
+      sizeH.style.display = "none";
+      delete turnKnob.dataset.active;
+      delete mount.dataset.deckLive;
+      delete mount.dataset.deckLiveKind;
+      if (!drag) orbit.enabled = true;
+      renderer.domElement.style.cursor = "";
+      invalidate();
+    };
+    // Outlined through whatever stands in front of it, with a dashed ring on the deck round it (the turn handle rides
+    // on that ring, at its front) and a bar that names it. Drawn again after every rebuild — it moved.
+    showLive = () => {
+      clearLiveViz();
+      if (!live) return;
+      const box = liveBox();
+      if (!box || !content) {
+        dropLive();
+        return;
+      }
+      const h = box.userData.handle as SceneHandle;
+      const [len, dep, z0] = box.userData.size as [number, number, number];
+      const g = new THREE.Group();
+      g.userData.live = true;
+      const geos: THREE.BufferGeometry[] = [];
+      const edges = new THREE.EdgesGeometry(box.geometry);
+      geos.push(edges);
+      const wire = new THREE.LineSegments(edges, liveLine);
+      wire.position.copy(box.position);
+      wire.rotation.copy(box.rotation);
+      wire.renderOrder = 20;
+      g.add(wire);
+      const radius = Math.hypot(len, dep) / 2 + 0.7;
+      const turns = h.kind === "builtin" && typeof h.turn === "number";
+      if (turns) {
+        const pts: THREE.Vector3[] = [];
+        for (let k = 0; k < 72; k++) {
+          const a = (k / 72) * Math.PI * 2;
+          pts.push(new THREE.Vector3(box.position.x + Math.cos(a) * radius, z0 + 0.04, box.position.z + Math.sin(a) * radius));
+        }
+        const rg = new THREE.BufferGeometry().setFromPoints(pts);
+        geos.push(rg);
+        const ring = new THREE.LineLoop(rg, liveRing);
+        ring.computeLineDistances();
+        ring.renderOrder = 20;
+        g.add(ring);
+      }
+      content.group.add(g);
+      liveViz = { group: g, geos, radius, surface: z0 };
+      const off = turns ? Math.round(h.turn as number) % 90 : 0;
+      liveText.textContent = "";
+      const name = document.createElement("b");
+      const opening = h.kind === "opening" && h.open ? h.open : null;
+      if (opening) {
+        // A window or a door: what it is and its size; what it can become; Remove.
+        const now = openingChoiceOf(opening);
+        name.textContent = `${now ? now.label : h.label} · ${feetInches(opening.w)} × ${feetInches(opening.h)}`;
+        liveText.append(name, opening.kind === "window" ? " — drag it along the wall or up it; pull the handles on its side and top to size it." : " — drag it along the wall, or to the other floor; pull the handles on its side and top to size it.");
+        liveChoices.textContent = "";
+        for (const c of opening.kind === "window" ? WINDOW_CHOICES : opening.kind === "garage" ? [] : DOOR_CHOICES) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = c.short;
+          b.title = c.label;
+          b.dataset.deckOpeningChoice = c.key;
+          b.setAttribute("aria-pressed", String(now?.key === c.key));
+          b.addEventListener("click", () => {
+            const hh = liveBox()?.userData.handle as SceneHandle | undefined;
+            if (hh) editCbRef.current?.({ kind: hh.kind, id: hh.id, value: hh.value, value2: hh.value2 ?? 0, choice: c.key, done: true });
+          });
+          liveChoices.appendChild(b);
+        }
+      } else {
+        name.textContent = `${h.label}${off ? ` · turned ${off}°` : ""}`;
+        liveText.append(name, turns ? " — drag it anywhere on the deck. The round handle turns it." : " — drag it to any open edge of the deck.");
+      }
+      liveChoices.style.display = opening && liveChoices.childElementCount ? "flex" : "none";
+      liveRemove.style.display = opening ? "" : "none";
+      liveMore.style.display = opening ? "none" : "";
+      liveBar.style.display = "flex";
+      if (!turns) turnKnob.style.display = "none";
+      if (!opening) {
+        sizeW.style.display = "none";
+        sizeH.style.display = "none";
+      }
+      mount.dataset.deckLive = h.id;
+      mount.dataset.deckLiveKind = h.kind;
+      invalidate();
+    };
+    /** Taken in the hand: the camera stands still until it is let go. */
+    const takeLive = (key: string) => {
+      live = key;
+      turning = null;
+      sizing = null;
+      orbit.enabled = false;
+      stopSpin();
+      clearHover();
+      pickRef.current?.(null, "hover");
+      showLive();
+    };
+    // Asked for by the host (the `hold` prop): taken once the picture has it — a new one is there only after the rebuild.
+    tryHold = () => {
+      if (!pendingHold || !content) return;
+      const key = pendingHold;
+      if (!content.liveBoxes.some((m) => liveKey(m.userData.handle as SceneHandle) === key)) return;
+      pendingHold = null;
+      if (live !== key) takeLive(key);
+    };
+    /** The accessory under the pointer — where it is what the pointer really touches (nothing solid in front of it); the one already in the hand, anywhere over it. */
+    const liveAt = (clientX: number, clientY: number): THREE.Mesh | null => {
+      if (!content || !content.liveBoxes.length) return null;
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+      ray.setFromCamera(pointer, camera);
+      const through = (o: THREE.Object3D) => xrayRef.current && typeof o.userData.layer === "number" && FADES.has(o.userData.layer as number);
+      const solid = ray
+        .intersectObjects(content.group.children.filter((o) => o.visible && !(o instanceof THREE.Sprite) && !(o instanceof THREE.LineSegments) && !o.userData.dims && !o.userData.grab && !o.userData.live && o.userData.layer !== -3), true)
+        .find((h) => h.object.visible && (h.object as THREE.Mesh).isMesh && !through(h.object));
+      if (solid) {
+        // The thing touched is the accessory's when it lies over its footprint, from the deck's boards up to 3 ft above
+        // its own top (what stands on it is it too — the grill on a kitchen island, a bench's back).
+        const local = new THREE.Vector3();
+        for (const m of content.liveBoxes) {
+          const prm = (m.geometry as THREE.BoxGeometry).parameters;
+          m.worldToLocal(local.copy(solid.point));
+          // (A window or a door: its glass and its trim on the wall — its sill and apron under it, its head cap over it.)
+          const wall = (m.userData.handle as SceneHandle).kind === "opening";
+          if (Math.abs(local.x) <= prm.width / 2 + (wall ? 0.3 : 0.01) && local.y >= -prm.height / 2 - (wall ? 0.5 : 0.01) && local.y <= prm.height / 2 + (wall ? 0.45 : 3) && Math.abs(local.z) <= prm.depth / 2 + 0.01) return m;
+        }
+      }
+      const boxes = ray.intersectObjects(content.liveBoxes, false);
+      if (!solid) return boxes.length ? (boxes[0].object as THREE.Mesh) : null;
+      const held = live ? boxes.find((g) => liveKey(g.object.userData.handle as SceneHandle) === live) : undefined;
+      return held ? (held.object as THREE.Mesh) : null;
+    };
+    /** Where the pointer meets the deck's walking surface (scene feet), and that point in the picture — null off the deck's outline. */
+    const deckPoint = (clientX: number, clientY: number, surface: number): { x: number; y: number; at: THREE.Vector3 } | null => {
+      if (!content) return null;
+      const at = planePoint(clientX, clientY, new THREE.Plane(new THREE.Vector3(0, 1, 0), -surface));
+      if (!at) return null;
+      const { ox, oz } = origin(content.scene);
+      const x = at.x + ox;
+      const y = at.z + oz;
+      const ring = content.scene.outline;
+      let inside = false;
+      for (let i = 0, j = ring.length - 2; i + 1 < ring.length; j = i, i += 2) {
+        if (ring[i + 1] > y !== ring[j + 1] > y && x < ((ring[j] - ring[i]) * (y - ring[i + 1])) / (ring[j + 1] - ring[i + 1]) + ring[i]) inside = !inside;
+      }
+      return inside ? { x, y, at } : null;
+    };
+    /** In the hand, a press on the deck itself: it goes there, and follows the pointer from there. */
+    /** The wall's own plane through a window or a door in the hand. */
+    const wallPlane = (box: THREE.Mesh) => new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 0, 1), box.position);
+    /** In the hand, a window or a door: a press on the house's wall sends it there (its middle under the pointer), and it follows from there. */
+    const wallJump = (e: PointerEvent): boolean => {
+      const box = liveBox();
+      const h = box?.userData.handle as SceneHandle | undefined;
+      if (!box || !h || h.kind !== "opening" || !h.open || !content) return false;
+      if (pickAt(e.clientX, e.clientY)?.pick.layer !== "house") return false;
+      const plane = wallPlane(box);
+      const at = planePoint(e.clientX, e.clientY, plane);
+      if (!at) return false;
+      const vx = Math.round((at.x + origin(content.scene).ox) * 12) / 12;
+      const vy = Math.max(0, Math.round((at.y - h.open.h / 2) * 12) / 12);
+      drag = { handle: { ...h, value: vx, value2: vy }, plane, start: at, last: vx, last2: vy };
+      setDragging(`${h.kind}:${h.id}`);
+      pinned = origin(sceneRef.current);
+      orbit.enabled = false;
+      renderer.domElement.style.cursor = "grabbing";
+      try {
+        renderer.domElement.setPointerCapture(e.pointerId);
+      } catch {
+        /* the drag still works while the pointer stays over the canvas */
+      }
+      editCbRef.current?.({ kind: h.kind, id: h.id, value: vx, value2: vy, done: false });
+      return true;
+    };
+    const liveJump = (e: PointerEvent): boolean => {
+      const box = liveBox();
+      if (!box) return false;
+      const h = box.userData.handle as SceneHandle;
+      if (h.kind === "opening") return wallJump(e);
+      const surface = (box.userData.size as number[])[2];
+      const p = deckPoint(e.clientX, e.clientY, surface);
+      if (!p) return false;
+      const vx = Math.round(p.x * 24) / 2;
+      const vy = Math.round(p.y * 24) / 2;
+      drag = { handle: { ...h, value: vx, value2: vy }, plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), -surface), start: p.at, last: vx, last2: vy };
+      setDragging(`${h.kind}:${h.id}`);
+      pinned = origin(sceneRef.current);
+      orbit.enabled = false;
+      renderer.domElement.style.cursor = "grabbing";
+      try {
+        renderer.domElement.setPointerCapture(e.pointerId);
+      } catch {
+        /* the drag still works while the pointer stays over the canvas */
+      }
+      editCbRef.current?.({ kind: h.kind, id: h.id, value: vx, value2: vy, done: false });
+      return true;
+    };
+    // ITS ROUND HANDLE: dragged round its middle, it turns to face where the pointer is — any angle (the engine holds
+    // it square to the deck's edges when near, lib/deck/accessories snapTurn); the arrow keys turn it 15° at a time.
+    const wrap360 = (deg: number) => ((Math.round(deg) % 360) + 360) % 360;
+    const turnApart = (a: number, b: number) => {
+      const d = Math.abs(wrap360(a - b));
+      return Math.min(d, 360 - d);
+    };
+    const sendTurn = (deg: number, done: boolean) => {
+      const h = liveBox()?.userData.handle as SceneHandle | undefined;
+      if (h) editCbRef.current?.({ kind: h.kind, id: h.id, value: h.value, value2: h.value2 ?? 0, turn: wrap360(deg), done });
+    };
+    const turnFromPointer = (clientX: number, clientY: number): number | null => {
+      const box = liveBox();
+      if (!box || !liveViz) return null;
+      const p = planePoint(clientX, clientY, new THREE.Plane(new THREE.Vector3(0, 1, 0), -liveViz.surface));
+      if (!p) return null;
+      const dx = p.x - box.position.x;
+      const dz = p.z - box.position.z;
+      if (Math.hypot(dx, dz) < 0.15) return null;
+      // The handle stands at its front — a quarter turn to the left of the way its length runs.
+      return wrap360((Math.atan2(dz, dx) * 180) / Math.PI - 90);
+    };
+    const turnEnd = (send: boolean) => {
+      if (!turning) return;
+      const t = turning.angle;
+      turning = null;
+      delete turnKnob.dataset.active;
+      if (send) sendTurn(t, true);
+      invalidate();
+    };
+    turnKnob.addEventListener("pointerdown", (e) => {
+      const h = liveBox()?.userData.handle as SceneHandle | undefined;
+      if (!h || typeof h.turn !== "number") return;
+      e.preventDefault();
+      turning = { id: h.id, angle: h.turn, last: h.turn };
+      turnKnob.dataset.active = "";
+      try {
+        turnKnob.setPointerCapture(e.pointerId);
+      } catch {
+        /* it still turns while the pointer stays over the handle */
+      }
+    });
+    turnKnob.addEventListener("pointermove", (e) => {
+      if (!turning) return;
+      const t = turnFromPointer(e.clientX, e.clientY);
+      if (t === null) return;
+      turning.angle = t;
+      invalidate();
+      if (turnApart(t, turning.last) < 2) return;
+      turning.last = t;
+      sendTurn(t, false);
+    });
+    turnKnob.addEventListener("pointerup", () => turnEnd(true));
+    turnKnob.addEventListener("pointercancel", () => turnEnd(false));
+    turnKnob.addEventListener("keydown", (e) => {
+      const dir = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+      const h = liveBox()?.userData.handle as SceneHandle | undefined;
+      if (!dir || !h || typeof h.turn !== "number") return;
+      e.preventDefault();
+      sendTurn(h.turn + dir * (e.shiftKey ? 45 : 15), true);
+    });
+    const liveLetGo = () => {
+      if (!live) return;
+      dropLive();
+      pickRef.current?.(null, "click");
+    };
+    // A WINDOW'S OR A DOOR'S SIZE (2026-11-15): the handle on its side makes it wider or narrower (its other side
+    // stays where it is), the one on its top taller or shorter — an inch at a time; the arrow keys too.
+    const sendSize = (which: "w" | "h", to: number, done: boolean) => {
+      const h = liveBox()?.userData.handle as SceneHandle | undefined;
+      if (!h || !h.open) return;
+      const v = Math.max(1, Math.round(to * 12) / 12);
+      if (which === "w") editCbRef.current?.({ kind: h.kind, id: h.id, value: Math.round((h.value - h.open.w / 2 + v / 2) * 12) / 12, value2: h.value2 ?? 0, w: v, done });
+      else editCbRef.current?.({ kind: h.kind, id: h.id, value: h.value, value2: h.value2 ?? 0, h: v, done });
+    };
+    const sizeFromPointer = (which: "w" | "h", clientX: number, clientY: number): number | null => {
+      const box = liveBox();
+      const h = box?.userData.handle as SceneHandle | undefined;
+      if (!box || !h || !h.open || !content) return null;
+      const p = planePoint(clientX, clientY, wallPlane(box));
+      if (!p) return null;
+      return which === "w" ? p.x + origin(content.scene).ox - (h.value - h.open.w / 2) : p.y - (h.value2 ?? 0);
+    };
+    for (const [which, knob] of [["w", sizeW], ["h", sizeH]] as const) {
+      knob.addEventListener("pointerdown", (e) => {
+        const h = liveBox()?.userData.handle as SceneHandle | undefined;
+        if (!h || !h.open) return;
+        e.preventDefault();
+        sizing = { which, last: which === "w" ? h.open.w : h.open.h };
+        knob.dataset.active = "";
+        try {
+          knob.setPointerCapture(e.pointerId);
+        } catch {
+          /* it still sizes while the pointer stays over the handle */
+        }
+      });
+      knob.addEventListener("pointermove", (e) => {
+        if (!sizing) return;
+        const v = sizeFromPointer(which, e.clientX, e.clientY);
+        if (v === null || Math.abs(v - sizing.last) < 1 / 12 - 1e-6) return;
+        sizing.last = v;
+        sendSize(which, v, false);
+      });
+      const end = (send: boolean) => {
+        if (!sizing) return;
+        const v = sizing.last;
+        sizing = null;
+        delete knob.dataset.active;
+        if (send) sendSize(which, v, true);
+      };
+      knob.addEventListener("pointerup", () => end(true));
+      knob.addEventListener("pointercancel", () => end(false));
+      knob.addEventListener("keydown", (e) => {
+        const dir = which === "w" ? (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0) : e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0;
+        const h = liveBox()?.userData.handle as SceneHandle | undefined;
+        if (!dir || !h || !h.open) return;
+        e.preventDefault();
+        sendSize(which, (which === "w" ? h.open.w : h.open.h) + (dir * (e.shiftKey ? 6 : 1)) / 12, true);
+      });
+    }
+    liveRemove.addEventListener("click", () => {
+      const h = liveBox()?.userData.handle as SceneHandle | undefined;
+      if (h && h.kind === "opening") editCbRef.current?.({ kind: h.kind, id: h.id, value: h.value, value2: h.value2 ?? 0, remove: true, done: true });
+    });
+    liveDone.addEventListener("click", liveLetGo);
+    /** The accessory in the hand as a part to open a card on: one of its own boxes, where it stands now (the host names the accessory from it). */
+    const livePick = (): DeckPick | null => {
+      const h = liveBox()?.userData.handle as SceneHandle | undefined;
+      const f = h?.foot;
+      if (!content || !h || !h.grab || !f || f.length !== 8) return null;
+      const s = content.scene;
+      const inFoot = (x: number, y: number) => {
+        let c = false;
+        for (let i = 0, j = 6; i < 8; j = i, i += 2) if (f[i + 1] > y !== f[j + 1] > y && x < ((f[j] - f[i]) * (y - f[i + 1])) / (f[j + 1] - f[i + 1]) + f[i]) c = !c;
+        return c;
+      };
+      const [, , z0, , , z1] = h.grab;
+      const i = s.tags.length === s.boxes.length ? s.boxes.findIndex((b, k) => s.tags[k] >= 0 && b[3] > z0 + 0.02 && b[3] < z1 + 0.5 && inFoot(b[1], b[2]) && /^(?:bench|planter|screen|kitchen|fire) /.test(s.legend[s.tags[k]]?.role ?? "")) : -1;
+      if (i < 0) return null;
+      const layerName = SCENE_LAYERS[s.boxes[i][0]];
+      return { legend: s.legend[s.tags[i]] ?? null, layer: layerName, point: [s.boxes[i][1], s.boxes[i][2], s.boxes[i][3]], mount: MOUNT_OF[layerName] ?? "deck", boxIdx: i };
+    };
+    liveMore.addEventListener("click", () => {
+      const pick = livePick();
+      if (pick) pickRef.current?.(pick, "click");
+    });
+    const onLiveKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && live && !drag) liveLetGo();
+    };
+    window.addEventListener("keydown", onLiveKey);
+    const liveV = new THREE.Vector3();
+    /** The turn handle onto the screen: on the ring, at the accessory's front (where the pointer holds it, while it is turned). */
+    const placeLive = () => {
+      const box = liveBox();
+      const h = box?.userData.handle as SceneHandle | undefined;
+      if (box && h && h.kind === "opening" && h.open) {
+        // A window's or a door's size handles: beside the middle of its right side and over the middle of its top —
+        // OUTSIDE it by a handle's width on the screen, so a small window far off is still taken by its own glass
+        // (on the stand the handles covered a 3-ft window, and a press on its middle pulled its width).
+        turnKnob.style.display = "none";
+        const depth = ((box.geometry as THREE.BoxGeometry).parameters.depth ?? 0.5) / 2;
+        const cw = renderer.domElement.clientWidth;
+        const ch = renderer.domElement.clientHeight;
+        liveV.set(box.position.x, box.position.y, box.position.z + depth).project(camera);
+        const mid = { x: ((liveV.x + 1) / 2) * cw, y: ((1 - liveV.y) / 2) * ch };
+        for (const [knob, dx, dy, fx, fy] of [[sizeW, h.open.w / 2, 0, 1, 0], [sizeH, 0, h.open.h / 2, 0, -1]] as const) {
+          liveV.set(box.position.x + dx, box.position.y + dy, box.position.z + depth).project(camera);
+          if (liveV.z > 1 || Math.abs(liveV.x) > 1.05 || Math.abs(liveV.y) > 1.05) {
+            knob.style.display = "none";
+            continue;
+          }
+          const ex = ((liveV.x + 1) / 2) * cw;
+          const ey = ((1 - liveV.y) / 2) * ch;
+          const len = Math.hypot(ex - mid.x, ey - mid.y);
+          const ux = len > 1 ? (ex - mid.x) / len : fx;
+          const uy = len > 1 ? (ey - mid.y) / len : fy;
+          const out = knobSize / 2 + 8;
+          knob.style.display = "grid";
+          knob.style.transform = `translate(${Math.min(cw - 6, Math.max(6, ex + ux * out)).toFixed(1)}px, ${Math.min(ch - 6, Math.max(6, ey + uy * out)).toFixed(1)}px)`;
+        }
+        return;
+      }
+      if (!box || !h || !liveViz || typeof h.turn !== "number") {
+        turnKnob.style.display = "none";
+        return;
+      }
+      const t = ((turning ? turning.angle : h.turn) * Math.PI) / 180;
+      liveV.set(box.position.x - Math.sin(t) * liveViz.radius, liveViz.surface + 0.05, box.position.z + Math.cos(t) * liveViz.radius).project(camera);
+      if (liveV.z > 1 || Math.abs(liveV.x) > 1.05 || Math.abs(liveV.y) > 1.05) {
+        turnKnob.style.display = "none";
+        return;
+      }
+      turnKnob.style.display = "grid";
+      turnKnob.style.transform = `translate(${(((liveV.x + 1) / 2) * renderer.domElement.clientWidth).toFixed(1)}px, ${(((1 - liveV.y) / 2) * renderer.domElement.clientHeight).toFixed(1)}px)`;
+    };
+
     const dragStart = (mesh: THREE.Mesh, clientX: number, clientY: number) => {
       const h = mesh.userData.handle as SceneHandle;
       const at = mesh.getWorldPosition(new THREE.Vector3());
       // Horizontal axes drag on the horizontal plane through the handle; a height drags on a vertical plane facing the camera.
-      const plane = h.axis === "z" ? new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(camera.position.x - at.x, 0, camera.position.z - at.z).normalize(), at) : new THREE.Plane(new THREE.Vector3(0, 1, 0), -at.y);
+      // (A window or a door, "xz": on the wall's own plane — along the house and up it.)
+      const plane = h.axis === "xz" ? new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 0, 1), at) : h.axis === "z" ? new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(camera.position.x - at.x, 0, camera.position.z - at.z).normalize(), at) : new THREE.Plane(new THREE.Vector3(0, 1, 0), -at.y);
       const start = planePoint(clientX, clientY, plane);
       if (!start) return;
-      drag = { handle: h, plane, start, last: h.value };
+      drag = { handle: h, plane, start, last: h.value, ...(h.axis === "xy" || h.axis === "xz" ? { last2: h.value2 ?? 0 } : {}) };
       setDragging(`${h.kind}:${h.id}`);
       pinned = origin(sceneRef.current);
       orbit.enabled = false;
-      renderer.domElement.style.cursor = h.axis === "z" ? "ns-resize" : "move";
+      renderer.domElement.style.cursor = h.grab ? "grabbing" : h.axis === "z" ? "ns-resize" : "move";
     };
     const dragMove = (clientX: number, clientY: number, done: boolean) => {
       if (!drag) return;
       const p = planePoint(clientX, clientY, drag.plane);
       if (!p) return;
       const h = drag.handle;
+      // ALONG THE WALL AND UP IT (2026-11-15: a window or a door): its middle and its sill, an inch at a time.
+      if (h.axis === "xz") {
+        const vx = Math.round((h.value + (p.x - drag.start.x) / h.perUnit) * 12) / 12;
+        const vy = Math.max(0, Math.round(((h.value2 ?? 0) + (p.y - drag.start.y) / h.perUnit) * 12) / 12);
+        if (!done && Math.abs(vx - drag.last) < 1 / 12 - 1e-6 && Math.abs(vy - (drag.last2 ?? 0)) < 1 / 12 - 1e-6) return;
+        drag.last = vx;
+        drag.last2 = vy;
+        editCbRef.current?.({ kind: h.kind, id: h.id, value: vx, value2: vy, done });
+        if (done) {
+          drag = null;
+          setDragging(null);
+          pinned = null;
+          orbit.enabled = !live;
+          renderer.domElement.style.cursor = "";
+        }
+        return;
+      }
+      // ACROSS THE DECK (2026-11-14: an accessory): both ways at once — along the house and out from it.
+      if (h.axis === "xy") {
+        const vx = h.value + (p.x - drag.start.x) / h.perUnit;
+        const vy = (h.value2 ?? 0) + (p.z - drag.start.z) / h.perUnit;
+        if (!done && Math.hypot(vx - drag.last, vy - (drag.last2 ?? h.value2 ?? 0)) < 2) return;
+        drag.last = vx;
+        drag.last2 = vy;
+        editCbRef.current?.({ kind: h.kind, id: h.id, value: vx, value2: vy, done });
+        if (done) {
+          drag = null;
+          setDragging(null);
+          pinned = null;
+          orbit.enabled = !live;
+          renderer.domElement.style.cursor = "";
+        }
+        return;
+      }
       const d = h.axis === "x" ? p.x - drag.start.x : h.axis === "y" ? p.z - drag.start.z : p.y - drag.start.y;
       // `follow`: a handle on something that grows both ways about its centre (a stair's width) travels half the
       // change, so the change is twice the drag to keep it under the pointer.
@@ -2471,7 +3604,7 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
         drag = null;
         setDragging(null);
         pinned = null;
-        orbit.enabled = true;
+        orbit.enabled = !live;
         renderer.domElement.style.cursor = "";
       }
     };
@@ -2493,14 +3626,15 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
     };
     const hoverHandle = (h: SceneHandle) => {
       clearHover();
-      const now = h.kind === "pitch" ? `${Math.round(h.value)}:12` : h.perUnit === 1 ? `${Math.round(h.value * 2) / 2} ft` : `${Math.round(h.value)} in.`;
-      pickRef.current?.({ legend: { role: h.label, nominal: now, lengthFt: 0, count: 1, note: "Drag the knob, or press the arrow keys." }, layer: null, point: [h.x, h.y, h.z], mount: "deck" }, "hover");
+      const now = h.axis === "xy" ? "drag it across the deck" : h.shown ? `${feetInches(Math.max(0, h.shown.sign * (h.value - h.shown.origin)) / 12)} ${h.shown.from}` : h.kind === "pitch" ? `${Math.round(h.value)}:12` : h.perUnit === 1 ? `${Math.round(h.value * 2) / 2} ft` : `${Math.round(h.value)} in.`;
+      pickRef.current?.({ legend: { role: h.label, nominal: now, lengthFt: 0, count: 1, note: h.axis === "xy" ? "Drag it anywhere on the deck; turn it by the round handle. Bring it to the railing and it turns and lines up there." : h.grab ? "Drag it to move it, an inch at a time — or click it to type its place." : "Drag the knob, or press the arrow keys." }, layer: null, point: [h.x, h.y, h.z], mount: "deck" }, "hover");
     };
     const knobKey = (e: KeyboardEvent, h: SceneHandle) => {
       const dir = e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1 : 0;
       if (!dir) return;
       e.preventDefault();
-      const step = (h.perUnit === 1 ? 0.5 : 1) * (e.shiftKey ? 4 : 1);
+      // (A knob that travels against its value — the deck's left end — goes the way its arrow key points.)
+      const step = (h.perUnit === 1 ? 0.5 : 1) * (e.shiftKey ? 4 : 1) * ((h.follow ?? 1) < 0 && h.axis === "x" ? -1 : 1);
       editCbRef.current?.({ kind: h.kind, id: h.id, value: h.value + dir * step, done: true });
     };
     const onMove = (e: PointerEvent) => {
@@ -2508,19 +3642,65 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
         dragMove(e.clientX, e.clientY, false);
         return;
       }
+      // An accessory held and now pulled: it goes with the pointer at once.
+      if (liveDown) {
+        if (Math.hypot(e.clientX - liveDown.x, e.clientY - liveDown.y) < 4) return;
+        const g = liveDown;
+        liveDown = null;
+        downAt = null;
+        dragStart(g.mesh, g.x, g.y);
+        if (drag) {
+          try {
+            renderer.domElement.setPointerCapture(e.pointerId);
+          } catch {
+            /* the drag still works while the pointer stays over the canvas */
+          }
+          dragMove(e.clientX, e.clientY, false);
+        }
+        return;
+      }
+      // With one in the hand the picture is still: the pointer only says what a press would do.
+      if (live) {
+        if (!coarse && !downAt) {
+          const box = liveBox();
+          const wall = box && (box.userData.handle as SceneHandle).kind === "opening";
+          renderer.domElement.style.cursor = liveAt(e.clientX, e.clientY) ? "grab" : box && (wall ? pickAt(e.clientX, e.clientY)?.pick.layer === "house" : deckPoint(e.clientX, e.clientY, (box.userData.size as number[])[2])) ? "move" : "default";
+        }
+        return;
+      }
+      // A post or a beam held and now pulled: the drag starts where the pointer went down. Let go without pulling and
+      // it was a click — its card opens, with its place to type.
+      if (grabDown) {
+        if (Math.hypot(e.clientX - grabDown.x, e.clientY - grabDown.y) < 5) return;
+        const g = grabDown;
+        grabDown = null;
+        downAt = null;
+        dragStart(g.mesh, g.x, g.y);
+        if (drag) {
+          try {
+            renderer.domElement.setPointerCapture(e.pointerId);
+          } catch {
+            /* the drag still works while the pointer stays over the canvas */
+          }
+          dragMove(e.clientX, e.clientY, false);
+        } else orbit.enabled = !live;
+        return;
+      }
       if (editRef.current && !downAt) {
         const hm = handleAt(e.clientX, e.clientY);
         if (hm) {
-          renderer.domElement.style.cursor = (hm.userData.handle as SceneHandle).axis === "z" ? "ns-resize" : "move";
-          hoverHandle(hm.userData.handle as SceneHandle);
+          const h = hm.userData.handle as SceneHandle;
+          renderer.domElement.style.cursor = h.grab ? "grab" : h.axis === "z" ? "ns-resize" : "move";
+          hoverHandle(h);
           return;
         }
       }
       if (coarse || downAt) return;
       const r = pickAt(e.clientX, e.clientY);
-      if (!r || !r.mesh || r.instanceId === null) {
+      // A part with no colour of its own per piece cannot be tinted (reading its colour threw, 2026-11-09): it is still named.
+      if (!r || !r.mesh || r.instanceId === null || !r.mesh.instanceColor) {
         clearHover();
-        renderer.domElement.style.cursor = placingRef.current ? "crosshair" : "";
+        renderer.domElement.style.cursor = placingRef.current ? "crosshair" : r?.mesh ? "pointer" : "";
         pickRef.current?.(r?.pick ?? null, "hover");
         return;
       }
@@ -2536,7 +3716,31 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
       pickRef.current?.(r.pick, "hover");
     };
     const onDown = (e: PointerEvent) => {
+      // AN ACCESSORY (2026-11-15): a press on one takes it in the hand — the picture holds still — and a pull drags it;
+      // with one in the hand, a press on the deck sends it there; a click anywhere else lets it go.
+      if (!placingRef.current) {
+        const acc = liveAt(e.clientX, e.clientY);
+        if (acc) {
+          const key = liveKey(acc.userData.handle as SceneHandle);
+          if (live !== key) takeLive(key);
+          liveDown = { mesh: acc, x: e.clientX, y: e.clientY };
+          orbit.enabled = false;
+          downAt = { x: e.clientX, y: e.clientY, t: performance.now() };
+          return;
+        }
+        if (live) {
+          if (!liveJump(e)) downAt = { x: e.clientX, y: e.clientY, t: performance.now() };
+          return;
+        }
+      } else if (live) dropLive();
       const hm = handleAt(e.clientX, e.clientY);
+      if (hm && hm.userData.grab) {
+        // Held, not yet pulled: the view stays still under it; a click still reaches the part.
+        grabDown = { mesh: hm, x: e.clientX, y: e.clientY };
+        orbit.enabled = false;
+        downAt = { x: e.clientX, y: e.clientY, t: performance.now() };
+        return;
+      }
       if (hm) {
         dragStart(hm, e.clientX, e.clientY);
         try {
@@ -2553,6 +3757,23 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
         dragMove(e.clientX, e.clientY, true);
         return;
       }
+      if (grabDown) {
+        grabDown = null;
+        orbit.enabled = !live;
+      }
+      // The accessory pressed and let go without a pull: it stays in the hand.
+      if (liveDown) {
+        liveDown = null;
+        downAt = null;
+        return;
+      }
+      // With one in the hand, a click off the deck lets it go: the picture moves again.
+      if (live) {
+        const dn = downAt;
+        downAt = null;
+        if (dn && Math.hypot(e.clientX - dn.x, e.clientY - dn.y) <= 6) liveLetGo();
+        return;
+      }
       const d = downAt;
       downAt = null;
       if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 600) return;
@@ -2561,7 +3782,7 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
         pickRef.current?.(null, "click");
         return;
       }
-      if (!placingRef.current && content) {
+      if (!placingRef.current && content && flyRef.current) {
         if (r.boxIdx !== null && content.centres[r.boxIdx]) {
           const [c, size] = content.centres[r.boxIdx];
           const s = sceneRef.current;
@@ -2571,16 +3792,21 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
       pickRef.current?.(r.pick, "click");
     };
     const onLeave = () => {
-      if (drag) return;
+      if (drag || live) return;
       clearHover();
       pickRef.current?.(null, "hover");
     };
     const onCancel = () => {
+      liveDown = null;
+      if (grabDown) {
+        grabDown = null;
+        orbit.enabled = !live;
+      }
       if (drag) {
         drag = null;
         setDragging(null);
         pinned = null;
-        orbit.enabled = true;
+        orbit.enabled = !live;
         renderer.domElement.style.cursor = "";
       }
     };
@@ -2613,7 +3839,7 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
         if (!k) return;
         const h = m.userData.handle as SceneHandle;
         m.getWorldPosition(knobV);
-        knobT.copy(knobV).add(KNOB_AXIS[h.axis]);
+        knobT.copy(knobV).add(KNOB_AXIS[h.axis === "xy" || h.axis === "xz" ? "x" : h.axis]);
         knobV.project(camera);
         knobT.project(camera);
         const off = knobV.z > 1 || Math.abs(knobV.x) > 1.05 || Math.abs(knobV.y) > 1.05;
@@ -2731,7 +3957,9 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
           dirty = true;
         }
       }
-      const moved = orbit.update();
+      const turned = orbit.update();
+      // …and never from inside the house: a camera that went in through a wall is put back out (keepOutOfHouse).
+      const moved = keepOutOfHouse() || turned;
       if (moved || dirty) {
         dirty = false;
         if (shadowsDirty) {
@@ -2761,6 +3989,7 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
           retired = [];
         }
         if (content && editRef.current) placeKnobs();
+        if (live) placeLive();
       }
       if (moved) requestFrame();
       else if (lit && !calm && !raf) {
@@ -2829,6 +4058,10 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
       renderer.domElement.removeEventListener("pointerup", onUp);
       renderer.domElement.removeEventListener("pointerleave", onLeave);
       renderer.domElement.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onLiveKey);
+      clearLiveViz();
+      liveLine.dispose();
+      liveRing.dispose();
       stopSpin();
       renderer.domElement.removeEventListener("pointerdown", stopSpin);
       orbit.dispose();
@@ -2842,13 +4075,18 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
       }
       unitBox.dispose();
       unitCyl.dispose();
+      unitHexZ.dispose();
+      unitHexY.dispose();
       siding.dispose();
       for (const t of textures.values()) t.dispose();
       grain.dispose();
+      boardGrain.dispose();
+      boardGrainBlended.dispose();
       shingles.dispose();
       ribs.dispose();
       grass.dispose();
       concrete.dispose();
+      concreteOld.dispose();
       for (const t of Object.values(cladding)) t.dispose();
       groundGeo.dispose();
       groundMat.dispose();

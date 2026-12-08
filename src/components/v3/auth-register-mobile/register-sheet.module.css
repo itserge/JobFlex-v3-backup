@@ -188,8 +188,12 @@
     background: transparent;
   }
 
-  /* Step 1, the passwordless form: the trial, Google, the email and Start first; the price plate after them.
-     Visual order only — the fields keep their order (name, email) for the keyboard and a screen reader. */
+  /* Step 1, the passwordless form (owner, 2026-11-21): the trial, then the form as on the desk — Company name, the
+     Email | Phone switch, the email or the number, Start — so the resting sheet holds the whole of it; under Start
+     its lines ($0 today, the $1 check), then Google, the price plate and Sign in, seen once the sheet is pulled up.
+     Google is below the form here, so the divider that points down from it to the fields ("No Google? Use email or
+     phone") has nothing to point at and is not drawn. Visual order only: the page's own order stays for the keyboard
+     and a screen reader. */
   .root .layer .sheet .body :global([data-otp-screen="form"]) {
     display: flex;
     flex-direction: column;
@@ -200,22 +204,59 @@
   .root .layer .sheet .body :global([data-otp-screen="form"] > .auth-h1) {
     order: 0;
   }
-  .root .layer .sheet .body :global([data-otp-screen="form"] > #googleBtn) {
-    order: 1;
-  }
   .root .layer .sheet .body :global([data-otp-screen="form"] > #step1Form) {
-    order: 3;
+    order: 1;
+    margin-top: 24px;
+  }
+  .root .layer .sheet .body :global([data-otp-screen="form"] > #googleBtn) {
+    order: 2;
+  }
+  .root .layer .sheet .body :global([data-otp-screen="form"] > .divider) {
+    display: none;
   }
   .root .layer .sheet .body :global([data-otp-screen="form"] > [data-auto-plan-lede]) {
-    order: 4;
+    order: 3;
     margin-top: 18px;
   }
   .root .layer .sheet .body :global([data-otp-screen="form"] > .foot) {
-    order: 5;
+    order: 4;
   }
-  /* Facebook's and Instagram's browsers have no Google button: the email keeps the heading's distance from it. */
-  .root .layer .sheet .body :global([data-otp-screen="form"]:not(:has(> #googleBtn)) > #step1Form) {
-    margin-top: 24px;
+
+  /* The keyboard up (register-sheet keepInSight, --kb: how much of the sheet it covers). The body's foot grows by it,
+     so what is under the keyboard can be scrolled up over it; and where the form does not fit above the keyboard,
+     Start rides 6px over its top edge instead of going under it (sticky; the line is the body's content edge, so the
+     foot's own room and the home indicator, both under the keyboard then, are taken back out). Where the form fits,
+     Start never reaches the line and stands where it is. */
+  .root[data-live][data-sheet="open"] .sheet .body {
+    padding-bottom: calc(var(--msheet-foot-pad-y) + var(--msheet-safe-b) + var(--kb, 0px));
+  }
+  .root[data-live][data-sheet="open"] .sheet .body :global(#step1Form > #nextBtn) {
+    position: sticky;
+    bottom: calc(6px - var(--msheet-foot-pad-y) - var(--msheet-safe-b));
+    z-index: 1;
+  }
+  /* AN IPHONE'S KEYBOARD (register-sheet.tsx fitLayer): the layer is the box that can be seen above the keyboard —
+     its top and height from visualViewport — wherever the phone has slid the page, and the sheet fills it. */
+  .root[data-live] .layer[data-kb] {
+    top: var(--vv-top, 0px);
+    bottom: auto;
+    height: var(--vv-h, 100%);
+  }
+  .root[data-live] .layer[data-kb] .sheet {
+    height: 100%;
+  }
+  /* A box typed into is 16px at least: under that an iPhone zooms the page into it and the sheet leaves the screen. */
+  .root .layer .sheet .body :global(input.fld-in),
+  .root .layer .sheet .body :global(select.fld-in),
+  .root .layer .sheet .body :global(textarea.fld-in) {
+    font-size: 16px;
+  }
+  /* Riding, it carries a band of the sheet's paper over it, so the box it passes over does not show a sliver of
+     itself between Start and the keyboard's line. */
+  .root[data-live][data-sheet="open"] .sheet[data-riding] .body :global(#step1Form > #nextBtn) {
+    box-shadow:
+      3px 3px 0 var(--ink),
+      0 -14px 0 4px var(--paper);
   }
 
   /* The steps' row is left off step 1 (the sheet already says "7-day free trial"): the fields sit 45px higher, so
@@ -223,14 +264,73 @@
   .root .layer .sheet .body :global(.auth-body:has(#step1:not(.is-hidden)) > .stepper) {
     display: none;
   }
-  /* At rest the name waits under the fold, so Start sits right under the email. */
-  .root[data-live][data-sheet="peek"] .sheet .body :global(#step1Form .fld:has(> #name)) {
-    display: none;
-  }
-  /* What follows Start would show a sliver of its first line in the foot's padding at the screen's edge. */
+  /* What follows Start (its lines, then Google, the price plate, Sign in) would show a sliver of its first line in the
+     foot's padding at the screen's edge. */
   .root[data-live][data-sheet="peek"] .sheet .body :global(#step1Form > [type="submit"] ~ *),
-  .root[data-live][data-sheet="peek"] .sheet .body :global([data-otp-screen="form"] > #step1Form ~ *) {
+  .root[data-live][data-sheet="peek"] .sheet .body :global([data-otp-screen="form"] > :not(.auth-h1, #step1Form)) {
     visibility: hidden;
+  }
+}
+
+/* STEP 1 ON A SHORT PHONE (owner, 2026-11-21): the resting sheet holds the heading and the whole form — Company name,
+   the switch, the email or number, Start — and leaves a third of the screen at least to the app behind it. A tall phone
+   keeps the page's own sizes; a short one (Instagram's and Facebook's browsers, with their own bar on top, make every
+   phone shorter) gives up the heading's size and the room around the rows, never a field, and no box under 44px.
+   Open or at rest alike, so opening moves nothing. */
+@media (max-width: 768px) and (max-height: 560px) {
+  .layer .sheet {
+    --s1-top: 22px;
+    --s1-h1: 23px;
+    --s1-head-gap: 14px;
+    --s1-row: 10px;
+    --s1-lbl: 5px;
+    --s1-in: 46px;
+    --s1-chan: 46px;
+    --s1-btn: 46px;
+    --s1-btn-gap: 4px;
+  }
+  .root .layer .sheet .body:has(:global([data-otp-screen="form"])) {
+    padding-top: var(--s1-top);
+  }
+  .root .layer .sheet .body :global([data-otp-screen="form"]) {
+    padding-top: 0;
+  }
+  .root .layer .sheet .body :global([data-otp-screen="form"] > .auth-h1) {
+    font-size: var(--s1-h1);
+  }
+  .root .layer .sheet .body :global([data-otp-screen="form"] > #step1Form) {
+    margin-top: var(--s1-head-gap);
+  }
+  .root .layer .sheet .body :global(#step1Form .fld) {
+    margin-bottom: var(--s1-row);
+  }
+  .root .layer .sheet .body :global(#step1Form .fld-lbl) {
+    margin-bottom: var(--s1-lbl);
+    line-height: 1.2;
+  }
+  .root .layer .sheet .body :global(#step1Form .fld-in) {
+    height: var(--s1-in);
+  }
+  .root .layer .sheet .body :global(#step1Form > #contactSwitch) {
+    height: var(--s1-chan);
+    margin-bottom: var(--s1-row);
+  }
+  .root .layer .sheet .body :global(#step1Form > #nextBtn) {
+    height: var(--s1-btn);
+    margin-top: var(--s1-btn-gap);
+  }
+}
+@media (max-width: 768px) and (max-height: 480px) {
+  .layer .sheet {
+    --s1-top: 19px;
+    --s1-h1: 19px;
+    --s1-head-gap: 9px;
+    --s1-row: 6px;
+    --s1-lbl: 4px;
+    --s1-in: 44px;
+    --s1-chan: 44px;
+    --s1-btn: 44px;
+    --s1-btn-gap: 3px;
   }
 }
 

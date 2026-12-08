@@ -42,7 +42,9 @@
 // stat and the sheet's action bar rather than re-rendering the log. The row
 // stagger plays on first paint only.
 
-import { createLeadFromCall } from "@/actions/aiPhoneCalls";
+import { createLeadFromCall, markCallStepDone, markCallTest } from "@/actions/aiPhoneCalls";
+import { callTestWords } from "@/lib/aiDesk/callsReport";
+import { qualityWords } from "@/lib/aiDesk/callQuality";
 import { staggerIn } from "@/components/v3/blueprint-shell/list-motion";
 import { CALLS_SEED, type Call, type PhoneStats } from "./phone-data";
 
@@ -171,8 +173,9 @@ export function initPhoneContent(
 
   function fmtDur(sec: number | null) {
     if (sec == null) return "—";
+    // Whole seconds: a recording's own length is a fraction ("0:2.006813" once a recording really loaded).
     const m = Math.floor(sec / 60),
-      s2 = sec % 60;
+      s2 = Math.floor(sec % 60);
     return m + ":" + String(s2).padStart(2, "0");
   }
   function statusLabel(v: string) {
@@ -269,16 +272,22 @@ export function initPhoneContent(
     });
   }
 
+  /** The row's first cell: the caller's name when the call is on a lead, the number under it. */
+  function whoHtml(c: Call) {
+    const inbound = c.dir === "INBOUND";
+    if (!c.name) return '<div class="ph-num">' + esc(c.from) + '</div><div class="ph-to">to ' + esc(c.to) + "</div>";
+    return inbound
+      ? '<div class="ph-num">' + esc(c.name) + '</div><div class="ph-to">' + esc(c.from) + " · to " + esc(c.to) + "</div>"
+      : '<div class="ph-num">' + esc(c.from) + '</div><div class="ph-to">to ' + esc(c.name) + " · " + esc(c.to) + "</div>";
+  }
   function rowHtml(c: Call) {
     return (
       '<tr class="prow" data-call="' +
       esc(c.id) +
       '">' +
-      '<td><div class="ph-num">' +
-      esc(c.from) +
-      '</div><div class="ph-to">to ' +
-      esc(c.to) +
-      "</div></td>" +
+      "<td>" +
+      whoHtml(c) +
+      "</td>" +
       '<td data-cell="dir"><span class="pstatus dir--' +
       (c.dir === "INBOUND" ? "in" : "out") +
       '">' +
@@ -286,6 +295,7 @@ export function initPhoneContent(
       "</span>" +
       (c.lead ? '<span class="pstatus lead-flag">lead</span>' : "") +
       (c.desk ? '<span class="pstatus desk-flag">' + esc(c.desk.label) + "</span>" : "") +
+      (c.desk?.test?.on ? '<span class="pstatus test-flag" data-test-flag>test</span>' : "") +
       "</td>" +
       '<td><span class="ph-dur">' +
       fmtDur(c.dur) +
@@ -378,8 +388,8 @@ export function initPhoneContent(
     el.addEventListener("error", () => {
       setPlayingUi(false);
       const time = $("#playTime");
-      // The URL is Twilio's and can expire or 404; say so where the clock was
-      // rather than leaving a button that silently does nothing.
+      // JobFlex fetches the recording from Twilio (lib/aiDesk/recording), and it can be gone or out of reach; say
+      // so where the clock was rather than leaving a button that silently does nothing.
       if (time) time.textContent = "Recording unavailable";
     });
   }
@@ -426,22 +436,62 @@ export function initPhoneContent(
       fmtDur(c.dur) +
       "</span>" +
       (c.lead ? '<span class="pstatus lead-flag" data-lead-badge>lead</span>' : "") +
-      (c.desk ? '<span class="pstatus desk-flag">AI desk · ' + esc(c.desk.label) + "</span>" : "")
+      (c.desk ? '<span class="pstatus desk-flag">AI desk · ' + esc(c.desk.label) + "</span>" : "") +
+      (c.desk?.test?.on ? '<span class="pstatus test-flag" data-test-badge>Test call</span>' : "")
     );
   }
-  /** What the AI desk did on the call, and the visit it booked — a link onto the calendar. */
+  /** THE RESULT CARD (2026-11-25, lib/aiDesk/callResult): the result, why, the next step, who does it, by when — and
+   *  whether that step is still open. One row each; a row with nothing to say is not drawn. */
+  function resultHtml(c: Call) {
+    const r = c.desk?.result;
+    if (!r) return "";
+    const row = (key: string, label: string, value: string | null) =>
+      value ? '<div class="sh-cap-row sh-res-row" data-result-row="' + key + '"><dt>' + label + "</dt><dd>" + esc(value) + "</dd></div>" : "";
+    return (
+      '<div class="sh-res" data-result="' +
+      esc(r.kind) +
+      '" data-result-state="' +
+      esc(r.state) +
+      '"><div class="sh-res-head"><span class="sh-res-title">' +
+      esc(r.title) +
+      "</span>" +
+      (r.stateWords ? '<span class="pstatus res--' + esc(r.state) + '">' + esc(r.stateWords) + "</span>" : "") +
+      '</div><dl class="sh-cap">' +
+      row("why", "Why", r.why) +
+      row("next", "Next step", r.next) +
+      row("who", "Who", r.who) +
+      row("by", "By when", r.by) +
+      "</dl>" +
+      // The team was reminded (lib/aiDesk/callSteps) — and the one way to tell JobFlex about a call made from a phone
+      // of one's own: "Mark done". The reminders stop there.
+      (r.reminded ? '<div class="sh-res-note" data-result-reminded>' + esc(r.reminded) + "</div>" : "") +
+      (r.canMark
+        ? '<div class="sh-res-act"><button class="btn btn-ghost btn--sm" type="button" data-act="step-done"><span data-step-lbl>Mark done</span></button>' +
+          '<span class="sh-res-hint">Already called them? This stops the reminders.</span></div>'
+        : "") +
+      "</div>"
+    );
+  }
+  /** What the AI desk did on the call: its result card, and the visit it booked — a link onto the calendar. */
   function deskHtml(c: Call) {
     if (!c.desk) return "";
     const a = c.desk.appointment;
+    const card = resultHtml(c);
     return (
-      '<div class="sh-sec" data-sheet-desk><div class="kpi-lbl">The AI desk</div><div class="sh-desk">' +
+      '<div class="sh-sec" data-sheet-desk><div class="kpi-lbl">The AI desk' +
+      (card ? " · result" : "") +
+      "</div>" +
+      card +
+      '<div class="sh-desk">' +
       (c.desk.word === "failed"
-        ? "<div>The desk couldn't take this call" +
-          (c.desk.error ? ": " + esc(c.desk.error) : "") +
-          " — the caller was asked to leave a message.</div>"
+        ? card
+          ? ""
+          : "<div>The desk couldn't take this call" +
+            (c.desk.error ? ": " + esc(c.desk.error) : "") +
+            " — the caller was asked to leave a message.</div>"
         : "<div>The desk " +
-          esc(c.desk.label) +
-          " and was on the line " +
+          (card ? "" : esc(c.desk.label) + " and ") +
+          "was on the line " +
           fmtDur(c.desk.seconds) +
           ".</div>") +
       (a
@@ -451,9 +501,86 @@ export function initPhoneContent(
           esc(encodeURIComponent(a.id)) +
           '" data-desk-visit><svg class="ic"><use href="#i-ext"/></svg>Open the visit · ' +
           esc(a.when) +
+          (a.with ? " · with " + esc(a.with) : "") +
           "</a>"
         : "") +
-      "</div></div>"
+      "</div>" +
+      testHtml(c) +
+      "</div>"
+    );
+  }
+  /** TEST CALLS (2026-11-26, lib/aiDesk/callsReport): the mark, why, and the one button that flips it. A test call is
+   *  left out of Reports and tagged here; nothing else about it changes. */
+  function testHtml(c: Call) {
+    const t = c.desk?.test;
+    if (!t) return "";
+    const words = callTestWords(t);
+    return (
+      '<div class="sh-test" data-call-test="' +
+      (t.on ? "1" : "0") +
+      '">' +
+      (words ? '<span class="sh-res-hint" data-call-test-words>' + esc(words) + "</span>" : "") +
+      '<button class="btn btn-ghost btn--sm" type="button" data-act="test-toggle"><span data-test-lbl>' +
+      (t.on ? "Not a test call" : "Mark as a test call") +
+      "</span></button></div>"
+    );
+  }
+  /** THE QUALITY CHECK (2026-11-26, lib/aiDesk/callQuality): the checks that apply to this call, a row each — a
+   *  tick when passed, a cross and what to do when missed. Worked out as the call ended. */
+  function qualityHtml(c: Call) {
+    const q = c.desk?.quality;
+    if (!q || !q.total) return "";
+    return (
+      '<div class="sh-sec" data-sheet-quality data-quality-missed="' +
+      (q.total - q.passed) +
+      '"><div class="kpi-lbl">Quality check · ' +
+      esc(qualityWords(q)) +
+      '</div><dl class="sh-cap">' +
+      q.checks
+        .map(
+          (k) =>
+            '<div class="sh-cap-row sh-q-row" data-quality="' +
+            esc(k.key) +
+            '" data-ok="' +
+            (k.ok ? "1" : "0") +
+            '"><dt>' +
+            (k.ok ? "Passed" : "Missed") +
+            "</dt><dd><b>" +
+            esc(k.label) +
+            "</b>" +
+            (k.words ? '<span class="sh-q-words">' + esc(k.words) + "</span>" : "") +
+            "</dd>" +
+            (k.ok
+              ? '<svg class="sh-cap-tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>'
+              : '<svg class="sh-q-cross" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>') +
+            "</div>",
+        )
+        .join("") +
+      "</dl></div>"
+    );
+  }
+  /** What the desk took down on the call, a row each with its tick (2026-11-21) — the job, who, where, how soon,
+   *  the visit — so the call reads as a filled-in lead, not one summary line and a transcript to dig through. */
+  function capturedHtml(c: Call) {
+    const rows = c.captured ?? [];
+    if (!rows.length) return "";
+    return (
+      '<div class="sh-sec" data-sheet-captured><div class="kpi-lbl">Details captured · ' +
+      rows.length +
+      '</div><dl class="sh-cap">' +
+      rows
+        .map(
+          (r) =>
+            '<div class="sh-cap-row" data-captured="' +
+            esc(r.key) +
+            '"><dt>' +
+            esc(r.label) +
+            "</dt><dd>" +
+            esc(r.value) +
+            '</dd><svg class="sh-cap-tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></div>',
+        )
+        .join("") +
+      "</dl></div>"
     );
   }
   function transcriptHtml(c: Call) {
@@ -495,7 +622,7 @@ export function initPhoneContent(
     const sheet = $("#sheet");
     const bg = $("#sheetBg");
     if (!title || !body || !sheet || !bg) return;
-    title.textContent = "Call from " + c.from;
+    title.textContent = c.dir === "OUTBOUND" ? "Call to " + (c.name || c.to) : "Call from " + (c.name || c.from);
     body.innerHTML =
       '<div class="sh-badges" id="shBadges">' +
       badgesHtml(c) +
@@ -510,6 +637,8 @@ export function initPhoneContent(
           "</span></div></div>"
         : "") +
       deskHtml(c) +
+      qualityHtml(c) +
+      capturedHtml(c) +
       '<div class="sh-sec"><div class="kpi-lbl">Call summary</div>' +
       (c.summary
         ? '<div class="sh-summary">' + esc(c.summary) + "</div>"
@@ -594,6 +723,73 @@ export function initPhoneContent(
     }
   }
 
+  /** "Mark done" on the result card: the team's step is done. Only the desk's section is redrawn — the tag turns to
+   *  "Done — marked by …", the button goes — and the row keeps its place. */
+  let stepSaving = false;
+  async function submitStepDone() {
+    if (stepSaving) return;
+    const c = byId(ph.selected);
+    const r = c?.desk?.result;
+    if (!c || !c.desk || !r || !r.canMark) return;
+    setCallError(null);
+    stepSaving = true;
+    const btn = $<HTMLButtonElement>('[data-act="step-done"]');
+    const lbl = btn?.querySelector<HTMLElement>("[data-step-lbl]");
+    if (btn) btn.disabled = true;
+    if (lbl) lbl.textContent = "Saving…";
+    try {
+      const res = await markCallStepDone(c.id);
+      c.desk.result = { ...r, state: "done", stateWords: res.words, canMark: false };
+      if (ph.selected === c.id) {
+        const sec = $("[data-sheet-desk]");
+        if (sec) sec.outerHTML = deskHtml(c);
+      }
+    } catch (err) {
+      if (btn) btn.disabled = false;
+      if (lbl) lbl.textContent = "Mark done";
+      setCallError(actionError(err));
+    } finally {
+      stepSaving = false;
+    }
+  }
+
+  /** "Mark as a test call" / "Not a test call": the desk's section, the sheet's badges and the row's tag follow once
+   *  the write resolves. */
+  let testSaving = false;
+  async function submitTestToggle() {
+    if (testSaving) return;
+    const c = byId(ph.selected);
+    const t = c?.desk?.test;
+    if (!c || !c.desk || !t) return;
+    setCallError(null);
+    testSaving = true;
+    const btn = $<HTMLButtonElement>('[data-act="test-toggle"]');
+    if (btn) btn.disabled = true;
+    try {
+      c.desk.test = await markCallTest(c.id, !t.on);
+      if (ph.selected === c.id) {
+        const sec = $("[data-sheet-desk]");
+        if (sec) sec.outerHTML = deskHtml(c);
+        const badges = $("#shBadges");
+        if (badges) badges.innerHTML = badgesHtml(c);
+      }
+      const cell = $('tr[data-call="' + CSS.escape(c.id) + '"] [data-cell="dir"]');
+      const flag = cell?.querySelector("[data-test-flag]");
+      if (c.desk.test.on && cell && !flag) {
+        const el = document.createElement("span");
+        el.className = "pstatus test-flag";
+        el.setAttribute("data-test-flag", "");
+        el.textContent = "test";
+        cell.appendChild(el);
+      } else if (!c.desk.test.on && flag) flag.remove();
+    } catch (err) {
+      if (btn) btn.disabled = false;
+      setCallError(actionError(err));
+    } finally {
+      testSaving = false;
+    }
+  }
+
   // ================= CLIPBOARD =================
   // The donor's Copy button only relabelled itself. This one writes, and only
   // claims success when the write resolved.
@@ -666,6 +862,12 @@ export function initPhoneContent(
     if (act && act.dataset.act === "make-lead") {
       void submitMakeLead();
     }
+    if (act && act.dataset.act === "step-done") {
+      void submitStepDone();
+    }
+    if (act && act.dataset.act === "test-toggle") {
+      void submitTestToggle();
+    }
   });
 
   // Escape closes the transcript panel — it is a modal overlay with a scrim,
@@ -677,6 +879,14 @@ export function initPhoneContent(
 
   // ================= INITIALIZATION =================
   renderPhone();
+  // A reminder's link opens its call (`?call=<id>`, lib/aiDesk/callSteps): the card with the number, the lead and
+  // "Mark done". An id that is not in the log (an older call) opens nothing.
+  try {
+    const wanted = new URLSearchParams(window.location.search).get("call");
+    if (wanted && byId(wanted)) openCall(wanted);
+  } catch {
+    /* no address to read: the log as it is */
+  }
 
   // The matchMedia polyfill, mobile nav drawer and FLUID SCALE belong to the
   // persistent chrome and live in

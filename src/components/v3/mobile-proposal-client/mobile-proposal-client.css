@@ -430,6 +430,28 @@ body:has(.jf-mobile-proposal-client)::before { content: none; }
 }
 .jf-mobile-proposal-client .mpc-fact--total b { color: var(--blueprint); }
 
+/* Updated (2026-11-28) — what the last send changed, while it waits for the client's answer. */
+.jf-mobile-proposal-client .mpc-upd {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: var(--border-thin);
+  border-color: var(--blueprint);
+  border-radius: var(--radius);
+  background: var(--sheet);
+  box-shadow: inset 4px 0 0 var(--blueprint);
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+.jf-mobile-proposal-client .mpc-upd b { font-size: 14px; font-weight: 800; color: var(--ink); }
+.jf-mobile-proposal-client .mpc-upd--discount { border-color: var(--success); background: var(--success-soft); box-shadow: inset 4px 0 0 var(--success); }
+.jf-mobile-proposal-client .mpc-upd--discount b { color: var(--success); }
+.jf-mobile-proposal-client .mpc-upd-fig { font-family: var(--font-mono); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); overflow-wrap: anywhere; }
+.jf-mobile-proposal-client .mpc-tot-r--off b { color: var(--success); }
+
 /* ── SETTLED PLATE ────────────────────────────────────────────────────────
    Replaces the action bar entirely once the proposal is accepted, paid or
    declined — there is nothing left to tap, so the bar earns none of the
@@ -728,7 +750,7 @@ body:has(.jf-mobile-proposal-client)::before { content: none; }
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.jf-mobile-proposal-client .mpc-foot i {
+.jf-mobile-proposal-client .mpc-foot .jf-mark {
   flex: 0 0 auto;
   width: 20px;
   height: 20px;

@@ -22,18 +22,27 @@
 // front. Versions 1 and 2 still read: their layers are the first ten and
 // twenty of these, in order.
 
-import type { DeckFrame } from "./frame";
+import { framePoint, zoneOnFrame, type DeckFrame } from "./frame";
 import type { DeckSurface } from "./surface";
-import type { RoofMember, RoofPlane } from "./roof";
+import { FLASH_LEG_IN, type RoofMember, type RoofPlane } from "./roof";
+import { POST_ACTUAL_IN, ftIn } from "./codeTables";
+import { deckGrips } from "./byHand";
+import { BOW_SIDES, BOW_SIDE_WORDS, bowApex, bowOf, bowRadiusWords } from "./curve";
 import { ROOFING_LABEL, hasDeck, shapeOutline, sizeWords, structureWords, type DeckDesign, spaRectIn } from "./design";
 import { outsideRunOn, ringEdges } from "./ringEdges";
 import type { DeckStructure } from "./structure";
 import { BETWEEN_LEVELS_STAIR_ID, structureLevels } from "./structure";
 import type { StairMember } from "./stairs";
 import type { RailMember } from "./rails";
-import { railWords } from "./rails";
+import { BASE_PLATE_IN, BASE_PLATE_THICK_IN, railMountCallout, railPostWords, railWords } from "./rails";
 import { electricalWords } from "./electrical";
-import { HOUSE_MATERIALS, HOUSE_ROOFS, houseHandles, houseScene, type HouseMaterial, type HouseRoof } from "./house";
+import { SKIRT_BOARD_IN, SKIRT_BORDER_IN, SKIRT_CLEAR_IN, SKIRT_GAP_IN, SKIRT_THICK_IN } from "./skirt";
+import { BENCH_BACK_IN, BENCH_SEAT_IN, BUILT_IN_LABEL, SCREEN_GAP_IN, type BuiltInMember } from "./builtins";
+import { accessoryPose } from "./accessories";
+import { finishProduct, type PartFinish } from "./finish";
+import { HOUSE_MATERIALS, HOUSE_ROOFS, OPENING_LABEL, deckPast, houseHandles, houseScene, openingPanels, settleSceneOpenings, type DrawnOpening, type HouseMaterial, type HouseRoof } from "./house";
+import { houseDrawn } from "./wallOpenings";
+import { railColorOf, speciesWords } from "./catalog";
 
 export const DECK_SCENE_VERSION = 3;
 
@@ -126,20 +135,40 @@ export const SCENE_MAX_GLOWS = 120;
 
 /** A handle: dragging it along `axis` (scene feet) changes `kind` from `value` by the distance dragged. */
 export interface SceneHandle {
-  kind: "width" | "depth" | "height" | "eave" | "stair" | "stair-width" | "lower-depth" | "roof-width" | "roof-depth" | "pitch" | "jog" | "house-left" | "house-right";
+  kind: "width" | "width-left" | "wrap" | "depth" | "bow" | "height" | "eave" | "stair" | "stair-width" | "lower-depth" | "roof-width" | "roof-depth" | "pitch" | "jog" | "house-left" | "house-right" | "post" | "beam" | "roof-post" | "builtin" | "opening";
   id: string;
   x: number;
   y: number;
   z: number;
-  axis: "x" | "y" | "z";
+  /** "xy": dragged across the deck, both ways (2026-11-14: an accessory) — `value` along the house, `value2` out from it. "xz" (2026-11-15: a window or a door): along the wall and up it — `value` its middle along the house, `value2` its sill, ft. */
+  axis: "x" | "y" | "z" | "xy" | "xz";
   /** The design's number the handle moves: feet for sizes, inches for heights. */
   value: number;
+  /** An "xy" handle's second number: out from the house, inches. */
+  value2?: number;
   /** Feet of drag per unit of value (12 for an inches value). */
   perUnit: number;
   /** The handle's own travel per unit of value where a change grows both ways about a centre (0.5 for a stair's
    *  width); the drag is divided by it so the knob stays under the pointer. 1 when absent. */
   follow?: number;
   label: string;
+  /**
+   * BY HAND (2026-11-13; lib/deck/byHand): a post or a beam is taken hold of by the part itself — this is its box
+   * (x0, y0, z0, x1, y1, z1, feet), and it has no knob. Its value is inches along its line.
+   */
+  grab?: [number, number, number, number, number, number];
+  /** How a builder reads that value: `sign × (value − origin)` inches `from` ("from the deck's left end"). */
+  shown?: { origin: number; sign: 1 | -1; from: string };
+  /** A WINDOW OR A DOOR IN THE HAND (2026-11-15; lib/deck/wallOpenings): what it is, its size (ft) and how many panels it shows. */
+  open?: { kind: "window" | "door" | "slider" | "garage"; w: number; h: number; panels: number };
+  /**
+   * AN ACCESSORY IN THE HAND (2026-11-15): its footprint's four corners on the plan in order round it [x0, y0, … x3,
+   * y3], ft (0→1 its length, 0→3 its depth) — and its turn, degrees (its length runs that way; its front a quarter turn
+   * to the left of it; none on a privacy screen, which does not turn). The 3D outlines it, takes hold of it by it and
+   * turns it about its middle.
+   */
+  foot?: number[];
+  turn?: number;
 }
 
 /** One kind of part: what it is, how it is cut, what fastens it. The 3D shows this when a part is touched. */
@@ -181,7 +210,7 @@ export interface DeckScene {
   /** Footings: [x, y, pad diameter, pad thickness, pier diameter, depth below the house-line ground, top above it], ft. */
   footings: number[][];
   /** Boards laid on the diagonal or cut to a shaped front: each a flat ring [x0, y0, x1, y1, …] at the walking surface (version 3: `z` per ring in `diagonal.zs`). */
-  diagonal: { thickFt: number; boards: number[][]; zs?: number[] } | null;
+  diagonal: { thickFt: number; boards: number[][]; zs?: number[]; /** The rings that are a border in a second colour (2026-11-10). */ border?: number[] } | null;
   /** Flat polygons in space: [layer, x, y, z, x, y, z, …], ft — the roof's faces, the ceiling, the soffit, a slab, glass, screens, walls. */
   polys: number[][];
   /** Per poly, its legend entry (−1 for none). Same length as `polys`, or empty. */
@@ -189,25 +218,56 @@ export interface DeckScene {
   /** The outline as a flat ring, ft (the deck's, or the roof's posts when there is no deck). */
   outline: number[];
   /** The house, where the deck touches one: blocks [x0, y0, x1, y1], its height, and a door on the main wall [centre x, width, height]. */
-  house: { blocks: number[][]; heightFt: number; door: number[] | null; storeys?: 1 | 2; roof?: HouseRoof; windows?: number[][]; siding?: string; roofColour?: string; doors?: number[][]; material?: HouseMaterial; roofs?: number[][] } | null;
+  house: { blocks: number[][]; heightFt: number; door: number[] | null; storeys?: 1 | 2; roof?: HouseRoof; windows?: number[][]; siding?: string; roofColour?: string; doors?: number[][]; material?: HouseMaterial; roofs?: number[][]; /** The house stands this far above where its photo showed it: its foot is foundation to there (2026-11-21, lib/deck/houseRaise). */ raisedFt?: number } | null;
   /** The ground's fall across the deck, ft: out from the house over its depth, left to right over its width (null = flat). */
   ground: { outDropFt: number; acrossDropFt: number } | null;
   /** Fixtures that glow in the night view: [x, y, z, colour as 0xRRGGBB, sample (1 = the client's own fixture)], ft. */
   glows: number[][];
   /** Handles the 3D's edit mode drags (M3): what each one changes, where it sits (ft), along which axis, and the value it starts from. */
   handles: SceneHandle[];
-  colors: { frame: string; decking: string; fascia: string; roofing: string; rail: string };
+  /** `decking2`: the second tone of a streaked board (2026-11-09) — the 3D lays the boards in both. `railInfill`: the
+   *  rail's infill where it is not the frame's colour — stainless cable, black metal balusters, a wire mesh. `border`
+   *  (and `border2`): a picture-frame border in a second colour. `railCap`: a deck board on a kit rail, in the deck's colour. */
+  colors: { frame: string; decking: string; fascia: string; roofing: string; rail: string; decking2?: string; railInfill?: string; border?: string; border2?: string; railCap?: string; roofFrame?: string };
   /** What the client reads under the picture. */
   facts: string;
+  /**
+   * BOARDS OF THEIR OWN (2026-11-14; lib/deck/finish): a stair's treads and risers, a built-in's boards in a line and
+   * colour of their own — each paint its colour (and a streaked board's second tone) and the boxes and cut rings that
+   * wear it. Absent = every board is the deck's.
+   */
+  paints?: ScenePaint[];
+}
+/** A board of its own in the 3D: its colour, its second tone, which boxes (`boxes`) and cut rings (`rings`, of `diagonal`) it is, and whose (a stair's or a built-in's id). */
+export interface ScenePaint {
+  hex: string;
+  hex2?: string;
+  boxes: number[];
+  rings: number[];
+  of: string;
 }
 
 const r3 = (inches: number) => Math.round((inches / 12) * 1000) / 1000;
+
+/** A saved handle's box and reading (SceneHandle.grab, .shown), where they are whole. */
+function handleGrab(o: Record<string, unknown>): Pick<SceneHandle, "grab" | "shown"> {
+  const g = o.grab;
+  if (!Array.isArray(g) || g.length !== 6 || !g.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 500)) return {};
+  const sh = (o.shown && typeof o.shown === "object" ? o.shown : null) as Record<string, unknown> | null;
+  const shown = sh && typeof sh.origin === "number" && Number.isFinite(sh.origin) && (sh.sign === 1 || sh.sign === -1) && typeof sh.from === "string" ? { origin: sh.origin, sign: sh.sign as 1 | -1, from: sh.from.slice(0, 60) } : undefined;
+  const op = (o.open && typeof o.open === "object" ? o.open : null) as Record<string, unknown> | null;
+  const open = op && (op.kind === "window" || op.kind === "door" || op.kind === "slider" || op.kind === "garage") && typeof op.w === "number" && typeof op.h === "number" && typeof op.panels === "number" && [op.w, op.h, op.panels].every((v) => Number.isFinite(v) && (v as number) > 0 && (v as number) < 60) ? { kind: op.kind, w: op.w, h: op.h, panels: Math.round(op.panels) } : undefined;
+  const foot = Array.isArray(o.foot) && o.foot.length === 8 && o.foot.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 500) ? (o.foot as number[]) : undefined;
+  const turn = typeof o.turn === "number" && Number.isFinite(o.turn) && Math.abs(o.turn) <= 720 ? o.turn : undefined;
+  return { grab: g as [number, number, number, number, number, number], ...(shown ? { shown } : {}), ...(open ? { open } : {}), ...(foot ? { foot } : {}), ...(turn !== undefined ? { turn } : {}) };
+}
 const r4 = (rad: number) => Math.round(rad * 10000) / 10000;
 const LEAN: Record<string, number> = { "x:1": 1, "x:-1": 2, "y:1": 3, "y:-1": 4 };
 const deg = (rad: number) => `${Math.round(Math.abs(rad) * (180 / Math.PI) * 10) / 10}°`;
 
-/** Treated lumber's green-brown, or the heartwood's own colour. */
+/** Treated lumber's green-brown, or the heartwood's own colour — OC Lumber's standard black (2026-11-12). */
 function frameColor(speciesId: string, group: string): string {
+  if (speciesId === "oc-lumber") return "#2b2b2a";
   if (speciesId === "redwood") return "#a4573e";
   if (speciesId === "western-cedar") return "#b5764a";
   return group === "SP" ? "#a59863" : "#9d8c62";
@@ -234,22 +294,13 @@ export function roofingColor(roofing: DeckDesign["roof"]["roofing"]): string {
 }
 
 /** The rail's colour by system. */
-export function railColor(type: DeckDesign["rail"]["type"], deckColor: string, frame: string): string {
-  switch (type) {
-    case "aluminum":
-    case "cable":
-      return "#2b2e33";
-    case "glass":
-      return "#30343a";
-    case "vinyl":
-      return "#f2f0ea";
-    case "composite":
-      return deckColor;
-    case "cedar":
-      return "#b5764a";
-    default:
-      return frame;
-  }
+export function railColor(type: DeckDesign["rail"]["type"], deckColor: string, frame: string, colorId: string | null = null): string {
+  // A kit system in the colour picked, or its usual one (lib/deck/catalog RAIL_COLORS). A composite rail is white,
+  // black or brown — never the deck board's colour: no maker sells one (2026-11-09).
+  const stock = railColorOf(type, colorId);
+  if (stock) return stock.hex;
+  void deckColor;
+  return type === "cedar" ? "#b5764a" : frame;
 }
 
 /** A convex ring clipped to a rectangle (Sutherland–Hodgman). */
@@ -291,14 +342,16 @@ function diagonalBoards(frame: DeckFrame, surface: DeckSurface, offX: number, of
   const step = pitch * Math.SQRT2;
   const band = w * Math.SQRT2;
   const far = width + depth;
-  const inset = surface.border * pitch;
-  const halves: Array<{ x0: number; x1: number; dir: 1 | -1 }> = surface.pattern === "herringbone" ? [{ x0: inset, x1: width / 2, dir: 1 }, { x0: width / 2, x1: width - inset, dir: -1 }] : [{ x0: inset, x1: width - inset, dir: 1 }];
+  // Cut to the field inside the border (2026-11-13: the surface's own rectangles — the border's bands left out on every
+  // open edge of any outline; it was a rectangle's three sides, whatever stood there, and ran under a back border).
+  const halves: Array<{ x0: number; x1: number; dir: 1 | -1 }> = surface.pattern === "herringbone" ? [{ x0: 0, x1: width / 2, dir: 1 }, { x0: width / 2, x1: width, dir: -1 }] : [{ x0: 0, x1: width, dir: 1 }];
   for (const h of halves) {
     for (let c = -depth - width; c < width + depth && out.length < SCENE_MAX_DIAGONALS; c += step) {
       // A board is the strip between two lines x − dir·y = c.
       const strip: Array<[number, number]> = h.dir === 1 ? [[c - far, -far], [c + band - far, -far], [c + band + far, far], [c + far, far]] : [[c + far, -far], [c + band + far, -far], [c + band - far, far], [c - far, far]];
-      for (const z of zones) {
-        const ring = clipToRect(strip, Math.max(z.x0, h.x0), z.y0, Math.min(z.x1, h.x1), z.y1 - inset);
+      for (const z of surface.field) {
+        if (Math.min(z.x1, h.x1) - Math.max(z.x0, h.x0) < 0.01) continue;
+        const ring = clipToRect(strip, Math.max(z.x0, h.x0), z.y0, Math.min(z.x1, h.x1), z.y1);
         if (ring.length >= 3 && ringArea(ring) > 2) out.push(ring.flatMap((p) => [r3(p[0] + offX), r3(p[1] + offY)]));
       }
     }
@@ -307,7 +360,7 @@ function diagonalBoards(frame: DeckFrame, surface: DeckSurface, offX: number, of
 }
 
 /** Which layer a roof member is drawn in. */
-const ROOF_MEMBER_LAYER: Record<RoofMember["role"], SceneLayer> = {
+export const ROOF_MEMBER_LAYER: Record<RoofMember["role"], SceneLayer> = {
   "roof-post": "roof-post",
   header: "header",
   "roof-ledger": "header",
@@ -337,7 +390,29 @@ const ROOF_MEMBER_LAYER: Record<RoofMember["role"], SceneLayer> = {
 };
 const ROOF_PLANE_LAYER: Record<RoofPlane["kind"], SceneLayer> = { sheathing: "sheathing", roofing: "roofing", ceiling: "ceiling", soffit: "trim", slab: "slab", wall: "wall", screen: "screen", louver: "roofing", fixture: "light" };
 const STAIR_LAYER: Record<StairMember["role"], SceneLayer> = { stringer: "stair", tread: "stair", riser: "stair", kicker: "stair", "stair-post": "stair", "stair-beam": "stair", "landing-frame": "stair", "landing-tread": "stair", "box-frame": "stair", "box-tread": "stair", "stair-rail": "rail", "stair-rail-post": "rail", "stair-baluster": "rail", pad: "slab" };
-const RAIL_LAYER: Record<RailMember["role"], SceneLayer> = { "rail-post": "rail", "rail-top": "rail", "rail-bottom": "rail", "rail-cap": "rail", baluster: "rail", cable: "rail", "rail-panel": "glass" };
+/** The members of a stair and of a built-in that are BOARDS — what a board of its own changes (lib/deck/finish); the frames stay treated lumber. */
+const STAIR_BOARDS: ReadonlySet<StairMember["role"]> = new Set<StairMember["role"]>(["tread", "riser", "landing-tread", "box-tread"]);
+const BUILT_IN_BOARDS: ReadonlySet<BuiltInMember["role"]> = new Set<BuiltInMember["role"]>(["bench seat", "bench back", "bench cap", "bench apron", "planter board", "planter cap", "screen board", "screen cap"]);
+/** Built-ins: boards as the deck's, aprons as its fascia, legs and cleats as its frame, a planter's soil dark. */
+const BUILT_IN_LAYER: Record<BuiltInMember["role"], SceneLayer> = { "bench seat": "decking", "bench back": "decking", "bench cap": "decking", "bench apron": "fascia", "bench leg": "post", "bench back post": "post", "bench cleat": "joist", "planter board": "decking", "planter cap": "fascia", "planter soil": "spa", "screen post": "post", "screen board": "decking", "screen cap": "fascia", "kitchen board": "decking", "kitchen top": "slab", "kitchen grill": "hardware", "fire base": "slab", "fire top": "slab", "fire burner": "spa" };
+const RAIL_LAYER: Record<RailMember["role"], SceneLayer> = { "rail-post": "rail", "rail-top": "rail", "rail-bottom": "rail", "rail-cap": "rail", baluster: "rail", cable: "rail", "rail-panel": "glass", mesh: "rail" };
+/** The rail parts a scene's `railInfill` colour is for: the infill, not the frame. */
+export const RAIL_INFILL_ROLE = /^(?:lower level )?(?:baluster|stair baluster|cable|mesh)$/;
+/** A rail's cap (a kit rail's deck-board drink rail is drawn in the scene's `railCap` colour), and a border board. */
+export const RAIL_CAP_ROLE = /^(?:lower level )?rail cap$/;
+export const BORDER_BOARD_ROLE = /^(?:lower level )?(?:border|breaker) board$/;
+/**
+ * A picture-frame border in the deck's OWN colour (2026-11-13 — a deck builder: "turning the border on changes nothing
+ * in the 3D"): the same boards, laid along the edges, were drawn in the same colour with seams under a pixel wide —
+ * nothing to see. It is drawn a shade deeper, the way a drafter tones a border, and the legend says so.
+ */
+export const BORDER_SAME_COLOUR_SHADE = 0.82;
+/** A hex colour's channels scaled (k < 1 darker): the border's shade. Plain sRGB — it is a drafting tone, not a paint match. */
+const shadeHex = (hex: string, k: number): string => {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!m) return hex;
+  return `#${[1, 2, 3].map((i) => Math.max(0, Math.min(255, Math.round(parseInt(m[i], 16) * k))).toString(16).padStart(2, "0")).join("")}`;
+};
 
 /** The scene the whole structure stands up. */
 export function deckScene(s: DeckStructure): DeckScene {
@@ -402,6 +477,23 @@ export function deckScene(s: DeckStructure): DeckScene {
   let heightIn = 0;
   const shapedBoards: number[][] = [];
   const shapedZs: number[] = [];
+  // Boards of their own (lib/deck/finish): one paint per stair or built-in that has them.
+  const paints: ScenePaint[] = [];
+  const deckBoard = s.surface?.product ?? s.frame?.decking ?? null;
+  const paintOf = (of: string, f: PartFinish | undefined): ScenePaint | null => {
+    if (!f || !deckBoard) return null;
+    const p = finishProduct(deckBoard, f);
+    const paint: ScenePaint = { hex: p.color, ...(p.color2 ? { hex2: p.color2 } : {}), boxes: [], rings: [], of };
+    paints.push(paint);
+    return paint;
+  };
+  /** A box laid, and — when it is a board of its own — told to its paint. */
+  const boxIn = (paint: ScenePaint | null, ...args: Parameters<typeof box>) => {
+    const at = boxes.length;
+    box(...args);
+    if (paint && boxes.length > at) paint.boxes.push(at);
+  };
+  const borderRings: number[] = [];
 
   /* ── The deck, level by level ──────────────────────────────────────── */
   for (const level of levels) {
@@ -412,12 +504,16 @@ export function deckScene(s: DeckStructure): DeckScene {
     const zones = f.zones.map((z) => z.zone);
     width = Math.max(width, Math.max(...zones.map((z) => z.x1)) + ox);
     depth = Math.max(depth, Math.max(...zones.map((z) => z.y1)) + oy);
+    // JOISTS ALONG THE HOUSE (2026-12-03; DeckFrame.turned): a joist's and a beam's own lines are in the frame's axes.
+    // `onPlan` puts a place on those lines where it stands; `hw` draws a piece of hardware there, turned with the frame.
+    const onPlan = (x: number, y: number) => { const q = framePoint(f, x, y); return { x: q.x + ox, y: q.y + oy }; };
+    const hw = (x: number, y: number, z: number, sx: number, sy: number, sz: number, tag: number) => { const q = onPlan(x, y); box("hardware", q.x, q.y, z, f.turned ? sy : sx, f.turned ? sx : sy, sz, tag); };
     if (level.id === "upper") heightIn = f.surfaceIn;
     const lvl = level.id === "lower" ? "lower level " : "";
     const noteFor = (st: typeof f.sticks[number]): string => {
       switch (st.role) {
         case "joist":
-          return `${lvl}${st.nominal} joist, ${f.spacingIn} in. on centre, ${f.species.short.toLowerCase()}. Square-cut both ends; ${f.beamStyle === "flush" ? "hung in a hanger at each beam" : f.design.placement === "attached" ? "a hanger at the ledger, a hurricane tie at each beam" : "a hurricane tie at each beam"}.`;
+          return `${lvl}${st.nominal} joist, ${f.spacingIn} in. on centre, ${speciesWords(f.species)}. Square-cut both ends; ${f.beamStyle === "flush" ? "hung in a hanger at each beam" : f.ledgers.length ? "a hanger at the ledger, a hurricane tie at each beam" : "a hurricane tie at each beam"}.`;
         case "rim":
           return st.curved ? `${lvl}Curved rim: three plies of ½-in. treated plywood bent to the arc, glued and screwed to every joist end.` : `${lvl}${st.nominal} rim across the joist ends${st.yaw ? ", mitred at the clipped corner (22.5° each face)" : ""}: three structural screws into each joist.`;
         case "ledger":
@@ -429,7 +525,7 @@ export function deckScene(s: DeckStructure): DeckScene {
         case "blocking":
           return `${lvl}${st.nominal} blocking between the joists, square-cut to the bay, toe-nailed.`;
         case "brace":
-          return `${lvl}2x4 knee brace cut at 45° both ends, a ½-in. lag at each end.`;
+          return `${lvl}${st.nominal} knee brace cut at 45° both ends, a ½-in. lag at each end.`;
         default:
           return st.role;
       }
@@ -461,32 +557,87 @@ export function deckScene(s: DeckStructure): DeckScene {
     const joistDepth = f.joistTopIn - f.joistBottomIn;
     const hangerTag = hwTag("joist hanger", `LUS-type ${f.joistSize}`, `Galvanized face-mount hanger, ${joistDepth > 9 ? "ten" : "eight"} 10d nails into the ledger or beam, 10d×1½ into the joist. Hangers at least 60% of the joist's depth (AWC DCA 6).`);
     const tieTag = hwTag("hurricane tie", "H2.5A", "Galvanized tie, joist to beam, five 8d nails each leg — keeps the joists from lifting or rolling (IRC R507.6.2).");
+    // A hanger as the real thing (owner, 2026-11-06: "hangers, bolts … better quality"): a seat under the joist, a flange
+    // up each side of it, and the plate nailed to the ledger or beam behind — four thin boxes, not one block. `back` is
+    // which way the ledger or beam lies from the hanger's centre.
+    // Every face a hair off the joist's own faces (0.03 in.), never in their plane — two faces in one plane flicker.
+    // An outside joist's outer flange would sit where the fascia is; the fascia hides it, so it is not drawn.
+    const hanger = (x: number, y: number, back: 1 | -1, flanges: { left: boolean; right: boolean }) => {
+      const h = joistDepth * 0.75;
+      hw(x, y, f.joistBottomIn - 0.09, 1.9, 1.8, 0.12, hangerTag);
+      if (flanges.left) hw(x - 0.85, y, f.joistBottomIn + h / 2, 0.14, 1.8, h, hangerTag);
+      if (flanges.right) hw(x + 0.85, y, f.joistBottomIn + h / 2, 0.14, 1.8, h, hangerTag);
+      hw(x, y - back * 0.85, f.joistBottomIn + h / 2, 3.6, 0.12, h, hangerTag);
+    };
     for (const j of f.joists) {
       if (j.sister) continue;
       const zf = f.zones.find((z) => z.zone.id === j.zoneId);
       if (!zf) continue;
-      if (zf.back === "ledger") box("hardware", j.x + ox, zf.zone.y0 + oy + 1.5 + 0.9, f.joistBottomIn + joistDepth * 0.5, 2.4, 1.8, joistDepth * 0.75, hangerTag);
+      // (The joist's own line against its rectangle in the same axes; `hw` puts the hanger on the plan.)
+      const zr = zoneOnFrame(f, zf.zone);
+      const flanges = { left: j.x - 0.76 > zr.x0 + 0.05, right: j.x + 0.76 < zr.x1 - 0.05 };
+      if (zf.back === "ledger") hanger(j.x, zr.y0 + 1.5 + 0.9, 1, flanges);
       for (const by of zf.beamYs) {
         const b = f.beams.find((bb) => Math.abs(bb.lineY - by) < 0.6 && bb.zoneIds.includes(j.zoneId));
         if (!b) continue;
+        // (A flush beam a corner cut stopped short holds no joist past its end — 2026-11-21: those hang on the flush
+        // beam along the cut, below, and their hangers stood in the air past the corner.)
+        if (b.style === "flush" && (j.x < b.x0 - 0.5 || j.x > b.x1 + 0.5)) continue;
         if (b.style === "flush") {
-          box("hardware", j.x + ox, b.y + oy - b.spec.thickIn / 2 - 0.9, f.joistBottomIn + joistDepth * 0.5, 2.4, 1.8, joistDepth * 0.75, hangerTag);
-          if (b.role === "middle") box("hardware", j.x + ox, b.y + oy + b.spec.thickIn / 2 + 0.9, f.joistBottomIn + joistDepth * 0.5, 2.4, 1.8, joistDepth * 0.75, hangerTag);
-        } else box("hardware", j.x + ox + 1.2, b.y + oy, f.joistBottomIn - 0.1, 1.2, 2.5, 3, tieTag);
+          hanger(j.x, b.y - b.spec.thickIn / 2 - 0.9, -1, flanges);
+          if (b.role === "middle") hanger(j.x, b.y + b.spec.thickIn / 2 + 0.9, 1, flanges);
+        }
       }
     }
+    // A LOW DECK'S CORNER CUT (2026-11-21): each joist over it hangs on the flush beam along the cut in a 45° skewed
+    // hanger — the frame's own list (lib/deck/frame skewAt), so the 3D shows what the material list counts. The seat
+    // and the flanges as any hanger's; the plate turned to lie on the beam's face.
+    // (ANY WAY THE JOISTS RUN, AT EITHER END OF THEM — 2026-12-07. `into`: from the joist's cut end into its length —
+    // toward the house on every frame but a turned one, where the joists run along the house and the place is the
+    // plan's own; `back`: the cut is at the joist's near end. A 45° plate reads the same turned with the plan.)
+    for (const k of f.skewAt ?? []) {
+      const h = joistDepth * 0.75;
+      const into = k.back ? 1 : -1;
+      // (`along` the joist from its cut end, `across` it: the plan's y and x, or — a turned frame — its x and y.)
+      const seat = (across: number, z: number, sAcross: number, sAlong: number, sz: number) => {
+        if (f.turned) box("hardware", k.x + into * 0.9 + ox, k.y + oy + across, z, sAlong, sAcross, sz, hangerTag);
+        else box("hardware", k.x + ox + across, k.y + into * 0.9 + oy, z, sAcross, sAlong, sz, hangerTag);
+      };
+      seat(0, f.joistBottomIn - 0.09, 1.9, 1.8, 0.12);
+      seat(-0.85, f.joistBottomIn + h / 2, 0.14, 1.8, h);
+      seat(0.85, f.joistBottomIn + h / 2, 0.14, 1.8, h);
+      const turn = (k.dir === 1) === !k.back ? Math.PI / 4 : -Math.PI / 4;
+      if (f.turned) box("hardware", k.x + ox + into * 0.1, k.y + oy, f.joistBottomIn + h / 2, 3.6, 0.12, h, hangerTag, 0, turn);
+      else box("hardware", k.x + ox, k.y + oy + into * 0.1, f.joistBottomIn + h / 2, 3.6, 0.12, h, hangerTag, 0, turn);
+    }
+    // The ties where a joist sits on a dropped beam — the frame's own list (lib/deck/frame tieAt), so the 3D shows the
+    // ties the material list counts: none past a beam cut back at a corner, one on each joist over an angled beam.
+    // (Beside its joist: along the house from it, or — the joists along the house — out from the house.)
+    for (const t of f.tieAt ?? []) box("hardware", t.x + ox + (f.turned ? 0 : 1.2), t.y + oy + (f.turned ? 1.2 : 0), f.joistBottomIn - 0.1, f.turned ? 2.5 : 1.2, f.turned ? 1.2 : 2.5, 3, tieTag);
     if (f.joists.length && f.beams.length) {
       const j0 = f.joists[Math.floor(f.joists.length / 2)];
       const zf = f.zones.find((z) => z.zone.id === j0.zoneId);
-      if (zf && zf.back === "ledger") callout(j0.x + ox, zf.zone.y0 + oy + 3, f.joistBottomIn + joistDepth / 2, "connection", "Joist hanger at the ledger", `Each ${f.joistSize} joist sits in a galvanized face-mount hanger nailed to the ledger: ${joistDepth > 9 ? "ten" : "eight"} 10d nails into the ledger, 10d×1½ into the joist.`);
+      const atLedger = onPlan(j0.x, (zf ? zoneOnFrame(f, zf.zone).y0 : 0) + 3);
+      if (zf && zf.back === "ledger") callout(atLedger.x, atLedger.y, f.joistBottomIn + joistDepth / 2, "connection", "Joist hanger at the ledger", `Each ${f.joistSize} joist sits in a galvanized face-mount hanger nailed to the ledger: ${joistDepth > 9 ? "ten" : "eight"} 10d nails into the ledger, 10d×1½ into the joist.`);
       const b = f.beams[f.beams.length - 1];
-      callout(j0.x + ox, b.y + oy, f.joistBottomIn, "connection", b.style === "flush" ? "Joists hung on the flush beam" : "Joists over the beam", b.style === "flush" ? `The joists hang on the ${b.spec.size} beam in hangers; the beam is the deck's rim.` : `The joists bear on the ${b.spec.size} beam and run ${Math.round((zf?.frontCantIn ?? 0) / 12 * 10) / 10} ft past it; an H2.5A tie at every joist, blocking over the beam.`);
+      const overBeam = onPlan(j0.x, b.y);
+      callout(overBeam.x, overBeam.y, f.joistBottomIn, "connection", b.style === "flush" ? "Joists hung on the flush beam" : "Joists over the beam", b.style === "flush" ? `The joists hang on the ${b.spec.size} beam in hangers; the beam is the deck's rim.` : `The joists bear on the ${b.spec.size} beam and run ${Math.round((zf?.frontCantIn ?? 0) / 12 * 10) / 10} ft past it; an H2.5A tie at every joist, blocking over the beam.`);
     }
     const baseTag = hwTag("post base", `ABU-type ${f.design.framing.post}`, "Galvanized stand-off base on a ½-in. anchor bolt set in the footing; it holds the post 1 in. off the concrete so its end stays dry.");
     const capTag = hwTag("post cap", `BC/PC-type ${f.design.framing.post}`, "Galvanized cap, post to beam, nailed both ways; a three-ply beam needs the wide cap (AWC DCA 6).");
+    const boltTag = hwTag("anchor bolt", "½-in.", "½-in. anchor bolt set in the wet concrete, nut and washer over the base plate.");
     for (const p of f.posts) {
       const bottom = p.footing.groundIn + p.footing.topIn;
-      box("hardware", p.x + ox, p.y + oy, bottom + 0.6, 7, 7, 1.2, baseTag);
+      // The base as the real thing: the plate on the concrete, a strap up two faces of the post, the anchor's nut beside
+      // it — each a hair off the faces around it, never in their plane (two faces in one plane flicker).
+      box("hardware", p.x + ox, p.y + oy, bottom + 0.22, 7, 7, 0.4, baseTag);
+      // The straps stop short of the beam: a ground-hugging deck's post is only inches tall.
+      const strapH = Math.min(6, p.heightIn - 1);
+      if (strapH >= 1.5) {
+        box("hardware", p.x + ox - 2.95, p.y + oy, bottom + 0.2 + strapH / 2, 0.14, 6.2, strapH, baseTag);
+        box("hardware", p.x + ox + 2.95, p.y + oy, bottom + 0.2 + strapH / 2, 0.14, 6.2, strapH, baseTag);
+      }
+      box("hardware", p.x + ox, p.y + oy - 3.1, bottom + 0.99, 0.9, 0.9, 1.1, boltTag);
       if (!p.roof && p.heightIn >= 1) box("hardware", p.x + ox, p.y + oy, bottom + p.heightIn - 0.5, 6.5, 6.5, 2.2, capTag);
     }
     if (f.posts.length) {
@@ -502,12 +653,15 @@ export function deckScene(s: DeckStructure): DeckScene {
     // The boards on top.
     const boardZ = f.surfaceIn - surface.product.thickIn / 2;
     const boardTag = tagFor(`${lvl}deck board`, surface.product.nominal, 0, `${surface.product.label}, ${surface.product.gapIn}-in. gaps, ${surface.fastening === "hidden" ? "hidden clips in the grooves" : "two coated screws at every joist"}${surface.pattern !== "straight" ? `, laid ${surface.pattern === "diagonal" ? "on the diagonal" : "in a herringbone"}` : ""}.`);
-    const borderTag = tagFor(`${lvl}border board`, surface.product.nominal, 0, "Picture-frame border: mitred 45° at the corners, two screws or plugs at every joist.");
-    for (const p of surface.pieces) box("decking", p.cx + ox, p.cy + oy, boardZ, p.sx, p.sy, surface.product.thickIn, p.border ? borderTag : boardTag, 0, p.yaw ?? 0, 0);
-    for (const ring of surface.shaped) {
+    const borderTag = tagFor(`${lvl}border board`, surface.product.nominal, 0, `Picture-frame border${surface.product.border ? ` in ${surface.product.border.name}` : ""}, ${surface.border === 2 ? "two boards" : "one board"} wide along every open edge: mitred 45° at the corners, two screws or plugs at every joist, blocking under its inner edge where it runs with the joists.${surface.product.border ? "" : " In the deck's own colour — drawn a shade deeper so the frame reads."}`);
+    const breakerTag = surface.breakers.length ? tagFor(`${lvl}breaker board`, surface.product.nominal, 0, `Breaker board${surface.product.border ? ` in ${surface.product.border.name}` : ""}: laid across the field, out from the house — every row stops against it, so no row has a butt joint. Under it: a joist under each row of board ends and solid blocking between the two every 16 in.; two screws or plugs at every block.${surface.product.border ? "" : " In the deck's own colour — drawn a shade deeper so it reads."}`) : -1;
+    for (const p of surface.pieces) box("decking", p.cx + ox, p.cy + oy, boardZ, p.sx, p.sy, surface.product.thickIn, p.breaker ? breakerTag : p.border ? borderTag : boardTag, 0, p.yaw ?? 0, 0);
+    surface.shaped.forEach((ring, ri) => {
+      // The border's own cut pieces, in a second colour: the 3D is told which rings they are.
+      if (surface.border > 0 && ri >= surface.shapedBorderFrom) borderRings.push(shapedBoards.length);
       shapedBoards.push(ring.map((v, i) => r3(v + (i % 2 === 0 ? ox : oy))));
       shapedZs.push(r3(f.surfaceIn));
-    }
+    });
     if (surface.pattern !== "straight") {
       for (const ring of diagonalBoards(f, surface, ox, oy)) {
         shapedBoards.push(ring);
@@ -539,6 +693,113 @@ export function deckScene(s: DeckStructure): DeckScene {
     for (const p of f.posts) footings.push([r3(p.x + ox), r3(p.y + oy), r3(p.footing.padIn), r3(p.footing.padThickIn), r3(p.footing.pierIn), r3(p.footing.depthIn - p.footing.groundIn), r3(p.footing.topIn + p.footing.groundIn)]);
   }
 
+  /* ── Skirting under the deck (2026-11-14; lib/deck/skirt) ───────────── */
+  if (s.skirt) {
+    const sk = s.skirt;
+    const T = SKIRT_THICK_IN;
+    const boardTag = tagFor("skirt board", "deck board", 0, `Skirting: the deck's own boards laid level under the rim, ${SKIRT_GAP_IN}-in. gaps so the frame behind breathes, on a treated 2x4 frame with an upright every 2 ft; a hand clear of the ground. One bay hangs on hinges, to get under the deck.`);
+    const borderTag = tagFor("skirt frame", "1x4", 0, "Skirting: lattice in a 1x4 border, bay by bay (8 ft at most), on a treated 2x4 frame hung under the rim; a hand clear of the ground. One bay hangs on hinges, to get under the deck.");
+    const slatTag = tagFor("skirt lattice", "lattice", 0, "Lattice: it lets the air through, so the frame under the deck stays dry.");
+    // (Drawn a little coarser than the sheet is woven: the look, without thousands of slats on a big deck.)
+    const slatPitch = sk.sqFt > 400 ? 7 : 4.5;
+    const R2 = Math.SQRT2;
+    for (const p of sk.panels) {
+      const len = p.lengthIn;
+      const ux = (p.x1 - p.x0) / len;
+      const uy = (p.y1 - p.y0) / len;
+      const h = p.topIn - p.bottomIn;
+      /** A point of the bay: `a` along it, `d` out from the rim's face. */
+      const at = (a: number, d: number): [number, number] => [p.x0 + ux * a + p.outX * (SKIRT_CLEAR_IN + d), p.y0 + uy * a + p.outY * (SKIRT_CLEAR_IN + d)];
+      const [mx, my] = at(len / 2, T / 2);
+      if (sk.kind === "boards") {
+        // From the rim down, the last board ripped to stop a hand above the ground.
+        const pitch = SKIRT_BOARD_IN + SKIRT_GAP_IN;
+        for (let z = p.topIn; z - p.bottomIn > 1; z -= pitch) {
+          const bh = Math.min(SKIRT_BOARD_IN, z - p.bottomIn);
+          box("fascia", mx, my, z - bh / 2, len, T, bh, boardTag, 0, p.yaw, 0);
+        }
+        continue;
+      }
+      // The border: a rail top and bottom, a stile at each end between them.
+      const B = SKIRT_BORDER_IN;
+      box("fascia", mx, my, p.topIn - B / 2, len, T, B, borderTag, 0, p.yaw, 0);
+      box("fascia", mx, my, p.bottomIn + B / 2, len, T, B, borderTag, 0, p.yaw, 0);
+      if (!(h > 2 * B + 1 && len > 2 * B + 1)) continue;
+      for (const a of [B / 2, len - B / 2]) {
+        const [sx, sy] = at(a, T / 2);
+        box("fascia", sx, sy, (p.topIn + p.bottomIn) / 2, B, T, h - 2 * B, borderTag, 0, p.yaw, 0);
+      }
+      // The slats: two layers crossing at 45°, inside the border's thickness, their ends tucked an inch behind it.
+      const tuck = 1;
+      const w0 = len - 2 * B + 2 * tuck;
+      const h0 = h - 2 * B + 2 * tuck;
+      const step = slatPitch * R2;
+      const count = Math.max(1, Math.floor((w0 + h0) / step));
+      const first = (w0 + h0 - (count - 1) * step) / 2;
+      for (let k = 0; k < count; k++) {
+        const c = first + k * step;
+        for (const rising of [true, false]) {
+          // Rising: s − t = c − h0. Falling: s + t = c. (s along the bay, t up, both inside the tucked opening.)
+          const sA = rising ? Math.max(0, c - h0) : Math.max(0, c - h0);
+          const sB = rising ? Math.min(w0, c) : Math.min(w0, c);
+          if (!(sB - sA > 2)) continue;
+          const tA = rising ? sA - (c - h0) : c - sA;
+          const tB = rising ? sB - (c - h0) : c - sB;
+          const [cx, cy] = at(B - tuck + (sA + sB) / 2, rising ? 0.25 : 0.5);
+          box("fascia", cx, cy, p.bottomIn + B - tuck + (tA + tB) / 2, (sB - sA) * R2, 0.2, 1.5, slatTag, 0, p.yaw, rising ? Math.PI / 4 : -Math.PI / 4);
+        }
+      }
+    }
+  }
+
+  /* ── Built-in benches and planter boxes (2026-11-14; lib/deck/builtins) ── */
+  for (const bi of s.builtIns) {
+    if (!bi.built) continue;
+    const noteFor = (role: BuiltInMember["role"]): string => {
+      switch (role) {
+        case "bench seat":
+          return `Built-in bench: three deck boards for the seat, ${BENCH_SEAT_IN} in. above the deck, two screws into every cleat.`;
+        case "bench apron":
+          return "Fascia apron under the seat's edge, mitred at the corners.";
+        case "bench leg":
+          return "4x4 leg, treated: screwed down through the deck boards into solid blocking between the joists.";
+        case "bench cleat":
+          return "2x4 cleat across the legs, laid flat: the seat boards are screwed to it.";
+        case "bench back post":
+          return `4x4 back post, treated, ${BENCH_BACK_IN} in. above the deck: carried down beside a joist and through-bolted, or on a rated post base over blocking. A bench's back is not a guard.`;
+        case "bench back":
+          return "Deck board across the back posts' faces.";
+        case "bench cap":
+          return "Cap board on the back posts, screwed down into each.";
+        case "planter board":
+          return "Planter box: deck boards on a treated 2x4 frame, on feet that keep it off the deck's boards so water runs out under it.";
+        case "planter cap":
+          return "Cap board round the planter's rim.";
+        case "screen post":
+          return `Privacy screen post, treated ${bi.postSize}: one piece from under the deck to the cap — run down beside a joist or the rim and through-bolted twice, with solid blocking behind it. It holds the wind, not just the boards: about ${bi.windLb} lb on each post in a strong wind.`;
+        case "screen board":
+          return `Privacy screen: the deck's boards across the posts' inner faces, ${SCREEN_GAP_IN} in. apart, two screws at every post.`;
+        case "screen cap":
+          return "Cap board on the screen's posts.";
+        case "kitchen board":
+          return "Outdoor kitchen island: the deck's boards round a treated 2x4 frame. The island is framed in wood, so a built-in grill sits in its maker's insulated jacket.";
+        case "kitchen top":
+          return "The island's top — stone or concrete, by others. Its weight is in the checks, and the joists under the island are doubled for it.";
+        case "kitchen grill":
+          return "A built-in grill (by others), shown so what stands near it can be measured: keep the maker's clearance to anything that burns. Gas and power by licensed trades.";
+        case "fire base":
+        case "fire top":
+          return "A gas fire table (by others), shown where it will stand: a listed gas appliance on the pad or heat shield the decking's maker accepts. Never a wood fire on a deck.";
+        case "fire burner":
+          return "The burner: nothing that burns within 36 in. of it, and 8 ft clear above it where there is a roof.";
+        default:
+          return "Planting soil in a liner with drain holes. Wet soil is heavy: see the checks for what this box weighs.";
+      }
+    };
+    const paint = paintOf(bi.design.id, bi.design.finish);
+    for (const m of bi.members) boxIn(BUILT_IN_BOARDS.has(m.role) ? paint : null, BUILT_IN_LAYER[m.role], m.cx, m.cy, m.cz, m.sx, m.sy, m.sz, tagFor(m.role, m.nominal, m.lengthIn, noteFor(m.role)), 0, m.yaw, 0);
+  }
+
   /* ── The stairs ───────────────────────────────────────────────────── */
   for (const st of s.stairs) {
     const slopeDeg = st.risers ? deg(Math.atan2(st.riserIn, st.runIn)) : "";
@@ -567,7 +828,8 @@ export function deckScene(s: DeckStructure): DeckScene {
         case "stair-rail":
           return `2x4 stair rail at ${slopeDeg}, 36 in. above the nosings, on brackets to the posts.`;
         case "stair-rail-post":
-          return "4x4 stair rail post bolted to the stringer, two ½-in. carriage bolts.";
+          // As the stair's rail is mounted (2026-11-13): on the treads, or on the stringer.
+          return st.rail.mount === "top" ? (s.rails.postKind === "wood" ? "4x4 stair rail post, top-mounted: on the tread in a rated post base, its screws into solid blocking between the stringers." : `${s.rails.label} stair rail post, top-mounted: its base plate on the tread, four structural screws into solid blocking between the stringers.`) : s.rails.postKind === "metal" ? `${s.rails.label} stair rail post, side-mounted: on the maker's bracket on the stringer's face, through-bolted.` : "4x4 stair rail post bolted to the stringer, two ½-in. carriage bolts.";
         case "stair-baluster":
           return "2x2 baluster, cut plumb top and bottom to the rail's slope, 5 in. on centre.";
         case "pad":
@@ -576,7 +838,15 @@ export function deckScene(s: DeckStructure): DeckScene {
           return m.role;
       }
     };
-    for (const m of st.members) box(STAIR_LAYER[m.role], m.cx, m.cy, m.cz, m.sx, m.sy, m.sz, tagFor(m.role.replace(/-/g, " "), m.nominal, m.lengthIn, noteFor(m)), 0, m.yaw, m.tilt);
+    const stairPaint = paintOf(st.design.id, st.design.finish);
+    for (const m of st.members) boxIn(STAIR_BOARDS.has(m.role) ? stairPaint : null, STAIR_LAYER[m.role], m.cx, m.cy, m.cz, m.sx, m.sy, m.sz, tagFor(m.role.replace(/-/g, " "), m.nominal, m.lengthIn, noteFor(m)), 0, m.yaw, m.tilt);
+    // Steps that follow the deck's outline (2026-11-14): their tread boards, each a flat ring at its own height, mitred
+    // where two edges meet — drawn as the deck's cut boards are.
+    for (const t of st.treadRings ?? []) {
+      if (stairPaint) stairPaint.rings.push(shapedBoards.length);
+      shapedBoards.push(t.ring.map((v) => r3(v)));
+      shapedZs.push(r3(t.z));
+    }
     for (const ft of st.footings) footings.push([r3(ft.x), r3(ft.y), r3(ft.padIn), r3(ft.padThickIn), r3(ft.pierIn), r3(ft.depthIn - ft.groundIn), r3(ft.topIn + ft.groundIn)]);
     const top = st.members.find((m) => m.role === "stringer");
     if (top && st.kind === "flight") {
@@ -585,7 +855,12 @@ export function deckScene(s: DeckStructure): DeckScene {
         const dx = Math.cos(m.yaw) * (m.sx / 2) * Math.cos(m.tilt);
         const dy = Math.sin(m.yaw) * (m.sx / 2) * Math.cos(m.tilt);
         const dz = Math.sin(m.tilt) * (m.sx / 2);
-        box("hardware", m.cx - dx, m.cy - dy, m.cz - dz + 2, 2, 2.5, 6, connTag);
+        // On the rim's outer face, round the stringer's head (2026-11-14: the head stood inside the rim, and the
+        // connector with it): its back a quarter inch into the rim (never in the head's own cut face), a shade
+        // narrower across the stringer than the rail post beside it, so no face of the one lies in a face of the other.
+        const out = 1;
+        const alongX = Math.abs(Math.cos(m.yaw)) > Math.abs(Math.sin(m.yaw));
+        box("hardware", m.cx - dx + Math.cos(m.yaw) * out, m.cy - dy + Math.sin(m.yaw) * out, m.cz - dz + 2, alongX ? 2.5 : 1.75, alongX ? 1.75 : 2.5, 6, connTag);
       }
       callout(top.cx - Math.cos(top.yaw) * (top.sx / 2) * Math.cos(top.tilt), top.cy - Math.sin(top.yaw) * (top.sx / 2) * Math.cos(top.tilt), top.cz - Math.sin(top.tilt) * (top.sx / 2) + 2, "connection", "Stair stringers at the rim", `${st.stringers.count} 2x12 stringers on galvanized stringer connectors at the rim (never on screws alone), cut ${st.risers} × ${st.riserIn.toFixed(2)} in. rise over ${st.runIn} in. run — ${slopeDeg}; a treated kicker at the foot, ${st.pad ? "bolted to the pad" : "on the landing"}.`);
     }
@@ -597,15 +872,17 @@ export function deckScene(s: DeckStructure): DeckScene {
     const noteFor = (m: RailMember): string => {
       switch (m.role) {
         case "rail-post":
-          return rails.system === "wood" ? `4x4 rail post, notched over the rim and bolted through it with two ½-in. carriage bolts and a pair of tension ties into the joist; ${rails.heightIn} in. above the boards.` : `${rails.label} post on its base plate, four structural screws through the deck boards into the rim or a blocked joist.`;
+          return railPostWords(rails, m.mount ?? rails.mount);
         case "rail-top":
           return rails.system === "wood" ? "2x4 top rail on edge between the posts, on rail brackets or toe-screwed." : `${rails.label} top rail in its brackets.`;
         case "rail-bottom":
           return "Bottom rail 3½ in. above the boards (a 4-in. gap at most).";
         case "rail-cap":
-          return "Flat 2x6 drink cap over the posts and the top rail, mitred at the corners.";
+          return rails.drinkLf ? "A deck board laid flat over the top rail and the post tops as a drink rail, on the rail maker's adapter or screwed up through the rail, mitred at the corners." : "Flat 2x6 drink cap over the posts and the top rail, mitred at the corners.";
         case "baluster":
-          return rails.system === "wood" ? "2x2 baluster, 5 in. on centre (a 4-in. gap), two screws each end." : "Picket in the rail's own slots.";
+          return rails.baluster === "metal" && rails.type !== "aluminum" ? "Round black aluminum baluster, ¾ in., about 4½ in. on centre (a gap under 4 in.), in connectors screwed to the rails." : rails.system === "wood" ? "2x2 baluster, 5 in. on centre (a 4-in. gap), two screws each end." : "Picket in the rail's own slots.";
+        case "mesh":
+          return "Welded wire mesh panel, 4 x 4 in. openings, its edges in a groove of the top and bottom rails: one panel a bay.";
         case "cable":
           return "Stainless cable, 3 in. on centre, tensioned at the end posts so a 4-in. sphere cannot pass.";
         default:
@@ -614,10 +891,21 @@ export function deckScene(s: DeckStructure): DeckScene {
     };
     for (const m of rails.members) box(RAIL_LAYER[m.role], m.cx, m.cy, m.cz, m.sx, m.sy, m.sz, tagFor(m.role.replace(/-/g, " "), m.nominal, m.lengthIn, noteFor(m)), 0, m.yaw, m.tilt);
     for (const p of rails.panelsOut) poly(p.kind === "glass" ? "glass" : "wall", p.ring, tagFor(p.kind === "glass" ? "glass panel" : "rail panel", p.kind === "glass" ? "tempered glass" : "panel", 0, p.kind === "glass" ? "Tempered glass panel in the rail's channels." : "Solid panel in the rail's frame."));
+    // WHAT HOLDS EACH POST, DRAWN (2026-11-13): a top-mounted post's base plate on the boards; a side-mounted wood post's
+    // tension ties at its foot, a side-mounted metal post's bracket on the rim's face. Each as its own section says.
     const tieTag = tagFor("rail post tie", "DTT1Z pair", 0, "Two tension ties at the base of each rail post, ½-in. through-bolts into the joist and blocking: the 200-lb rail load goes into the frame, not just the rim.");
-    for (const m of rails.members.filter((mm) => mm.role === "rail-post")) box("hardware", m.cx, m.cy, m.cz - m.sz / 2 + 4, 3, 3, 6, tieTag);
+    const plateTag = tagFor("rail post base", rails.postKind === "wood" ? "post base" : "base plate", 0, rails.postKind === "wood" ? "A rated guard-post base under the 4x4, its screws through the boards into solid blocking between the joists." : "The post's base plate on the deck boards: four structural screws through the boards into solid blocking between the joists.");
+    const bracketTag = tagFor("rail post bracket", "fascia bracket", 0, "The maker's fascia-mount bracket: through-bolted to the rim, with blocking behind the rim so the 200-lb rail load goes into the frame.");
+    for (const m of rails.members.filter((mm) => mm.role === "rail-post")) {
+      const foot = m.cz - m.sz / 2;
+      const mount = m.mount ?? rails.mount;
+      // The plate lies on the boards, under the post's foot.
+      if (mount === "top") box("hardware", m.cx, m.cy, foot - BASE_PLATE_THICK_IN / 2, BASE_PLATE_IN, BASE_PLATE_IN, BASE_PLATE_THICK_IN, plateTag);
+      else if (rails.postKind === "metal") box("hardware", m.cx, m.cy, foot + 4.5, 4.5, 4.5, 7, bracketTag);
+      else box("hardware", m.cx, m.cy, foot + 4, 3, 3, 6, tieTag);
+    }
     const firstPost = rails.members.find((m) => m.role === "rail-post");
-    if (firstPost) callout(firstPost.cx, firstPost.cy, firstPost.cz - firstPost.sz / 2 + 6, "connection", "Rail post to the frame", rails.system === "wood" ? "Each 4x4 post is bolted through the rim with two ½-in. carriage bolts and a pair of tension ties into the joist and blocking, so a 200-lb push on the rail goes into the frame." : `Each ${rails.label.toLowerCase()} post sits on its base plate, screwed through the boards into the rim or a blocked joist with the maker's structural screws.`);
+    if (firstPost) callout(firstPost.cx, firstPost.cy, firstPost.cz - firstPost.sz / 2 + 6, "connection", "Rail post to the frame", railMountCallout(rails, firstPost.mount ?? rails.mount));
   }
 
   /* ── The roof ─────────────────────────────────────────────────────── */
@@ -648,13 +936,13 @@ export function deckScene(s: DeckStructure): DeckScene {
               ? "2x4 web of a manufactured truss, plated at both ends by the truss maker."
               : `${m.nominal} of a manufactured truss, designed and stamped by the truss maker for this roof's loads (IRC R802.10); a hurricane tie at each bearing.`;
         case "header":
-          return m.nominal.startsWith("LVL") ? `Engineered LVL header post to post: the sawn tables did not reach, so a ${m.nominal.replace("LVL1.75x", "1¾ × ")}-in. ply beam is sized by the usual LVL figures; on post caps, plies bolted.` : `${m.nominal} header (beam) on the posts, in post caps${roof.ring.length > 4 ? `, mitred ${Math.round(180 / roof.ring.length)}° where two meet at a corner post` : ", square-cut"}; the rafters bear on it.`;
+          return m.nominal.startsWith("LVL") ? `Engineered LVL header post to post: the sawn tables did not reach, so a ${m.nominal.replace("LVL1.75x", "1¾ × ")}-in. ply beam is sized by the usual LVL figures; on post caps, plies bolted.` : `${m.nominal} header (beam) on the posts, in post caps${roof.ring.length > 4 ? `, mitred ${Math.round(180 / roof.ring.length)}° where two meet at a corner post` : ", square-cut"}${roof.headers.find((h) => h.id === m.of)?.idle ? "" : roof.headers.find((h) => h.id === m.of)?.cross ? "; it carries a king post under the ridge" : "; the rafters bear on it"}.`;
         case "roof-ledger":
           return `${m.nominal} roof ledger on the house, two structural screws every 16 in. into the studs or the rim; the rafters hang on it in hangers; step flashing over.`;
         case "roof-post":
           return `${m.nominal} roof post, ${roof.floor === "deck" ? "from its own footing up through the deck" : roof.floor === "slab" ? "on a base anchored to the slab" : "on its footing"}, capped for the header.`;
         case "roof-brace":
-          return "4x4 knee brace, 45° cuts both ends, a ½-in. lag each end — holds the roof square.";
+          return `${m.nominal} knee brace, 45° cuts both ends, a ½-in. lag each end — holds the roof square.`;
         case "purlin":
           return "2x4 purlin across the rafters at 24 in., the metal panels screwed to it.";
         case "slat":
@@ -724,7 +1012,21 @@ export function deckScene(s: DeckStructure): DeckScene {
       }
       box(ROOF_MEMBER_LAYER[m.role], m.cx, m.cy, m.cz, m.sx - slim, m.sy - less - slim, m.sz, tag, 0, m.yaw, m.tilt, m.mA ?? 0, m.mB ?? 0);
     }
-    for (const p of roof.planes) poly(ROOF_PLANE_LAYER[p.kind], p.ring, tagFor(p.kind, p.kind === "roofing" ? ROOFING_LABEL[r.roofing] : p.kind === "sheathing" ? "½-in. sheathing" : p.kind === "ceiling" ? "ceiling boards" : p.kind === "soffit" ? "vented soffit" : p.kind === "slab" ? "4-in. concrete" : p.kind === "screen" ? "screen" : p.kind === "louver" ? "louver blade" : "wall panel", 0, p.kind === "roofing" ? `${ROOFING_LABEL[r.roofing]} over synthetic underlayment, drip edge at the eaves and rakes.` : p.kind === "sheathing" ? "½-in. sheathing, H-clips between the rafters, 8d nails at 6 in. edges / 12 in. field." : p.kind === "ceiling" ? "Ceiling boards nailed to the undersides of the rafters." : p.kind === "soffit" ? "Vented soffit panels in J-channel under the eaves." : p.kind === "slab" ? "4-in. slab on a gravel base with wire mesh." : p.kind === "screen" ? "Fiberglass screen in a spline-framed panel." : p.kind === "louver" ? "Aluminum louver blade on a pivot bar; the set turns together." : p.kind === "wall" ? "Framed panel between the posts." : p.kind));
+    const existingSlab = roof.floor === "existing";
+    for (const p of roof.planes) poly(ROOF_PLANE_LAYER[p.kind], p.ring, tagFor(p.kind, p.kind === "roofing" ? ROOFING_LABEL[r.roofing] : p.kind === "sheathing" ? "½-in. sheathing" : p.kind === "ceiling" ? "ceiling boards" : p.kind === "soffit" ? "vented soffit" : p.kind === "slab" ? (existingSlab ? "existing concrete" : "4-in. concrete") : p.kind === "screen" ? "screen" : p.kind === "louver" ? "louver blade" : "wall panel", 0, p.kind === "roofing" ? `${ROOFING_LABEL[r.roofing]} over synthetic underlayment, drip edge at the eaves and rakes.` : p.kind === "sheathing" ? "½-in. sheathing, H-clips between the rafters, 8d nails at 6 in. edges / 12 in. field." : p.kind === "ceiling" ? "Ceiling boards nailed to the undersides of the rafters." : p.kind === "soffit" ? "Vented soffit panels in J-channel under the eaves." : p.kind === "slab" ? (existingSlab ? "The slab or patio already there: the posts sit on bases anchored into it. No concrete in the price." : "4-in. slab on a gravel base with wire mesh.") : p.kind === "screen" ? "Fiberglass screen in a spline-framed panel." : p.kind === "louver" ? "Aluminum louver blade on a pivot bar; the set turns together." : p.kind === "wall" ? "Framed panel between the posts." : p.kind));
+    // THE SLAB'S JOINTS (2026-11-06): saw-cut control joints about every 10 ft each way, so a slab cracks along a line
+    // and not across the middle. Thin dark boxes on the slab's layer; the 3D paints them as grooves.
+    for (const p of roof.planes) {
+      if (p.kind !== "slab" || p.ring.length !== 12) continue;
+      const [x0, y0, z, , , , x1, y1] = p.ring;
+      const w = x1 - x0;
+      const d = y1 - y0;
+      const jt = tagFor("control joint", "saw cut", 0, existingSlab ? "A joint in the existing slab." : "Saw-cut control joint, a quarter of the slab's thickness deep, cut the day after the pour so the slab cracks along it and not across the middle.");
+      const nx = Math.max(0, Math.ceil(w / 120) - 1);
+      const ny = Math.max(0, Math.ceil(d / 120) - 1);
+      for (let i = 1; i <= nx; i++) box("slab", x0 + (w * i) / (nx + 1), (y0 + y1) / 2, z + 0.03, 0.3, d, 0.1, jt);
+      for (let i = 1; i <= ny; i++) box("slab", (x0 + x1) / 2, y0 + (d * i) / (ny + 1), z + 0.03, w, 0.3, 0.1, jt);
+    }
     // Hardware: hurricane ties at every rafter over the header, caps on the posts, hangers at the ridge beam, step flashing on the house.
     const hTie = tagFor("hurricane tie", "H2.5A", 0, "Galvanized tie, rafter to header, five 8d nails each leg — against wind uplift (IRC R802.11).");
     for (const m of roof.members.filter((mm) => mm.role === "rafter" || mm.role === "jack")) {
@@ -740,17 +1042,87 @@ export function deckScene(s: DeckStructure): DeckScene {
     }
     const rcap = tagFor("post cap", `${r.post} cap`, 0, "Galvanized post cap, header to post, nailed both ways.");
     for (const p of roof.posts) box("hardware", p.x, p.y, p.topIn - 0.6, 6, 6, 2, rcap);
+    // THE FEET (owner, 2026-11-06: "hangers, bolts and other things — better quality"): a galvanized stand-off base under
+    // every post that stands on concrete or its own footing — the plate, a strap up two faces, the anchors' nuts — so the
+    // 3D shows what the price carries. A post through a deck has its base at the deck's footing (drawn with the frame).
+    if (roof.floor !== "deck") {
+      const onSlab = roof.floor === "slab" || roof.floor === "existing";
+      const baseTag = tagFor("post base", `ABU-type ${r.post}`, 0, onSlab ? "Galvanized stand-off base on two ½-in. wedge anchors into the slab; it holds the post 1 in. off the concrete so its end stays dry." : "Galvanized stand-off base on a ½-in. anchor bolt set in the footing; it holds the post 1 in. off the concrete so its end stays dry.");
+      const anchorTag = tagFor(onSlab ? "wedge anchor" : "anchor bolt", "½-in.", 0, onSlab ? "½-in. wedge anchor, 4 in. into the slab, nut and washer over the base plate." : "½-in. anchor bolt set in the wet concrete, nut and washer over the base plate.");
+      for (const p of roof.posts) {
+        const m = roof.members.find((mm) => mm.role === "roof-post" && Math.abs(mm.cx - p.x) < 0.5 && Math.abs(mm.cy - p.y) < 0.5);
+        const pw = m?.sx ?? 5.5;
+        const pd = m?.sy ?? 5.5;
+        const z0 = p.bottomIn;
+        // Each piece a hair off the post's and the slab's faces, never in their plane (two faces in one plane flicker).
+        box("hardware", p.x, p.y, z0 + 0.22, pw + 2, pd + 2, 0.4, baseTag);
+        const strapH = Math.min(6, p.heightIn - 1);
+        if (strapH >= 1.5) {
+          box("hardware", p.x - (pw / 2 + 0.1), p.y, z0 + 0.2 + strapH / 2, 0.14, pd + 0.6, strapH, baseTag);
+          box("hardware", p.x + (pw / 2 + 0.1), p.y, z0 + 0.2 + strapH / 2, 0.14, pd + 0.6, strapH, baseTag);
+        }
+        box("hardware", p.x, p.y - (pd / 2 + 0.6), z0 + 0.99, 0.9, 0.9, 1.1, anchorTag);
+        if (onSlab) box("hardware", p.x, p.y + (pd / 2 + 0.6), z0 + 0.99, 0.9, 0.9, 1.1, anchorTag);
+      }
+      const p0 = roof.posts[0];
+      if (p0) callout(p0.x, p0.y, p0.bottomIn + 3, "connection", onSlab ? "Post on the slab" : "Post on its footing", onSlab ? `${r.post} post in a galvanized stand-off base, two ½-in. wedge anchors into the ${roof.floor === "existing" ? "existing" : "new 4-in."} slab; the base keeps the post's end 1 in. off the concrete.` : `${r.post} post in a galvanized stand-off base on a ½-in. anchor bolt set in its poured footing${p0.footing ? ` (${p0.footing.padIn} in. across, ${p0.footing.depthIn} in. deep)` : ""}.`);
+    }
     if (roof.ledger) {
       const led = roof.members.find((m) => m.role === "roof-ledger");
       if (led) {
-        box("hardware", led.cx, led.cy + 0.8, led.cz + led.sz / 2 + 0.2, led.sx + 6, 2, 0.3, tagFor("step flashing", "metal", 0, "Step and counter flashing where the roof meets the siding: the siding cut back, flashing up the wall 2 in. and out over the roofing."));
         const scr = tagFor("roof ledger screw", "SDWS-type", 0, "Two structural screws every 16 in., into the studs or the rim behind the siding.");
         for (let x = led.x0 + 8; x < led.x1 - 4; x += 16) {
           box("hardware", x, led.cy + 0.9, led.cz + 2.5, 1, 0.8, 1, scr);
           box("hardware", x + 2, led.cy + 0.9, led.cz - 2.5, 1, 0.8, 1, scr);
         }
-        callout(led.cx, led.cy, led.cz, "connection", "Roof ledger on the house", `${roof.ledger.nominal} ledger, ${roof.ledger.fasteners} structural screws (two every 16 in.) into the house framing; the rafters hang on it in hangers; step flashing tucked under the siding above.`);
+        callout(led.cx, led.cy, led.cz, "connection", "Roof ledger on the house", `${roof.ledger.nominal} ledger, ${roof.ledger.fasteners} structural screws (two every 16 in.) into the house framing; the rafters hang on it in hangers; flashed above where the roofing meets the siding.`);
       }
+    }
+    // AT THE HOUSE WALL (owner, 2026-11-07: "if it's a freestanding there is a gap for gutters and if it's attached then
+    // the proper flashing gets there"). On the wall: the flashing where the roofing meets the siding, in aluminum like
+    // the gutters — an L along a level top edge, step flashing up a sloped one, a kickout at its foot turning the water
+    // into the gutter. Standing free beside the house: a note at the gap the back gutter hangs in.
+    if (roof.wallFlashing.length) {
+      const FL = FLASH_LEG_IN;
+      const t = 0.14;
+      const apronTag = tagFor("apron flashing", "L-flashing 4 × 4 in.", 0, "Apron (L) flashing where the roof's top edge meets the house: 4 in. up the wall behind the house wrap, counter-flashed by the siding, and 4 in. over the roofing. Water at the wall is turned down the roof and off to the sides, to the gutters.");
+      const stepTag = tagFor("step flashing", "step flashing 4 × 4 in.", 0, "Step flashing up the sloped edge where the roof meets the house: an L-piece woven in with every course of roofing, 4 in. up the wall under the siding (counter-flashed) and 4 in. over the roofing. The water runs down along the wall to the eave — never behind the siding.");
+      const kickTag = tagFor("kickout flashing", "kickout diverter", 0, "Kickout flashing where the eave meets the wall: it turns the water running down the step flashing off the wall and into the gutter, instead of down the siding (IRC R903.2.1).");
+      for (const w of roof.wallFlashing) {
+        const dx = w.x1 - w.x0;
+        const dy = w.y1 - w.y0;
+        const plan = Math.hypot(dx, dy) || 1;
+        const yaw = Math.atan2(dy, dx);
+        const mx = (w.x0 + w.x1) / 2;
+        const my = (w.y0 + w.y1) / 2;
+        const mz = (w.z0 + w.z1) / 2;
+        if (w.kind === "kickout") {
+          // A fin on the wall from the eave out past it over the gutter, turned a little away from the wall.
+          const k = { x: (dx / plan) * 0.94 + w.ox * 0.34, y: (dy / plan) * 0.94 + w.oy * 0.34 };
+          box("gutter", w.x0 + k.x * 3.5 + w.ox * 0.3, w.y0 + k.y * 3.5 + w.oy * 0.3, w.z0 + 0.5, 7, t, 5, kickTag, 0, Math.atan2(k.y, k.x));
+          continue;
+        }
+        const tilt = Math.atan2(w.z1 - w.z0, plan);
+        // The leg up the wall, in the wall's plane along the line.
+        box("gutter", mx + w.ox * (t / 2 + 0.06), my + w.oy * (t / 2 + 0.06), mz + FL / 2, w.lengthIn + (w.kind === "apron" ? 4 : 0), t, FL, w.kind === "apron" ? apronTag : stepTag, 0, yaw, tilt);
+        if (w.kind === "step") {
+          // The leg over the roofing: level across the slope, so it lies on the shingles all the way up.
+          box("gutter", mx + (w.ox * FL) / 2, my + (w.oy * FL) / 2, mz + 0.12, w.lengthIn, FL, t, stepTag, 0, yaw, tilt);
+        } else {
+          // The apron's leg runs down the roof away from the wall.
+          const fall = Math.atan(roof.slope);
+          box("gutter", mx + (w.ox * FL) / 2, my + (w.oy * FL) / 2, mz - (FL / 2) * Math.tan(fall) + 0.12, FL / Math.cos(fall), w.lengthIn + 4, t, apronTag, 0, Math.atan2(w.oy, w.ox), -fall);
+        }
+      }
+      const steps = roof.wallFlashing.filter((w) => w.kind === "step").length;
+      const kicks = roof.wallFlashing.filter((w) => w.kind === "kickout").length;
+      const w0 = roof.wallFlashing.find((w) => w.kind === "kickout") ?? roof.wallFlashing[0];
+      callout(w0.x0, w0.y0, w0.z0 + 3, "connection", "Roof to the house wall", `Flashed where the roof meets the siding: ${[roof.wallFlashing.some((w) => w.kind === "apron") ? "apron (L) flashing along the top" : "", steps ? `step flashing up ${steps === 1 ? "the slope" : `both slopes`}` : ""].filter(Boolean).join(", ")}, counter-flashed by the siding${kicks ? `, and ${kicks === 1 ? "a kickout" : `${kicks} kickouts`} at the eave turning the water into the gutter` : ""}. Water at the wall runs off to the sides and down to the gutters.`);
+    }
+    if (roof.houseGap) {
+      const g = roof.houseGap;
+      const xs0 = roof.eaveRing.map((p) => p.x);
+      callout((Math.min(...xs0) + Math.max(...xs0)) / 2, g.eaveIn / 2, roof.headerTopIn, "connection", "The gap at the house", g.gutter ? `Free-standing on its own posts, ${ftIn(g.postsIn)} off the house: the back eave stops ${g.eaveIn < 12 ? `${g.eaveIn} in.` : ftIn(g.eaveIn)} from the wall and its gutter hangs in the gap, ${g.clearIn} in. clear of the siding. The back slope's water goes to that gutter and the downspouts — never down the wall.` : `Free-standing on its own posts, ${ftIn(g.postsIn)} off the house: the back eave stops ${g.eaveIn < 12 ? `${g.eaveIn} in.` : ftIn(g.eaveIn)} from the wall. With no gutter its water drips into that gap, beside the foundation — add gutters, or hang the roof on the house.`);
     }
     if (roof.headers[0] && roof.posts[0]) {
       const h = roof.headers[0];
@@ -796,18 +1168,24 @@ export function deckScene(s: DeckStructure): DeckScene {
 
   /* ── The house ────────────────────────────────────────────────────── */
   let house: DeckScene["house"] = null;
+  /** Its windows and doors as drawn, each with its name — a handle each, further down. */
+  let openingsAt: DrawnOpening[] = [];
   const onWall = frame ? design.placement !== "detached" : roof?.attach === "wall";
   if (onWall) {
     // Drawn from the design's house (lib/deck/house): its back wall's parts, the door on the deck's main back edge,
     // windows per storey — the shape of a gazebo on its own floor stands in for a deck's.
     const main = frame ? frame.edges.filter((e) => e.house && e.side === "back" && Math.abs(e.y0) < 0.01).sort((a, b) => b.lengthIn - a.lengthIn)[0] : null;
     const hShape = frame ? design.shape : { kind: "rect" as const, widthFt: Math.max(4, width / 12), depthFt: Math.max(4, depth / 12) };
-    const hs = houseScene(hShape, design.house, { deckHeightFt: heightIn / 12, peakFt: peakIn / 12, mainEdge: main ? { x0: main.x0 / 12, x1: main.x1 / 12 } : null });
+    // (A deck's own house, with a double deck's lower floor: lib/deck/wallOpenings houseDrawn — the same the windows and doors are edited against.)
+    const drawn = frame ? houseDrawn(s) : null;
+    const hs = houseScene(hShape, design.house, drawn?.ctx ?? { deckHeightFt: heightIn / 12, peakFt: peakIn / 12, mainEdge: main ? { x0: main.x0 / 12, x1: main.x1 / 12 } : null });
+    if (drawn) openingsAt = hs.openingsAt ?? [];
     house = { blocks: hs.blocks, heightFt: hs.heightFt, door: hs.door, storeys: hs.storeys, roof: hs.roof, windows: hs.windows, siding: hs.siding, roofColour: hs.roofColour };
     // A house built from its photo (2026-10-23): its doors where they are, what it is clad in.
     if (hs.doors) house.doors = hs.doors;
     if (hs.material) house.material = hs.material;
     if (hs.roofs) house.roofs = hs.roofs;
+    if (hs.raisedFt) house.raisedFt = hs.raisedFt;
   }
 
   // THE HOT TUB SPOT — the tub (by others) standing where the doubled
@@ -845,18 +1223,59 @@ export function deckScene(s: DeckStructure): DeckScene {
   if (el.on) factParts.push(electricalWords(el).split(" · ")[0]);
   const deckColor = s.surface?.product.color ?? "#a58a5c";
   const frameC = frameColor(design.framing.species, frame?.group ?? roof?.group ?? "SP");
-  const colors = { frame: frameC, decking: deckColor, fascia: deckColor, roofing: roofingColor(design.roof.roofing), rail: railColor(design.rail.type, deckColor, frameC) };
+  // Over an OC frame the roof and a wood railing are sawn wood: they keep wood's colour.
+  const woodC = design.framing.species === "oc-lumber" ? frameColor(roof?.species.id ?? "hem-fir", roof?.group ?? "DF") : frameC;
+  const deckColor2 = s.surface?.product.color2;
+  const borderLook = s.surface?.border || s.surface?.breakers.length ? s.surface.product.border : undefined;
+  const colors: DeckScene["colors"] = { frame: frameC, decking: deckColor, fascia: deckColor, roofing: roofingColor(design.roof.roofing), rail: railColor(design.rail.type, deckColor, woodC, design.rail.color), ...(woodC !== frameC ? { roofFrame: woodC } : {}), ...(deckColor2 ? { decking2: deckColor2 } : {}), ...(rails.on && rails.infillColor ? { railInfill: rails.infillColor } : {}), ...(borderLook ? { border: borderLook.color, ...(borderLook.color2 ? { border2: borderLook.color2 } : {}) } : s.surface?.border || s.surface?.breakers.length ? { border: shadeHex(deckColor, BORDER_SAME_COLOUR_SHADE), ...(deckColor2 ? { border2: shadeHex(deckColor2, BORDER_SAME_COLOUR_SHADE) } : {}) } : {}), ...(rails.on && rails.drinkLf ? { railCap: deckColor } : {}) };
   const slope = design.site.slope;
   const ground = slope.outDropIn || slope.acrossDropIn ? { outDropFt: r3(slope.outDropIn), acrossDropFt: r3(slope.acrossDropIn) } : null;
   // The handles (edit mode): the deck's width, depth and height at its front-right corner, the roof's eave, each stair along its edge, the lower level's depth.
   const handles: SceneHandle[] = [];
   if (frame) {
-    const Wd = Math.max(...frame.zones.map((z) => z.zone.x1));
-    const Dd = Math.max(...frame.zones.map((z) => z.zone.y1));
+    const planZones = frame.zones.map((z) => z.zone);
+    const Wd = Math.max(...planZones.map((z) => z.x1));
+    const Dd = Math.max(...planZones.map((z) => z.y1));
     handles.push({ kind: "width", id: "width", x: r3(Wd), y: r3(Dd / 2), z: r3(frame.surfaceIn + 1), axis: "x", value: design.shape.widthFt, perUnit: 1, label: "Width along the house" });
+    // THE LEFT END TOO (2026-11-14 — the owner: "there is no toggle on the left side that moves the left side of the
+    // deck"): the same width, taken hold of at the other end. It travels a foot LEFT for every foot wider (`follow`
+    // −1), and the house stays where it is (lib/deck/frontByHand leftEndPatch). Not on a deck in the yard, which has
+    // no house to stay put against — its one Width knob is enough.
+    if (design.placement !== "detached") {
+      const X0 = Math.min(...planZones.map((z) => z.x0));
+      const sideD = Math.max(...planZones.filter((z) => z.x0 <= X0 + 0.5).map((z) => z.y1));
+      handles.push({ kind: "width-left", id: "width-left", x: r3(X0), y: r3(sideD / 2), z: r3(frame.surfaceIn + 1), axis: "x", value: design.shape.widthFt, perUnit: 1, follow: -1, label: "Width — the deck's left end" });
+    }
+    // ROUND THE HOUSE'S CORNER (2026-11-21 — owner: "make me the option to go on the side of the wall, kind of walk
+    // around the house"): where the deck reaches a corner of the house, a knob on its end there — the strip past the
+    // corner, or just beside the corner — that pulls the deck back along the house's side (lib/deck/house wrapRound).
+    // It travels toward the house's back as the wrap grows (`follow` −1).
+    if (design.placement !== "detached" && design.shape.kind !== "L") {
+      const past = deckPast(design.house);
+      for (const side of ["left", "right"] as const) {
+        if ((side === "left" ? design.house.leftFt : design.house.rightFt) > 0.25) continue;
+        const pastFt = side === "left" ? past.leftFt : past.rightFt;
+        const wrapFt = side === "left" ? past.wrapLeftFt : past.wrapRightFt;
+        // (Placed in the frame's inches, as the knobs round it.)
+        const x = pastFt > 0 ? (side === "left" ? (pastFt * 12) / 2 : Wd - (pastFt * 12) / 2) : side === "left" ? -18 : Wd + 18;
+        handles.push({ kind: "wrap", id: side, x: r3(x), y: r3(-wrapFt * 12 + (wrapFt > 0 ? 6 : 0)), z: r3(frame.surfaceIn + 1), axis: "y", value: wrapFt, perUnit: 1, follow: -1, label: `Round the house — back along its ${side} side` });
+      }
+    }
     handles.push({ kind: "depth", id: "depth", x: r3(Wd / 2), y: r3(Dd), z: r3(frame.surfaceIn + 1), axis: "y", value: design.shape.depthFt, perUnit: 1, label: "Depth out from the house" });
+    // THE BOW (2026-11-15 — the owner: "I click on the radius — make me a toggle to move out and move in, to make a
+    // bigger radius or a smaller radius"): a knob on the arc's own middle. Pulled out the side bows more, pushed in
+    // less — a foot of travel a foot of bow (lib/deck/curve bowPatch).
+    // (Every bowed side has its own — 2026-11-15: the left side's and a free deck's back travel away from the deck as
+    // their bow grows, so they follow the hand the other way.)
+    for (const side of BOW_SIDES) {
+      const bow = bowOf(design.shape, side);
+      if (!(bow > 0)) continue;
+      const at = bowApex(design.shape, side);
+      const along = side === "front" || side === "back";
+      handles.push({ kind: "bow", id: side, x: r3(at.x), y: r3(at.y), z: r3(frame.surfaceIn + 1), axis: along ? "y" : "x", value: bow, perUnit: 1, ...(side === "left" || side === "back" ? { follow: -1 } : {}), label: `Bow of ${BOW_SIDE_WORDS[side]} — ${bowRadiusWords(design.shape, side)}` });
+    }
     handles.push({ kind: "height", id: "height", x: r3(Wd), y: r3(Dd), z: r3(frame.surfaceIn), axis: "z", value: design.heightIn, perUnit: 1 / 12, label: "Deck height" });
-    if (s.lower) handles.push({ kind: "lower-depth", id: "lower-depth", x: r3(s.lower.offsetXIn + (design.lower.widthFt * 12) / 2), y: r3(s.lower.offsetYIn + design.lower.depthFt * 12), z: r3(s.lower.frame.surfaceIn + 1), axis: "y", value: design.lower.depthFt, perUnit: 1, label: "Lower level depth" });
+    if (s.lower && s.lower.place === "front") handles.push({ kind: "lower-depth", id: "lower-depth", x: r3(s.lower.offsetXIn + (design.lower.widthFt * 12) / 2), y: r3(s.lower.offsetYIn + design.lower.depthFt * 12), z: r3(s.lower.frame.surfaceIn + 1), axis: "y", value: design.lower.depthFt, perUnit: 1, label: "Lower level depth" });
   }
   if (roof) {
     const corner = roof.posts.find((p) => p.corner) ?? roof.posts[0];
@@ -885,7 +1304,51 @@ export function deckScene(s: DeckStructure): DeckScene {
     const c = st.footprint[2];
     if (st.kind === "flight" && c) handles.push({ kind: "stair-width", id: st.design.id, x: r3((b.x + c.x) / 2), y: r3((b.y + c.y) / 2), z: r3(top - st.riseIn / 2), axis: st.design.side === "front" ? "x" : "y", value: st.design.widthFt, perUnit: 1, follow: 0.5, label: "Stair width" });
   }
-  if (house && frame) for (const h of houseHandles(design.shape, design.house, (frame.surfaceIn + 2) / 12)) handles.push(h);
+  // (A LOCKED wall — 2026-11-14 — has no knobs: nothing dragged by accident moves it. Unlocked, its steps and corners are offered.)
+  if (house && frame && !design.house.locked) for (const h of houseHandles(design.shape, design.house, (frame.surfaceIn + 2) / 12)) handles.push(h);
+  // BY HAND (2026-11-13; lib/deck/byHand): every post and beam that can be moved is a handle of its own, taken hold of
+  // by the part itself and slid along its beam, its side or the joists an inch at a time. Last in the list: they have
+  // no knob, and the knobs' lists run beside the handles' from the start.
+  for (const g of deckGrips(s)) {
+    if (g.fixed) continue;
+    let b: [number, number, number, number, number, number] | null = null;
+    if (g.kind === "post" && frame) {
+      const p = frame.posts.find((q) => q.id === g.part);
+      const [w, dp] = p ? POST_ACTUAL_IN[p.size] ?? [5.5, 5.5] : [0, 0];
+      if (p) b = [p.x - w / 2, p.y - dp / 2, p.footing.groundIn + p.footing.topIn, p.x + w / 2, p.y + dp / 2, p.footing.groundIn + p.footing.topIn + p.heightIn];
+    } else if (g.kind === "beam" && frame) {
+      const m = frame.beams.find((q) => q.id === g.part);
+      if (m) b = [m.x0, m.y - m.spec.thickIn / 2, m.bottomIn, m.x1, m.y + m.spec.thickIn / 2, m.bottomIn + m.spec.depthIn];
+    } else if (g.kind === "roof-post" && roof) {
+      const p = roof.posts.find((q) => q.id === g.part);
+      const [w, dp] = p ? POST_ACTUAL_IN[p.size] ?? [5.5, 5.5] : [0, 0];
+      if (p) b = [p.x - w / 2, p.y - dp / 2, p.bottomIn, p.x + w / 2, p.y + dp / 2, p.topIn];
+    }
+    if (!b) continue;
+    handles.push({ kind: g.kind, id: g.id, x: r3((b[0] + b[3]) / 2), y: r3((b[1] + b[4]) / 2), z: r3((b[2] + b[5]) / 2), axis: g.axis, value: g.at, perUnit: 1 / 12, label: g.label, grab: [r3(b[0]), r3(b[1]), r3(b[2]), r3(b[3]), r3(b[4]), r3(b[5])], shown: { origin: g.origin, sign: g.sign, from: g.from } });
+  }
+  // ACCESSORIES BY HAND (2026-11-14; lib/deck/accessories): each built one is its own handle — taken hold of by the
+  // thing itself and dragged across the deck, both ways at once (its middle, inches).
+  if (s.frame) {
+    for (const b of s.builtIns) {
+      if (!b.built || b.footprint.length !== 4) continue;
+      const xs = b.footprint.map((q) => q.x);
+      const ys = b.footprint.map((q) => q.y);
+      const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+      const z0 = s.frame.surfaceIn;
+      const z1 = z0 + Math.max(4, b.heightIn);
+      const cx = (b.footprint[0].x + b.footprint[2].x) / 2;
+      const cy = (b.footprint[0].y + b.footprint[2].y) / 2;
+      const pose = accessoryPose(b);
+      handles.push({ kind: "builtin", id: b.design.id, x: r3(cx), y: r3(cy), z: r3((z0 + z1) / 2), axis: "xy", value: Math.round(cx * 2) / 2, value2: Math.round(cy * 2) / 2, perUnit: 1 / 12, label: BUILT_IN_LABEL[b.kind], grab: [r3(x0), r3(y0), r3(z0), r3(x1), r3(y1), r3(z1)], foot: b.footprint.flatMap((q) => [r3(q.x), r3(q.y)]), ...(b.kind === "screen" ? {} : { turn: pose?.turnDeg ?? 0 }) });
+    }
+  }
+  // EACH WINDOW AND DOOR IS ITS OWN HANDLE (2026-11-15; lib/deck/wallOpenings): taken hold of in the 3D, moved along
+  // the wall and up it — its middle along the house and its sill, ft. (Last in the list: the knobs come first.)
+  const r3f = (ft: number) => Math.round(ft * 1000) / 1000;
+  for (const o of openingsAt.slice(0, 70)) {
+    handles.push({ kind: "opening", id: o.id, x: o.x, y: o.face, z: r3f(o.sill + o.h / 2), axis: "xz", value: o.x, value2: o.sill, perUnit: 1, label: OPENING_LABEL[o.kind], grab: [r3f(o.x - o.w / 2), r3f(o.face - 0.15), o.sill, r3f(o.x + o.w / 2), r3f(o.face + 0.4), r3f(o.sill + o.h)], open: { kind: o.kind, w: o.w, h: o.h, panels: openingPanels(o) } });
+  }
   return {
     v: DECK_SCENE_VERSION,
     widthFt: r3(Math.max(width, 48)),
@@ -897,7 +1360,7 @@ export function deckScene(s: DeckStructure): DeckScene {
     legend,
     callouts,
     footings: footings.slice(0, SCENE_MAX_FOOTINGS),
-    diagonal: shapedBoards.length ? { thickFt: r3(s.surface?.product.thickIn ?? 1), boards: shapedBoards.slice(0, SCENE_MAX_DIAGONALS), zs: shapedZs.slice(0, SCENE_MAX_DIAGONALS) } : null,
+    diagonal: shapedBoards.length ? { thickFt: r3(s.surface?.product.thickIn ?? 1), boards: shapedBoards.slice(0, SCENE_MAX_DIAGONALS), zs: shapedZs.slice(0, SCENE_MAX_DIAGONALS), ...(borderRings.some((i) => i < SCENE_MAX_DIAGONALS) ? { border: borderRings.filter((i) => i < SCENE_MAX_DIAGONALS) } : {}) } : null,
     polys,
     polyTags,
     outline,
@@ -907,6 +1370,7 @@ export function deckScene(s: DeckStructure): DeckScene {
     handles,
     colors,
     facts: factParts.join(" · "),
+    ...(paints.some((pt) => pt.boxes.length || pt.rings.length) ? { paints: paints.filter((pt) => pt.boxes.length || pt.rings.length).map((pt) => ({ ...pt, rings: pt.rings.filter((i) => i < SCENE_MAX_DIAGONALS) })) } : {}),
   };
 }
 
@@ -979,7 +1443,9 @@ export function parseDeckScene(raw: unknown): DeckScene | null {
       boards.push(n);
     }
     const zs = Array.isArray(d.zs) && d.zs.length === boards.length ? numbers(d.zs, boards.length, -10, 120) ?? undefined : undefined;
-    diagonal = { thickFt: d.thickFt, boards, zs };
+    // The rings that are a border in a second colour: whole numbers inside the list, each once.
+    const border = Array.isArray(d.border) ? [...new Set(d.border.filter((i): i is number => Number.isInteger(i) && (i as number) >= 0 && (i as number) < boards.length))] : [];
+    diagonal = { thickFt: d.thickFt, boards, zs, ...(border.length ? { border } : {}) };
   }
   const polys: number[][] = [];
   if (v !== 1) {
@@ -991,7 +1457,8 @@ export function parseDeckScene(raw: unknown): DeckScene | null {
       polys.push(n);
     }
   }
-  const outline = Array.isArray(r.outline) && r.outline.length >= 6 && r.outline.length <= 40 && r.outline.length % 2 === 0 ? numbers(r.outline, r.outline.length) : null;
+  // (Up to 80 corners — 2026-11-14: a deck in parts, its back stepping with the wall and its front part by part, has more than the 20 a rectangle, an L or a bowed front ever had.)
+  const outline = Array.isArray(r.outline) && r.outline.length >= 6 && r.outline.length <= 160 && r.outline.length % 2 === 0 ? numbers(r.outline, r.outline.length) : null;
   if (!outline) return null;
   let house: DeckScene["house"] = null;
   const h = (r.house && typeof r.house === "object" ? r.house : null) as Record<string, unknown> | null;
@@ -1009,17 +1476,24 @@ export function parseDeckScene(raw: unknown): DeckScene | null {
     // The drawn house's look (2026-10-11): storeys, the roof, the windows — malformed ones are dropped, not fatal.
     if (h.storeys === 1 || h.storeys === 2) house.storeys = h.storeys;
     if ((HOUSE_ROOFS as readonly unknown[]).includes(h.roof)) house.roof = h.roof as HouseRoof;
-    if (Array.isArray(h.windows)) house.windows = h.windows.map((w) => numbers(w, 5)).filter((w): w is number[] => !!w).slice(0, 60);
+    if (Array.isArray(h.windows)) house.windows = h.windows.map((w) => numbers(w, 5) ?? numbers(w, 6)).filter((w): w is number[] => !!w).slice(0, 60);
     if (typeof h.siding === "string" && /^#[0-9a-f]{6}$/i.test(h.siding)) house.siding = h.siding;
     if (typeof h.roofColour === "string" && /^#[0-9a-f]{6}$/i.test(h.roofColour)) house.roofColour = h.roofColour;
     // Built from a photo (2026-10-23): the doors and the cladding — malformed ones dropped.
-    if (Array.isArray(h.doors)) house.doors = h.doors.map((d) => numbers(d, 6)).filter((d): d is number[] => !!d).slice(0, 8);
+    if (Array.isArray(h.doors)) house.doors = h.doors.map((d) => numbers(d, 6) ?? numbers(d, 7)).filter((d): d is number[] => !!d).slice(0, 8);
     if (typeof h.material === "string" && (HOUSE_MATERIALS as readonly string[]).includes(h.material)) house.material = h.material as HouseMaterial;
+    // A scene saved before 2026-11-13 can hold a window inside a door: none on another's spot (lib/deck/house).
+    if (house.windows || house.doors) {
+      const clear = settleSceneOpenings(house.windows, house.doors);
+      if (clear.windows) house.windows = clear.windows;
+      if (clear.doors) house.doors = clear.doors;
+    }
     // The roofs over the body and its bump-outs (2026-10-23): all of them or none (a roof per block, as before).
     if (Array.isArray(h.roofs) && h.roofs.length <= 16) {
-      const roofs = h.roofs.map((x) => numbers(x, 7)).filter((x): x is number[] => !!x && Number.isInteger(x[0]) && x[0] >= 0 && x[0] <= 8);
+      const roofs = h.roofs.map((x) => numbers(x, 7)).filter((x): x is number[] => !!x && Number.isInteger(x[0]) && x[0] >= 0 && x[0] <= 9);
       if (roofs.length && roofs.length === h.roofs.length) house.roofs = roofs;
     }
+    if (typeof h.raisedFt === "number" && Number.isFinite(h.raisedFt) && h.raisedFt > 0 && h.raisedFt <= 12) house.raisedFt = h.raisedFt;
   }
   // Version 3: the legend, the tags, the callouts, the ground, the glows. Anything malformed is dropped, not fatal.
   let legend: SceneLegend[] = [];
@@ -1064,16 +1538,28 @@ export function parseDeckScene(raw: unknown): DeckScene | null {
     }
     const gr = (r.ground && typeof r.ground === "object" ? r.ground : null) as Record<string, unknown> | null;
     if (gr && fin(gr.outDropFt) && fin(gr.acrossDropFt) && inside(gr.outDropFt, -10, 10) && inside(gr.acrossDropFt, -10, 10)) ground = { outDropFt: gr.outDropFt, acrossDropFt: gr.acrossDropFt };
-    if (Array.isArray(r.handles) && r.handles.length <= 40) {
+    if (Array.isArray(r.handles) && r.handles.length <= 240) {
       for (const h of r.handles) {
         const o = (h && typeof h === "object" ? h : null) as Record<string, unknown> | null;
-        if (!o || typeof o.kind !== "string" || typeof o.id !== "string" || !fin(o.x) || !fin(o.y) || !fin(o.z) || !fin(o.value) || !fin(o.perUnit) || (o.axis !== "x" && o.axis !== "y" && o.axis !== "z")) continue;
-        handles.push({ kind: o.kind as SceneHandle["kind"], id: o.id.slice(0, 20), x: o.x, y: o.y, z: o.z, axis: o.axis, value: o.value, perUnit: o.perUnit, ...(fin(o.follow) && o.follow > 0 && o.follow <= 1 ? { follow: o.follow } : {}), label: typeof o.label === "string" ? o.label.slice(0, 60) : "" });
+        if (!o || typeof o.kind !== "string" || typeof o.id !== "string" || !fin(o.x) || !fin(o.y) || !fin(o.z) || !fin(o.value) || !fin(o.perUnit) || (o.axis !== "x" && o.axis !== "y" && o.axis !== "z" && o.axis !== "xy" && o.axis !== "xz")) continue;
+        handles.push({ kind: o.kind as SceneHandle["kind"], id: o.id.slice(0, 20), x: o.x, y: o.y, z: o.z, axis: o.axis, value: o.value, ...(fin(o.value2) ? { value2: o.value2 } : {}), perUnit: o.perUnit, ...(fin(o.follow) && ((o.follow > 0 && o.follow <= 1) || o.follow === -1) ? { follow: o.follow } : {}), label: typeof o.label === "string" ? o.label.slice(0, 60) : "", ...handleGrab(o) });
       }
     }
   }
   const c = (r.colors && typeof r.colors === "object" ? r.colors : {}) as Record<string, unknown>;
   const color = (x: unknown, fallback: string) => (typeof x === "string" && HEX.test(x) ? x : fallback);
+  // Boards of their own: a colour, and whole numbers inside the boxes and the rings — malformed ones dropped.
+  const paints: ScenePaint[] = [];
+  if (Array.isArray(r.paints)) {
+    for (const raw of r.paints.slice(0, 32)) {
+      const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+      if (typeof o.hex !== "string" || !HEX.test(o.hex)) continue;
+      const ints = (x: unknown, n: number) => (Array.isArray(x) ? [...new Set(x.filter((i): i is number => Number.isInteger(i) && (i as number) >= 0 && (i as number) < n))] : []);
+      const pBoxes = ints(o.boxes, boxes.length);
+      const pRings = ints(o.rings, diagonal?.boards.length ?? 0);
+      if (pBoxes.length || pRings.length) paints.push({ hex: o.hex, ...(typeof o.hex2 === "string" && HEX.test(o.hex2) ? { hex2: o.hex2 } : {}), boxes: pBoxes, rings: pRings, of: typeof o.of === "string" ? o.of.slice(0, 20) : "" });
+    }
+  }
   return {
     v: DECK_SCENE_VERSION,
     widthFt: r.widthFt,
@@ -1093,8 +1579,9 @@ export function parseDeckScene(raw: unknown): DeckScene | null {
     ground,
     glows,
     handles,
-    colors: { frame: color(c.frame, "#9d8c62"), decking: color(c.decking, "#a58a5c"), fascia: color(c.fascia, "#a58a5c"), roofing: color(c.roofing, "#565250"), rail: color(c.rail, "#9d8c62") },
+    colors: { frame: color(c.frame, "#9d8c62"), decking: color(c.decking, "#a58a5c"), fascia: color(c.fascia, "#a58a5c"), roofing: color(c.roofing, "#565250"), rail: color(c.rail, "#9d8c62"), ...(typeof c.decking2 === "string" && HEX.test(c.decking2) ? { decking2: c.decking2 } : {}), ...(typeof c.railInfill === "string" && HEX.test(c.railInfill) ? { railInfill: c.railInfill } : {}), ...(typeof c.border === "string" && HEX.test(c.border) ? { border: c.border } : {}), ...(typeof c.border2 === "string" && HEX.test(c.border2) ? { border2: c.border2 } : {}), ...(typeof c.railCap === "string" && HEX.test(c.railCap) ? { railCap: c.railCap } : {}), ...(typeof c.roofFrame === "string" && HEX.test(c.roofFrame) ? { roofFrame: c.roofFrame } : {}) },
     facts: typeof r.facts === "string" ? r.facts.slice(0, 200) : "",
+    ...(paints.length ? { paints } : {}),
   };
 }
 
@@ -1188,8 +1675,10 @@ export function memberBoxCorners(b: readonly number[], role: string | null): Sce
     w = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
     if (w[2] < 0) w = [-w[0], -w[1], -w[2]];
     su = L;
-    sv = Math.min(alongX ? sy : sx, 0.3);
-    sw = 0.3;
+    // Its two faces: a 2x4 is its thickness by 3 1/2 in., as it always was; a heavier brace (2026-11-14) is square.
+    const thick = alongX ? sy : sx;
+    sv = thick > 0.31 ? Math.min(thick, 0.7) : Math.min(thick, 0.3);
+    sw = thick > 0.31 ? sv : 0.3;
     tilt = Math.atan2(sz, Math.abs(run));
     isBrace = true;
   } else {

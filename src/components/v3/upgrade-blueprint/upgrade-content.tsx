@@ -6,10 +6,12 @@
 //
 // 2026-09-02 REWORK (owner's calls):
 //   · A plan change is made IN PLACE on the existing Stripe subscription
-//     (actions/billing.changePlan): up charges the prorated difference now,
-//     down is free — checkout only when there is no subscription yet. The old
-//     build opened a fresh Checkout for every click, which minted a SECOND
-//     subscription beside the first.
+//     (actions/billing.changePlan → lib/planChangeRoute): up by tier or term
+//     charges the difference now with the unused days credited (a tier up on
+//     the same term went through Stripe's page with no credit from 2026-09-02
+//     to 2026-10-26), down is free, year → month waits for the paid year's
+//     end. Stripe's page only when there is no subscription yet, or for a
+//     Custom plan's several lines moving up.
 //   · Cards are one row's height (a subgrid since 2026-10-12: prices and
 //     first rows on one line); every benefit is listed, nothing scrolls or
 //     folds inside a card, and the button sits at the foot of every card,
@@ -28,18 +30,18 @@
 //     next cycle bills the new total — no second charge for the base.
 
 import { FreeSwitchNotice } from "@/components/billing/FreeSwitch";
-import { rowUsage } from "@/lib/planRowUsage";
 import type { PlanLimits } from "@/lib/planLimits";
 import { PlanConfetti } from "@/components/billing/PlanConfetti";
 import { annualDeal, dealDollars, offersYearly, planTerm, sharedDealWords, type BillingTerm } from "@/lib/planDeal";
 import { PlanCardHead, PlanDealSlot, PlanPrice, PlanTermSwitch } from "@/components/billing/PlanTermSwitch";
 import { DEV_EVENT, type DevUpgradeEvent } from "@/lib/devSimulation";
-import { Children, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import { expandPlanFeatures } from "@/lib/planCatalog";
-import { SPOTLIGHT, SPOTLIGHT_MISSING, SPOTLIGHT_TAG, spotlightLine, spotlightRow, withSpotlightFirst, type SpotlightTool } from "@/lib/planSpotlight";
+import { SPOTLIGHT, SPOTLIGHT_MISSING, SPOTLIGHT_TAG, planCardRows, spotlightBanner, spotlightInPlan, type SpotlightTool } from "@/lib/planSpotlight";
 import { changePlan, previewPlanChange, updateCustomPages, type PlanChangePreviewResult } from "@/actions/billing";
+import { Price } from "@/components/price/price";
 import { CardDeclinedNote, PlanChangeMoney, ScheduledSwitchNote, longDay, money } from "@/components/billing/PlanChangeNotes";
 import { CustomChangeNote } from "./custom-change-note";
 import { ConfirmPlanChange } from "@/components/billing/ConfirmPlanChange";
@@ -64,62 +66,16 @@ export type UpgradePlan = {
   yearlyPriceCents: number | null;
   trialDays: number;
   features: string[];
-  /** The plan's caps (lib/planLimits) — the uses the cards print before each row (lib/planRowUsage). */
+  /** The plan's caps (lib/planLimits). The cards print no cap before a row (owner, 2026-11-04) — the tool alone. */
   limits: PlanLimits;
   highlight: boolean;
 };
 
-/** How many rows a compact card shows before "View all features". */
-const COMPACT_FEATURES = 4;
-
-/** A card's feature list. Compact (the subscription overview, owner 2026-10-17): the first few rows stay in view,
- *  the rest fold behind one toggle. Every card's toggle drives ONE state, so the row's cards open and close together
- *  — the subgrid gives them one height, and each now fills it with its own list. The fold slides on
- *  grid-template-rows (0fr → 1fr), so it eases at any length. */
-function PlanFeatures({
-  compact,
-  id,
-  name,
-  open = false,
-  onToggle,
-  children,
-}: {
-  compact: boolean;
-  id: string;
-  name: string;
-  open?: boolean;
-  onToggle?: () => void;
-  children: React.ReactNode;
-}) {
-  if (!compact) return <span className="jf-up-feats" data-plan-feats>{children}</span>;
-  const rows = Children.toArray(children);
-  const head = rows.slice(0, COMPACT_FEATURES);
-  const rest = rows.slice(COMPACT_FEATURES);
-  return (
-    <div className="jf-up-features" data-open={open ? "1" : "0"}>
-      <span className="jf-up-feats" data-plan-feats>
-        {head}
-        {rest.length ? (
-          <span className="jf-up-more" id={`jf-feats-${id}`} inert={!open}>
-            <span className="jf-up-more-in">{rest}</span>
-          </span>
-        ) : null}
-      </span>
-      {rest.length ? (
-        <button
-          type="button"
-          className="jf-up-feat-toggle"
-          aria-expanded={open}
-          aria-controls={`jf-feats-${id}`}
-          aria-label={open ? `Show fewer ${name} features` : `View all ${name} features`}
-          onClick={onToggle}
-        >
-          <span>{open ? "Show fewer" : `View all features · ${rest.length} more`}</span>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-        </button>
-      ) : null}
-    </div>
-  );
+/** A card's feature list (owner, 2026-11-09): every row in view on every surface — no fold, no "View all features".
+ *  The list is a subgrid of the row's feature tracks (upgrade.css), so row N stands at one height in every card and a
+ *  line that wraps in one card makes that row taller in all of them. */
+function PlanFeatures({ children }: { children: React.ReactNode }) {
+  return <span className="jf-up-feats" data-plan-feats>{children}</span>;
 }
 
 /** Whole dollars when round, cents otherwise — a prorated charge rarely is. */
@@ -183,7 +139,7 @@ export function UpgradeContent({
   /** Rendered inside another page (the subscription page's plan section):
    *  no page head, no return-leg banners — just the cards and their dialogs. */
   embedded?: boolean;
-  /** Subscription overview: keep each full feature list behind a disclosure. */
+  /** Subscription overview: the quieter variant (no "Build your plan" note under the row). Every list is open. */
   compactFeatures?: boolean;
   /** TEMP (2026-09-19): the DEV ONLY block, handed in by the page behind the
    *  server gate; undefined everywhere else. */
@@ -211,9 +167,6 @@ export function UpgradeContent({
     [interval, plans],
   );
   const [busy, setBusy] = useState<string | null>(null);
-  // The compact cards' feature lists open and close together.
-  const [featsOpen, setFeatsOpen] = useState(false);
-  const toggleFeats = useCallback(() => setFeatsOpen((o) => !o), []);
   const [err, setErr] = useState<string | null>(null);
   /** "Card declined — update your card" after a change the card did not pay for. */
   const [declined, setDeclined] = useState<string | null>(null);
@@ -279,10 +232,22 @@ export function UpgradeContent({
   // plan never reads as missing the cheaper plan's basics — the same rule the
   // signup step applies (lib/planCatalog.expandPlanFeatures).
   const expanded = useMemo(() => expandPlanFeatures(plans), [plans]);
-  const spotRow = useMemo(() => spotlightRow(expanded.rows, spotlight), [expanded.rows, spotlight]);
-  const featureRows = useMemo(() => withSpotlightFirst(expanded.rows, spotlight), [expanded.rows, spotlight]);
+  // The spotlighted tool's row is always drawn and pinned, marked by its gate — the public cards' rule
+  // (lib/planSpotlight planCardRows, owner 2026-11-07) — but nothing is hidden here: a signed-up company sees every row.
+  const featureCard = useMemo(() => planCardRows(expanded.rows, spotlight, false), [expanded.rows, spotlight]);
+  const spotRow = featureCard.spot;
+  const featureRows = featureCard.rows;
   const included = expanded.included;
 
+
+  /* The row's feature tracks: as many as the longest list — the plans' shared rows, or the Custom card's base line and
+     its pages (only the held ones on the plan, or "No add-on pages yet"). */
+  const customOnShow = cur === CUSTOM_PLAN_SLUG || customOffered;
+  const featTracks = Math.max(
+    featureRows.length,
+    customOnShow ? 1 + (cur === CUSTOM_PLAN_SLUG ? Math.max(1, CUSTOM_PAGES.filter((pg) => owned.includes(pg.id)).length) : CUSTOM_PAGES.length) : 0,
+    1,
+  );
 
   const curCents = useMemo(() => {
     if (cur === CUSTOM_PLAN_SLUG) return customPriceCents(owned);
@@ -626,19 +591,26 @@ export function UpgradeContent({
         <ScheduledSwitchNote at={scheduledSwitch.at} planName={scheduledSwitch.planName} interval={scheduledSwitch.interval} />
       ) : null}
       {focusWords ? <p className="jf-up-focus" data-upgrade-focus-words>{focusWords}</p> : null}
-      {showTerms ? (
-        <PlanTermSwitch className="jf-up-termsw" value={interval} onChange={setInterval} tag={termTag} />
-      ) : null}
-      {isOwner && checkoutReady ? (
-        <DeckAddonPickBox className="jf-up-deckpick" checked={withDeck} onChange={setWithDeck} pick={deckPick} interval={interval} disabled={busy !== null} />
+      {/* The switch and "Add Deck Studio" share one line over the cards (2026-11-09), so the head and four full
+          cards fit a 1440×900 window; on a narrow desk the box wraps under the switch. */}
+      {showTerms || (isOwner && checkoutReady) ? (
+        <div className="jf-up-ctl">
+          {showTerms ? (
+            <PlanTermSwitch className="jf-up-termsw" value={interval} onChange={setInterval} tag={termTag} />
+          ) : null}
+          {isOwner && checkoutReady ? (
+            <DeckAddonPickBox className="jf-up-deckpick" checked={withDeck} onChange={setWithDeck} pick={deckPick} interval={interval} disabled={busy !== null} />
+          ) : null}
+        </div>
       ) : null}
       {spotlight ? (
         <p className="jf-up-spot" data-plan-spotlight={spotlight} data-plan-spotlight-row={spotRow ?? ""}>
           <span className="jf-up-spot-k">{SPOTLIGHT[spotlight].label}</span>
-          {spotlightLine(spotlight, spotRow !== null)}
+          {spotlightBanner(spotlight, plans)}
         </p>
       ) : null}
-      <div className="jf-up-plans has-custom">
+      {/* One track per feature row (upgrade.css): the deepest list sets the count, every card spans it. */}
+      <div className="jf-up-plans has-custom" style={{ "--up-rows": featTracks, "--up-span": featTracks + 4 } as React.CSSProperties}>
         {plans.map((p) => {
           const term = planTerm(interval, p.yearlyPriceCents);
           const isCur = cur === p.slug && (!currentInterval || currentInterval === term);
@@ -663,10 +635,11 @@ export function UpgradeContent({
               />
               <PlanPrice term={interval} monthlyCents={p.priceCents} yearlyCents={p.yearlyPriceCents} figureClassName="jf-up-price" />
               <PlanDealSlot term={interval} monthlyCents={p.priceCents} yearlyCents={p.yearlyPriceCents} />
-              <PlanFeatures compact={compactFeatures} id={p.slug} name={p.name} open={featsOpen} onToggle={toggleFeats}>
+              <PlanFeatures>
                 {featureRows.map((f) => {
-                  const has = included.get(p.slug)?.has(f.toLowerCase()) ?? false;
                   const lit = spotRow !== null && f === spotRow;
+                  // The tool the visitor came for is in the plan when its gate says so, whatever the line reads (lib/planSpotlight).
+                  const has = lit && spotlight ? spotlightInPlan(spotlight, p) : (included.get(p.slug)?.has(f.toLowerCase()) ?? false);
                   return (
                     <span key={f} className={"jf-up-f" + (has ? "" : " no") + (lit ? " spot" : "")} data-plan-spot-row={lit ? (has ? "in" : "out") : undefined}>
                       <svg viewBox="0 0 24 24" className="jf-up-fic" aria-hidden="true">
@@ -676,8 +649,6 @@ export function UpgradeContent({
                           under the name when the line cannot hold both, and the name
                           never breaks inside a word. */}
                       <span className="jf-up-ft">
-                        {/* The uses before the thing (lib/planRowUsage, owner 2026-10-21): the plan's cap, in blue. */}
-                        {has && rowUsage(f, p.limits) ? <b className="jf-up-use">{rowUsage(f, p.limits)!.words}</b> : null}
                         <span className="jf-up-fn">{f}</span>
                         {lit ? <span className="jf-up-spot-tag">{has ? SPOTLIGHT_TAG : SPOTLIGHT_MISSING}</span> : null}
                       </span>
@@ -738,7 +709,7 @@ export function UpgradeContent({
             {/* ON THE PLAN: only the pages it holds — nothing when it holds
                 none (owner, 2026-09-04). OFF it: every page, ticked as picked.
                 The base and the page price head the list. */}
-            <PlanFeatures compact={compactFeatures} id={CUSTOM_PLAN_SLUG} name={onCustom ? "Custom" : "Build your plan"} open={featsOpen} onToggle={toggleFeats}>
+            <PlanFeatures>
               <span className="jf-up-f jf-up-f--base">
                 ${(CUSTOM_BASE_CENTS / 100).toFixed(0)} base · ${(CUSTOM_PAGE_CENTS / 100).toFixed(0)} per page a month
               </span>
@@ -859,9 +830,15 @@ export function UpgradeContent({
             <>
               You&rsquo;ll move to <b>{confirm.plan.name}</b> at{" "}
               <b>
-                {termFor(confirm.plan.slug) === "YEAR"
-                  ? `${dealDollars(confirm.plan.yearlyPriceCents ?? 0)}/yr`
-                  : `${dealDollars(confirm.plan.priceCents)}/mo`}
+                {termFor(confirm.plan.slug) === "YEAR" ? (
+                  <>
+                    <Price cents={confirm.plan.yearlyPriceCents ?? 0} format={dealDollars} />/yr
+                  </>
+                ) : (
+                  <>
+                    <Price cents={confirm.plan.priceCents} format={dealDollars} />/mo
+                  </>
+                )}
               </b>{" "}
               right away. Nothing is
               charged today; pages and limits that plan does not include close as soon as you
@@ -871,9 +848,15 @@ export function UpgradeContent({
             <>
               You&rsquo;ll be taken to Stripe to pay{" "}
               <b>
-                {termFor(confirm.plan.slug) === "YEAR"
-                  ? `${dealDollars(confirm.plan.yearlyPriceCents ?? 0)}/yr`
-                  : `${dealDollars(confirm.plan.priceCents)}/mo`}
+                {termFor(confirm.plan.slug) === "YEAR" ? (
+                  <>
+                    <Price cents={confirm.plan.yearlyPriceCents ?? 0} format={dealDollars} />/yr
+                  </>
+                ) : (
+                  <>
+                    <Price cents={confirm.plan.priceCents} format={dealDollars} />/mo
+                  </>
+                )}
               </b>{" "}
               for <b>{confirm.plan.name}</b>. Your current plan is replaced the moment the payment
               goes through.
@@ -989,7 +972,9 @@ export function UpgradeContent({
             </div>
             <div className="jf-up-pick-foot">
               <span className="jf-up-pick-total">
-                <b>{dealDollars(onCustom ? nextOwnCents : pickedTermCents)}</b>
+                <b>
+                  <Price cents={onCustom ? nextOwnCents : pickedTermCents} format={dealDollars} />
+                </b>
                 <i>
                   {onCustom
                     ? adds.length > 0
@@ -1013,7 +998,7 @@ export function UpgradeContent({
                   }}
                 >
                   {adds.length > 0
-                    ? `Review · ${dealDollars(nextOwnCents)}${ownTerm === "YEAR" ? "/yr" : "/mo"}`
+                    ? <>Review · <Price cents={nextOwnCents} format={dealDollars} />{ownTerm === "YEAR" ? "/yr" : "/mo"}</>
                     : removes.length > 0
                       ? `Remove ${removes.length} page${removes.length === 1 ? "" : "s"}`
                       : "No changes"}
@@ -1028,7 +1013,8 @@ export function UpgradeContent({
                     setConfirm({ kind: "custom", pages: picked });
                   }}
                 >
-                  {`Switch to Custom · ${dealDollars(pickedTermCents)}${termPer}`}
+                  Switch to Custom · <Price cents={pickedTermCents} format={dealDollars} />
+                  {termPer}
                 </button>
               )}
             </div>

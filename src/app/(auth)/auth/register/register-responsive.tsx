@@ -30,8 +30,8 @@ import { RegisterSheet } from "@/components/v3/auth-register-mobile/register-she
 import type { InAppBrowser } from "@/lib/inAppBrowser";
 import type { TradeType } from "@/lib/tradeTypes";
 import type { SpotlightTool } from "@/lib/planSpotlight";
+import type { ToolId } from "@/lib/toolPlans/shared";
 import type { UtmParams } from "@/components/v3/landing-e/landing-variants";
-import type { SignupMode } from "@/lib/signupMode";
 import type { OtpRestore } from "@/lib/signupOtp";
 
 /** CLAUDE.md's handheld target: ≤768px. Matches the mobile module's own scale. */
@@ -78,6 +78,10 @@ function RegisterSwitch({
   google,
   industry,
   spotlight = null,
+  spotlightNarrow = false,
+  spotlightUrl = null,
+  toolsMain = null,
+  toolsPicks = null,
   edition = null,
   utm,
   inAppBrowser,
@@ -85,38 +89,38 @@ function RegisterSwitch({
   initialError,
   prefill = null,
   offerCustom,
-  steps,
-  mode,
   otpRestore,
   autoPlan,
   appView = false,
 }: {
-  mode: SignupMode;
   /** The sign-up screen is "inside the app" (lib/signupView): the form is a card over the app's picture. */
   appView?: boolean;
   autoPlan: AutoPlanOffer | null;
   otpRestore: OtpRestore | null;
   offerCustom: boolean;
-  /** The sign-up's steps, the owner's switch (lib/trialPolicyServer): 3 as built, or 2. */
-  steps: 2 | 3;
   setup: SetupPrefill | null;
   google: GooglePrefill | null;
   industry: TradeType | null;
   /** The tool the visitor came for (lib/planSpotlight): marked on the plan step. */
   spotlight?: SpotlightTool | null;
+  spotlightNarrow?: boolean;
+  spotlightUrl?: SpotlightTool | null;
+  /** The new plans (Plans switch on): the ad's tool the card page opens with. */
+  toolsMain?: ToolId | null;
+  toolsPicks?: ToolId[] | null;
   /** The door the visitor came in by (2026-10-11, lib/editions). */
   edition: EditionId | null;
   utm: UtmParams | null;
   inAppBrowser: InAppBrowser | null;
   requiresCard: boolean;
   initialError: string | null;
-  prefill?: { name: string; email: string } | null;
+  prefill?: { company: string; email: string } | null;
 }) {
   const isHandheld = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   return (
     <RegisterSheet live={isHandheld} backdrop={isHandheld ? <PhoneBackdrop trade={industry} /> : null}>
-      <RegisterContent setup={setup} google={google} industry={industry} spotlight={spotlight}
-        edition={edition} utm={utm} inAppBrowser={inAppBrowser} requiresCard={requiresCard} initialError={initialError} prefill={prefill} offerCustom={offerCustom} steps={steps} mode={mode} autoPlan={autoPlan} otpRestore={otpRestore} appView={appView} />
+      <RegisterContent setup={setup} google={google} industry={industry} spotlight={spotlight} spotlightNarrow={spotlightNarrow} spotlightUrl={spotlightUrl} toolsMain={toolsMain} toolsPicks={toolsPicks}
+        edition={edition} utm={utm} inAppBrowser={inAppBrowser} requiresCard={requiresCard} initialError={initialError} prefill={prefill} offerCustom={offerCustom} autoPlan={autoPlan} otpRestore={otpRestore} appView={appView} />
     </RegisterSheet>
   );
 }
@@ -132,6 +136,10 @@ export function RegisterResponsive({
   google = null,
   industry = null,
   spotlight = null,
+  spotlightNarrow = false,
+  spotlightUrl = null,
+  toolsMain = null,
+  toolsPicks = null,
   edition = null,
   utm = null,
   inAppBrowser = null,
@@ -139,30 +147,31 @@ export function RegisterResponsive({
   initialError = null,
   prefill = null,
   offerCustom = false,
-  steps = 3,
-  mode = "password",
   otpRestore = null,
   autoPlan = null,
   appView = false,
 }: {
   /** The sign-up screen is "inside the app" (lib/signupView): the form is a card over the app's picture. */
   appView?: boolean;
-  /** The sign-up's mode (lib/signupMode): password as built, or passwordless. */
-  mode?: SignupMode;
   /** Straight to Professional (lib/signupAutoPlan): the plan the server picked, or null for the plan cards. */
   autoPlan?: AutoPlanOffer | null;
   /** Where a passwordless sign-up was left (lib/signupOtp draftRestore). */
   otpRestore?: OtpRestore | null;
   /** CUSTOM_PLAN_ENABLED, read on the server (lib/customPlanFlag). */
   offerCustom?: boolean;
-  /** The sign-up's steps (lib/trialPolicyServer): 3 as built, or 2. */
-  steps?: 2 | 3;
   setup?: SetupPrefill | null;
   google?: GooglePrefill | null;
   /** The landing's trade variant, resolved by the page — see page.tsx. */
   industry?: TradeType | null;
   /* The tool the visitor came for (lib/planSpotlight): marked on the plan step. */
   spotlight?: SpotlightTool | null;
+  /* Hide the other trade estimators — only during the ad visit (lib/planSpotlight spotlightNarrows). */
+  spotlightNarrow?: boolean;
+  /* The spotlight this page's URL carried, remembered for the browser session. */
+  spotlightUrl?: SpotlightTool | null;
+  /** The new plans (Plans switch on): the ad's tool the card page opens with. */
+  toolsMain?: ToolId | null;
+  toolsPicks?: ToolId[] | null;
   /* The door the visitor came in by (2026-10-11, lib/editions). */
   edition?: EditionId | null;
   /** The visit's utm_*, resolved by the page the same way. */
@@ -173,11 +182,11 @@ export function RegisterResponsive({
   requiresCard?: boolean;
   /** Step 1's error on arrival — a refused Google address (lib/disposableEmail). */
   initialError?: string | null;
-  /** Step 1's name and email, back after a refusal of the form sent without JavaScript. */
-  prefill?: { name: string; email: string } | null;
+  /** Step 1's company name and email, back after a refusal of the form sent without JavaScript. */
+  prefill?: { company: string; email: string } | null;
 }) {
   return (
-    <RegisterSwitch setup={setup} google={google} industry={industry} spotlight={spotlight}
-        edition={edition} utm={utm} inAppBrowser={inAppBrowser} requiresCard={requiresCard} initialError={initialError} prefill={prefill} offerCustom={offerCustom} steps={steps} mode={mode} autoPlan={autoPlan} otpRestore={otpRestore} appView={appView} />
+    <RegisterSwitch setup={setup} google={google} industry={industry} spotlight={spotlight} spotlightNarrow={spotlightNarrow} spotlightUrl={spotlightUrl} toolsMain={toolsMain} toolsPicks={toolsPicks}
+        edition={edition} utm={utm} inAppBrowser={inAppBrowser} requiresCard={requiresCard} initialError={initialError} prefill={prefill} offerCustom={offerCustom} autoPlan={autoPlan} otpRestore={otpRestore} appView={appView} />
   );
 }

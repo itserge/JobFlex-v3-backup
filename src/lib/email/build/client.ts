@@ -22,13 +22,15 @@ export function isBareUrlParagraph(p: string): boolean {
 }
 
 export interface OrgBrand {
+  /** The organization's id: the mail links its logo by it (doc.ts Lockup). Without it the letter mark is drawn. */
+  id?: string | null;
   name: string;
   logoUrl?: string | null;
   phone?: string | null;
 }
 
 function orgLockup(org: OrgBrand): Lockup {
-  return { kind: "org", name: org.name, logoUrl: org.logoUrl ?? null };
+  return { kind: "org", name: org.name, logoUrl: org.logoUrl ?? null, orgId: org.id ?? null };
 }
 
 function orgFooter(org: OrgBrand, ref?: string) {
@@ -76,6 +78,16 @@ export interface ProposalSentInput {
   ref?: string;
   /** Contractor-authored template prose. Falls back to house copy. */
   prose?: string[];
+  /** The order discount on the proposal (its Discount row), shown as its own row so the lines add up to the total. */
+  discount?: { label: string; amount: number } | null;
+  /**
+   * SENT AGAIN, CHANGED (owner, 2026-11-28; lib/proposals/sendChange). "discount": the price is lower — the mail says
+   * so, with what it was and what they save. "updated": something else moved. `reaccept`: they had accepted the
+   * earlier version and are asked to accept this one (`acceptedOn` is when).
+   */
+  update?: { kind: "discount" | "updated"; was: number | null; off: number; reaccept: boolean; acceptedOn?: Date | null } | null;
+  /** A signed proposal sent again unchanged: a copy for their records, nothing to accept. */
+  copy?: boolean;
 }
 
 export function buildProposalSent(i: ProposalSentInput): EmailDoc {
@@ -90,6 +102,9 @@ export function buildProposalSent(i: ProposalSentInput): EmailDoc {
   if (remainder > 0) {
     box.push({ type: "item", name: `${remainder} more items`, amount: formatUSD(remainderTotal) });
   }
+  if (i.discount && i.discount.amount > 0) {
+    box.push({ type: "item", name: truncate(i.discount.label.trim() || "Discount", ITEM_NAME_MAX), amount: `−${formatUSD(i.discount.amount)}` });
+  }
   // Principle 03 — the tax row renders only when there is tax.
   if (i.taxTotal > 0) {
     box.push({
@@ -99,24 +114,48 @@ export function buildProposalSent(i: ProposalSentInput): EmailDoc {
       amount: formatUSD(i.taxTotal),
     });
   }
-  box.push({ type: "anchor", label: "Total", value: formatUSD(i.total) });
+  const up = i.update ?? null;
+  if (up && up.was != null && Math.round(up.was * 100) !== Math.round(i.total * 100)) {
+    box.push({ type: "field", label: "Before", value: formatUSD(up.was) });
+  }
+  box.push({ type: "anchor", label: up ? "New total" : "Total", value: formatUSD(i.total) });
+  if (up?.kind === "discount" && up.off > 0) {
+    box.push({ type: "cond", label: "You save", chip: formatUSD(up.off), tone: "ok" });
+  }
   if (i.validUntil) {
     box.push({ type: "cond", label: "Price held until", chip: shortDate(i.validUntil) });
   }
 
+  const first = i.clientName.split(" ")[0];
+  const replaces = up
+    ? up.reaccept
+      ? `It replaces the version you accepted${up.acceptedOn ? ` on ${shortDate(up.acceptedOn)}` : ""} — please accept the update so we can keep going.`
+      : "It replaces the proposal we sent before."
+    : null;
+  const after = i.after ?? ["Anything you'd like changed? Just reply — it comes straight to us."];
+
   return {
-    subject: `Your proposal from ${i.org.name}`,
+    subject:
+      up?.kind === "discount" && up.off > 0
+        ? `Good news: ${formatUSD(up.off)} off your proposal from ${i.org.name}`
+        : up
+          ? `Your updated proposal from ${i.org.name}`
+          : i.copy
+            ? `A copy of your proposal from ${i.org.name}`
+            : `Your proposal from ${i.org.name}`,
     lockup: orgLockup(i.org),
-    kicker: { text: "Proposal" },
+    kicker: up?.kind === "discount" ? { text: "Updated · discount", tone: "ok" } : up ? { text: "Updated proposal" } : i.copy ? { text: "Your copy" } : { text: "Proposal" },
     headline: truncate(i.title, TITLE_MAX),
     prose: i.prose ?? [
-      `Hi ${i.clientName.split(" ")[0]} — here's the work we walked through, priced out.`,
+      up?.kind === "discount"
+        ? `Hi ${first} — good news: here is a discount for you.`
+        : up
+          ? `Hi ${first} — we've updated your proposal.`
+          : `Hi ${first} — here's the work we walked through, priced out.`,
     ],
     box,
-    cta: { label: "Review & accept", href: i.href },
-    after: i.after ?? [
-      "Anything you'd like changed? Just reply — it comes straight to us.",
-    ],
+    cta: { label: up ? "Review & accept the update" : i.copy ? "View your proposal" : "Review & accept", href: i.href },
+    after: replaces ? [replaces, ...after] : after,
     footer: orgFooter(i.org, i.ref),
   };
 }
@@ -288,6 +327,9 @@ export interface InvoiceInput {
   /** card: the hosted pay page; bank: the office's transfer instructions; any: the client picks on the portal. */
   method: "card" | "bank" | "any";
   bankInstructions?: string | null;
+  /** The office's own words from the Send box (lib/proposals/sendMessages), as paragraphs — in place of the house
+   *  line. Bank-transfer details still follow them. Empty = the house line. */
+  message?: string[] | null;
 }
 
 /** An invoice for one stage, on the rail the office chose. Bank transfer
@@ -300,8 +342,10 @@ export function buildInvoice(i: InvoiceInput): EmailDoc {
   ];
   if (i.dueDate) box.push({ type: "cond", label: "Due", chip: shortDate(i.dueDate), tone: "warn" });
   const first = i.clientName.split(" ")[0];
-  const prose =
-    i.method === "bank"
+  const bankLines = i.method === "bank" && i.bankInstructions ? i.bankInstructions.split(/\n{2,}/).map((p) => p.replace(/\n/g, " · ").trim()).filter(Boolean) : [];
+  const prose = i.message?.length
+    ? [...i.message, ...bankLines]
+    : i.method === "bank"
       ? [
           `Hi ${first} — here is the invoice for ${i.label.toLowerCase()} on ${i.title}. Please pay by bank transfer using the details below; reply to this email once it is sent.`,
           ...(i.bankInstructions ? i.bankInstructions.split(/\n{2,}/).map((p) => p.replace(/\n/g, " · ").trim()).filter(Boolean) : []),
@@ -429,6 +473,42 @@ export function buildPaymentReceipt(i: PaymentReceiptInput): EmailDoc {
     ],
     box,
     link: { label: "View proposal", href: i.href },
+    fine: `Ref ${i.ref}`,
+    footer: orgFooter(i.org, i.ref),
+  };
+}
+
+export interface OrderNoticeInput {
+  org: OrgBrand;
+  clientName: string;
+  title: string;
+  /** The office's own line ("Delivery is about three weeks out."), or none. */
+  note: string | null;
+  paidToDate: number;
+  remaining: number;
+  href: string;
+  ref: string;
+}
+
+/** "Your order is placed" (2026-11-09, the ProSmart gaps plan, part 3): the materials for the job are ordered — the
+ *  letter a client waits for after the deposit. Sent from the Payments panel, or by itself on the first payment when
+ *  the company switches that on (Settings → Payments). */
+export function buildOrderNotice(i: OrderNoticeInput): EmailDoc {
+  const first = i.clientName.split(" ")[0] || "there";
+  const prose = [`We've placed the order for ${i.title}. Thank you for your deposit — your job is now in production.`];
+  if (i.note?.trim()) prose.push(i.note.trim());
+  prose.push("We'll be in touch to set the install day. Reply to this email with any question.");
+  return {
+    subject: `Your order is placed — ${truncate(i.title, 48)}`,
+    lockup: orgLockup(i.org),
+    kicker: { text: "Order placed", tone: "ok" },
+    headline: `Good news, ${first}`,
+    prose,
+    box: [
+      { type: "item", name: "Paid to date", amount: formatUSD(i.paidToDate) },
+      { type: "anchor", label: "Remaining", value: formatUSD(i.remaining) },
+    ],
+    link: { label: "View your proposal", href: i.href },
     fine: `Ref ${i.ref}`,
     footer: orgFooter(i.org, i.ref),
   };

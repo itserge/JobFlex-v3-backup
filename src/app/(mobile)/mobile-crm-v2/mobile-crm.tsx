@@ -76,6 +76,13 @@ import { getCrmSnapshot } from "./crm-snapshot";
 import { getCrmBrief } from "@/actions/crmBrief";
 import { moneyShort, type CrmBrief } from "@/lib/crm/brief";
 import { OfficePanel, TodayPanel } from "@/components/v3/crm-blueprint/crm-brief";
+import { CRM_PATH, crmPlaceSearch, deskTabOf, overviewRows, phoneTabOf, readCrmPlace } from "@/lib/crm/sheet";
+import { CompanyPulse } from "@/components/v3/crm-blueprint/company-pulse";
+import { AgentDesk } from "@/components/v3/crm-blueprint/crm-agent";
+import { WinBackPanel } from "@/components/v3/crm-blueprint/win-back";
+import { SmartCrmOffer } from "@/components/v3/crm-blueprint/smart-crm-offer";
+import { agentChoicesShown, waitsInQueueNote, type SmartCrmAccess } from "@/lib/crm/smartAccess";
+import { FOLLOW_UP_MODES, FOLLOW_UP_WORDS, modeLabel, type FollowUpMode, type FollowUpWords } from "@/lib/followUps/agent";
 import {
   LEAD_CLS,
   PAGE_BOOK,
@@ -104,7 +111,7 @@ import {
   type TabKey,
 } from "./crm-data";
 
-const EMPTY_STATS: CrmStats = { won: 0, lost: 0, active: 0, conversations: 0 };
+const EMPTY_STATS: CrmStats = { won: 0, lost: 0, active: 0, teamChats: 0, needsAnswer: null };
 const EMPTY_ORG: PreviewOrg = { name: "Your company", phone: null, logoUrl: null };
 
 const prefersReducedMotion = () =>
@@ -332,6 +339,10 @@ export function MobileCrm() {
      feed the preview card and the rule form's channel picker. */
   const [org, setOrg] = useState<PreviewOrg>(EMPTY_ORG);
   const [smsEnabled, setSmsEnabled] = useState(false);
+  /* Smart CRM on this plan (lib/crm/smartAccess, owner 2026-11-16): null until the snapshot answers. Without it no
+     Today band, no agent choices in the rule form, and Win back / the pulse show the Smart CRM card. */
+  const [smart, setSmart] = useState<SmartCrmAccess | null>(null);
+  const agentChoices = smart ? agentChoicesShown(smart) : false;
   /* The snapshot's server clock — the status line's "next send in 5 h". */
   const [renderedAt, setRenderedAt] = useState(0);
   /* One row at a time: the id currently mid-write, so its controls disable. */
@@ -357,7 +368,10 @@ export function MobileCrm() {
   /* ---- rule form sheet ---- */
   const [ruleOpen, setRuleOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: "", trigger: "SENT", days: "2", channel: "EMAIL" as FollowUpChannel });
+  const [form, setForm] = useState({ name: "", trigger: "SENT", days: "2", channel: "EMAIL" as FollowUpChannel, mode: "AUTO" as FollowUpMode, words: "STANDARD" as FollowUpWords });
+  // What the desk band (follow-ups waiting for a yes + promises) holds for the person today.
+  const [deskN, setDeskN] = useState(0);
+  const followUpClosed = useCallback((id: string) => setQueue((prev) => prev.filter((q) => q.id !== id)), []);
   const [nameErr, setNameErr] = useState(false);
   const [daysErr, setDaysErr] = useState<string | null>(null);
 
@@ -405,6 +419,7 @@ export function MobileCrm() {
     setRules(res.data.rules);
     setOrg(res.data.org);
     setSmsEnabled(res.data.smsEnabled);
+    setSmart(res.data.smartCrm);
     setRenderedAt(res.data.renderedAt);
     if (!prevSeeded.current && res.data.rules.length) {
       const first = res.data.rules[0];
@@ -678,6 +693,7 @@ export function MobileCrm() {
   );
   const ltvTotal = useMemo(() => customers.reduce((a, c) => a + c.ltv, 0), [customers]);
   const quotesTotal = useMemo(() => customers.reduce((a, c) => a + c.quotes, 0), [customers]);
+  const payers = useMemo(() => customers.filter((c) => c.ltv > 0).length, [customers]);
   const bookPages = Math.max(1, Math.ceil(bookVisible.length / PAGE_BOOK));
   const bookSafe = Math.min(bookPage, bookPages);
   const bookSlice = bookVisible.slice((bookSafe - 1) * PAGE_BOOK, bookSafe * PAGE_BOOK);
@@ -731,6 +747,17 @@ export function MobileCrm() {
         a2: { l: "Win rate · 90d", v: by("win")?.value ?? "—" },
       };
     }
+    if (tab === "back") {
+      return {
+        // Money, not a head count: the panel below counts the clients itself, by its own (wider) rule.
+        kicker: "Win back · paid by your clients, all time",
+        value: ltvTotal,
+        format: fmtMoney,
+        tone: "",
+        a1: { l: "Paying clients", v: String(payers) },
+        a2: { l: "Proposals", v: String(quotesTotal) },
+      };
+    }
     if (tab === "overview") {
       return {
         kicker: "Conversion · won rate",
@@ -770,60 +797,28 @@ export function MobileCrm() {
       a2: { l: "Oldest", v: oldest ? `${oldest}d` : "—" },
     };
   }, [
-    tab, brief, rate, won, lost, active, ltvTotal, customers.length, quotesTotal,
+    tab, brief, rate, won, lost, active, ltvTotal, customers.length, quotesTotal, payers,
     rulesOn.length, rules.length, fastest, dueNow.length, laterOn.length, oldest,
   ]);
 
   /* ---------- What needs you — the donor's action rows ------------------
      `go` switches a tab on this page; `nav` leaves for another page. Every row
      does one or the other — none of them is decoration. */
-  const actionRows = useMemo(() => {
-    const rows: Array<{
-      tone: string;
-      icon: string;
-      t: string;
-      h: string;
-      go: TabKey | null;
-      nav?: string;
-    }> = [];
-    if (dueNow.length > 0) {
-      rows.push({
-        tone: styles.toneDanger,
-        icon: "i-cal",
-        t: `${dueNow.length} follow-up${dueNow.length === 1 ? "" : "s"} overdue`,
-        h: "Run or mark done in the queue",
-        go: "queue",
-      });
-    }
-    if (active > 0) {
-      rows.push({
-        tone: styles.toneBp,
-        icon: "i-target",
-        t: `${active} lead${active === 1 ? "" : "s"} still in motion`,
-        h: "Push them forward in the pipeline",
-        go: null,
-        nav: "/dashboard/leads",
-      });
-    }
-    if (stats.conversations > 0) {
-      rows.push({
-        tone: "",
-        icon: "i-msg",
-        t: `${stats.conversations} conversation${stats.conversations === 1 ? "" : "s"}`,
-        h: "Open the shared inbox",
-        go: null,
-        nav: "/dashboard/messages",
-      });
-    }
-    rows.push({
-      tone: "",
-      icon: "i-chart",
-      t: "Quote → close optimization",
-      h: "Tighten your follow-up workflow rules",
-      go: "rules",
-    });
-    return rows;
-  }, [dueNow.length, active, stats.conversations]);
+  const actionRows = useMemo(
+    () =>
+      // Built once for both editions (lib/crm/sheet, audit brief 02): each row names whose conversations it counts
+      // and opens the place it names. The phone's Leads page opens on its list, so no board is promised here.
+      overviewRows({ due: dueNow.length, active, needsAnswer: stats.needsAnswer, teamChats: stats.teamChats }, { board: false }).map((r) => ({
+        key: r.key,
+        tone: r.tone === "danger" ? styles.toneDanger : r.tone === "accent" ? styles.toneBp : "",
+        icon: r.icon,
+        t: r.title,
+        h: r.hint,
+        go: r.go ? (phoneTabOf(r.go) as TabKey) : null,
+        nav: r.nav ?? undefined,
+      })),
+    [dueNow.length, active, stats.needsAnswer, stats.teamChats],
+  );
 
   /** `typedRoutes` is on, so `push` wants a Route; every href here is a
    *  literal owned by this module. */
@@ -944,6 +939,8 @@ export function MobileCrm() {
       trigger: r?.triggerStatus ?? "SENT",
       days: String(days),
       channel: r?.channel ?? "EMAIL",
+      mode: r?.mode ?? "AUTO",
+      words: r?.words ?? "STANDARD",
     });
     // The preview under the list follows the form, so closing the sheet leaves
     // the card on the message the rule being edited actually sends.
@@ -994,6 +991,9 @@ export function MobileCrm() {
         // A new rule starts live; an edit keeps whatever the switch says.
         enabled: existing ? existing.enabled : true,
         channel: form.channel,
+        // Without Smart CRM the form has no agent choices: nothing is sent, and the rule keeps what it has.
+        mode: agentChoices ? form.mode : undefined,
+        words: agentChoices ? form.words : undefined,
       });
       if (!res.ok) throw new Error(res.error);
     });
@@ -1045,7 +1045,8 @@ export function MobileCrm() {
     if (target.kind === "customer") {
       const c = customers.find((x) => x.id === target.id);
       if (act === "open") {
-        go(`/dashboard/clients/${target.id}`);
+        // The client's record the other handheld lists open (2026-12-03) — the handheld build, not the classic page.
+        go(`/dashboard/client-detail?client=${encodeURIComponent(target.id)}`);
       } else if (act === "prop") {
         go("/dashboard/manual-blueprint");
       } else if (act === "mail" && c?.email) {
@@ -1096,14 +1097,42 @@ export function MobileCrm() {
     setBookPage(1);
   };
 
+  /* The tab rides in the address (audit WORK-003: Win back → Inbox → Back landed on Today), under the desk's names so
+     one link serves both editions (lib/crm/sheet). Written without a navigation; a fresh CRM still opens on Today. */
   const goTab = (next: TabKey) => {
     setTab(next);
     setFilterOpen(false);
+    try {
+      const url = new URL(window.location.href);
+      if (url.pathname.replace(/\/+$/, "") !== CRM_PATH) return;
+      const place = readCrmPlace(url.search);
+      const to = url.pathname + crmPlaceSearch(url.search, { ...place, tab: deskTabOf(next) }) + url.hash;
+      if (to !== url.pathname + url.search + url.hash) window.history.replaceState(window.history.state, "", to);
+    } catch {
+      /* an address this browser won't rewrite: the tab still switches */
+    }
   };
 
-  /* The Office tab is the office's alone; a sales rep or an estimator never
-     sees it (lib/crm/brief decides who is who). */
-  const tabs = useMemo(() => TABS.filter((t) => t.key !== "office" || !!brief?.office), [brief?.office]);
+  /* The Office and Win back tabs are the office's alone; a sales rep or an
+     estimator never sees them (lib/crm/brief decides who is who). */
+  const tabs = useMemo(() => TABS.filter((t) => (t.key !== "office" && t.key !== "back") || !!brief?.office), [brief?.office]);
+  /* A link may open the page on one of its tabs (2026-11-10: the Monday report's button → ?tab=office; 2026-11-29:
+     Back from the Inbox or a client → the tab they left) — once, when the read says this person has that tab. */
+  const linkTab = useRef<TabKey | null>(null);
+  useEffect(() => {
+    const asked = phoneTabOf(readCrmPlace(window.location.search).tab) as TabKey;
+    linkTab.current = asked === "today" ? null : asked;
+  }, []);
+  const hasOffice = !!brief?.office;
+  const briefRead = !!brief;
+  useEffect(() => {
+    const asked = linkTab.current;
+    if (!asked || !briefRead) return;
+    linkTab.current = null;
+    // Office and Win back are the office's alone: a sales rep following an owner's link stays on Today.
+    if ((asked === "office" || asked === "back") && !hasOffice) return;
+    setTab(asked);
+  }, [briefRead, hasOffice]);
   const tabIndex = Math.max(0, tabs.findIndex((t) => t.key === tab));
   const anyOverlay = Boolean(sheetView) || ruleOpen;
   /* Panels wait for the read. Rendering them first would print "Book is
@@ -1174,7 +1203,12 @@ export function MobileCrm() {
                 className={`${styles.tab} ${tab === t.key ? styles.active : ""}`}
                 type="button"
                 aria-current={tab === t.key ? "page" : undefined}
-                onClick={() => goTab(t.key)}
+                data-crm-phone-tab={t.key}
+                onClick={(e) => {
+                  goTab(t.key);
+                  /* Seven tabs scroll sideways on a phone: keep the chosen one whole. */
+                  e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+                }}
               >
                 {t.label}
                 {t.key === "queue" ? <span className={styles.tabCount}>{dueNow.length}</span> : null}
@@ -1220,7 +1254,7 @@ export function MobileCrm() {
 
           {/* ============ TAB: TODAY — what to check ============ */}
           {ready && tab === "today" && brief && (
-            <TodayPanel key={brief.today.dayKey} today={brief.today} onGoto={(t) => goTab(t === "queue" ? "queue" : t === "workflows" ? "rules" : "book")} />
+            <TodayPanel key={brief.today.dayKey} today={brief.today} onGoto={(t) => goTab(t === "queue" ? "queue" : t === "workflows" ? "rules" : "book")} extraOpen={deskN} extra={smart?.open ? <AgentDesk onFollowUpClosed={followUpClosed} onCount={setDeskN} /> : null} />
           )}
           {ready && tab === "today" && !brief && (
             <div className={styles.note} role="status">
@@ -1230,7 +1264,10 @@ export function MobileCrm() {
           )}
 
           {/* ============ TAB: OFFICE — how the company is doing ============ */}
-          {ready && tab === "office" && brief?.office && <OfficePanel office={brief.office} company={org.name} />}
+          {ready && tab === "office" && brief?.office && <OfficePanel office={brief.office} company={org.name} extra={smart?.open ? <CompanyPulse /> : smart ? <SmartCrmOffer access={smart} place="pulse" /> : null} />}
+
+          {/* WIN BACK — bring past clients back (Smart CRM part 6); it reads its own numbers. Without Smart CRM: its card. */}
+          {ready && tab === "back" && brief?.office && (smart?.open ? <WinBackPanel /> : smart ? <SmartCrmOffer access={smart} place="winback" /> : null)}
 
           {/* ============ TAB: OVERVIEW ============ */}
           {ready && tab === "overview" && (
@@ -1284,8 +1321,9 @@ export function MobileCrm() {
               <div className={styles.arows}>
                 {actionRows.map((r) => (
                   <button
-                    key={r.t}
+                    key={r.key}
                     className={styles.arow}
+                    data-crm-shortcut={r.key}
                     type="button"
                     onClick={() => (r.go ? goTab(r.go) : r.nav ? go(r.nav) : undefined)}
                   >
@@ -1535,7 +1573,8 @@ export function MobileCrm() {
                       <Icon id="i-dots" />
                     </button>
                     <div className={styles.rmeta}>
-                      {triggerLabel(r.triggerStatus)} · {channelLabel(r.channel)}
+                      {triggerLabel(r.triggerStatus)} · {channelLabel(r.channel)} · <span data-rule-mode={r.mode ?? "AUTO"}>{modeLabel(r.mode ?? "AUTO")}</span>
+                      {agentChoices && r.words === "AI" && r.mode !== "SUGGEST" ? " · Written for each client" : ""}
                     </div>
                     <div className={styles.rowFoot}>
                       <span className={styles.rowMeta}>
@@ -1701,7 +1740,15 @@ export function MobileCrm() {
                       >
                         <Icon id="i-dots" />
                       </button>
-                      <div className={styles.qtitle}>{q.title ?? "Follow-up"}</div>
+                      <div className={styles.qtitle}>
+                        {q.title ?? "Follow-up"}
+                        {/* Why it's waiting sits under the job's name, in the same cell — never a second thing in that row. */}
+                        {q.reason && !q.waiting ? (
+                          <span className={styles.qreason} data-q-reason>
+                            {q.reason}
+                          </span>
+                        ) : null}
+                      </div>
                       <div className={styles.rowFoot}>
                         <span className={styles.rowMeta}>
                           <span className={`${styles.sev} ${styles[sev.cls]}`}>{sev.label}</span>
@@ -1928,6 +1975,50 @@ export function MobileCrm() {
                 : TEXT_NEEDS_TWILIO}
             </span>
           </div>
+          {/* Who sends it, and whose words (lib/followUps/agent) — Smart CRM's (owner, 2026-11-16). Without it the rule
+              sends on its own with the standard words, and one set to wait for a person keeps waiting, in Due. */}
+          {agentChoices ? (
+            <>
+              <div className={styles.fld}>
+                <label className={styles.fldLbl} htmlFor="mcrMode">
+                  Who sends it
+                </label>
+                <span className={styles.pselBox}>
+                  <select className={styles.psel} id="mcrMode" name="mode" value={form.mode} onChange={(e) => setForm((f) => ({ ...f, mode: e.target.value as FollowUpMode }))}>
+                    {FOLLOW_UP_MODES.map((m) => (
+                      <option value={m.value} key={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                  <Icon id="i-chev" className={`${styles.ic} ${styles.pselCaret}`} />
+                </span>
+                <span className={styles.fldHint}>{FOLLOW_UP_MODES.find((m) => m.value === form.mode)?.hint}</span>
+              </div>
+              {form.mode !== "SUGGEST" && (
+                <div className={styles.fld}>
+                  <label className={styles.fldLbl} htmlFor="mcrWords">
+                    Words
+                  </label>
+                  <span className={styles.pselBox}>
+                    <select className={styles.psel} id="mcrWords" name="words" value={form.words} onChange={(e) => setForm((f) => ({ ...f, words: e.target.value as FollowUpWords }))}>
+                      {FOLLOW_UP_WORDS.map((w) => (
+                        <option value={w.value} key={w.value}>
+                          {w.label}
+                        </option>
+                      ))}
+                    </select>
+                    <Icon id="i-chev" className={`${styles.ic} ${styles.pselCaret}`} />
+                  </span>
+                  <span className={styles.fldHint}>{FOLLOW_UP_WORDS.find((w) => w.value === form.words)?.hint}</span>
+                </div>
+              )}
+            </>
+          ) : editingId && form.mode !== "AUTO" ? (
+            <span className={styles.fldHint} data-rf-agent>
+              {waitsInQueueNote("Due")}
+            </span>
+          ) : null}
           {/* The write the server refused, where the person is looking — the
               page's own note sits under this sheet. */}
           {ruleOpen && actionErr ? (

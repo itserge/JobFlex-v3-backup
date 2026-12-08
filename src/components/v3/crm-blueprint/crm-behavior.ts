@@ -53,6 +53,8 @@ import {
   triggerMoment,
   type FollowUpChannel,
 } from "@/lib/followUps/copy";
+import { FOLLOW_UP_MODES, FOLLOW_UP_WORDS, modeLabel, parseMode, parseWords, type FollowUpMode, type FollowUpWords } from "@/lib/followUps/agent";
+import { SMART_CRM_OPEN, agentChoicesShown, waitsInQueueNote } from "@/lib/crm/smartAccess";
 import {
   STATUS_ORDER,
   STATUS_CLS,
@@ -66,6 +68,7 @@ import {
   type FollowUpRule,
   type QueueItem,
 } from "./crm-data";
+import { CRM_PATH, crmPlaceSearch, overviewRows, readCrmPlace, talkTile, type CrmTab, type QueueTab } from "@/lib/crm/sheet";
 
 export type CrmContentOptions = {
   /** The org's real CRM rows, read server-side. REQUIRED — there is no fixture
@@ -182,15 +185,27 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
   let queueData: QueueItem[] = live.queue.map((q) => ({ ...q }));
   const orgBrand = { ...live.org };
   const smsEnabled = live.smsEnabled;
+  /** "Who sends it" and "Words" are Smart CRM's (lib/crm/smartAccess): without it a rule is the basic timer, and a
+   *  rule set otherwise before keeps its setting (the server keeps it too). */
+  const agentChoices = agentChoicesShown(live.smartCrm ?? SMART_CRM_OPEN);
   /** The server's clock at render — "next send in 5 h" hydrates as rendered. */
   const renderedAt = live.renderedAt;
+
+  // ================= THE PLACE SURVIVES LEAVING (audit WORK-003 / WORK-008, 2026-11-29) =================
+  // Win back → Inbox → browser Back came back to Today, and so did Customers → a client's record → Back: the tab
+  // lived only in this module. The tab, the Customers status chips and the queue's filter now ride in the address
+  // (`?tab=winback`, `?tab=customers&cb=SENT`; replaceState, the Leads list's way), so Back lands where the person
+  // left. A fresh CRM (the sidebar) carries none of them and still opens on Today. lib/crm/sheet reads and writes it.
+  const cameTo = readCrmPlace(window.location.search);
+  const bookStatuses = new Set(customersData.map((c) => c.top));
 
   /** True while any write is in flight, so a double click cannot fire twice. */
   const crm = {
     // Today is the first tab now (lib/crm/brief); the overview panel starts hidden.
     tab: "today",
-    cbFilter: [] as string[],
-    qTab: "ALL",
+    // Only a status the book really has: a chip that isn't drawn could never be switched off.
+    cbFilter: cameTo.cb.filter((st) => bookStatuses.has(st)),
+    qTab: cameTo.q as string,
     qPage: 1,
     editing: null as string | null,
     creating: false,
@@ -243,6 +258,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
     const active = stats.active;
     const rate = won + lost > 0 ? (won / (won + lost)) * 100 : 0;
     const due = dueNow().length;
+    const talk = talkTile(stats);
     const cards: Array<{
       lbl: string;
       val: string;
@@ -258,7 +274,8 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
       },
       { lbl: "Active leads", val: String(active) },
       { lbl: "Follow-ups due", val: String(due) },
-      { lbl: "Shared inbox", val: String(stats.conversations) },
+      // Was "Shared inbox" = every team chat in the company (audit WORK-012); lib/crm/sheet says what it is now.
+      { lbl: talk.label, val: String(talk.value) },
     ];
     const grid = $("#statGrid");
     if (!grid) return;
@@ -315,77 +332,32 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
   }
 
   function renderActions() {
-    const due = dueNow().length;
-    const active = stats.active;
-    // `go` switches a tab on this sheet; `nav` leaves for another page. The two
-    // middle rows used to carry `data-flash="Opened"` — a 1600ms label swap
-    // that opened nothing. They are the classic overview's links now.
-    const rows: Array<{
-      show: boolean;
-      tone: string;
-      ic: string;
-      t: string;
-      h: string;
-      go: string | null;
-      nav?: string;
-    }> = [
-      {
-        show: due > 0,
-        tone: "danger",
-        ic: "i-cal",
-        t: due + " follow-up" + (due === 1 ? "" : "s") + " overdue",
-        h: "Run or mark done in the queue",
-        go: "queue",
-      },
-      {
-        show: active > 0,
-        tone: "accent",
-        ic: "i-target",
-        t: active + " lead" + (active === 1 ? "" : "s") + " still in motion",
-        h: "Push them forward in the kanban",
-        go: null,
-        nav: "/dashboard/leads",
-      },
-      {
-        show: stats.conversations > 0,
-        tone: "",
-        ic: "i-msg",
-        t: stats.conversations + " conversation" + (stats.conversations === 1 ? "" : "s"),
-        h: "Open the shared inbox",
-        go: null,
-        nav: "/dashboard/messages",
-      },
-      {
-        show: true,
-        tone: "",
-        ic: "i-chart",
-        t: "Quote → close optimization",
-        h: "Tighten your follow-up workflow rules",
-        go: "workflows",
-      },
-    ];
+    // `go` switches a tab on this sheet; `nav` leaves for another page. The rows are built in lib/crm/sheet for this
+    // sheet and the phone (audit brief 02): the leads row opens the board it names, and the two conversation rows
+    // each say whose conversations they count — clients waiting for an answer → the Inbox on that filter, this
+    // person's team chats → Messages. ("Open the shared inbox" used to count every team chat and open Messages.)
+    const rows = overviewRows({ due: dueNow().length, active: stats.active, needsAnswer: stats.needsAnswer, teamChats: stats.teamChats });
     const list = $("#actionList");
     if (!list) return;
     list.innerHTML = rows
-      .filter(function (r) {
-        return r.show;
-      })
       .map(function (r) {
         return (
           '<li><button class="arow' +
           (r.tone ? " arow--" + r.tone : "") +
-          '" type="button"' +
+          '" type="button" data-crm-shortcut="' +
+          r.key +
+          '"' +
           (r.go ? ' data-goto="' + r.go + '"' : "") +
-          (r.nav ? ' data-nav="' + r.nav + '"' : "") +
+          (r.nav ? ' data-nav="' + escapeAttr(r.nav) + '"' : "") +
           ">" +
           '<span class="arow-ic"><svg class="ic"><use href="#' +
-          r.ic +
+          r.icon +
           '"/></svg></span>' +
           '<span class="arow-txt"><span class="arow-t" style="display:block">' +
-          r.t +
+          escapeAttr(r.title) +
           "</span>" +
           '<span class="arow-h" style="display:block">' +
-          r.h +
+          escapeAttr(r.hint) +
           "</span></span>" +
           '<svg class="ic arow-go"><use href="#i-arrow"/></svg></button></li>'
         );
@@ -492,11 +464,14 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
     body.innerHTML = rows.length
       ? rows
           .map(function (c) {
+            // The whole row opens the client's record (2026-11-10: the book listed people and led nowhere). The name
+            // is the button — it takes the keyboard — and the row carries the same `data-nav` for the mouse.
+            const nav = ' data-nav="/dashboard/client-detail?client=' + encodeURIComponent(c.id) + '"';
             return (
-              '<tr class="prow">' +
-              '<td><div class="cb-name">' +
+              '<tr class="prow cb-row"' + nav + ">" +
+              '<td><button type="button" class="cb-name"' + nav + ' aria-label="Open ' + escapeAttr(c.name) + '">' +
               escapeAttr(c.name) +
-              '</div><div class="cb-mail">' +
+              '</button><div class="cb-mail">' +
               (c.email ? escapeAttr(c.email) : "—") +
               "</div></td>" +
               // A status outside the donor's eight has no class; the bare
@@ -577,7 +552,13 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
             humanDelay(r.delayMinutes) +
             "</b> · Sends: <b>" +
             channelLabel(r.channel) +
-            "</b></div>" +
+            "</b> · <b data-rule-mode=\"" +
+            parseMode(r.mode) +
+            "\">" +
+            modeLabel(parseMode(r.mode)) +
+            "</b>" +
+            (agentChoices && parseWords(r.words) === "AI" ? " · <b data-rule-words=\"AI\">Written for each client</b>" : "") +
+            "</div>" +
             '<div class="rule-tpl">' +
             escapeAttr(triggerMoment(r.triggerStatus)) +
             "</div>" +
@@ -612,6 +593,13 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
     if (!form) return;
     form.classList.toggle("is-hidden", !crm.creating);
     if (crm.creating) form.innerHTML = ruleFormHtml(null);
+  }
+
+  /** One plain sentence under the form: what the two choices mean together. */
+  function agentNote(mode: FollowUpMode, words: FollowUpWords): string {
+    const m = FOLLOW_UP_MODES.find((x) => x.value === mode);
+    const w = FOLLOW_UP_WORDS.find((x) => x.value === words);
+    return (m ? m.hint : "") + (mode === "SUGGEST" ? "" : " " + (w ? w.hint : ""));
   }
 
   function ruleFormHtml(r: FollowUpRule | null) {
@@ -663,7 +651,27 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
         );
       }).join("") +
       "</select></span></label>" +
+      // WHO SENDS IT and WHOSE WORDS (Smart CRM part 4, lib/followUps/agent). Whatever is picked, a follow-up stops
+      // by itself when the client replies, signs or pays. Only with Smart CRM (owner, 2026-11-16): without it the
+      // rule sends on its own with the standard words — and one set to wait for a person keeps waiting, in the queue.
+      (agentChoices
+        ? '<label><span class="rf-lbl">Who sends it</span><span class="bp-sel"><select class="bp-sel-in" data-f="mode">' +
+          FOLLOW_UP_MODES.map(function (m) {
+            return '<option value="' + m.value + '"' + (parseMode(r?.mode) === m.value ? " selected" : "") + ">" + m.label + "</option>";
+          }).join("") +
+          "</select></span></label>" +
+          '<label><span class="rf-lbl">Words</span><span class="bp-sel"><select class="bp-sel-in" data-f="words">' +
+          FOLLOW_UP_WORDS.map(function (w) {
+            return '<option value="' + w.value + '"' + (parseWords(r?.words) === w.value ? " selected" : "") + ">" + w.label + "</option>";
+          }).join("") +
+          "</select></span></label>"
+        : "") +
       "</div>" +
+      (agentChoices
+        ? '<div class="rf-note" data-rf-agent>' + escapeAttr(agentNote(parseMode(r?.mode), parseWords(r?.words))) + "</div>"
+        : r && parseMode(r.mode) !== "AUTO"
+          ? '<div class="rf-note" data-rf-agent>' + escapeAttr(waitsInQueueNote()) + "</div>"
+          : "") +
       '<div class="rf-note">' +
       (smsEnabled
         ? "The card on the right is the message this rule sends."
@@ -785,6 +793,8 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
 
   // ================= QUEUE =================
   function severity(q: QueueItem) {
+    // In a person's hands (lib/followUps/agent): the draft is on the Today tab.
+    if (q.waiting) return { cls: "sev--soon", label: "waiting for you" };
     if (!q.overdue) return { cls: "sev--sched", label: q.rel };
     if (q.days <= 0) return { cls: "sev--soon", label: "due today" };
     if (q.days >= 7) return { cls: "sev--vlate", label: q.days + "d late" };
@@ -864,7 +874,10 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
           escapeAttr(q.date) +
           '</div><div class="q-rel">' +
           escapeAttr(q.rel) +
-          "</div></td>" +
+          "</div>" +
+          // Why the agent is holding it ("Someone wrote to them Nov 9 — waiting 2 days").
+          (q.reason && !q.waiting ? '<div class="q-rel" data-q-reason>' + escapeAttr(q.reason) + "</div>" : "") +
+          "</td>" +
           '<td><div class="q-act">' +
           '<button class="btn btn-ghost btn--sm" type="button" data-act="q-done"' +
           busy +
@@ -909,6 +922,18 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
     });
   }
 
+  /** Write the place into the address — no navigation, and never while another page is on screen. */
+  function keepPlaceInAddress() {
+    try {
+      const url = new URL(window.location.href);
+      if (url.pathname.replace(/\/+$/, "") !== CRM_PATH) return;
+      const to = url.pathname + crmPlaceSearch(url.search, { tab: crm.tab as CrmTab, cb: crm.cbFilter, q: crm.qTab as QueueTab }) + url.hash;
+      if (to !== url.pathname + url.search + url.hash) window.history.replaceState(window.history.state, "", to);
+    } catch {
+      /* an address this browser won't rewrite: the sheet still works, Back just opens on Today */
+    }
+  }
+
   function switchTab(name: string) {
     crm.tab = name;
     $$("#crmTabs .crm-tab").forEach(function (t) {
@@ -921,6 +946,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
     // The preview frame was scaled against a zero-width stage while the panel
     // was `display: none`; measure it now that it has a column to fit.
     if (name === "workflows") fitPreviewFrame();
+    keepPlaceInAddress();
   }
 
   const crmTabs = $("#crmTabs");
@@ -930,6 +956,18 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
       if (!(target instanceof Element)) return;
       const btn = target.closest<HTMLElement>(".crm-tab");
       if (btn && !btn.classList.contains("active") && btn.dataset.tab) switchTab(btn.dataset.tab);
+    });
+  }
+
+  // A link may open the sheet on one of its tabs (2026-11-10: the Monday report's button → ?tab=office). Only a
+  // tab that is really on the bar — a sales rep following an owner's link has no Office tab and stays on Today.
+  // Since 2026-11-29 it is also how Back finds the tab the person left (see THE PLACE SURVIVES LEAVING above).
+  const wanted = cameTo.tab;
+  if (wanted !== crm.tab && document.querySelector(`#crmTabs .crm-tab[data-tab="${wanted}"]`)) switchTab(wanted);
+  // The queue's filter the address asked for: its button, not All, is the pressed one.
+  if (crm.qTab !== "ALL") {
+    $$("#qTabs .ptab").forEach(function (t) {
+      t.classList.toggle("active", t.dataset.q === crm.qTab);
     });
   }
 
@@ -950,6 +988,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
       }
       renderCbChips();
       renderCbTable();
+      keepPlaceInAddress();
     });
   }
 
@@ -966,6 +1005,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
         t.classList.toggle("active", t === btn);
       });
       renderQueue();
+      keepPlaceInAddress();
     });
   }
 
@@ -1014,6 +1054,11 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
     if (!form) return;
     const field = (f: string) =>
       form.querySelector<HTMLInputElement | HTMLSelectElement>('[data-f="' + f + '"]');
+    if (el.dataset.f === "mode" || el.dataset.f === "words") {
+      const note = form.querySelector<HTMLElement>("[data-rf-agent]");
+      if (note) note.textContent = agentNote(parseMode(field("mode")?.value), parseWords(field("words")?.value));
+      return;
+    }
     if (el.dataset.f === "trigger" || el.dataset.f === "channel") {
       syncPreviewFromForm(
         field("trigger")?.value || "SENT",
@@ -1282,6 +1327,9 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
       // must not silently re-enable a rule the user switched off.
       enabled: existing ? existing.enabled : true,
       channel: (get("channel") || "EMAIL") as FollowUpChannel,
+      // Without Smart CRM the editor has no agent choices: nothing is sent, and the rule keeps what it has.
+      mode: agentChoices ? parseMode(get("mode")) : undefined,
+      words: agentChoices ? parseWords(get("words")) : undefined,
     };
 
     crm.savingRule = true;
@@ -1303,6 +1351,8 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
           triggerStatus: payload.triggerStatus,
           delayMinutes: payload.delayMinutes,
           channel: payload.channel,
+          mode: payload.mode ?? existing.mode,
+          words: payload.words ?? existing.words,
         });
         crm.editing = null;
       } else {
@@ -1313,6 +1363,8 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
           delayMinutes: payload.delayMinutes,
           enabled: payload.enabled,
           channel: payload.channel,
+          mode: payload.mode ?? "AUTO",
+          words: payload.words ?? "STANDARD",
         });
         crm.creating = false;
       }
@@ -1361,6 +1413,19 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
       crm.busyQueue = null;
     }
   }
+
+  // The Today tab's band (crm-agent.tsx, React) sent, skipped or closed a follow-up: the queue here drops the row.
+  on(window, "crm:follow-up-closed", function (e) {
+    const id = (e as CustomEvent<string>).detail;
+    if (!id || !queueData.some((q) => q.id === id)) return;
+    queueData = queueData.filter((q) => q.id !== id);
+    safe("queue-sync", function () {
+      renderQueue();
+      renderFuStatus();
+      renderStats();
+      renderActions();
+    });
+  });
 
   // ================= INITIALIZATION =================
   safe("init", function () {

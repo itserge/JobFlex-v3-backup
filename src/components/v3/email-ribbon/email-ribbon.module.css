@@ -1,0 +1,25 @@
+/* The email ribbon's own pieces (email-ribbon.tsx, 2026-12-02): the address in the ribbon's line, and the sheet's close
+   square. Everything else is borrowed — the ribbon and the dock from trial-card.module.css, the sheet's frame, fields
+   and code step from phone-setup-sheet.module.css. Two classes on every rule (the shell's reset, CLAUDE.md). */
+
+.addr.addr { font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+
+.close.close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-sm);
+  background: var(--paper-deep);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out);
+}
+.close.close:hover { background: var(--paper); }
+.close.close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

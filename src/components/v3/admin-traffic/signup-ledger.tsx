@@ -10,13 +10,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { EyeOff, Info, Megaphone, RefreshCw } from "lucide-react";
 import { getSignupLedger, setSignupHidden } from "@/actions/trafficDashboard";
 import type { SignupLedger, SignupRecord, SignupState } from "@/lib/traffic-live";
+import { SIGNUP_TOOL_WORDS, signupToolsLine } from "@/lib/toolPlans/numbers";
+import { ToolChips } from "@/components/v3/admin-overview/plan-stack";
 import { TIER_CHANCE, TIER_LABEL, TRIAL_TIERS, dollars, trialChance, type TrialProjection } from "@/lib/trialProjection";
 import { EmailContractorButton } from "@/components/v3/admin-mail/contractor-mail";
 import s from "./traffic.module.css";
 
 const SPANS: Array<[number, string]> = [[1, "Today"], [7, "7 days"], [30, "30 days"], [90, "90 days"], [365, "A year"]];
 const STATE_LABEL: Record<SignupState, string> = {
-  trial: "on trial", paying: "paying", lapsed: "lapsed", free: "free plan", unknown: "no plan row",
+  trial: "on trial", paying: "paying", lapsed: "lapsed", free: "free plan", unknown: "no plan row", "admin-trial": "admin trial · no card",
 };
 
 export function SignupLedgerPanel({ initial, timezone, fullHistory = false, title = "Signups", intro }: { initial: SignupLedger; timezone: string; fullHistory?: boolean; title?: string; intro?: string }) {
@@ -89,7 +91,7 @@ export function SignupLedgerPanel({ initial, timezone, fullHistory = false, titl
 
       <div className={s.ledgerSummary}>
         <div><span>Signups</span><strong>{sum.total.toLocaleString("en-US")}</strong><small>{sum.fromAds > 0 ? `${sum.fromAds} from ads` : "none from ads"}</small></div>
-        <div data-state="trial"><span>On trial</span><strong>{sum.trial}</strong><small>still deciding</small></div>
+        <div data-state="trial"><span>On trial</span><strong>{sum.trial}</strong><small>{sum.adminTrial ? `still deciding · ${sum.adminTrial} admin ${sum.adminTrial === 1 ? "trial" : "trials"} apart` : "still deciding"}</small></div>
         <div data-state="paying"><span>Paying</span><strong>{sum.paying}</strong><small>{proj && proj.paying > 0 ? `${dollars(proj.payingCents)}/mo at list price` : "subscription active"}</small></div>
         <div data-state="lapsed"><span>Lapsed</span><strong>{sum.lapsed}</strong><small>canceled, expired or failed</small></div>
         <div data-state="free"><span>Free plan</span><strong>{sum.free + sum.unknown}</strong><small>{sum.unknown > 0 ? `${sum.unknown} with no plan row` : "never upgraded"}</small></div>
@@ -124,6 +126,20 @@ export function SignupLedgerPanel({ initial, timezone, fullHistory = false, titl
           </ol>
         </details>
       )}
+      {ledger.complimentary && (
+        <details className={s.ledgerHidden} data-comp-apart="">
+          <summary>Complimentary plan · {ledger.complimentary.total} · kept apart</summary>
+          <p>These companies took the free Complimentary plan and have bought nothing. They are in no count and no figure here or on the investors&apos; pages. One joins the list above on the day it starts a paid plan. Their own numbers are in Trials → Complimentary plan.</p>
+          <ol>
+            {ledger.complimentary.newest.map((r) => (
+              <li key={r.orgId}>
+                <span><b>{r.orgName}</b> · {r.ownerEmail || "no owner"} · {when(r.createdAt)}</span>
+              </li>
+            ))}
+          </ol>
+          {ledger.complimentary.total > ledger.complimentary.newest.length && <p>The newest {ledger.complimentary.newest.length} of {ledger.complimentary.total}.</p>}
+        </details>
+      )}
       {ledger.truncated && <p className={s.footnote}>Showing the newest 400 of this span. Choose a shorter one to see them all.</p>}
     </section>
   );
@@ -144,6 +160,13 @@ function LedgerRow({ r, when, onHide, pending }: { r: SignupRecord; when: (iso: 
       <div className={s.ledgerPlan}>
         <b className={s.livePlan} data-state={r.state}>{r.planLabel}</b>
         <span>{STATE_LABEL[r.state]}{worth(r)}</span>
+        {/* The new plans: the tools this sign-up picked (owner, 2026-11-12). */}
+        {/* As chips under the plan, the admin's one plan cell's (admin-overview/plan-stack): "+N" past four. */}
+        {r.tools && (r.tools.length ? (
+          <div data-signup-tools={r.tools.map((t) => `${t.id}:${t.state}`).join(",")} title={`Tools picked: ${signupToolsLine(r.tools)}`}>
+            <ToolChips tools={r.tools.map((t) => ({ label: t.label, note: SIGNUP_TOOL_WORDS[t.state] }))} />
+          </div>
+        ) : <span data-signup-tools="">Tools picked: {signupToolsLine(r.tools)}</span>)}
         {r.lapse && <span className={s.ledgerWhy}><b>Why:</b> {r.lapse.reason}{r.lapse.at ? ` · ${when(r.lapse.at)}` : ""}</span>}
       </div>
       <div className={s.ledgerWhen}>

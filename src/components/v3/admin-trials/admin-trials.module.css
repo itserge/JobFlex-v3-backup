@@ -17,7 +17,46 @@
 :global(.jf-blueprint .content) .level[data-level="watch"] { color: var(--warning); }
 :global(.jf-blueprint .content) .level[data-level="suspicious"] { color: var(--danger); }
 
-:global(.jf-blueprint .content) .detail { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.8fr); gap: 20px 28px; padding: 4px 0 8px; }
+:global(.jf-blueprint .content) .detail { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.8fr); gap: 20px 28px; padding: 4px 0 8px; }
+
+/* How the sign-up went (2026-12-07, signup-facts): the row's own cell — the way in, then four quiet lines; a line that
+   wants a look is in the warning or danger ink. */
+:global(.jf-blueprint .content) .facts { display: grid; gap: 2px; min-width: 0; font-size: 13px; }
+:global(.jf-blueprint .content) .facts > div:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+:global(.jf-blueprint .content) .fact { font-size: 12px; font-weight: 500; line-height: 1.35; color: var(--muted-light); overflow-wrap: anywhere; }
+:global(.jf-blueprint .content) .fact[data-tone="warn"] { color: var(--warning); font-weight: 600; }
+:global(.jf-blueprint .content) .fact[data-tone="bad"] { color: var(--danger); font-weight: 600; }
+:global(.jf-blueprint .content) .fact[data-app="instagram"], :global(.jf-blueprint .content) .fact[data-app="facebook"] { color: var(--ink); }
+:global(.jf-blueprint .content) .tag { padding: 1px 5px; border: 1px solid var(--muted-faint); font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+:global(.jf-blueprint .content) .repeat { display: inline-block; margin-top: 5px; padding: 2px 6px; border: 1px solid var(--danger); background: var(--danger-soft); font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--danger); text-decoration: none; }
+:global(.jf-blueprint .content) .repeat:hover { text-decoration: underline; text-underline-offset: 3px; }
+:global(.jf-blueprint .content) .repeat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:global(.jf-blueprint .content) .factList { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; line-height: 1.45; }
+:global(.jf-blueprint .content) .factList a { color: var(--accent); font-weight: 600; }
+
+/* Sign-ups by day with the sign-up's changes (signup-marks): a bar a day, a numbered line a change. */
+:global(.jf-blueprint .content) .chart { padding: 6px 0 2px; }
+:global(.jf-blueprint .content) .flags { position: relative; height: 74px; }
+:global(.jf-blueprint .content) .flag { position: absolute; z-index: 1; top: 0; transform: translateX(-50%); min-width: 18px; padding: 1px 3px; background: var(--accent); font-family: var(--font-mono); font-size: 10px; font-weight: 700; line-height: 14px; text-align: center; color: #fff; }
+:global(.jf-blueprint .content) .flag[data-level="1"] { top: 18px; }
+:global(.jf-blueprint .content) .flag[data-level="2"] { top: 36px; }
+:global(.jf-blueprint .content) .flag[data-level="3"] { top: 54px; }
+:global(.jf-blueprint .content) .plot { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 120px; border-bottom: 1px solid var(--ink); }
+:global(.jf-blueprint .content) .peak { position: absolute; left: 0; top: -2px; font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--muted); }
+:global(.jf-blueprint .content) .day { position: relative; flex: 1 1 0; min-width: 0; height: 100%; display: flex; align-items: flex-end; }
+:global(.jf-blueprint .content) .day b { position: relative; display: block; width: 100%; min-height: 2px; background: var(--muted-light); }
+:global(.jf-blueprint .content) .day em { position: absolute; left: 0; right: 0; bottom: 0; background: var(--ink); }
+:global(.jf-blueprint .content) .markLine { position: absolute; top: -74px; bottom: 0; width: 0; border-left: 1px dashed var(--accent); pointer-events: none; }
+:global(.jf-blueprint .content) .axis { position: relative; height: 20px; }
+:global(.jf-blueprint .content) .axis span { position: absolute; top: 5px; transform: translateX(-50%); font-family: var(--font-mono); font-size: 10px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+:global(.jf-blueprint .content) .markList { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+:global(.jf-blueprint .content) .markList li, :global(.jf-blueprint .content) .markRow td > div { display: grid; grid-template-columns: 24px 150px minmax(0, 1fr) auto; align-items: baseline; gap: 4px 12px; padding: 7px 0; border-top: 1px solid var(--muted-faint); font-size: 13px; line-height: 1.45; }
+:global(.jf-blueprint .content) .markList li > b, :global(.jf-blueprint .content) .markRow td > div > b { justify-self: start; min-width: 18px; padding: 1px 3px; background: var(--accent); font-family: var(--font-mono); font-size: 10px; font-weight: 700; line-height: 14px; text-align: center; color: #fff; }
+:global(.jf-blueprint .content) .markWhen { font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+:global(.jf-blueprint .content) .markList code, :global(.jf-blueprint .content) .markRow code { font-family: var(--font-mono); font-size: 11px; color: var(--muted-light); }
+/* The change's row in the feed: a blue rule across the table, never a trial's row. */
+:global(.jf-blueprint .content) .markRow td { padding-top: 0; padding-bottom: 0; background: var(--accent-soft); border-left: 3px solid var(--accent); }
+:global(.jf-blueprint .content) .markRow td > div { border-top: 0; }
 :global(.jf-blueprint .content) .signals { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 :global(.jf-blueprint .content) .signals li { display: flex; align-items: baseline; gap: 10px; font-size: 13px; line-height: 1.45; }
 :global(.jf-blueprint .content) .signals li b { flex-shrink: 0; min-width: 34px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: var(--danger); font-variant-numeric: tabular-nums; }
@@ -33,7 +72,27 @@
 :global(.jf-blueprint .content) .routes span { padding: 3px 7px; border: 1px solid var(--muted-faint); font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
 :global(.jf-blueprint .content) .srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
+/* Nine columns in a table of fixed layout (2026-12-07): the words get the room, the numbers keep to theirs. Only while
+   it is a table — at 860px and under each row is a stack. */
+@media (min-width: 861px) {
+  :global(.jf-blueprint .content) .trials th:nth-child(1) { width: 17%; }
+  :global(.jf-blueprint .content) .trials th:nth-child(2) { width: 11%; }
+  :global(.jf-blueprint .content) .trials th:nth-child(3) { width: 20%; }
+  :global(.jf-blueprint .content) .trials th:nth-child(4), :global(.jf-blueprint .content) .trials th:nth-child(5), :global(.jf-blueprint .content) .trials th:nth-child(7) { width: 8%; }
+  :global(.jf-blueprint .content) .trials th:nth-child(6) { width: 10%; }
+  :global(.jf-blueprint .content) .trials th:nth-child(8) { width: 11%; }
+  :global(.jf-blueprint .content) .trials th:nth-child(9) { width: 7%; }
+  :global(.jf-blueprint .content) .trials .score { min-width: 0; grid-template-columns: minmax(40px, 1fr) auto; }
+  /* The number, and what it is counted beside under it: side by side they ran into the next column. */
+  :global(.jf-blueprint .content) .trials td[data-l="Screens"] > span, :global(.jf-blueprint .content) .trials td[data-l="Records"] > span, :global(.jf-blueprint .content) .trials td[data-l="API spend"] > span { display: block; }
+}
+
 @media (max-width: 860px) {
   :global(.jf-blueprint .content) .score { min-width: 0; width: 100%; max-width: 240px; justify-self: end; }
   :global(.jf-blueprint .content) .detail { grid-template-columns: 1fr; }
+  :global(.jf-blueprint .content) .facts { min-width: 0; justify-items: end; text-align: right; }
+  :global(.jf-blueprint .content) .facts > div:first-child { justify-content: flex-end; }
+  :global(.jf-blueprint .content) .markList li, :global(.jf-blueprint .content) .markRow td > div { grid-template-columns: 24px minmax(0, 1fr) auto; }
+  :global(.jf-blueprint .content) .markList li > span:not(.markWhen), :global(.jf-blueprint .content) .markRow td > div > span:not(.markWhen) { grid-column: 1 / -1; }
+  :global(.jf-blueprint .content) .axis span:nth-child(even) { display: none; }
 }

@@ -67,6 +67,8 @@ async function main() {
     const live = flat(await inboundTwiml({ ...call, callSid: `CA${TAG}3` }));
     check("…the live desk takes the call", /<Connect> <Stream url="wss:\/\/voice\.test\/twilio\/stream">/.test(live), live.slice(0, 120));
     const brief1 = await callBrief({ callSid: `CA${TAG}3`, organizationId: org.id, from: call.from });
+    // 2026-11-22: the brief tells the call's note-taker the company's languages (a desk that names none: English).
+    check("…the brief says which language the call is written down in", brief1.ok && JSON.stringify(brief1.transcribe) === '{"languages":["en"],"prompt":""}', JSON.stringify(brief1.ok ? brief1.transcribe : brief1.error));
     check("…the brief is capped at ten minutes while the balance allows", brief1.ok && brief1.maxSeconds === 600);
 
     // 3. the settle

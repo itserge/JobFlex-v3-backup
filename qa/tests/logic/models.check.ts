@@ -1,8 +1,10 @@
 // Which model reads what (2026-09-19): the estimators run on OPENAI_MODEL;
-// photos and video frames follow it unless it is a mini or nano tier (then
-// gpt-4o), and OPENAI_VISION_MODEL overrides both — the video reader's own
-// knob is retired (2026-10-15). Reasoning models get no temperature. No
-// model call.
+// photos and video frames follow it unless it is a small tier (then the
+// family's larger model — gpt-4o until 2026-11-25, gpt-6.1-sol since: gpt-4o
+// is shut down on 2027-01-14), and OPENAI_VISION_MODEL overrides both — the
+// video reader's own knob is retired (2026-10-15). Reasoning models get no
+// temperature. No model call. The switch and the retirement table have their
+// own check (ai-models.check.ts).
 //   npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/models.check.ts
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -20,10 +22,10 @@ const withEnv = (env: Record<string, string | undefined>, fn: () => string) => {
 };
 
 check("the owner's setting: estimators on gpt-4.1, pictures read by gpt-4.1 too", withEnv({ OPENAI_MODEL: "gpt-4.1", OPENAI_VISION_MODEL: undefined }, () => getVisionModel()) === "gpt-4.1");
-check("no setting (gpt-4o-mini): pictures keep gpt-4o", withEnv({ OPENAI_MODEL: undefined, OPENAI_VISION_MODEL: undefined }, () => getVisionModel()) === "gpt-4o");
-check("a mini or nano tier never reads pictures", withEnv({ OPENAI_MODEL: "gpt-4.1-mini", OPENAI_VISION_MODEL: undefined }, () => getVisionModel()) === "gpt-4o" && withEnv({ OPENAI_MODEL: "gpt-4.1-nano", OPENAI_VISION_MODEL: undefined }, () => getVisionModel()) === "gpt-4o");
-check("OPENAI_VISION_MODEL and a caller's own model win", withEnv({ OPENAI_MODEL: "gpt-4.1", OPENAI_VISION_MODEL: "gpt-4o" }, () => getVisionModel()) === "gpt-4o" && getVisionModel("gpt-4.1-2025-04-14") === "gpt-4.1-2025-04-14");
-check("gpt-5 and the o-series are reasoning models; gpt-4.1 and gpt-4o are not", isReasoningModelName("gpt-5") && isReasoningModelName("o3") && isReasoningModelName("o4-mini") && !isReasoningModelName("gpt-4.1") && !isReasoningModelName("gpt-4o"));
+check("no setting: the default is gpt-6-luna, a small tier, so pictures go to gpt-6.1-sol", withEnv({ OPENAI_MODEL: undefined, OPENAI_VISION_MODEL: undefined }, () => getVisionModel()) === "gpt-6.1-sol");
+check("a mini, nano or luna tier never reads pictures", withEnv({ OPENAI_MODEL: "gpt-4.1-mini", OPENAI_VISION_MODEL: undefined }, () => getVisionModel()) === "gpt-6.1-sol" && withEnv({ OPENAI_MODEL: "gpt-4.1-nano", OPENAI_VISION_MODEL: undefined }, () => getVisionModel()) === "gpt-6.1-sol" && withEnv({ OPENAI_MODEL: "gpt-6-luna", OPENAI_VISION_MODEL: undefined }, () => getVisionModel()) === "gpt-6.1-sol");
+check("OPENAI_VISION_MODEL and a caller's own model win", withEnv({ OPENAI_MODEL: "gpt-4.1", OPENAI_VISION_MODEL: "gpt-6-astra" }, () => getVisionModel()) === "gpt-6-astra" && getVisionModel("gpt-4.1-2025-04-14") === "gpt-4.1-2025-04-14");
+check("gpt-5, gpt-6 and the o-series are reasoning models; gpt-4.1 and gpt-4o are not", isReasoningModelName("gpt-5") && isReasoningModelName("gpt-6-luna") && isReasoningModelName("gpt-6.1-sol") && isReasoningModelName("o3") && isReasoningModelName("o4-mini") && !isReasoningModelName("gpt-4.1") && !isReasoningModelName("gpt-4o"));
 
 // ── Every chat call is safe for a reasoning model ───────────────────────────
 // gpt-5 and the o-series reject a temperature and a seed. A call that sends
@@ -66,7 +68,8 @@ check(`every estimator page gives its action five minutes (${PAGES.length} pages
 const reader = readFileSync("src/actions/videoEstimator.ts", "utf8");
 check(
   "the video reader reads with the app's model — no knob of its own, availability checked first",
-  !/OPENAI_VIDEO_MODEL\?\./.test(reader) && !/process\.env\.OPENAI_VIDEO_MODEL/.test(reader) && /await resolveOpenAIModel\(\)/.test(reader) && /return getVisionModel\(\)/.test(reader),
+  // (2026-11-25) resolveVisionModel asks the availability check itself, and follows the model switch for whoever is asking.
+  !/OPENAI_VIDEO_MODEL\?\./.test(reader) && !/process\.env\.OPENAI_VIDEO_MODEL/.test(reader) && /return resolveVisionModel\(\)/.test(reader) && !/getVisionModel\(/.test(reader),
 );
 check("the example env no longer sets a video-only model", !/^OPENAI_VIDEO_MODEL=/m.test(readFileSync(".env.example", "utf8")));
 

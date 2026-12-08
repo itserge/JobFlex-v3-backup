@@ -7,6 +7,7 @@
 // screen awake, and hides the cursor when the mouse rests. Nothing here writes.
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { createPortal } from "react-dom";
 import { loadOfficeScreen } from "@/actions/officeScreen";
 import { deltaWords, type OfficeFeedItem, type OfficeScreenData, type OfficeTile } from "@/lib/officeScreen";
@@ -267,7 +268,7 @@ export function OfficeScreen({ initial }: { initial: OfficeScreenData }) {
     <div className={`${s.root} ${idle ? s.idle : ""}`} data-office>
       <header className={s.head}>
         <div className={s.brand}>
-          <span className={s.mark} aria-hidden="true" />
+          <BrandMark tone="paper" className={s.mark} />
           <div>
             <b>JobFlex · Office</b>
             <span>{now != null ? fmt.date.format(now) : ""}</span>

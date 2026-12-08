@@ -16,9 +16,13 @@ export type PrefKey =
   | "proposal-accepted"
   | "proposal-declined"
   | "payment-received"
+  | "financing"
   | "billing-problems"
   | "change-order"
   | "appointment-booked"
+  | "booking-online"
+  | "smartbook-request"
+  | "client-message"
   | "appointment-moved"
   | "service-reminder"
   | "job-scheduled"
@@ -29,6 +33,9 @@ export type PrefKey =
   | "worker-responded"
   | "review-received"
   | "trade-reply"
+  | "sub-quote"
+  | "sub-contract"
+  | "weekly-report"
   | "crew-assigned"
   | "crew-moved"
   | "crew-tomorrow"
@@ -70,6 +77,9 @@ export const PREF_EVENTS: readonly PrefEventMeta[] = [
   { key: "proposal-accepted", name: "Proposal accepted", sub: "Signed and ready to schedule", emailAvailable: true, smsAvailable: true, seed: [true, true, true], audience: { office: true, sales: true }, example: "Sarah Mitchell accepted \"Standing-seam metal · 18412 92nd Ave NE\" — $27,926. Schedule it: jobflex.app/…" },
   { key: "proposal-declined", name: "Proposal declined", sub: "With the reason the client gave", emailAvailable: true, smsAvailable: true, seed: [true, true, false], audience: { office: false, sales: true }, example: "Sarah Mitchell declined \"Architectural shingles · 18412 92nd Ave NE\": \"Going with a lower bid.\"" },
   { key: "payment-received", name: "Payment received", sub: "A stage was paid — card, Square or recorded by hand", emailAvailable: true, smsAvailable: true, seed: [true, true, true], audience: { office: true, sales: false }, example: "Sarah Mitchell paid $8,378 on \"Standing-seam metal · 18412 92nd Ave NE\" — $19,548 still due." },
+  // Wisetack financing (2026-10-28, lib/financing): the contractor's application decided, a client approved or
+  // accepting a loan, Wisetack's payout. Text + bell; nothing mails it.
+  { key: "financing", name: "Financing", sub: "Wisetack decided your application, a client was approved or accepted a loan, Wisetack paid you", emailAvailable: false, smsAvailable: true, seed: [true, false, true], audience: { office: true }, example: "Sarah Mitchell was approved for $14,000 through Wisetack on \"Standing-seam metal · 18412 92nd Ave NE\" — the loan terms are next." },
   // JobFlex's own bill (owner, 2026-10-21): the company's plan payment did not go through. The Text cell gates the
   // owner's one or two texts per invoice (lib/billingProblemText). The Email cell governs only extra notices: the
   // dunning emails (lib/cardUpdate) always go, whatever it says. The in-app notice is the payment banner on every
@@ -77,6 +87,13 @@ export const PREF_EVENTS: readonly PrefEventMeta[] = [
   { key: "billing-problems", name: "Billing problems", sub: "Your JobFlex plan payment didn't go through — sent to the account owner; the payment emails always go", emailAvailable: true, smsAvailable: true, inAppAvailable: false, seed: [false, true, true], audience: { office: true }, example: "JobFlex: payment of $95 for Professional didn't go through (insufficient funds). Update your card: jobflex.app/dashboard/subscription" },
   { key: "change-order", name: "Change order answered", sub: "The client approved or declined it", emailAvailable: true, smsAvailable: true, seed: [true, true, true], audience: { office: true, sales: false }, example: "Sarah Mitchell approved change order #2 \"Skylight flashing\" ($640) on \"Standing-seam metal · 18412 92nd Ave NE\"." },
   { key: "appointment-booked", name: "Appointment booked", sub: "A visit goes on the calendar — by the team or online", emailAvailable: false, smsAvailable: true, seed: [true, false, true], audience: { office: true, sales: true }, example: "Booked: Roof inspection · Sarah Mitchell · Tue Oct 7, 9 AM–10 AM · 18412 92nd Ave NE · online." },
+  // Online booking (owner, 2026-10-28: "when somebody books online the contractor gets an email"): a customer
+  // booked on the company's booking page — the bell, and the Blueprint email (notify → notifyBookedOnline).
+  { key: "booking-online", name: "Booked online", sub: "A customer booked a visit on your booking page", emailAvailable: true, smsAvailable: false, seed: [true, true, false] },
+  // SmartBook (owner, 2026-10-31: "if customer offers his date and time … you send this to us, and we confirm"): a new
+  // lead asked for a time of their own and waits for the company's yes — answered by replying to the text
+  // (lib/smartbook) or from the email's answer page (/b/r/<token>). Text, email and bell.
+  { key: "smartbook-request", name: "SmartBook: a customer asks for a time", sub: "A new lead wants a day or time of their own — reply YES, NO or another time", emailAvailable: true, smsAvailable: true, seed: [true, true, true], audience: { office: true, sales: true }, example: "Ridgeline Roofing Co.: 📅 Sarah Mitchell (Facebook · roof replacement) asks for Sat Nov 8, 9am. Your calendar is free then. Reply YES to confirm, NO to offer other times, or another day and time." },
   { key: "appointment-moved", name: "Appointment moved or cancelled", sub: "A visit changes day or time, or comes off the calendar", emailAvailable: false, smsAvailable: true, seed: [true, false, true], audience: { office: true, sales: true }, example: "Moved: Roof inspection · Sarah Mitchell — was Tue Oct 7, 9 AM, now Thu Oct 9, 1 PM." },
   // HVAC services (2026-10-18): the service desk's own reminders — one digest a day, a heads-up before plan
   // visits, the contractor's own reminders on their day (lib/serviceDeskBook). In the bell for everyone;
@@ -92,8 +109,18 @@ export const PREF_EVENTS: readonly PrefEventMeta[] = [
   // A crew member's receipt waiting for approval (2026-09-30): the bell and mail, no text.
   { key: "expense-submitted", name: "Receipt on review", sub: "A crew member sent a receipt — it counts once you approve it", emailAvailable: true, smsAvailable: false, seed: [true, true, false] },
   { key: "worker-responded", name: "Worker responded", sub: "Accepted or declined an assignment", emailAvailable: true, smsAvailable: true, seed: [true, true, false], audience: { office: false }, example: "Marcus Bell accepted \"Standing-seam metal · 18412 92nd Ave NE\" on Mon Oct 13." },
+  { key: "client-message", name: "A client wrote on their page", sub: "A message from a client's own page (their proposals, project and payments) — it's in the Inbox", emailAvailable: true, smsAvailable: true, seed: [true, true, false], audience: { office: true, sales: true }, example: "Lee Walk wrote on their page: \"Can the crew come Friday instead?\"" },
   { key: "review-received", name: "Review received", sub: "A homeowner left a rating", emailAvailable: false, smsAvailable: false, seed: [true, false, false] },
   { key: "trade-reply", name: "Trade board reply", sub: "Someone answered your post", emailAvailable: true, smsAvailable: false, seed: [true, true, false] },
+  // Subcontractors (2026-11-08, the subcontractors plan, part 1, lib/projectSubs): a sub sent a quote or a revised
+  // one, passed on a request, or sent an invoice — the bell (a SUB_QUOTE row), the office email and the text.
+  { key: "sub-quote", name: "Subcontractor quotes", sub: "A sub sent a quote or a revised one, passed, or sent an invoice", emailAvailable: true, smsAvailable: true, seed: [true, true, true], audience: { office: true }, example: "ABC Electrical quoted $18,500 for Electrical rough-in on the Lee house (Electrical_Proposal.pdf attached). jobflex.app/…" },
+  // Part 4 (2026-11-08): a sub signed the subcontract, or answered a change order — the bell (a SUB_CONTRACT row),
+  // the office email and the text.
+  { key: "sub-contract", name: "Subcontracts", sub: "A sub signed the subcontract, or agreed to or declined a change order", emailAvailable: true, smsAvailable: true, seed: [true, true, true], audience: { office: true }, example: "Ridge Framing signed Subcontract SC-1001 for Framing on the Lee house ($42,000). jobflex.app/…" },
+  // The Monday report (2026-11-10, Smart CRM part 7, lib/pulse): last week's leads, reply speed, win rate per
+  // salesperson and best sources, by email to owners and admins. Never in the bell, never a text.
+  { key: "weekly-report", name: "Weekly company report", sub: "Mondays: last week's leads, reply speed, win rate and best sources — owners and admins", emailAvailable: true, smsAvailable: false, inAppAvailable: false, seed: [false, true, false] },
 ];
 
 /** The crew's texts (2026-09-29): what a worker with a phone hears, one
@@ -154,8 +181,8 @@ export const SMS_URGENT_KEYS: readonly PrefKey[] = ["lead-assigned"];
 export type SmsGroupKey = "crew" | "sales" | "money";
 export const SMS_GROUPS: readonly { key: SmsGroupKey; label: string; sub: string; keys: readonly PrefKey[] }[] = [
   { key: "crew", label: "Crew on site", sub: "Started, back for another day, completed, photos and videos", keys: ["job-started", "job-completed", "job-photos", "worker-responded"] },
-  { key: "sales", label: "Sales & leads", sub: "A new lead, a proposal accepted or declined", keys: ["lead-assigned", "proposal-accepted", "proposal-declined"] },
-  { key: "money", label: "Money", sub: "A payment, a change order answered", keys: ["payment-received", "change-order"] },
+  { key: "sales", label: "Sales & leads", sub: "A new lead, a SmartBook time to confirm, a proposal accepted or declined, a client's message from their page", keys: ["lead-assigned", "smartbook-request", "proposal-accepted", "proposal-declined", "client-message"] },
+  { key: "money", label: "Money", sub: "A payment, a change order answered, financing, a sub's quote or invoice", keys: ["payment-received", "change-order", "financing", "sub-quote", "sub-contract"] },
 ];
 /** Which groups a member's stored matrix has on: a group is on when any of
  *  its texting events is (the seeds leave "proposal declined" off, and a
@@ -278,6 +305,10 @@ export function prefKeyForEvent(e: EventLike): PrefKey | null {
   switch (e.kind) {
     case "VIEWED":
       return "proposal-viewed";
+    case "SUB_QUOTE":
+      return "sub-quote";
+    case "SUB_CONTRACT":
+      return "sub-contract";
     case "CO_APPROVED":
     case "CO_DECLINED":
       return "change-order";
@@ -295,10 +326,13 @@ export function prefKeyForEvent(e: EventLike): PrefKey | null {
     case "SCHEDULED":
       return "job-scheduled";
     case "BOOKING_NEW":
-      return "appointment-booked";
+      // A visit the AI desk booked on a call stays an appointment; one booked on the page is an online booking.
+      return meta.includes('"channel":"ai-desk"') ? "appointment-booked" : "booking-online";
     case "BOOKING_MOVED":
     case "BOOKING_CANCELED":
       return "appointment-moved";
+    case "SMARTBOOK_ASK":
+      return "smartbook-request";
     case "STARTED":
       return "job-started";
     case "MEDIA":

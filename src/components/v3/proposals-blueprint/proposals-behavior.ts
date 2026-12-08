@@ -27,7 +27,8 @@
 //   Edit proposal    → /dashboard/proposals/<id>            (the live editor)
 //   View public page → /portal/q/<publicId>                 (the client page)
 //   Duplicate        → duplicateProposal()
-//   Send to client   → sendProposal()
+//   Send to client   → the Send box (components/send/ProposalSendSheet, a React island) → sendProposal()
+//   Invoice          → the rail, then the preview (components/send/InvoicePreviewSheet) → sendInstallmentInvoice()
 //   Order materials  → the MaterialsSheet component, mounted as a React island
 //                      (the accepted card's chip; out of the row menu 2026-09-25)
 //   View on Zillow   → zillowSearchUrl(), precomputed per row on the server
@@ -40,15 +41,18 @@
 // a page turn); a filter, a keystroke or a single-row change repaints silently,
 // and a row that LEAVES does so alone through leaveRow.
 
-import { ensureCompanyName } from "@/components/company-name/company-name-gate";
+import { photoDataUrlForAction } from "@/lib/imageShrink";
 import {
   bulkDeleteProposals,
   duplicateProposal,
-  sendProposal,
   updateProposalStatus,
   uploadProposalPhoto,
 } from "@/actions/proposals";
-import { notifyPaymentReminder, setProposalReminders, sendInstallmentInvoice, getInvoiceOptions } from "@/actions/notify";
+import { notifyPaymentReminder, setProposalReminders, getInvoiceOptions } from "@/actions/notify";
+import { ProposalSendSheet, type ProposalSent } from "@/components/send/ProposalSendSheet";
+import { InvoicePreviewSheet, type InvoiceAsk, type InvoiceSent } from "@/components/send/InvoicePreviewSheet";
+import type * as React from "react";
+import { sendFinancingLink } from "@/actions/financing";
 import { markInstallmentPaid, unmarkInstallmentPaid, recordRemainingPayment } from "@/actions/installments";
 // The handheld surface's route-local read of the SAME book this page renders
 // from (same query, same requireProposalStaff guard) — used to pick up a row
@@ -61,7 +65,10 @@ import { MDL_EXIT_MS, closeMdl, openMdl } from "@/components/v3/blueprint-shell/
 import { mountIsland, type Island } from "@/components/v3/blueprint-shell/react-island";
 import { clientProposalUrl } from "@/lib/proposalLink";
 import { whoHtml } from "@/lib/team/who";
-import { familyCounts, kindWord, type WorkFamily } from "@/lib/proposalKind";
+import { familyCounts, kindWord, toolCounts, type ProposalTool, type WorkFamily } from "@/lib/proposalKind";
+import { proposalsPlaceSearch, readProposalsPlace, type ProposalsTab } from "@/lib/proposals/listPlace";
+import { billedShare } from "@/lib/paymentSchedule";
+import { renderCardC, type CardKit } from "./cards";
 import {
   PAGE_ACC,
   PAGE_ALL,
@@ -77,7 +84,6 @@ import {
   payState,
   sendState,
   stageFacts,
-  statusAfterSend,
   type Chain,
 } from "./proposals-data";
 
@@ -85,6 +91,8 @@ export type ProposalsContentOptions = {
   /** The org's real proposal book, read server-side. There is no fixture to
    *  fall back to any more — an omitted book renders the real empty states. */
   rows?: ProposalRow[];
+  /** An office seat (owner, admin, manager): a sold proposal's bar offers Repair (2026-11-09). */
+  office?: boolean;
 };
 
 type MaterialsSheetProps = Parameters<typeof MaterialsSheet>[0];
@@ -194,6 +202,8 @@ export function initProposalsContent(
     filter: "ALL",
     /** The type bar's pick (2026-10-17): every tab, chip and figure narrows to one family of work. */
     kind: "ALL" as "ALL" | WorkFamily,
+    /** "Made with" (audit WORK-009, 2026-11-30): the tool that made it — Blueprint estimator, Smart Proposal… */
+    tool: "ALL" as "ALL" | ProposalTool,
     pageAll: 1,
     pageAcc: 1,
     pageDone: 1,
@@ -209,6 +219,52 @@ export function initProposalsContent(
   function fmtMoney(n: number) {
     return "$" + Math.round(n).toLocaleString("en-US");
   }
+  /** Crew and More on sold work (2026-11-10) — the office's; the sheet lives in the shell (`jf:proposal-more`). A
+   *  cancelled sale keeps More (to reopen it). */
+  function moreBtnsHtml(p: ProposalRow, cls: string): string {
+    if (!options.office) return "";
+    const sold = p.status === "ACCEPTED" || p.status === "COMPLETED" || p.status === "PAID";
+    if (!sold && !p.canceled) return "";
+    return (
+      (sold ? '<button class="' + cls + '" type="button" data-act="crew" title="Who is on the job, and their pay"><svg class="ic"><use href="#i-users"/></svg>Crew</button>' : "") +
+      '<button class="' + cls + '" type="button" data-act="more" title="Crew, who sold it and their commission, call the rep first, the project, cancel the sold job"><svg class="ic"><use href="#i-dots"/></svg>More</button>'
+    );
+  }
+  /** The Payments panel on sold work (2026-11-09) — the office's; the sheet lives in the shell (`jf:payments`). */
+  function paymentsBtnHtml(p: ProposalRow, cls: string): string {
+    if (!options.office || !(p.status === "ACCEPTED" || p.status === "COMPLETED" || p.status === "PAID")) return "";
+    const late = (p.inst ?? []).filter((it) => it.overdue && (it.status === "UNPAID" || it.status === "PENDING")).length;
+    return '<button class="' + cls + '" type="button" data-act="payments" title="Every payment: mark paid, invoice, remind, receipts, undo, add or remove a payment"><svg class="ic"><use href="#i-card"/></svg>Payments' + (late ? " · " + late + " late" : "") + "</button>";
+  }
+  /** Repair on sold work (2026-11-09) — the office's; the sheet lives in the shell and opens on `jf:repair`. */
+  function repairBtnHtml(p: ProposalRow, cls: string): string {
+    if (!options.office || !(p.status === "ACCEPTED" || p.status === "COMPLETED" || p.status === "PAID")) return "";
+    return '<button class="' + cls + '" type="button" data-act="repair" title="Send someone back — a come-back or a warranty repair"><svg class="ic"><use href="#i-wrench"/></svg>Repair</button>';
+  }
+  // The All tab draws each proposal through the dossier card (cards/card-c.ts, owner's pick 2026-10-30); the kit
+  // hands it this page's helpers so its figures and buttons are the classic card's.
+  const cardKit: CardKit = {
+    esc,
+    fmtMoney,
+    proposalHref: (id) => proposalHref(id),
+    subLine: (p) => subLine(p),
+    kindHtml: (p) => kindHtml(p),
+    clientDesignHtml: (p) => clientDesignHtml(p),
+    bloomOnce: (id, kind, at) => bloomOnce(id, kind, at),
+    viewsCellHtml: (p) => viewsCellHtml(p),
+    paidCellHtml: (p) => paidCellHtml(p),
+    payBarHtml: (p, withTotal) => payBarHtml(p, withTotal),
+    sendCellHtml: (p) => sendCellHtml(p),
+    repairHtml: (p, cls) => repairBtnHtml(p, cls),
+    paymentsHtml: (p, cls) => paymentsBtnHtml(p, cls),
+    moreHtml: (p, cls) => moreBtnsHtml(p, cls),
+    payActsHtml: (p, next) => payActsHtml(p, next),
+    finHtml: (p) => finHtml(p),
+    instDollars: (p, it) => instDollars(p, it),
+    payRowHtml: (p, chain) => payRowHtml(p, chain),
+    barRowHtml: (p, chain) => barRowHtml(p, chain),
+    classicHtml: (p, chain) => classicRowHtml(p, chain),
+  };
   /** Money that has to be exact because a write uses the same figure: the
    *  invoice dialog's quote and the confirmation of what was actually sent. */
   function fmtCents(n: number) {
@@ -246,7 +302,7 @@ export function initProposalsContent(
     return out;
   }
   /** Compact dollar summary beneath the card's headline amount. */
-  function payBarHtml(p: ProposalRow): string {
+  function payBarHtml(p: ProposalRow, withTotal = false): string {
     const contract = p.contract ?? p.total;
     const paid = p.paidAmt ?? 0;
     const pct = payPct(p);
@@ -267,7 +323,12 @@ export function initProposalsContent(
         .map((t) => '<i class="ppay-tick" style="left:' + t + '%"></i>')
         .join("") +
       "</div>" +
-      (full ? "" : '<span class="ppay-tag"><b>' + fmtMoney(p.owed) + "</b> due</span>") +
+      (full && !withTotal
+        ? ""
+        : '<span class="ppay-tag">' +
+          (full ? "" : "<b>" + fmtMoney(p.owed) + "</b> due") +
+          (withTotal ? (full ? "" : " · ") + "<b>" + fmtMoney(contract) + "</b> total" : "") +
+          "</span>") +
       "</div>"
     );
   }
@@ -367,7 +428,13 @@ export function initProposalsContent(
    *  filtering this list; it was removed with the box rather than left as a
    *  filter nothing can set. */
   function book() {
-    return pstate.kind === "ALL" ? proposalsData : proposalsData.filter((p) => (p.kind?.family ?? "other") === pstate.kind);
+    return byTool(byKind(proposalsData));
+  }
+  function byKind(list: ProposalRow[]) {
+    return pstate.kind === "ALL" ? list : list.filter((p) => (p.kind?.family ?? "other") === pstate.kind);
+  }
+  function byTool(list: ProposalRow[]) {
+    return pstate.tool === "ALL" ? list : list.filter((p) => (p.kind?.tool ?? "manual") === pstate.tool);
   }
   /** WHAT KIND (2026-10-17, lib/proposalKind): a square in the work's colour and the work's one word (owner,
    *  2026-10-20: "Roof", the tool that made it only in the tooltip). Above the title on the row and the cards. */
@@ -385,17 +452,21 @@ export function initProposalsContent(
   function renderKinds() {
     const dd = $("#pKinds");
     if (!dd) return;
-    const fams = familyCounts(proposalsData.map((p) => ({ family: p.kind?.family ?? "other" })));
-    if (pstate.kind !== "ALL" && !fams.some((f) => f.key === pstate.kind)) pstate.kind = "ALL";
+    // Every family the book holds is listed; each count is under the "Made with" pick, so the two menus agree.
+    const everyFam = familyCounts(proposalsData.map((p) => ({ family: p.kind?.family ?? "other" })));
+    if (pstate.kind !== "ALL" && !everyFam.some((f) => f.key === pstate.kind)) pstate.kind = "ALL";
     const menu = $("#pKindsMenu");
-    if (fams.length < 2) {
+    if (everyFam.length < 2) {
       setKindsOpen(false);
       dd.hidden = true;
       if (menu) menu.innerHTML = "";
       return;
     }
     dd.hidden = false;
-    const all = { key: "ALL", label: "All types", count: proposalsData.length };
+    const under = byTool(proposalsData);
+    const facet = new Map(familyCounts(under.map((p) => ({ family: p.kind?.family ?? "other" }))).map((f) => [f.key, f.count]));
+    const fams = everyFam.map((f) => ({ ...f, count: facet.get(f.key) ?? 0 }));
+    const all = { key: "ALL", label: "All types", count: under.length };
     const now = pstate.kind === "ALL" ? all : fams.find((f) => f.key === pstate.kind) ?? all;
     const dot = (key: string) =>
       key === "ALL" ? '<i class="flt-dot flt-dot--none" aria-hidden="true"></i>' : '<i class="flt-dot" data-fam="' + key + '" aria-hidden="true"></i>';
@@ -421,6 +492,58 @@ export function initProposalsContent(
     if (!dd) return;
     dd.classList.toggle("open", open);
     dd.querySelector(".flt-drop-btn")?.setAttribute("aria-expanded", String(open));
+    if (open) setToolsOpen(false);
+  }
+  /** "Made with" beside Type (audit WORK-009, 2026-11-30): each tool the book holds, counted under the Type pick —
+   *  drawn only when proposals were made more than one way. */
+  function renderTools() {
+    const dd = $("#pTools");
+    if (!dd) return;
+    const everyTool = toolCounts(proposalsData.map((p) => ({ tool: p.kind?.tool ?? "manual" })));
+    if (pstate.tool !== "ALL" && !everyTool.some((t) => t.key === pstate.tool)) pstate.tool = "ALL";
+    const menu = $("#pToolsMenu");
+    if (everyTool.length < 2) {
+      setToolsOpen(false);
+      dd.hidden = true;
+      if (menu) menu.innerHTML = "";
+      return;
+    }
+    dd.hidden = false;
+    const under = byKind(proposalsData);
+    const facet = new Map(toolCounts(under.map((p) => ({ tool: p.kind?.tool ?? "manual" }))).map((t) => [t.key, t.count]));
+    const tools = everyTool.map((t) => ({ ...t, count: facet.get(t.key) ?? 0 }));
+    const all = { key: "ALL", label: "Any tool", count: under.length };
+    const now = pstate.tool === "ALL" ? all : tools.find((t) => t.key === pstate.tool) ?? all;
+    const dot = (key: string) => (key === "ALL" ? '<i class="flt-dot flt-dot--none" aria-hidden="true"></i>' : '<i class="flt-dot" data-tool="' + key + '" aria-hidden="true"></i>');
+    const face = dd.querySelector<HTMLElement>(".flt-face");
+    if (face) face.innerHTML = (now.key === "ALL" ? "Any" : dot(now.key) + esc(now.label)) + ' <span class="flt-n">' + now.count + "</span>";
+    dd.classList.toggle("is-set", pstate.tool !== "ALL");
+    if (menu) {
+      menu.innerHTML = [all, ...tools]
+        .map((t) => {
+          const sel = pstate.tool === t.key;
+          return (
+            '<button class="flt-item' + (sel ? " active" : "") + '" type="button" role="option" aria-selected="' + sel + '" data-t="' + t.key + '">' +
+            dot(t.key) + esc(t.label) + '<span class="flt-n">' + t.count + "</span></button>"
+          );
+        })
+        .join("");
+    }
+  }
+  function setToolsOpen(open: boolean) {
+    const dd = $("#pTools");
+    if (!dd) return;
+    dd.classList.toggle("open", open);
+    dd.querySelector(".flt-drop-btn")?.setAttribute("aria-expanded", String(open));
+    if (open) setKindsOpen(false);
+  }
+  /** The list's choices into the address (no navigation), so browser Back from an opened proposal lands here again
+   *  (audit WORK-009, lib/proposals/listPlace). Only while this sheet is the page on screen. */
+  function keepPlace() {
+    if (window.location.pathname.replace(/\/+$/, "") !== "/dashboard/proposals") return;
+    const page = pstate.tab === "accepted" ? pstate.pageAcc : pstate.tab === "completed" ? pstate.pageDone : pstate.pageAll;
+    const search = proposalsPlaceSearch(window.location.search, { tab: pstate.tab as ProposalsTab, kind: pstate.kind, tool: pstate.tool, status: pstate.filter, page });
+    if (search !== window.location.search) window.history.replaceState(window.history.state, "", window.location.pathname + search + window.location.hash);
   }
   function filteredAll() {
     const base = book();
@@ -582,7 +705,7 @@ export function initProposalsContent(
     return (
       '<tr class="prow-grp" data-grp="' +
       esc(c.id) +
-      '"><td colspan="7"><div class="pgrp">' +
+      '"><td colspan="6"><div class="pgrp">' +
       '<svg class="ic pgrp-ic"><use href="#i-folder"/></svg>' +
       '<a class="pgrp-name" href="/dashboard/projects/' +
       encodeURIComponent(c.id) +
@@ -603,8 +726,8 @@ export function initProposalsContent(
 
   /**
    * SEND ON THE ROW (owner, 2026-10-23: "Send proposal, or it's been sent"). A draft carries a green Send; a
-   * proposal out and waiting says when it went, and a click sends it again; a signed or declined one keeps the
-   * stamp alone (proposals-data → sendState). The dialog is the menu's Send to client.
+   * proposal already sent reads Sent and when, and turns into Resend on hover — signed or not. The dialog is the
+   * menu's Send to client.
    */
   function sendCellHtml(p: ProposalRow): string {
     const s = sendState(p);
@@ -616,10 +739,18 @@ export function initProposalsContent(
         '"><svg class="ic"><use href="#i-send"/></svg><span>Send</span></button>'
       );
     }
-    const inner = '<svg class="ic"><use href="#i-check"/></svg><span>Sent</span> <small>' + esc(p.sentAgo ?? "") + "</small>";
-    return s === "resend"
-      ? '<button class="pact pact--sent" type="button" data-act="send" title="' + esc("Sent " + p.sentAgo + " — send it again") + '">' + inner + "</button>"
-      : '<span class="pact pact--sent is-static" title="' + esc("Sent " + p.sentAgo) + '">' + inner + "</span>";
+    // Once sent it can always go again, and says so (owner, 2026-10-28: "make it possible and visible you can
+    // resend it"; 2026-10-29: "the sent message when hovered turns into a resend button"). One button: it reads
+    // Sent and when, and on hover or focus the same plate turns into Resend and opens the send dialog. Without a
+    // hover (touch) both halves show side by side.
+    return (
+      '<button class="pact pact--sent pact--swap" type="button" data-act="send" title="' +
+      esc("Sent " + (p.sentAgo ?? "") + " — send it again" + (p.clientEmail ? " to " + p.clientEmail : "")) +
+      '" aria-label="' + esc("Sent " + (p.sentAgo ?? "") + ". Resend") + '">' +
+      '<span class="pswap pswap--sent"><svg class="ic"><use href="#i-check"/></svg>Sent <small>' + esc(p.sentAgo ?? "") + "</small></span>" +
+      '<span class="pswap pswap--resend"><svg class="ic"><use href="#i-send"/></svg>Resend</span>' +
+      "</button>"
+    );
   }
 
   /**
@@ -634,41 +765,49 @@ export function initProposalsContent(
     if (!state) return "";
     const insts = p.inst ?? [];
     const next = state === "collect" ? nextStage(p) : null;
+    // PAYMENTS, REDRAWN (owner, 2026-10-28: "redesign the payments section to something that looks better"): every
+    // stage a column of its own — what it is, its share, the amount large, where it stands — under one heading line
+    // that says the money at a glance; the actions in equal columns at the right.
     const stages = insts
       .map((it) => {
         const amount = fmtMoney(instDollars(p, it));
-        const share = it.pct && state === "plan" ? '<em>' + Math.round(it.amount) + "%</em>" : "";
+        const share = it.pct ? Math.round(it.amount) + "%" : "";
         let tone = "later";
         let tail = "";
         if (it.status === "PAID") {
           tone = "paid";
-          tail = it.paidOn ? "paid " + it.paidOn : "paid";
+          tail = it.paidOn ? "Paid " + it.paidOn : "Paid";
         } else if (it.status === "WAIVED") {
           tone = "closed";
-          tail = "closed";
+          tail = "Closed";
         } else if (state === "plan") {
           tone = "plan";
+          tail = it.due ? "Due " + it.due : "After signing";
         } else if (next && it.id === next.id) {
           // The stage being chased carries its own facts: due or late, invoiced, reminded.
           tone = it.overdue ? "next is-late" : "next";
-          tail = stageFacts(it).join(" · ");
+          tail = stageFacts(it).join(" · ") || "Next to collect";
+        } else {
+          tail = it.due ? "Due " + it.due : "Later";
         }
         return (
           '<li class="ppl-st ppl-st--' + tone + '" data-stage="' + esc(it.id) + '">' +
-          (it.status === "PAID" ? '<svg class="ic"><use href="#i-check"/></svg>' : "") +
-          "<b>" + esc(it.label) + "</b>" + share + "<span>" + amount + "</span>" +
-          (tail ? "<i>" + esc(tail) + "</i>" : "") +
+          '<span class="ppl-st-k">' + esc(it.label) + (share ? "<em>" + share + "</em>" : "") + "</span>" +
+          '<span class="ppl-st-v">' + amount + "</span>" +
+          '<i class="ppl-st-s">' + (it.status === "PAID" ? '<svg class="ic"><use href="#i-check"/></svg>' : "") + esc(tail) + "</i>" +
           "</li>"
         );
       })
       .join("") ||
       // Signed with no schedule: the balance is the one thing to collect.
-      (state === "collect" ? '<li class="ppl-st ppl-st--next"><b>Balance</b><span>' + fmtMoney(p.owed) + "</span></li>" : "");
+      (state === "collect" ? '<li class="ppl-st ppl-st--next"><span class="ppl-st-k">Balance</span><span class="ppl-st-v">' + fmtMoney(p.owed) + '</span><i class="ppl-st-s">Next to collect</i></li>' : "");
+    const contract = p.contract ?? p.total;
+    const sum = fmtMoney(contract) + " · " + (insts.length || 1) + (insts.length === 1 ? " payment" : " payments");
     let side = "";
     if (state === "plan") {
       side = '<span class="ppl-note">' + esc((p.clientId ? "Billed after " + p.client.split(/\s+/)[0] + " accepts" : "Billed after the client accepts")) + "</span>";
     } else if (state === "paid") {
-      side = '<span class="ppl-note ppl-note--ok"><svg class="ic"><use href="#i-check"/></svg>Paid in full · ' + fmtMoney(p.paidAmt ?? p.contract ?? p.total) + "</span>";
+      side = '<span class="ppl-note ppl-note--ok"><svg class="ic"><use href="#i-check"/></svg>Paid in full</span>';
     } else {
       // Billing is the office's: a sales rep or an estimator reads what is left instead of the buttons.
       side = p.canBill === false ? '<span class="ppl-note"><b>' + fmtMoney(p.owed) + "</b> left to collect</span>" : payActsHtml(p, next);
@@ -676,11 +815,27 @@ export function initProposalsContent(
     return (
       '<tr class="prow-pay ppl--' + state + chain.replace(/prow--/g, "prow-pay--") + '" data-id="' + esc(p.id) + '"' +
       (chain && p.projectId ? ' data-grp="' + esc(p.projectId) + '"' : "") +
-      '><td colspan="7"><div class="ppl">' +
-      '<span class="ppl-lbl"><svg class="ic"><use href="#i-card"/></svg>Payments</span>' +
+      '><td colspan="6"><div class="ppl">' +
+      '<div class="ppl-head"><div class="ppl-title"><span class="ppl-lbl"><svg class="ic"><use href="#i-card"/></svg>Payments</span>' +
+      // Signed: paid, the bar, due and the total — the accepted card's line (owner, 2026-10-28).
+      (state === "plan" ? '<span class="ppl-sum">' + sum + "</span>" : payBarHtml(p, true)) +
+      "</div></div>" +
+      '<div class="ppl-body">' +
       (stages ? '<ol class="ppl-stages">' + stages + "</ol>" : "") +
-      side +
+      '<div class="ppl-side">' + side + finHtml(p) + "</div>" +
+      "</div>" +
       "</div></td></tr>"
+    );
+  }
+  /** Wisetack financing (2026-10-28): where the client's loan stands, and Send financing link for the office. */
+  function finHtml(p: ProposalRow): string {
+    const f = p.fin;
+    if (!f || (!f.line && !f.canSend)) return "";
+    return (
+      '<div class="ppl-fin" data-fin-row>' +
+      (f.line ? '<span class="ppl-note"><svg class="ic"><use href="#i-bank"/></svg>' + esc(f.line) + "</span>" : "") +
+      (f.canSend ? '<button class="ppl-act" type="button" data-act="fin-send" title="Text or email the client the proposal, opened at Pay over time"><svg class="ic"><use href="#i-send"/></svg>Send financing link</button>' : "") +
+      "</div>"
     );
   }
   /** The next stage's three actions, or the whole balance's when the job has no schedule. */
@@ -699,6 +854,41 @@ export function initProposalsContent(
     );
   }
 
+  /**
+   * THE PROPOSAL'S ACTION BAR (owner, 2026-10-28: "a lower section divided by a bold line with all the action
+   * buttons from the 3 dots — all buttons in that lower action bar"). The row keeps what the proposal IS; this bar,
+   * the card's last line, keeps everything that can be done to it: send, open, the client's view, the client's link,
+   * a change order, the listing, and — apart, at the far end — delete. Billing lives in the payments above it.
+   */
+  function barRowHtml(p: ProposalRow, chain: string): string {
+    const s = sendState(p);
+    const send =
+      s === "none"
+        ? '<button class="pbar-btn" type="button" data-act="send" title="' + esc(p.clientEmail ? "Send to " + p.clientEmail : "Send to the client") + '"><svg class="ic"><use href="#i-send"/></svg>Send to client</button>'
+        : sendCellHtml(p).replace(/class="pact /g, 'class="pbar-btn pact ');
+    const zillow = p.zillow
+      ? '<a class="pbar-btn" href="' + esc(p.zillow) + '" target="_blank" rel="noopener noreferrer" title="Open the listing"><svg class="ic"><use href="#i-building"/></svg>Zillow</a>'
+      : "";
+    return (
+      '<tr class="prow-bar' + chain.replace(/prow--/g, "prow-bar--") + '" data-id="' + esc(p.id) + '"' +
+      (chain && p.projectId ? ' data-grp="' + esc(p.projectId) + '"' : "") +
+      '><td colspan="6"><div class="pbar">' +
+      '<div class="pbar-l">' +
+      '<a class="pbar-btn pbar-btn--open" href="' + proposalHref(p.id) + '" title="Open the proposal"><svg class="ic"><use href="#i-pen"/></svg>Open</a>' +
+      send +
+      '<a class="pbar-btn pbar-btn--view" href="/portal/q/' + encodeURIComponent(p.publicId) + '" target="_blank" rel="noopener noreferrer" title="Client view — the page the client gets, in a new tab"><svg class="ic"><use href="#i-eye"/></svg>Client view</a>' +
+      '<button class="pbar-btn" type="button" data-act="change-order" title="Price extras, send for signature"><svg class="ic"><use href="#i-plus"/></svg>' + (p.co && p.co.count ? "Change orders · " + p.co.count : "Change order") + "</button>" +
+      // A repair goes back to sold work (2026-11-09) — the office's; the sheet lives in the shell (jf:repair).
+      repairBtnHtml(p, "pbar-btn") +
+      zillow +
+      '<button class="pbar-btn" type="button" data-act="copylink" title="Copy the client\'s link to paste into a text"><svg class="ic"><use href="#i-link"/></svg>Copy client link</button>' +
+      "</div>" +
+      '<button class="pbar-btn pbar-btn--del" type="button" data-act="del" title="Delete this proposal — permanent"><svg class="ic"><use href="#i-trash"/></svg>Delete</button>' +
+      "</div></td></tr>" +
+      '<tr class="prow-gap" data-id="' + esc(p.id) + '" aria-hidden="true"><td colspan="6"></td></tr>'
+    );
+  }
+
   /** The rows the ALL table is currently showing, with the page clamped. */
   function allSlice() {
     const rows = chained(filteredAll());
@@ -707,12 +897,15 @@ export function initProposalsContent(
     return { rows, pages, slice: rows.slice((pstate.pageAll - 1) * PAGE_ALL, pstate.pageAll * PAGE_ALL) };
   }
   function allRowHtml(p: ProposalRow, chain = "") {
+    return renderCardC(p, chain, cardKit);
+  }
+  function classicRowHtml(p: ProposalRow, chain = "") {
     const st = statusPlate(p.status);
     const pay = payRowHtml(p, chain);
     return (
       '<tr class="prow' +
       chain +
-      (pay ? " has-pay" : "") +
+      (pay ? " has-pay" : " no-pay") +
       '" data-id="' +
       esc(p.id) +
       '"' +
@@ -720,7 +913,8 @@ export function initProposalsContent(
       ">" +
       // The title is a real link to the proposal (⌘-click opens a tab); a
       // click anywhere else on the row follows it too — see openFromRow.
-      "<td>" +
+      // Each card carries its own column labels (owner, 2026-10-28: "attached to every card").
+      '<td><span class="pt-lbl">Proposal</span>' +
       kindHtml(p) +
       '<a class="pt-title pt-link" href="' +
       proposalHref(p.id) +
@@ -736,48 +930,36 @@ export function initProposalsContent(
       (p.co && p.co.count
         ? ' · <span class="pt-co' + (p.co.pending ? " pt-co--wait" : "") + '">' + p.co.count + " change order" + (p.co.count === 1 ? "" : "s") + (p.co.pending ? " · " + p.co.pending + " awaiting approval" : "") + "</span>"
         : "") +
-      // Accepted or declined, said on the line itself (owner, 2026-10-13: "if it accepts it or not, put it in the line").
-      (p.decided ? ' · <span class="pt-decided' + (p.status === "DECLINED" ? " pt-decided--no" : "") + '">' + esc(p.decided) + "</span>" : "") +
       "</div>" +
       clientDesignHtml(p) +
       "</td>" +
-      '<td><span class="pstatus ' +
+      '<td><span class="pt-lbl">Status</span><span class="pstatus ' +
       st.cls +
       (p.fresh && bloomOnce(p.id, p.fresh.accepted ? "accepted" : "declined", p.fresh.accepted ?? p.fresh.declined) ? " pstatus--fresh" : "") +
       '"' +
       (p.fresh && p.fresh.accepted ? ' title="Accepted ' + esc(p.accepted ?? "") + '"' : p.fresh && p.fresh.declined ? ' title="Declined"' : "") +
       ">" +
       esc(st.label) +
+      // The day it was signed rides on the badge (owner, 2026-10-28: "add the date to the badge itself").
+      (p.accepted && (p.status === "ACCEPTED" || p.status === "COMPLETED" || p.status === "PAID") ? '<em class="pstatus-d">' + esc(p.accepted) + "</em>" : "") +
       "</span></td>" +
-      '<td class="c pt-total"><span class="pt-money">' +
+      '<td class="c pt-total"><span class="pt-lbl">Total</span><span class="pt-money">' +
       fmtMoney(p.contract ?? p.total) +
       "</span>" +
       (p.status === "ACCEPTED" || p.status === "COMPLETED" || p.status === "PAID" ? paidCellHtml(p) : "") +
       "</td>" +
-      '<td class="c">' + viewsCellHtml(p) + '</td>' +
-      '<td><span class="pt-mono">' + esc(p.updated) + '</span></td>' +
+      '<td class="c"><span class="pt-lbl">Views</span>' + viewsCellHtml(p) + '</td>' +
+      '<td><span class="pt-lbl">Updated</span><span class="pt-mono">' + esc(p.updated) + '</span></td>' +
       // The member's mark — name, role and their color (lib/team/who); the
       // given-name plate only when the owner is no longer on the org. Nothing
       // on the reader's own proposals (owner, 2026-09-25): the column names
       // someone else, and hides itself when every proposal is the reader's.
-      '<td class="td-owner">' +
+      '<td class="td-owner"><span class="pt-lbl">Owner</span>' +
       (p.mine ? "" : p.ownerWho ? whoHtml(p.ownerWho) : '<span class="pt-mono">' + esc(p.owner) + "</span>") +
       "</td>" +
-      // THE ROW'S OWN ACTIONS (owner, 2026-10-13: "I don't like the three dots at the end with a whole bunch of
-      // options; add Client view on the line"): Open and Client view sit on the row as plain links; the dots keep
-      // only what is rarer — share, bill, the rest.
-      '<td class="num td-acts"><div class="pacts">' +
-      sendCellHtml(p) +
-      '<a class="pact pact--open" href="' + proposalHref(p.id) + '" title="Open the proposal"><svg class="ic"><use href="#i-pen"/></svg><span>Open</span></a>' +
-      '<a class="pact pact--view" href="/portal/q/' + encodeURIComponent(p.publicId) + '" target="_blank" rel="noopener noreferrer" title="Client view — the page the client gets, in a new tab"><svg class="ic"><use href="#i-eye"/></svg><span>Client view</span></a>' +
-      '<button class="pt-open" type="button" data-menu="' +
-      esc(p.id) +
-      '" aria-label="More for ' +
-      esc(p.title) +
-      '" title="Share, bill, more"><svg class="ic"><use href="#i-dots"/></svg></button>' +
-      "</div></td>" +
       "</tr>" +
-      pay
+      pay +
+      barRowHtml(p, chain)
     );
   }
   /** A stamp blooms ONCE in this browser (2026-10-13): the render that shows it records it a moment later, so
@@ -863,7 +1045,7 @@ export function initProposalsContent(
     body.innerHTML = html;
     syncAllChrome();
     if (stagger && panelVisible("all")) {
-      staggerIn(Array.from(body.querySelectorAll<HTMLElement>(".prow, .prow-pay")));
+      staggerIn(Array.from(body.querySelectorAll<HTMLElement>(".prow, .prow-pay, .prow-bar")));
     }
   }
   function accSlice() {
@@ -915,7 +1097,9 @@ export function initProposalsContent(
               inst.status === "PAID"
                 ? "Paid"
                 : inst.pct
-                  ? inst.amount + "% of total"
+                  ? // The share it is billed at — "40% of contract · capped from 70%" when the last stage is capped
+                    // at what is left (audit brief 08, FIN-EST-001; lib/paymentSchedule billedShare).
+                    billedShare(inst.amount, instDollars(p, inst), p.contract ?? p.total).words
                   : inst.due
                     ? "due " + esc(inst.due)
                     : "";
@@ -969,7 +1153,11 @@ export function initProposalsContent(
       '<div class="pjob-foot-l">' +
       // Real: the scheduling surface. An anchor, not a handler, so ⌘-click and
       // "open in new tab" behave — the same shape the Pressroom edition uses.
-      '<a class="btn btn-ghost btn--sm" href="/dashboard/calendar"><svg class="ic"><use href="#i-cal"/></svg>Schedule</a>' +
+      // A sold job still waiting for a day (audit brief 05, 2026-11-30): its own "Ready to book" card on the Calendar,
+      // its first open times shown — the whole calendar opened before, and the card had to be found.
+      (p.placeJobId
+        ? '<a class="btn btn-ghost btn--sm" href="/dashboard/calendar?place=' + encodeURIComponent(p.placeJobId) + '" title="Its card on the Calendar, with the first open times" data-place-job><svg class="ic"><use href="#i-cal"/></svg>Book a time</a>'
+        : '<a class="btn btn-ghost btn--sm" href="/dashboard/calendar"><svg class="ic"><use href="#i-cal"/></svg>Schedule</a>') +
       // Real (2026-09-13): invoice the outstanding balance on a chosen rail —
       // card, bank transfer, or the client's choice (the invoice dialog).
       '<button class="btn btn--accent btn--sm" type="button" data-act="invoice"' +
@@ -985,6 +1173,9 @@ export function initProposalsContent(
       '<button class="btn btn-ghost btn--sm" type="button" data-act="change-order"><svg class="ic"><use href="#i-plus"/></svg>' +
       (p.co && p.co.count ? "Change orders · " + p.co.count : "Change order") +
       "</button>" +
+      repairBtnHtml(p, "btn btn-ghost btn--sm") +
+      paymentsBtnHtml(p, "btn btn-ghost btn--sm") +
+      moreBtnsHtml(p, "btn btn-ghost btn--sm") +
       // Real: the client-facing page for this proposal.
       '<a class="btn btn-ghost btn--sm" href="/portal/q/' +
       encodeURIComponent(p.publicId) +
@@ -1132,6 +1323,9 @@ export function initProposalsContent(
       '<button class="btn btn-ghost btn--sm" type="button" data-act="change-order"><svg class="ic"><use href="#i-plus"/></svg>' +
       (p.co && p.co.count ? "Change orders · " + p.co.count : "Change order") +
       "</button>" +
+      repairBtnHtml(p, "btn btn-ghost btn--sm") +
+      paymentsBtnHtml(p, "btn btn-ghost btn--sm") +
+      moreBtnsHtml(p, "btn btn-ghost btn--sm") +
       '</div><div class="psheet-foot-r">' +
       '<button class="btn btn-ghost btn--sm" type="button" data-act="unmark"><svg class="ic"><use href="#i-undo"/></svg>Reopen job</button>' +
       (p.owed > 0
@@ -1154,6 +1348,7 @@ export function initProposalsContent(
   }
   function renderProposals(stagger = false) {
     renderKinds();
+    renderTools();
     renderKpis();
     renderTabCounts();
     renderChipCounts();
@@ -1169,6 +1364,7 @@ export function initProposalsContent(
    */
   function repaintExcept(acted: "all" | "acc" | "done") {
     renderKinds();
+    renderTools();
     renderKpis();
     renderTabCounts();
     renderChipCounts();
@@ -1182,13 +1378,23 @@ export function initProposalsContent(
     const next = tr.nextElementSibling as HTMLElement | null;
     return next && next.classList.contains("prow-pay") ? next : null;
   }
+  /** Every row after a proposal's own that belongs to it: its payments, its action bar, the gap under the card. */
+  function tailRowsOf(tr: HTMLElement): HTMLElement[] {
+    const out: HTMLElement[] = [];
+    let n = tr.nextElementSibling as HTMLElement | null;
+    while (n && n.dataset.id === tr.dataset.id && /\bprow-(pay|bar|gap)\b/.test(n.className)) {
+      out.push(n);
+      n = n.nextElementSibling as HTMLElement | null;
+    }
+    return out;
+  }
   /** Patch a single ALL row in place: the row and its payment line are rebuilt from the record, since a write
    *  can change the plate, the money, the Send cell and every stage (2026-10-23). Unchained rows only — a
    *  chained one redraws the table with its project's header. */
   function patchAllRow(tr: HTMLElement, p: ProposalRow) {
     const t = document.createElement("tbody");
     t.innerHTML = allRowHtml(p);
-    payRowOf(tr)?.remove();
+    tailRowsOf(tr).forEach((r) => r.remove());
     tr.replaceWith(...Array.from(t.children));
   }
 
@@ -1242,7 +1448,7 @@ export function initProposalsContent(
       return;
     }
     if (tr && !onPage) {
-      payRowOf(tr)?.remove();
+      tailRowsOf(tr).forEach((r) => r.remove());
       leaveRow(
         tr,
         () => {
@@ -1618,6 +1824,11 @@ export function initProposalsContent(
   $("#pTabs")?.addEventListener("click", (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLElement>(".ptab");
     if (!btn || btn.classList.contains("active")) return;
+    showTab(btn);
+    keepPlace();
+  });
+  /** One tab on screen: its button, its panel, its masthead; its rows arrive the first time it is shown. */
+  function showTab(btn: HTMLElement) {
     pstate.tab = btn.dataset.tab || "all";
     root.querySelectorAll<HTMLElement>("#pTabs .ptab").forEach((t) => t.classList.toggle("active", t === btn));
     $$(".ppanel").forEach((pn) => pn.classList.toggle("is-hidden", pn.dataset.panel !== pstate.tab));
@@ -1633,7 +1844,7 @@ export function initProposalsContent(
         pstate.tab === "accepted" ? $("#propStack") : pstate.tab === "completed" ? $("#doneStack") : $("#propTableBody");
       if (stack) staggerIn(Array.from(stack.querySelectorAll<HTMLElement>(".prow, .prow-pay, .pjob, .psheet")));
     }
-  });
+  }
   // Through `on` (2026-10-20): a raw listener outlived a re-mount (StrictMode's second mount in development),
   // and the two of them toggled the menu open and shut on one click.
   const kindsDd = $("#pKinds");
@@ -1655,17 +1866,47 @@ export function initProposalsContent(
     pstate.pageDone = 1;
     // Narrowing by type is a repaint, not a list arriving — silently, every panel and figure at once.
     renderProposals();
+    keepPlace();
+  });
+  const toolsDd = $("#pTools");
+  if (toolsDd) on(toolsDd, "click", (e) => {
+    const target = e.target as HTMLElement;
+    if (target.closest(".flt-drop-btn")) {
+      setToolsOpen(!$("#pTools")?.classList.contains("open"));
+      return;
+    }
+    const item = target.closest<HTMLElement>("[data-t]");
+    if (!item) return;
+    setToolsOpen(false);
+    $<HTMLButtonElement>("#pTools .flt-drop-btn")?.focus();
+    const t = (item.dataset.t || "ALL") as "ALL" | ProposalTool;
+    if (t === pstate.tool) return;
+    pstate.tool = t;
+    pstate.pageAll = 1;
+    pstate.pageAcc = 1;
+    pstate.pageDone = 1;
+    renderProposals();
+    keepPlace();
   });
   // The Type menu closes on a click anywhere else and on Escape (focus back on its button).
   on(document, "pointerdown", (e) => {
     const dd = $("#pKinds");
     if (dd?.classList.contains("open") && !dd.contains(e.target as Node)) setKindsOpen(false);
+    const tt = $("#pTools");
+    if (tt?.classList.contains("open") && !tt.contains(e.target as Node)) setToolsOpen(false);
   });
   on(document, "keydown", (e) => {
+    if ((e as KeyboardEvent).key !== "Escape") return;
     const dd = $("#pKinds");
-    if ((e as KeyboardEvent).key !== "Escape" || !dd?.classList.contains("open")) return;
-    setKindsOpen(false);
-    dd.querySelector<HTMLButtonElement>(".flt-drop-btn")?.focus();
+    if (dd?.classList.contains("open")) {
+      setKindsOpen(false);
+      dd.querySelector<HTMLButtonElement>(".flt-drop-btn")?.focus();
+    }
+    const tt = $("#pTools");
+    if (tt?.classList.contains("open")) {
+      setToolsOpen(false);
+      tt.querySelector<HTMLButtonElement>(".flt-drop-btn")?.focus();
+    }
   });
   $("#pChips")?.addEventListener("click", (e) => {
     const chip = (e.target as HTMLElement).closest<HTMLElement>("[data-f]");
@@ -1675,6 +1916,7 @@ export function initProposalsContent(
     root.querySelectorAll<HTMLElement>("#pChips [data-f]").forEach((c) => c.classList.toggle("active", c === chip));
     // A filter toggle is NOT a list arriving — it repaints silently.
     renderAll();
+    keepPlace();
   });
 
   on(document, "click", (e) => {
@@ -1685,7 +1927,6 @@ export function initProposalsContent(
     if (dismiss) {
       if (pstate.writing) return; // never interrupt a write already on the wire
       const which = dismiss.dataset.mdl;
-      if (which === "send") closeDlg("sendMdl");
       if (which === "del") closeDlg("delMdl");
       if (which === "inv") closeDlg("invMdl");
       if (which === "alert") closeDlg("alertMdl");
@@ -1769,6 +2010,7 @@ export function initProposalsContent(
         pstate.pageDone += d;
         renderDone(true);
       }
+      keepPlace();
       return;
     }
 
@@ -1793,6 +2035,25 @@ export function initProposalsContent(
       }
       if (kind === "change-order" && p) {
         openChangeOrder(p);
+        return;
+      }
+      // A sold proposal's sheet (2026-11-10): Crew opens it on the crew.
+      if ((kind === "crew" || kind === "more") && p) {
+        document.dispatchEvent(new CustomEvent("jf:proposal-more", { detail: { proposalId: p.id, section: kind === "crew" ? "crew" : undefined } }));
+        return;
+      }
+      // The Payments panel (2026-11-09): the sheet lives in the shell.
+      if (kind === "payments" && p) {
+        document.dispatchEvent(new CustomEvent("jf:payments", { detail: { proposalId: p.id } }));
+        return;
+      }
+      // A repair on sold work (2026-11-09): the sheet lives in the shell.
+      if (kind === "repair" && p) {
+        document.dispatchEvent(new CustomEvent("jf:repair", { detail: { proposalId: p.id } }));
+        return;
+      }
+      if (kind === "del" && p) {
+        if (!pstate.writing) promptDelete(p);
         return;
       }
       if (kind === "reminders" && p) {
@@ -1829,6 +2090,10 @@ export function initProposalsContent(
       // it cannot find the instalment).
       if (kind === "remind" && p) {
         void runReminder(p, act.dataset.inst ?? "", act);
+        return;
+      }
+      if (kind === "fin-send" && p) {
+        void runFinancingLink(p, act);
         return;
       }
       if (kind === "markpaid" && p) {
@@ -1932,12 +2197,12 @@ export function initProposalsContent(
     if (card) {
       card.disabled = !invOpts.card;
       const sub = card.querySelector(".inv-sub");
-      if (sub) sub.textContent = invOpts.card ? "Hosted checkout · " + invOpts.cardVia.join(" / ") : "No card processor connected — Settings → Payments";
+      if (sub) sub.textContent = invOpts.card ? "Hosted checkout · " + invOpts.cardVia.join(" / ") : "No card processor connected — Settings → Integrations / Payments";
     }
     if (bank) {
       bank.disabled = !invOpts.bank;
       const sub = bank.querySelector(".inv-sub");
-      if (sub) sub.textContent = invOpts.bank ? "Your transfer details go in the email; the portal shows only those" : "Add bank-transfer instructions in Settings → Payments";
+      if (sub) sub.textContent = invOpts.bank ? "Your transfer details go in the email; the portal shows only those" : "Add bank-transfer instructions in Settings → Integrations / Payments";
     }
     if (any) any.disabled = !(invOpts.card || invOpts.bank);
   }
@@ -1958,165 +2223,113 @@ export function initProposalsContent(
     syncInvoiceOptions();
     openDlg("invMdl");
   }
+  // THE RAIL OPENS THE PREVIEW, NOT THE SEND (owner, 2026-11-28: "when sending an invoice show a preview before"). The
+  // preview sheet (components/send/InvoicePreviewSheet, a React island) shows the email and the text, takes a ready
+  // message, and sends; Back comes back to this choice.
   for (const [id, method] of [["#invCard", "card"], ["#invBank", "bank"], ["#invAny", "any"]] as const) {
     const btn = $<HTMLButtonElement>(id);
     if (!btn) continue;
     on(btn, "click", () => {
       if (pstate.writing || !invCtx) return;
-      void sendInvoiceNow(method, btn);
+      openInvoicePreview(method);
     });
   }
-  async function sendInvoiceNow(method: "card" | "bank" | "any", btn: HTMLButtonElement) {
-    if (!invCtx) return;
-    pstate.writing = true;
-    btn.disabled = true;
-    setDlgError("#invErr", null);
-    try {
-      const r = await sendInstallmentInvoice(invCtx.proposalId, invCtx.installmentId, method);
-      if (!r.ok) {
-        setDlgError("#invErr", r.error ?? "Couldn't send the invoice.");
-        return;
-      }
-      closeDlg("invMdl");
-      // The stage says it went (Installment.invoiceSentAt, stamped by sendInvoice) on the row and the card.
-      const p = byId(invCtx.proposalId);
-      const stage = p?.inst?.find((i) => i.id === invCtx?.installmentId);
-      if (stage) {
-        stage.invoiced = "just now";
-        stage.invoiceVia = method;
-        renderAll();
-        renderAccepted();
-      }
-      showAlert(
-        "Invoice sent",
-        `${fmtCents(r.amount)} — ${r.label}. Email ${r.email}, text ${r.sms}. The client pays from the link${method === "bank" ? " or by bank transfer using the details in the email" : ""}.`,
-      );
-    } catch (err) {
-      setDlgError("#invErr", actionError(err));
-    } finally {
-      pstate.writing = false;
-      btn.disabled = false;
-      syncInvoiceOptions();
-    }
+  let invIsland: Island<React.ComponentProps<typeof InvoicePreviewSheet>> | null = null;
+  let invProps: React.ComponentProps<typeof InvoicePreviewSheet> = { ask: null, onClose: closeInvoicePreview, onSent: invoiceSent, onBack: backToRails };
+  function renderInvoicePreview() {
+    const host = $("#pInvHost");
+    if (!host) return;
+    if (!invIsland) invIsland = mountIsland(host, InvoicePreviewSheet, invProps);
+    else invIsland.update(invProps);
   }
+  function openInvoicePreview(method: "card" | "bank" | "any") {
+    if (!invCtx) return;
+    closeDlg("invMdl");
+    invProps = { ...invProps, ask: { proposalId: invCtx.proposalId, installmentId: invCtx.installmentId, method } };
+    renderInvoicePreview();
+  }
+  function closeInvoicePreview() {
+    invProps = { ...invProps, ask: null };
+    renderInvoicePreview();
+  }
+  function backToRails() {
+    closeInvoicePreview();
+    setDlgError("#invErr", null);
+    syncInvoiceOptions();
+    openDlg("invMdl");
+  }
+  function invoiceSent(r: InvoiceSent, ask: InvoiceAsk) {
+    closeInvoicePreview();
+    // The stage says it went (Installment.invoiceSentAt, stamped by sendInvoice) on the row and the card.
+    const p = byId(ask.proposalId);
+    const stage = p?.inst?.find((i) => i.id === ask.installmentId);
+    if (stage) {
+      stage.invoiced = "just now";
+      stage.invoiceVia = ask.method;
+      renderAll();
+      renderAccepted();
+    }
+    showAlert(
+      "Invoice sent",
+      `${fmtCents(r.amount)} — ${r.label}. Email ${r.email}, text ${r.sms}. The client pays from the link${ask.method === "bank" ? " or by bank transfer using the details in the email" : ""}.`,
+    );
+  }
+  disposers.push(() => {
+    invIsland?.destroy();
+    invIsland = null;
+  });
 
+  // THE SEND BOX (owner, 2026-11-28) — components/send/ProposalSendSheet, a React island: the address (written onto
+  // the client record by the send, as the old dialog did since 2026-10-13), what changed since the client last saw it,
+  // "ask them to accept the update" for one they had accepted, a ready message or their own words, and the email
+  // itself. The sheet sends; this module only updates the row.
+  let sendIsland: Island<React.ComponentProps<typeof ProposalSendSheet>> | null = null;
+  let sendProps: React.ComponentProps<typeof ProposalSendSheet> = { open: false, target: null, onClose: closeSend, onSent: proposalSent };
+  function renderSend() {
+    const host = $("#pSendHost");
+    if (!host) return;
+    if (!sendIsland) sendIsland = mountIsland(host, ProposalSendSheet, sendProps);
+    else sendIsland.update(sendProps);
+  }
   function promptSend(p: ProposalRow) {
     sendId = p.id;
-    const title = $("#sendTitle");
-    if (title) title.textContent = p.sentAgo ? `Send "${p.title}" again` : `Send "${p.title}"`;
-    // THE BOX TAKES AN ADDRESS (owner, 2026-10-13: "the email is set and it
-    // doesn't appear — make it work to send"). It used to be locked, because
-    // the send read only the client record; sendProposal now writes what is
-    // typed here onto that record first (or makes the client, for a proposal
-    // that has none), so the box is honest.
-    const unassigned = !p.clientId;
-    const nameRow = $("#sendNameRow");
-    nameRow?.classList.toggle("is-hidden", !unassigned);
-    const name = $<HTMLInputElement>("#sendName");
-    if (name) name.value = "";
-    const email = $<HTMLInputElement>("#sendEmail");
-    if (email) {
-      email.value = p.clientEmail ?? "";
-      email.placeholder = "client@example.com";
-      email.disabled = false;
-    }
-    syncSendNote();
-    setDlgError("#sendErr", null);
-    pstate.writing = false;
-    openDlg("sendMdl");
-    // Straight to the first empty box.
-    after(50, () => {
-      const first = unassigned && name && !name.value ? name : email && !email.value ? email : null;
-      first?.focus();
-    });
+    sendProps = {
+      ...sendProps,
+      open: true,
+      target: { id: p.id, title: p.title, clientId: p.clientId ?? null, clientName: p.clientId ? p.client : null, clientEmail: p.clientEmail ?? null },
+    };
+    renderSend();
   }
-  /** The line under the boxes and the button's words follow what is typed. */
-  function syncSendNote() {
+  function closeSend() {
+    sendProps = { ...sendProps, open: false };
+    renderSend();
+  }
+  function proposalSent(r: ProposalSent) {
     const p = byId(sendId);
+    closeSend();
     if (!p) return;
-    const typed = ($<HTMLInputElement>("#sendEmail")?.value ?? "").trim();
-    const note = $("#sendNote");
-    const changed = Boolean(p.clientId && p.clientEmail && typed && typed.toLowerCase() !== p.clientEmail.toLowerCase());
-    const line = !typed
-      ? p.clientId
-        ? `${p.client} has no email on file. Add it here and it is saved on their client record — or leave it empty to mark the proposal sent without an email.`
-        : "This proposal has no client yet. Add their name and email — they are added to your clients and the proposal is filed under them."
-      : changed
-        ? `This also changes ${p.client}'s email on their client record.`
-        : !p.clientEmail
-          ? p.clientId
-            ? `Saved on ${p.client}'s client record, then sent.`
-            : "Added to your clients, then sent."
-          : "";
-    if (note) {
-      note.textContent = line;
-      note.classList.toggle("is-hidden", !line);
+    p.status = r.status;
+    p.sentAgo = "just now";
+    p.updated = "just now";
+    if (r.clientId) {
+      p.clientId = r.clientId;
+      if (r.client) p.client = r.client;
     }
-    setSaving($("#sendOk"), false, "", typed ? "Send proposal" : "Mark as sent");
+    p.clientEmail = r.to ?? p.clientEmail;
+    syncAllAfterChange(p.id);
+    // Say it went (owner, 2026-09-26) — the row's stamp alone was easy to miss.
+    const updated = r.change === "discount" || r.change === "updated";
+    showAlert(
+      r.to ? (updated ? "Update sent" : "Proposal sent") : "Marked as sent",
+      r.to
+        ? `"${p.title}" is on its way to ${r.to}.${r.reopened ? " It waits for their OK again — the earlier acceptance is kept in the history." : ""}`
+        : "No email went out — there is no client email. Add one and send it again, or share the client link.",
+    );
   }
-  for (const sel of ["#sendEmail", "#sendName"]) {
-    const box = $(sel);
-    if (box) {
-      on(box, "input", () => syncSendNote());
-      on(box, "keydown", (e) => {
-        if ((e as KeyboardEvent).key === "Enter" && !pstate.writing) {
-          e.preventDefault();
-          void confirmSend();
-        }
-      });
-    }
-  }
-  const sendOk = $("#sendOk");
-  if (sendOk) {
-    on(sendOk, "click", () => {
-      if (pstate.writing) return;
-      void confirmSend();
-    });
-  }
-  async function confirmSend() {
-    const p = byId(sendId);
-    if (!p) return;
-    const email = ($<HTMLInputElement>("#sendEmail")?.value ?? "").trim();
-    const name = ($<HTMLInputElement>("#sendName")?.value ?? "").trim();
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setDlgError("#sendErr", "That email address doesn't look right — check it and try again.");
-      return;
-    }
-    // A new client needs a name; one already on file by this email is found by the server.
-    // The first send to a client names the business first (lib/orgName).
-    if (!(await ensureCompanyName())) return;
-    setDlgError("#sendErr", null);
-    pstate.writing = true;
-    setSaving($("#sendOk"), true, email ? "Sending…" : "Saving…", "");
-    try {
-      const r = await sendProposal(p.id, email ? { email, name } : undefined);
-      p.status = statusAfterSend(p.status);
-      p.sentAgo = "just now";
-      p.updated = "just now";
-      if (r.clientId) {
-        p.clientId = r.clientId;
-        if (r.client) p.client = r.client;
-      }
-      p.clientEmail = r.to ?? p.clientEmail;
-      pstate.writing = false;
-      setSaving($("#sendOk"), false, "", "Send proposal");
-      closeDlg("sendMdl");
-      syncAllAfterChange(p.id);
-      // Say it went (owner, 2026-09-26) — the row's stamp alone was easy to miss.
-      showAlert(
-        r.to ? "Proposal sent" : "Marked as sent",
-        r.to
-          ? `"${p.title}" is on its way to ${r.to}.`
-          : "No email went out — there is no client email. Add one and send it again, or share the client link.",
-      );
-    } catch (err) {
-      pstate.writing = false;
-      syncSendNote();
-      // sendProposal refuses BEFORE writing when the provider fails, so the
-      // proposal is genuinely still unsent — say so instead of closing.
-      setDlgError("#sendErr", actionError(err));
-    }
-  }
+  disposers.push(() => {
+    sendIsland?.destroy();
+    sendIsland = null;
+  });
 
   let delId: string | null = null;
   function promptDelete(p: ProposalRow) {
@@ -2398,6 +2611,22 @@ export function initProposalsContent(
     }
   }
 
+  async function runFinancingLink(p: ProposalRow, btn: HTMLElement) {
+    if (pstate.writing) return;
+    pstate.writing = true;
+    (btn as HTMLButtonElement).disabled = true;
+    try {
+      const res = await sendFinancingLink(p.id, "auto");
+      if (res.ok) flashBtn(btn, res.via === "text" ? "Texted" : "Emailed");
+      else showAlert("Nothing sent", res.error);
+    } catch (err) {
+      showAlert("Couldn't send", actionError(err));
+    } finally {
+      pstate.writing = false;
+      (btn as HTMLButtonElement).disabled = false;
+    }
+  }
+
   async function runReminder(p: ProposalRow, installmentId: string, btn: HTMLElement) {
     if (pstate.writing) return;
     pstate.writing = true;
@@ -2435,12 +2664,8 @@ export function initProposalsContent(
     pstate.writing = true;
     box?.classList.add("is-busy");
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const fr = new FileReader();
-        fr.onload = () => resolve(String(fr.result));
-        fr.onerror = () => reject(new Error("Couldn't read that file."));
-        fr.readAsDataURL(file);
-      });
+      // Redrawn small first (lib/imageShrink): a raw iPhone photo as a data URL is over Vercel's 4.5 MB body limit.
+      const dataUrl = await photoDataUrlForAction(file);
       const photo = await uploadProposalPhoto(p.id, dataUrl, file.name, slot);
       if (slot === "before") p.before = [...p.before, photo];
       else p.after = [...p.after, photo];
@@ -2464,8 +2689,21 @@ export function initProposalsContent(
   }
 
   // ================= INITIALIZATION =================
+  // Where the list was left (audit WORK-009): the address's tab, Type, Made with, status and page. A page past the
+  // end is clamped by the pagers to the last one there is, and the address follows.
+  const cameTo = readProposalsPlace(window.location.search);
+  pstate.kind = cameTo.kind;
+  pstate.tool = cameTo.tool;
+  pstate.filter = cameTo.status;
+  root.querySelectorAll<HTMLElement>("#pChips [data-f]").forEach((c) => c.classList.toggle("active", c.dataset.f === pstate.filter));
+  if (cameTo.tab === "accepted") pstate.pageAcc = cameTo.page;
+  else if (cameTo.tab === "completed") pstate.pageDone = cameTo.page;
+  else pstate.pageAll = cameTo.page;
   renderProposals();
   pstate.revealed.all = true;
+  const cameTab = cameTo.tab === "all" ? null : root.querySelector<HTMLElement>(`#pTabs .ptab[data-tab="${cameTo.tab}"]`);
+  if (cameTab) showTab(cameTab);
+  keepPlace();
 
   // The mobile nav drawer and FLUID SCALE belong to the persistent chrome and
   // now live in components/v3/blueprint-shell/shell-behavior.ts.
@@ -2581,6 +2819,17 @@ export function initProposalsContent(
 
   // The sliding sidebar indicator lives in the shell — it survives navigation
   // and re-points at whichever item React marks `active`.
+
+  // The Payments panel changed money on a proposal (2026-11-09): re-read the book so every card shows it.
+  on(document, "jf:payments-changed", () => {
+    void loadProposalBook()
+      .then((rows) => {
+        proposalsData = cloneRows(rows);
+        renderAccepted();
+        repaintExcept("acc");
+      })
+      .catch(() => undefined);
+  });
 
   return () => {
     disposers.forEach((d) => d());

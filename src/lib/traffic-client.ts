@@ -4,6 +4,9 @@ import type { PostHog } from "posthog-js";
 import { TRAFFIC_EVENTS } from "./traffic-contract";
 import { effectiveConsent } from "./consent";
 import { isQaVisitor } from "./qaEmail";
+import { isKeyPage } from "./keyPages";
+import { isActionHalt } from "./actionGuard";
+import { isBrowserFailure, ourWords } from "./signup-watch-shared";
 
 /* posthog-js is NOT imported here (landing-e pass C, 2026-09-11): it is a
    259 KB script, and a static import from this module put it in every page
@@ -49,14 +52,27 @@ export function trackTraffic(event: EventName, properties: Properties = {}) {
   deliver({ event, properties });
 }
 
+/* THE META PIXEL THE VISITOR IS BOUND TO (2026-11-18, lib/ads/pixelPick): `meta_pixel` on every event, read when it
+   goes out — the page's Pixel (window.__jfPixel), else the browser's binding (`jf_px`). The sign-up's step events
+   then say which ad account's Pixel the person's Lead and StartTrial go to. Nothing where there is no Pixel. */
+function metaPixelProp(): { meta_pixel?: string } {
+  try {
+    const px = (window as Window & { __jfPixel?: string }).__jfPixel ?? document.cookie.match(/(?:^|; )jf_px=(\d{10,20})(?:;|$)/)?.[1];
+    return px && /^\d{10,20}$/.test(px) ? { meta_pixel: px } : {};
+  } catch {
+    return {};
+  }
+}
+
 function deliver(item: Queued) {
   if (!process.env.NEXT_PUBLIC_POSTHOG_KEY || typeof window === "undefined") return;
   if (!available || !client) { if (queued.length < 30) queued.push(item); return; }
   if (window.location.pathname === "/admin" || window.location.pathname.startsWith("/admin/")) return;
+  if (isKeyPage(window.location.pathname)) return; // a page whose address is its key sends nothing (lib/keyPages)
   if (isQaVisitor()) return; // the QA Lab's own browsers (lib/qaEmail)
   try {
     if (item.event === "$exception" && item.error) { client.captureException(item.error, item.properties); return; }
-    client.capture(item.event, { ...item.properties, $pathname: window.location.pathname }, { transport: "sendBeacon", send_instantly: true });
+    client.capture(item.event, { ...metaPixelProp(), ...item.properties, $pathname: window.location.pathname }, { transport: "sendBeacon", send_instantly: true });
   } catch { /* Analytics must never interrupt signup or checkout. */ }
 }
 
@@ -68,7 +84,8 @@ function deliver(item: Queued) {
    posthog-js will adopt when it loads on the next page: the id is written
    into the persistence record the library reads at init. */
 const KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
-const HOST = process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com";
+// The same /ingest proxy as posthog-capture (next.config.ts rewrites it to PostHog US).
+const HOST = "/ingest";
 /** A v4 UUID; `crypto.randomUUID` needs a secure context, a LAN address is not one. */
 function uuid(): string {
   const c = globalThis.crypto as Crypto | undefined;
@@ -95,13 +112,15 @@ function distinctId(): string {
 function flushByBeacon() {
   if (!KEY || available || !queued.length || typeof navigator === "undefined" || !navigator.sendBeacon) return;
   const path = window.location.pathname;
-  if (path === "/admin" || path.startsWith("/admin/") || isQaVisitor()) { queued.length = 0; return; }
+  if (path === "/admin" || path.startsWith("/admin/") || isKeyPage(path) || isQaVisitor()) { queued.length = 0; return; }
+  // The capture provider's own rule (before_send): no analytics consent, nothing sent — the beacon is no way round it.
+  if (!effectiveConsent().analytics) { queued.length = 0; return; }
   const id = distinctId();
   const now = new Date().toISOString();
   const batch = queued.splice(0).map((q) => ({
     event: q.event,
     // No instance, so no parsed frames: type and message are what the beacon carries.
-    properties: { ...(q.error ? { $exception_list: [{ type: q.error.name, value: q.error.message, mechanism: { handled: true, synthetic: false } }], $exception_level: "error" } : {}), ...(signupView ? { signup_view: signupView } : {}), ...q.properties, $pathname: path, $current_url: window.location.href.split("#")[0], $lib: "web", $lib_version: "beacon", distinct_id: id, jf_hostname: window.location.hostname },
+    properties: { ...(q.error ? { $exception_list: [{ type: q.error.name, value: q.error.message, mechanism: { handled: true, synthetic: false } }], $exception_level: "error" } : {}), ...(signupView ? { signup_view: signupView } : {}), ...metaPixelProp(), ...q.properties, $pathname: path, $current_url: window.location.href.split("#")[0], $lib: "web", $lib_version: "beacon", distinct_id: id, jf_hostname: window.location.hostname },
     timestamp: now,
   }));
   try {
@@ -182,6 +201,8 @@ const reported = new WeakSet<object>();
 /** `boundary: "global"` means the root layout is gone and the library with it: send now, by beacon. */
 export function trackException(error: Error & { digest?: string }, boundary: "route" | "global") {
   if (!KEY || typeof window === "undefined" || reported.has(error)) return;
+  // An action that never reached our code (lib/actionGuard) has its own event; it is not an exception of ours.
+  if (isActionHalt(error)) return;
   // The same choice the capture provider applies; a queued event never outruns it.
   if (!effectiveConsent().analytics) return;
   reported.add(error);
@@ -200,7 +221,10 @@ export function trackException(error: Error & { digest?: string }, boundary: "ro
   });
   // On the sign-up form a crash is the visitor's last sight of us: the form's watcher reads it as ours (2026-10-14).
   if (window.location.pathname.startsWith("/auth/register")) {
-    deliver({ event: TRAFFIC_EVENTS.signupProblem, properties: { reason: "page_crash", side: "ours", message, screen: "", step: "" } });
+    // …unless the words are the browser's own (an in-app webview's bridge gone, 2026-10-30; a wallet or an extension
+    // injected into the page with none of our files in the stack, 2026-11-15): not ours.
+    const outside = isBrowserFailure({ message, stack: error.stack }, window.location.host);
+    deliver({ event: TRAFFIC_EVENTS.signupProblem, properties: { reason: outside ? "browser_error" : "page_crash", side: outside ? "outside" : "ours", message: outside ? message : ourWords(message), screen: "", step: "" } });
   }
   if (boundary === "global") flushByBeacon();
 }

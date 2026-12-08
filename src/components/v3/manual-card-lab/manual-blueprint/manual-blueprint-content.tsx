@@ -64,7 +64,8 @@ import type { Route } from "next";
 import { toast } from "@/components/ui/Toast";
 // One definition of the post-action hold, shared with the register surfaces.
 import { REDIRECT_SECONDS } from "@/components/v3/auth-register-blueprint/register-content";
-import { saveProposal, sendProposal } from "@/actions/proposals";
+import { saveProposal } from "@/actions/proposals";
+import { ProposalSendSheet, type ProposalSendTarget } from "@/components/send/ProposalSendSheet";
 import { createClient } from "@/actions/clients";
 import { ensureWithinLimit, reportPlanLimit } from "@/stores/usePlanLimitStore";
 import type {
@@ -225,6 +226,8 @@ export function ManualBlueprintContent({ data }: { data: ManualBuilderData }) {
   // it. `sendProposal` reads the client's stored email, so a value typed only
   // into the sheet's contact row would have gone nowhere.
   const [askEmail, setAskEmail] = useState<{ clientId: string; name: string } | null>(null);
+  /** Saved, and the Send box is open on it (2026-11-28). */
+  const [sendTarget, setSendTarget] = useState<(ProposalSendTarget & { ref: string }) | null>(null);
 
   // Mirrors the ClientField's inline "add a new client" form — see the card
   // below, which hides the selected client's contact rows while it is open.
@@ -566,23 +569,19 @@ export function ManualBlueprintContent({ data }: { data: ManualBuilderData }) {
       );
 
       if (opts?.sendAfter) {
-        setNote({ tone: "live", text: "Sending…" });
-        await sendProposal(res.id);
-        // `sendProposal` sends to the CLIENT RECORD's address, so that is the
-        // one this line may name — handed in by the gate when it just wrote it,
-        // read from the record otherwise. The gate guarantees one exists.
-        const to =
-          opts.sentTo ||
-          clients.find((c) => (d.client.mode === "record" ? c.id === d.client.id : false))
-            ?.email ||
-          "";
-        // No corner toast on success (owner, 2026-09-02): the panel below
-        // already says it, centred, and two notices for one save read as two
-        // events. The masthead chip keeps the short form for after the panel
-        // is dismissed.
-        const text = to ? `${ref} was sent to ${to}` : `${ref} was sent`;
-        setNote({ tone: "ok", text });
-        setDone({ sent: true, ref, text });
+        // THE SEND BOX (owner, 2026-11-28): saved — now the message, "ask them to accept the update" and the email
+        // itself are checked before anything goes (components/send/ProposalSendSheet). The address is the CLIENT
+        // RECORD's — handed in by the gate when it just wrote it, read from the record otherwise.
+        const rec = clients.find((c) => (d.client.mode === "record" ? c.id === d.client.id : false));
+        setSendTarget({
+          id: res.id,
+          ref,
+          title: d.title,
+          clientId: d.client.mode === "record" ? d.client.id : null,
+          clientName: rec?.name ?? settled.name ?? null,
+          clientEmail: opts.sentTo || rec?.email || null,
+        });
+        setNote({ tone: "live", text: `${ref} saved — check the message and send` });
       } else if (opts?.view) {
         // Saved on the way to the client's page: no done panel, whose clock
         // would carry this tab off to the list while the page opens in another.
@@ -866,6 +865,17 @@ export function ManualBlueprintContent({ data }: { data: ManualBuilderData }) {
                 Edit the roof estimate
               </a>
               <span>Opens the roof estimator with this roof, its choices and lines. Change anything, then Update re-prices this proposal — lines you added here stay.{note === NOTE_EDITED ? " Save first — changes not saved here are not carried over." : ""}</span>
+            </div>
+          ) : null}
+          {/* Made in the lawn estimator (owner, 2026-11-17: "when the proposal is already converted … give me the option
+              to edit, to come back with the map and options to add like clearing or gutter"). */}
+          {data.proposal?.lawnEditable ? (
+            <div className={cx(styles.drawingEdit, styles.roofEdit)} data-lawn-edit>
+              <a className={cx(styles.btn, styles.btnPrimary)} href={`/dashboard/lawn-estimator?proposal=${encodeURIComponent(data.proposal.id)}`}>
+                <Ic name="pen" />
+                Edit on the map
+              </a>
+              <span>Opens Yard and Lawn Works with this yard, its areas and prices. Add grass, beds, land clearing or any service, then Update re-prices this proposal — lines you added here stay.{note === NOTE_EDITED ? " Save first — changes not saved here are not carried over." : ""}</span>
             </div>
           ) : null}
           <Lines
@@ -1158,6 +1168,27 @@ export function ManualBlueprintContent({ data }: { data: ManualBuilderData }) {
         />
       )}
 
+      <ProposalSendSheet
+        open={sendTarget !== null}
+        target={sendTarget}
+        onClose={() => {
+          const ref = sendTarget?.ref;
+          setSendTarget(null);
+          if (ref) setNote({ tone: "ok", text: `${ref} saved — not sent yet` });
+        }}
+        onSent={(r) => {
+          const ref = sendTarget?.ref ?? identity.ref;
+          setSendTarget(null);
+          // No corner toast on success (owner, 2026-09-02): the panel below
+          // already says it, centred, and two notices for one save read as two
+          // events. The masthead chip keeps the short form for after the panel
+          // is dismissed.
+          const text = r.to ? `${ref} was sent to ${r.to}` : `${ref} was marked sent`;
+          setNote({ tone: "ok", text });
+          setDone({ sent: true, ref, text });
+        }}
+      />
+
       {done && (
         <DonePanel
           sent={done.sent}
@@ -1207,7 +1238,7 @@ export function ManualBlueprintContent({ data }: { data: ManualBuilderData }) {
             disabled={working}
             title={blocked ?? undefined}
           >
-            {busy === "send" ? "Sending…" : "Save & send"}
+            {busy === "send" ? "Saving…" : "Save & send"}
           </Btn>
         </div>
       </div>

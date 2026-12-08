@@ -1,0 +1,60 @@
+/* lib/actionGuard's banner. Root layout, so it sits above every shell (Blueprint dashboard, sign-up, public pages):
+   its own colours with the shell's tokens where they exist. */
+.wrap {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: max(12px, env(safe-area-inset-top));
+  z-index: 2147483000;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px;
+  pointer-events: none;
+}
+.card {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 560px;
+  width: 100%;
+  padding: 10px 10px 10px 16px;
+  border-radius: 10px;
+  background: var(--ink, #14161a);
+  color: #fff;
+  font: 500 14px/1.35 var(--font-sans, Inter, system-ui, sans-serif);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+}
+.text {
+  flex: 1;
+  min-width: 0;
+}
+.btn,
+.ghost {
+  flex: none;
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 8px;
+  border: 0;
+  font: 600 14px/1 var(--font-sans, Inter, system-ui, sans-serif);
+  cursor: pointer;
+}
+.btn {
+  background: var(--accent, #2f6bff);
+  color: #fff;
+}
+.btn:hover {
+  filter: brightness(1.08);
+}
+.ghost {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+.ghost:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+.btn:focus-visible,
+.ghost:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}

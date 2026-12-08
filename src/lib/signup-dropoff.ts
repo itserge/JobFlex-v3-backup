@@ -14,7 +14,7 @@
 // The alert rule is here too: the last hour's problems by reason, and which of them is worth an email.
 import { TRAFFIC_EVENTS as E } from "./traffic-contract";
 import { BROWSER_TYPE_SQL, HOST_SQL, IN_APP_SQL, UA_SQL, visitorRuleSql, type VisitorScope } from "./traffic-visitor";
-import { SIGNUP_REASONS, durationWords, reasonWords, screenName, sideOf, type SignupSide } from "./signup-watch-shared";
+import { BROWSER_NOISE_PATTERN, OUR_CODE_MARK, SIGNUP_REASONS, durationWords, problemOf, reasonWords, screenName, type SignupSide } from "./signup-watch-shared";
 
 export const DROPOFF_DAYS = [7, 30] as const;
 export type DropoffDays = (typeof DROPOFF_DAYS)[number];
@@ -66,7 +66,10 @@ export function buildDropoffQuery(days: number, scope: VisitorScope = "productio
 /** The last hour's problems on the form, one row per reason: who met it (visits), how often, a sample of its words. */
 export function buildAlertQuery(minutes = 60, scope: VisitorScope = "production"): string {
   const m = Math.max(5, Math.min(240, Math.round(minutes)));
-  return `SELECT ${prop("reason")} AS reason, any(${prop("side")}), uniq(${VISIT_KEY}), count(),
+  // The browser's own failures (problemOf) are one reason of their own here too, never a page_error of ours.
+  // A message the watcher marked as from our code (OUR_CODE_MARK) is never folded, whatever it names (isBrowserNoise).
+  const reason = `if(${prop("reason")} IN ('browser_error', 'outside_script') OR (match(lower(${prop("message")}), '${BROWSER_NOISE_PATTERN.replace(/\\/g, "\\\\")}') AND NOT endsWith(${prop("message")}, '${OUR_CODE_MARK}')), 'browser_error', ${prop("reason")})`;
+  return `SELECT ${reason} AS reason, if(reason = 'browser_error', 'outside', any(${prop("side")})), uniq(${VISIT_KEY}), count(),
     anyIf(${prop("message")}, ${prop("message")} != ''), any(${prop("screen")})
     FROM events
     WHERE timestamp > now() - INTERVAL ${m} MINUTE AND timestamp <= now() AND event = '${E.signupProblem}' AND ${RULE(scope)}
@@ -123,13 +126,19 @@ export function dropoffVisitFromRow(row: unknown[]): DropoffVisit | null {
   }).filter((b): b is DropoffBox => !!b);
   const problems = arr(row[16]).map((s): DropoffProblem | null => {
     const parts = s.split("|");
-    const reason = parts[0];
-    if (!reason) return null;
-    const side: SignupSide = sideOf(parts[1], reason);
-    return { reason, side, screen: parts[2] || "", field: parts[3] || "", at: num(parts[4]) * 1000, message: parts.slice(5).join("|") };
+    if (!parts[0]) return null;
+    const message = parts.slice(5).join("|");
+    const { reason, side } = problemOf(parts[0], parts[1], message);
+    return { reason, side, screen: parts[2] || "", field: parts[3] || "", at: num(parts[4]) * 1000, message };
   }).filter((p): p is DropoffProblem => !!p);
   const leaveRaw = text(row[17]);
   const [kind, lScreen, lField, lProblem] = leaveRaw.split("|");
+  const finishedAt = secMs(row[13]);
+  const checkoutOpened = num(row[14]) > 0;
+  // "done" is the account made only with the server's completed event (2026-10-28): after the checkout opened it was
+  // the hand-off to Stripe's card page (events before the fix); from any other screen, a close on that screen.
+  const leaveKind = kind !== "done" ? kind : lScreen && lScreen !== "done" ? "closed" : finishedAt != null ? "done" : checkoutOpened ? "checkout" : "done";
+  const leaveScreen = leaveKind === "checkout" && lScreen === "done" ? "checkout" : lScreen || "";
   const awayRaw = text(row[18]);
   const [aScreen, aField] = awayRaw.split("|");
   return {
@@ -143,11 +152,11 @@ export function dropoffVisitFromRow(row: unknown[]): DropoffVisit | null {
     inApp: num(row[7]) > 0 || text(row[7]) === "true",
     flow: text(row[8]),
     reached: { account: secMs(row[9]), code: secMs(row[10]), company: secMs(row[11]), plan: secMs(row[12]) },
-    finishedAt: secMs(row[13]),
-    checkoutOpened: num(row[14]) > 0,
+    finishedAt,
+    checkoutOpened,
     boxes,
     problems,
-    leave: leaveRaw && kind ? { kind, screen: lScreen || "", field: lField || "", lastProblem: lProblem || "" } : null,
+    leave: leaveRaw && kind ? { kind: leaveKind, screen: leaveScreen, field: lField || "", lastProblem: lProblem || "" } : null,
     away: awayRaw && (aScreen || aField) ? { screen: aScreen || "", field: aField || "" } : null,
     watched: num(row[19]) > 0,
     awayCount: num(row[20]),
@@ -223,6 +232,8 @@ const median = (xs: number[], least = 2): number | null => {
 };
 const pctWords = (n: number, of: number) => (of > 0 ? `${Math.round((n / of) * 100)}%` : "—");
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** Ours first, then the form's refusals, the browser's own failures last. */
+const SIDE_ORDER: Record<SignupSide, number> = { ours: 0, theirs: 1, outside: 2 };
 
 /** The furthest screen a visit saw (by the order of the form). */
 export function furthestScreen(v: DropoffVisit): DropoffScreen {
@@ -330,7 +341,7 @@ export function buildDropoffReport(visits: DropoffVisit[], days: number, now: nu
   const top = (m: Map<string, number>) => [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
   const problems: DropoffProblemRow[] = [...probMap.entries()]
     .map(([reason, r]) => ({ reason, words: reasonWords(reason), side: r.side, visits: r.visits.size, times: r.times, finishedAnyway: r.finished.size, screen: top(r.screens), message: top(r.messages) }))
-    .sort((a, b) => (a.side === b.side ? 0 : a.side === "ours" ? -1 : 1) || b.visits - a.visits || b.times - a.times);
+    .sort((a, b) => SIDE_ORDER[a.side] - SIDE_ORDER[b.side] || b.visits - a.visits || b.times - a.times);
 
   // ── devices ──
   const devMap = new Map<string, { visits: number; finished: number }>();
@@ -348,7 +359,7 @@ export function buildDropoffReport(visits: DropoffVisit[], days: number, now: nu
   const placeMap = new Map<string, DropoffStopPlace>();
   for (const v of stopped) {
     const at = stopAt.get(v.id)!;
-    const gone = v.leave?.kind === "google" ? " — went to Google" : v.leave?.kind === "checkout" ? " — opened the checkout" : "";
+    const gone = v.leave?.kind === "google" ? " — went to Google" : v.leave?.kind === "checkout" ? " — went to Stripe's card page" : "";
     const place = `${screenName(at.screen)}${at.field ? ` · ${at.field}` : ""}${gone}`;
     const row = placeMap.get(place) ?? { place, screen: at.screen, field: at.field, visits: 0 };
     row.visits += 1;
@@ -359,7 +370,8 @@ export function buildDropoffReport(visits: DropoffVisit[], days: number, now: nu
   // ── the verdict: of the watched visits that stopped, what came first ──
   const counted = stopped.filter((v) => v.watched);
   const ours = counted.filter((v) => v.problems.some((p) => p.side === "ours"));
-  const theirs = counted.filter((v) => !ours.includes(v) && v.problems.length > 0);
+  // The browser's own failures are shown, never the verdict: a visit that met only those left by its choice.
+  const theirs = counted.filter((v) => !ours.includes(v) && v.problems.some((p) => p.side === "theirs"));
   const choice = counted.length - ours.length - theirs.length;
   const topReason = (vs: DropoffVisit[], side: SignupSide) => {
     const m = new Map<string, number>();
@@ -421,7 +433,8 @@ export function problemGroupFromRow(row: unknown[]): SignupProblemGroup | null {
   const reason = text(row[0]);
   if (!reason) return null;
   const side = text(row[1]);
-  return { reason, side: sideOf(side, reason), visits: num(row[2]), times: num(row[3]), message: text(row[4]), screen: text(row[5]) };
+  const message = text(row[4]);
+  return { ...problemOf(reason, side, message), visits: num(row[2]), times: num(row[3]), message, screen: text(row[5]) };
 }
 
 /** The last hour's reasons worth a person's attention: three visitors on one reason, or two on a hard fault of ours. */

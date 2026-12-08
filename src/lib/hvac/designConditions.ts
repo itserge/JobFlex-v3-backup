@@ -40,6 +40,9 @@ export function countyKey(name: string): string {
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    // "Prince George's" ↔ "Prince Georges", "O'Brien" ↔ "OBrien" (2026-11-17): the apostrophe is not a word break.
+    .replace(/['’`]/g, "")
+    .replace(/\bsainte\b/g, "ste")
     .replace(/\bsaint\b/g, "st")
     .replace(/\bst\.\s*/g, "st ")
     .replace(/\b(county|parish|borough|census area|municipality|municipio|city and borough)\b/g, " ")
@@ -80,6 +83,9 @@ export function designConditionsFor(state: string, county: string | undefined | 
   let match: DesignLookup["match"] = "state";
   if (want) {
     row = rows.find((r) => countyKey(r.county) === want);
+    // "De Kalb" ↔ "DeKalb", "La Salle" ↔ "LaSalle", "Mc Kean" ↔ "McKean": the same county written with and
+    // without the space is still the county, not the state's median (2026-11-17).
+    if (!row) { const tight = want.replace(/ /g, ""); row = rows.find((r) => countyKey(r.county).replace(/ /g, "") === tight); }
     if (row) match = "county";
     else {
       // Whole-word prefix only: "st louis" ↔ "st louis city" yes, "lee" ↔ "leelanau" no.

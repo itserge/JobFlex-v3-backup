@@ -20,8 +20,11 @@ import { useBlueprintContent } from "@/components/v3/blueprint-shell/use-bluepri
 import { WEEK_DAY_EVENT, initDashboardContent, initialWeekIso } from "./blueprint-behavior";
 import { leadProfileHref, leadProfileNameOnly, type DashboardData } from "./blueprint-data";
 import { TourShowMe } from "@/components/v3/onboarding-tour/tour-show-me";
+import { useNavLocked } from "@/components/v3/blueprint-shell/nav-role";
+import { COMP_MARK } from "@/lib/compPlan/shared";
 
 export function DashboardContent({ data }: { data: DashboardData }) {
+  const compPlan = useNavLocked().includes(COMP_MARK);
   // The week strip is drawn imperatively, but the day it lands on has to reach
   // a `Link` — a Link navigates to its href PROP, so rewriting the rendered
   // anchor's attribute from the behavior module would move the text and not the
@@ -97,6 +100,9 @@ export function DashboardContent({ data }: { data: DashboardData }) {
                   ? "Draw the fence line on the map — footage, posts, gates and a priced proposal in about two minutes."
                   : data.firstRun.trade === "hvac"
                     ? "Type an address — the house, the load, the unit that fits and a priced proposal in about two minutes."
+                  : data.firstRun.href === "/dashboard/manual-blueprint"
+                    ? /* The manual builder (a plan with no Smart Proposal — the complimentary plan, lib/compPlan). */
+                      "Add your lines and your prices — a clean proposal your client reads and accepts online."
                   : "Type the job the way you'd say it to a customer — the estimate writes itself in about two minutes."}
             </div>
           </div>
@@ -120,13 +126,17 @@ export function DashboardContent({ data }: { data: DashboardData }) {
           <h1 className="page-title">Overview</h1>
         </div>
         <div className="page-actions">
+          {/* On the complimentary plan (lib/compPlan) Smart Proposal is closed: the manual proposal is the page's
+              one button, and the menu's padlocked row shows what Smart Proposal does. */}
+          {compPlan ? null : (
           <Link className="btn btn-primary" href="/dashboard/advanced-ai">
             <svg className="ic">
               <use href="#i-bulb" />
             </svg>
             Smart Proposal
           </Link>
-          <Link className="btn btn-ghost" href="/dashboard/proposals/new">
+          )}
+          <Link className={compPlan ? "btn btn-primary" : "btn btn-ghost"} href="/dashboard/proposals/new" data-overview-manual="">
             <svg className="ic">
               <use href="#i-file" />
             </svg>
@@ -277,26 +287,33 @@ export function DashboardContent({ data }: { data: DashboardData }) {
         </Link>
       </div>
 
+      {/* `.stage-foot` holds the column's Load more / Show less, written by
+          blueprint-behavior (like `.stage-cards`) — keep it childless here. */}
       <div className="stage-board">
         <div className="stage-col" data-stage="new">
           <div className="stage-col-head"><span className="stage-dot"></span><span className="stage-lbl">New</span><span className="stage-count">0</span></div>
           <div className="stage-cards"></div>
+          <div className="stage-foot"></div>
         </div>
         <div className="stage-col" data-stage="routed">
           <div className="stage-col-head"><span className="stage-dot"></span><span className="stage-lbl">Routed</span><span className="stage-count">0</span></div>
           <div className="stage-cards"></div>
+          <div className="stage-foot"></div>
         </div>
         <div className="stage-col" data-stage="claimed">
           <div className="stage-col-head"><span className="stage-dot"></span><span className="stage-lbl">Claimed</span><span className="stage-count">0</span></div>
           <div className="stage-cards"></div>
+          <div className="stage-foot"></div>
         </div>
         <div className="stage-col" data-stage="contacted">
           <div className="stage-col-head"><span className="stage-dot"></span><span className="stage-lbl">Contacted</span><span className="stage-count">0</span></div>
           <div className="stage-cards"></div>
+          <div className="stage-foot"></div>
         </div>
         <div className="stage-col" data-stage="quoted">
           <div className="stage-col-head"><span className="stage-dot"></span><span className="stage-lbl">Quoted</span><span className="stage-count">0</span></div>
           <div className="stage-cards"></div>
+          <div className="stage-foot"></div>
         </div>
       </div>
 

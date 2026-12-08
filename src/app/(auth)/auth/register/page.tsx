@@ -21,7 +21,7 @@
 // rather than inline. /mobile-v1/auth/register remains as a direct preview URL.
 
 import type { Metadata, Viewport } from "next";
-import { SPOTLIGHT_COOKIE, spotlightFor } from "@/lib/planSpotlight";
+import { SPOTLIGHT_COOKIE, SPOTLIGHT_VISIT_COOKIE, spotlightFor, spotlightNarrows } from "@/lib/planSpotlight";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
@@ -32,19 +32,26 @@ import { detectInAppBrowser } from "@/lib/inAppBrowser";
 import { signupTrialOffer } from "@/lib/trialOfferServer";
 import { readPendingSignup } from "@/actions/signupCheckout";
 import { TrialOfferProvider } from "@/components/providers/trial-offer";
-import { readSignupFlow, readSignupView, signupTrialMode } from "@/lib/trialPolicyServer";
+import { readSignupView, signupTrialMode } from "@/lib/trialPolicyServer";
 import { SIGNUP_VIEW_COOKIE, resolveSignupView, signupViewCoin } from "@/lib/signupView";
 import { identityFromCookie } from "@/lib/traffic-capture-server";
 import { clientIp } from "@/lib/rateLimit";
 import { SignupAppPreview } from "@/components/v3/auth-register-blueprint/app-preview";
 import { SignupViewBeacon } from "@/components/v3/auth-register-blueprint/signup-view-beacon";
-import { SIGNUP_MODE_COOKIE, resolveSignupMode } from "@/lib/signupMode";
 import { OTP_DRAFT_COOKIE, draftRestore } from "@/lib/signupOtp";
+import { pixelLive } from "@/lib/ads/pixelPick";
+import { keptPixel } from "@/lib/ads/visitorPixel";
+import { MetaPixelHint } from "@/components/meta-pixel-hint";
+import { COMP_LANDING_PATH, COMP_OFFER, COMP_OFFER_COOKIE, compDay, compEndsAt } from "@/lib/compPlan/shared";
+import { compOfferOpen } from "@/lib/compPlan/server";
+import { CompOfferBar } from "@/components/v3/comp-landing/comp-offer-bar";
 import { DISPOSABLE_EMAIL_MESSAGE, isDisposableEmail } from "@/lib/disposableEmail";
 import { customPlanOffered } from "@/lib/customPlanFlag";
 import type { AutoPlanOffer } from "@/lib/signupAutoPlan";
 import { autoPlanOffer } from "@/lib/signupAutoPlanServer";
 import { pageClockScript } from "@/lib/pageClock";
+import { toolsPlansOn } from "@/lib/toolPlans/server";
+import { mainToolFor, parseToolPicks } from "@/lib/toolPlans/cards";
 import { RegisterResponsive, type GooglePrefill, type SetupPrefill } from "./register-responsive";
 import {
   INDUSTRY_COOKIE,
@@ -85,7 +92,7 @@ const STEP1_REFUSALS: Record<string, string> = {
   taken: "That email already has an account. Sign in instead.",
   disposable: DISPOSABLE_EMAIL_MESSAGE,
   busy: "Too many sign-ups from this network just now. Try again in a little while.",
-  invalid: "Enter your name and a valid email address.",
+  invalid: "Enter your company name and a valid email address.",
   trouble: "Something went wrong on our side. Try again in a minute.",
 };
 
@@ -130,9 +137,18 @@ export default async function RegisterPage({
   /* THE TOOL THE VISITOR CAME FOR (lib/planSpotlight, 2026-10-14): the link's
      `?tool=` or the landing's memory of it, else the trade's own estimator.
      The plan step pins and marks it on every card. */
-  const spotlight =
-    spotlightFor({ tool: sp.tool, industry: industryParam !== undefined ? resolveLandingVariant(industryParam) : undefined }) ??
-    spotlightFor({ tool: jar.get(SPOTLIGHT_COOKIE)?.value, industry: industryKey });
+  const spotlightUrl = spotlightFor({ tool: sp.tool, industry: industryParam !== undefined ? resolveLandingVariant(industryParam) : undefined });
+  const spotlight = spotlightUrl ?? spotlightFor({ tool: jar.get(SPOTLIGHT_COOKIE)?.value, industry: industryKey });
+  // The other trade estimators hide only during the ad visit: this URL, or the visit's session cookie (owner, 2026-11-07).
+  const spotlightNarrow = spotlightNarrows(spotlight, spotlightUrl, jar.get(SPOTLIGHT_VISIT_COOKIE)?.value);
+  /* THE NEW PLANS (Base + Tools, part 4 — owner, 2026-11-10): with the Plans switch on, the sign-up opens its card
+     page on Professional + the ad's tool: the link's `?tool=` (any ad's key) or trade, else the 30-day memory, else
+     the tool the pending sign-up kept (read below). Off: null, and nothing here changes. */
+  const toolsOn = await toolsPlansOn();
+  const urlTool = toolsOn
+    ? (mainToolFor({ tool: sp.tool, industry: industryParam !== undefined ? resolveLandingVariant(industryParam) : undefined }) ??
+      mainToolFor({ tool: jar.get(SPOTLIGHT_COOKIE)?.value, industry: industryKey }))
+    : null;
   /* THE CAMPAIGN THE VISITOR CAME IN ON: utm_* from the register link, else
      the landing's memory cookie (the Google return, and an older link in a
      mail or an ad that carries no utm_*, arrive with no query). Stamped on
@@ -147,6 +163,17 @@ export default async function RegisterPage({
      Google gave us already in place. An expired or unknown handle simply
      yields null and the normal signup renders. */
   const gsuParam = typeof sp.gsu === "string" ? sp.gsu : null;
+  /* THE VISIT IS THE COMPLIMENTARY OFFER'S (lib/compPlan, 2026-11-19 — the owner signed up from the offer's page and
+     was walked into this page's plan step). The offer's page marks the browser for half an hour. With that mark, a
+     NEW Google address that lands here goes back to the offer's page, which finishes it with no plan step; and every
+     other screen of this page carries a bar with the way back (comp-offer-bar) — on the plan step, one button that
+     turns the proven sign-up into a complimentary account. No mark, or the offer closed: this page is as it was. */
+  const compVisit = jar.get(COMP_OFFER_COOKIE)?.value === COMP_OFFER && (await compOfferOpen().catch(() => false));
+  if (compVisit && gsuParam && typeof sp.signup !== "string") {
+    const q = new URLSearchParams({ gsu: gsuParam });
+    for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "fbclid"]) if (typeof sp[k] === "string") q.set(k, sp[k] as string);
+    redirect(`${COMP_LANDING_PATH}?${q.toString()}`);
+  }
   let google: GooglePrefill | null = null;
   /* A Google address on a throwaway-mail domain comes back as ?gerr=disposable
      (lib/auth, One Tap): step 1 opens with the reason instead of step 2. */
@@ -198,22 +225,22 @@ export default async function RegisterPage({
      dynamic already, for the cookies above) so step 1 is drawn without the
      Google button from the first paint (lib/inAppBrowser). */
   const inAppBrowser = detectInAppBrowser((await headers()).get("user-agent"));
-  /* THE MODE (2026-10-10, lib/signupMode): the owner's switch, or ?flow=otp
-     in this browser. The passwordless sign-up reopens where it was left
-     (lib/signupOtp): the draft named by ?d= or this browser's cookie. */
-  const signupFlow = await readSignupFlow();
   /* STRAIGHT TO PROFESSIONAL (owner, 2026-10-15, lib/signupAutoPlan): the
-     short sign-up — name and email, or Google — and the card page for the
+     short sign-up — company name and email, or Google — and the card page for the
      plan, no company screen and no plan cards. It is the passwordless form
      (the code only when no card is taken), whatever the steps switch says. */
   // The plan is picked here by the same rule the form uses (lib/signupAutoPlanServer), so step 1 can name it and its
   // price; the plan step asks again as it opens (signupPlans), so this page's answer is never the last word.
   const autoPlan: AutoPlanOffer | null = setup
     ? null
-    : await autoPlanOffer({ asked: typeof sp.plan === "string" ? sp.plan : null, edition: sp.edition === "deck" ? "deck" : null, tool: spotlight });
-  const mode = autoPlan ? "otp" : resolveSignupMode(sp.flow, jar.get(SIGNUP_MODE_COOKIE)?.value, signupFlow.passwordless);
+    : await autoPlanOffer({ asked: typeof sp.plan === "string" ? sp.plan : null, edition: sp.edition === "deck" ? "deck" : null, tool: spotlight, mainTool: urlTool });
+  /* NO PASSWORD SIGN-UP (owner, 2026-11-15): step 1 is always the passwordless form — company name and email or a phone with
+     a code, or Google — then Stripe. Nothing chooses it: not the plan above (a catalogue that cannot be read leaves
+     `autoPlan` without a price, never a different form — lib/signupAutoPlanServer), not Admin → Trials, not `?flow=`
+     or the old `jf_signup_flow` cookie. It reopens where it was left (lib/signupOtp): the draft named by ?d= or this
+     browser's cookie. */
   const otpRestore =
-    mode === "otp" && !setup && !google && typeof sp.signup !== "string"
+    !setup && !google && typeof sp.signup !== "string"
       ? await draftRestore(typeof sp.d === "string" ? sp.d : null, jar.get(OTP_DRAFT_COOKIE)?.value ?? null).catch(() => null)
       : null;
   const requiresCard = (await signupTrialMode()) === "card";
@@ -223,7 +250,8 @@ export default async function RegisterPage({
      303 to Stripe's card page. Stripe's back arrow (`checkout=cancelled`), a card page that did not open
      (`checkout=failed`) and the switch turned off (`checkout=pick`) draw the plan cards instead; a paid return
      (`session_id`) the done panel. */
-  if (autoPlan && requiresCard && !google) {
+  // The new plans have their own card page first (the size and the tool can change there): no hand-off by itself.
+  if (autoPlan && requiresCard && !google && !toolsOn) {
     const reopen =
       typeof sp.signup === "string" && !sp.checkout && !sp.session_id
         ? sp.signup
@@ -237,11 +265,26 @@ export default async function RegisterPage({
       redirect(`/auth/register/checkout?${q.toString()}`);
     }
   }
-  /* Step 1 sent without JavaScript and refused (./checkout POST): the reason, and the name and email back in place. */
+  /* Step 1 sent without JavaScript and refused (./checkout POST): the reason, and the company name and email back in place. */
   const e1 = typeof sp.e1 === "string" ? STEP1_REFUSALS[sp.e1] : undefined;
-  const step1Prefill = e1 ? { name: typeof sp.name === "string" ? sp.name.slice(0, 120) : "", email: typeof sp.email === "string" ? sp.email.slice(0, 200) : "" } : null;
+  const step1Prefill = e1 ? { company: typeof sp.company === "string" ? sp.company.slice(0, 120) : "", email: typeof sp.email === "string" ? sp.email.slice(0, 200) : "" } : null;
   const pendingToken = typeof sp.signup === "string" ? sp.signup : (otpRestore?.signupToken ?? null);
   const pending = pendingToken ? await readPendingSignup(pendingToken) : null;
+  // THE COMPLIMENTARY PLAN (lib/compPlan, 2026-11-19): a sign-up that started on its page has no plan step and takes
+  // no card — a reload, a link opened later or this browser's proven draft goes back to that page, which finishes it.
+  if (pending?.offer === COMP_OFFER && pendingToken) redirect(`${COMP_LANDING_PATH}?signup=${encodeURIComponent(pendingToken)}`);
+  const toolsMain = toolsOn ? (urlTool ?? mainToolFor({ tool: pending?.landingTool ?? null })) : null;
+  /* THE PICK THE VISITOR BUILT (owner, 2026-11-12 — lib/toolPlans/cards): the link's `?tools=` from the landing's
+     builder ("deck,fence"; "none": nothing ticked), or our own return's `?tool=` (the checkout that did not open, a
+     declined card, Stripe's back arrow) which carries the whole pick. Null: the link says nothing — the builder opens
+     on the ad's tool, or on what this browser's builder remembered (tools-builder recalledToolsPick). */
+  const toolsPicks = !toolsOn
+    ? null
+    : typeof sp.tools === "string"
+      ? parseToolPicks(sp.tools)
+      : typeof sp.tool === "string" && typeof sp.checkout === "string"
+        ? parseToolPicks(sp.tool)
+        : null;
   /* THE SIGN-UP SCREEN (owner, 2026-10-22, lib/signupView): the page as built, or the same form in the middle of a
      picture of the app — the overview with sample work for the trade they came in on, nothing to click. The owner's
      switch, a `?view=` link, and under the half-and-half split the screen this browser was given. Only the drawing
@@ -250,8 +293,14 @@ export default async function RegisterPage({
   const visitor = identityFromCookie(jar.get(`ph_${process.env.NEXT_PUBLIC_POSTHOG_KEY}_posthog`)?.value, "")?.distinctId ?? `${await clientIp()}|${(await headers()).get("user-agent") ?? ""}`;
   const viewChoice = resolveSignupView(viewSetting.mode, sp.view, jar.get(SIGNUP_VIEW_COOKIE)?.value, signupViewCoin(visitor));
   const appView = viewChoice.view === "app";
+  /* THE SIGN-UP'S META PIXEL (2026-11-18, lib/ads/visitorPixel): a pending sign-up or a code draft names the Pixel its
+     person is bound to — the browser that opens it (another device, cleared cookies, the return from Stripe) loads
+     that Pixel and is bound to it. */
+  const signupPx = pixelLive() ? await keptPixel(pending?.metaPixel ?? otpRestore?.metaPixel ?? null, "sign-up") : null;
   return (
     <>
+      <MetaPixelHint pixel={signupPx} />
+      {compVisit && !setup ? <CompOfferBar signupToken={pending && pendingToken ? pendingToken : null} freeUntil={compDay(compEndsAt(new Date()))} /> : null}
       <script dangerouslySetInnerHTML={{ __html: STEP1_PRELUDE }} />
       {appView ? <SignupAppPreview trade={industry ?? pending?.landingIndustry ?? null} name={google?.name ?? setup?.name ?? pending?.name ?? null} /> : null}
       <SignupViewBeacon view={viewChoice.view} source={viewChoice.source} />
@@ -259,8 +308,6 @@ export default async function RegisterPage({
       <RegisterResponsive
         requiresCard={requiresCard}
         appView={appView}
-        steps={signupFlow.steps}
-        mode={mode}
         autoPlan={autoPlan}
         otpRestore={otpRestore}
         offerCustom={customPlanOffered()}
@@ -270,7 +317,11 @@ export default async function RegisterPage({
         google={google}
         industry={industry}
         spotlight={spotlight}
+        spotlightNarrow={spotlightNarrow}
+        spotlightUrl={spotlightUrl}
         edition={sp.edition === "deck" ? "deck" : null}
+        toolsMain={toolsMain}
+        toolsPicks={toolsPicks}
         utm={hasUtm(utm) ? utm : null}
         inAppBrowser={inAppBrowser}
       />

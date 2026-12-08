@@ -10,18 +10,23 @@
 //   · Minutes, opened from the strip, as its own card under the checklist.
 // Every part stays mounted, so what is typed in one survives a look at another.
 import { useEffect, useState, type CSSProperties } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { AlertTriangle, ArrowRight, Building2, CalendarDays, Check, CheckCircle2, ChevronDown, Copy, Mic, Phone, Timer } from "lucide-react";
 
 import type { DeskFaq } from "@/lib/aiDesk/profile";
 import type { SmsRegistrationView } from "@/lib/sms/registrationShared";
 import { DESK_COPY as C, type DeskSettingsData } from "@/components/v3/settings-blueprint/settings-data";
-import { deskOverview, firstTab, SETUP_TABS, type DeskTab, type TabState } from "./desk-overview";
+import { setDeskPaused } from "@/actions/aiDesk";
+import { deskOverview, deskTasks, firstTab, pausedTo, SETUP_TABS, type DeskTab, type TabState } from "./desk-overview";
 import { DeskBooking } from "./desk-booking";
+import { CompanyClockNotice, useClockAsk } from "../company-clock/company-clock-notice";
 import { DeskBrief } from "./desk-brief";
+import { DeskLeadCalls } from "./desk-lead-calls";
+import { DeskCallBacks } from "./desk-call-backs";
 import { DeskMinutes } from "./desk-minutes";
 import { DeskNumbers } from "./desk-numbers";
 import { DeskVoiceAndTest } from "./desk-voice";
+import { useDeskNumber } from "./use-desk-number";
 import s from "./ai-desk.module.css";
 
 const TABS: DeskTab[] = ["numbers", "business", "booking", "voice", "minutes"];
@@ -107,7 +112,33 @@ export function DeskSteps({
   const [samples, setSamples] = useState<DeskFaq[]>([]);
   // The preset's highlighted parts: "Your business" reads "3 to check" until they are looked at.
   const [toCheck, setToCheck] = useState(desk.profile ? desk.review.length : 0);
-  const o = deskOverview(desk, number, toCheck, written);
+  // Pause (2026-11-11): the owner's off switch, on the status line. Pausing asks first; turning back on doesn't.
+  const router = useRouter();
+  const [paused, setPaused] = useState(desk.paused);
+  const [pauseAsk, setPauseAsk] = useState(false);
+  const [pauseBusy, setPauseBusy] = useState(false);
+  const [pauseErr, setPauseErr] = useState("");
+  const numberAsk = useDeskNumber();
+  const togglePause = async (next: boolean) => {
+    setPauseBusy(true);
+    setPauseErr("");
+    try {
+      const r = await setDeskPaused(next);
+      if (r.ok) {
+        setPaused(r.paused);
+        setPauseAsk(false);
+        router.refresh();
+      } else setPauseErr(r.error);
+    } catch {
+      setPauseErr("Couldn't save. Try again.");
+    } finally {
+      setPauseBusy(false);
+    }
+  };
+  const clockAsk = useClockAsk(desk.clock);
+  const o = deskOverview({ ...desk, paused }, number, toCheck, written, clockAsk);
+  // The lights (2026-11-26): what the desk can do on a call right now, each with why not.
+  const tasks = deskTasks({ ...desk, paused }, number, clockAsk);
   // A rebuild of the page (another width) keeps the tab picked since it loaded; a fresh load reads the address.
   const [tab, setTab] = useState<DeskTab>(() => rememberedTab() ?? firstTab(o, typeof window !== "undefined" ? window.location.search : search ? `?${search.toString()}` : ""));
   // Every step starts closed (owner, 2026-10-17) unless the address names one (?step=, back from a minutes purchase).
@@ -150,14 +181,12 @@ export function DeskSteps({
   const b = desk.minutes.balance;
   const minutesLeft = Math.max(0, Math.floor(b.remainingSeconds / 60));
   const minutesTone = b.out ? "bad" : b.low || minutesLeft < FEW_MINUTES ? "warn" : undefined;
-  const getNumber = onNumber ? (
-    <button type="button" className={s.btn} onClick={onNumber} data-desk-get-number>
-      {C.getNumber}
+  // One click, no form (owner, 2026-11-22): the number is bought and answers calls within a minute. `onNumber` (the
+  // way to Texting) stays for changing a number the desk already has.
+  const getNumber = (
+    <button type="button" className={s.btn} onClick={numberAsk.get} disabled={numberAsk.busy} data-desk-get-number>
+      {numberAsk.busy ? C.gettingNumber : C.getNumber}
     </button>
-  ) : (
-    <a className={s.btn} href="/dashboard/texting#texting-own-number" data-desk-get-number>
-      {C.getNumber}
-    </a>
   );
 
   // The one next thing to do: the first step not done, or — all four done — a call to the desk. Drawn only while
@@ -178,7 +207,7 @@ export function DeskSteps({
 
   const body = (k: DeskTab) => (
     <>
-      {k === "numbers" ? <DeskNumbers desk={desk} registration={registration} onNumber={onNumber} /> : null}
+      {k === "numbers" ? <DeskNumbers desk={desk} registration={registration} onNumber={onNumber} ask={numberAsk} /> : null}
       {k === "business" ? (
         <DeskBrief
           desk={desk}
@@ -201,8 +230,11 @@ export function DeskSteps({
     <div className={s.desk} data-desk-steps data-nest="">
       {intro ? <p className={s.intro}>{intro}</p> : null}
 
+      {/* which clock the desk tells callers (2026-11-25): asked once, when nobody chose the company's */}
+      <CompanyClockNotice clock={desk.clock} canManage={desk.canManage} where="desk" />
+
       {/* the state: amber while something stands between the desk and the calls, green once it answers */}
-      {o.forwardingPending ? (
+      {o.forwardingPending && !paused ? (
         <div className={s.notice} data-tone="warn" role="note" data-desk-fwd-banner data-desk-live>
           <AlertTriangle size={18} strokeWidth={2.2} aria-hidden />
           <span>{C.fwdBanner(phone)}</span>
@@ -215,8 +247,47 @@ export function DeskSteps({
           {o.status.tone === "live" ? <CheckCircle2 size={18} strokeWidth={2.2} aria-hidden /> : <AlertTriangle size={18} strokeWidth={2.2} aria-hidden />}
           <span>{o.status.words}</span>
           {!number && desk.assistantOnPlan ? getNumber : null}
+          {number && desk.assistantOnPlan && desk.canManage ? (
+            paused ? (
+              <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={pauseBusy} onClick={() => void togglePause(false)} data-desk-resume>
+                {C.resume}
+              </button>
+            ) : pauseAsk ? null : (
+              <button type="button" className={s.btn} disabled={pauseBusy} onClick={() => setPauseAsk(true)} data-desk-pause>
+                {C.pause}
+              </button>
+            )
+          ) : null}
         </div>
       )}
+      {pauseAsk && !paused ? (
+        <div className={s.confirm} role="alertdialog" aria-label={C.pause} data-desk-pause-confirm>
+          <span>{C.pauseSure(pausedTo(desk))}</span>
+          <span className={s.acts}>
+            <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={pauseBusy} onClick={() => void togglePause(true)} data-desk-pause-yes>
+              {C.pauseYes}
+            </button>
+            <button type="button" className={s.btn} disabled={pauseBusy} onClick={() => setPauseAsk(false)}>
+              {C.cancel}
+            </button>
+          </span>
+        </div>
+      ) : null}
+      {pauseErr ? (
+        <p className={`${s.note} ${s.noteErr}`} role="alert">
+          {pauseErr}
+        </p>
+      ) : null}
+      {/* The open Phone & forwarding step says the error under its own button; here only when it is closed. */}
+      {numberAsk.error && !isOpen("numbers") ? (
+        <p className={`${s.note} ${s.noteErr}`} role="alert" data-desk-number-error>
+          {numberAsk.error}
+        </p>
+      ) : numberAsk.note ? (
+        <p className={s.note} role="status" data-desk-number-note>
+          {numberAsk.note}
+        </p>
+      ) : null}
 
       {/* the strip */}
       <dl className={s.strip} data-desk-overview aria-label={C.overviewLabel}>
@@ -260,6 +331,41 @@ export function DeskSteps({
           </dd>
         </div>
       </dl>
+
+      {/* THE LIGHTS (2026-11-26, the desk audit's "readiness per task instead of 4 of 4"): one row per thing the desk
+          does on a call — ready, not now, or off — with the reason, and the step that fixes it one press away. The
+          state is said in words on the stamp, never by colour alone. */}
+      {tasks.length ? (
+        <section className={s.tasks} aria-labelledby="desk-tasks-t" data-desk-tasks>
+          <header className={s.tasksHead}>
+            <div className={s.tasksTitles}>
+              <h3 id="desk-tasks-t">{C.tasksTitle}</h3>
+              <p className={s.note}>{C.tasksSub}</p>
+            </div>
+            <span className={s.count} data-desk-tasks-count>
+              {C.tasksCount(tasks.filter((t) => t.light === "ok").length, tasks.length)}
+            </span>
+          </header>
+          <ul className={s.taskList}>
+            {tasks.map((t) => (
+              <li key={t.key} className={s.task} data-task={t.key} data-light={t.light}>
+                <span className={s.chip} data-tone={t.light === "ok" ? "done" : t.light === "warn" ? "check" : undefined} data-task-light>
+                  {t.light === "ok" ? "Ready" : t.light === "warn" ? "Not now" : "Off"}
+                </span>
+                <span className={s.taskText}>
+                  <b className={s.taskName}>{t.label}</b>
+                  <span className={s.taskWords}>{t.words}</span>
+                </span>
+                {t.tab && t.light !== "ok" ? (
+                  <button type="button" className={`${s.btn} ${s.taskGo}`} onClick={() => go(t.tab!)} data-task-go={t.tab}>
+                    {C.tasksOpen(META[t.tab].title)}
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {/* the setup: a checklist, every step a row that opens its part right under it */}
       <section className={s.setup} aria-labelledby="desk-setup-t" id="desk-panels">
@@ -330,6 +436,12 @@ export function DeskSteps({
           })}
         </ol>
       </section>
+
+      {/* Call new leads (2026-10-31): the desk dials the leads nobody reached — off until the owner turns it on */}
+      <DeskLeadCalls desk={desk} />
+
+      {/* Call backs (2026-11-23): a caller asks "call me back in five minutes" — the desk places that call itself */}
+      <DeskCallBacks desk={desk} />
 
       {/* Minutes, opened from the strip */}
       <section

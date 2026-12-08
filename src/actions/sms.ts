@@ -19,7 +19,8 @@ import { isTwilioEnabled } from "@/lib/sdk/twilio";
 import { leadTextsOnText, testText, welcomeText } from "@/lib/sms/format";
 import { checkVerifyCode, sendVerifyCode } from "@/lib/sms/verify";
 import { PLAN_ENDED_TEXT_MESSAGE, sendText, TRIAL_TEXT_MESSAGE } from "@/lib/sms/send";
-import { refreshRegistration, releaseRegistration, submitRegistration } from "@/lib/sms/registration";
+import { SMS_ALLOWANCE_MESSAGE } from "@/lib/planLimits";
+import { getNumberForCalls, refreshRegistration, releaseRegistration, submitRegistration } from "@/lib/sms/registration";
 import type { SmsRegistrationDetails } from "@/lib/sms/registrationShared";
 import { SMS_GROUPS, audienceForRole, parseNotificationPrefs, textEventsFor, type PrefCells, type PrefKey, type SmsGroupKey } from "@/lib/notificationPrefsShared";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
@@ -175,7 +176,7 @@ async function sendTestTextInner(): Promise<SmsActionResult> {
   if (!await isTwilioEnabled()) return { ok: false, error: "Texting is not set up on this server." };
   const org = await db.organization.findUnique({ where: { id: organizationId }, select: { name: true } });
   const r = await sendText({ organizationId, to: me.smsPhone, body: testText(org?.name ?? null), kind: "test" });
-  if (!r.ok) return { ok: false, error: r.reason === "duplicate" ? "A test just went out — give it a minute." : r.reason === "opted-out" ? "That number replied STOP." : r.reason === "trial" ? TRIAL_TEXT_MESSAGE : r.reason === "plan-ended" ? PLAN_ENDED_TEXT_MESSAGE : "Couldn't send. Try again in a moment." };
+  if (!r.ok) return { ok: false, error: r.reason === "duplicate" ? "A test just went out — give it a minute." : r.reason === "opted-out" ? "That number replied STOP." : r.reason === "trial" ? TRIAL_TEXT_MESSAGE : r.reason === "plan-ended" ? PLAN_ENDED_TEXT_MESSAGE : r.reason === "allowance" ? SMS_ALLOWANCE_MESSAGE : "Couldn't send. Try again in a moment." };
   return { ok: true, note: `Test text sent to ${pretty(me.smsPhone)}.` };
 }
 
@@ -225,6 +226,21 @@ async function setLeadTextsInner(on: boolean): Promise<SmsActionResult> {
   if (on && phone) await sendText({ organizationId: null, to: phone, body: leadTextsOnText(org.name), kind: "jobflex-lead-texts-on" });
   revalidatePath(SETTINGS_PATH);
   return { ok: true, note: on ? "Lead texts are on. JobFlex texts the company phone when a lead is reserved for you." : "Lead texts are off." };
+}
+
+/**
+ * "Get your number" on the AI desk (owner, 2026-11-22: "AI desk: a trial shop with a card gets its own number right
+ * away, calls work in a minute"): one click, no form. JobFlex buys the company a toll-free number and it answers
+ * calls from that minute; the business form is Twilio's for texts, and Texting asks for it only when the company
+ * wants to text — it then registers this same number. Who may: lib/sms/registration numberAccess.
+ */
+async function getDeskNumberInner(): Promise<SmsActionResult> {
+  const { organizationId, user } = await requireManager();
+  const r = await getNumberForCalls(organizationId, user.id);
+  revalidatePath(SETTINGS_PATH);
+  revalidatePath("/dashboard/phone");
+  if (!r.ok) return { ok: false, error: r.error };
+  return { ok: true, note: r.state.number ? `${pretty(r.state.number)} is yours. It answers calls now.` : "Your desk already has a number." };
 }
 
 /** Ask Twilio now instead of waiting for the hourly check. */
@@ -446,6 +462,11 @@ export async function submitSmsRegistration(details: SmsRegistrationDetails): Pr
 /** setLeadTexts, answered in words whatever its guards throw (lib/sms/actionGuard). */
 export async function setLeadTexts(on: boolean): Promise<SmsActionResult> {
   return guardSms(() => setLeadTextsInner(on));
+}
+
+/** getDeskNumber, answered in words whatever its guards throw (lib/sms/actionGuard). */
+export async function getDeskNumber(): Promise<SmsActionResult> {
+  return guardSms(() => getDeskNumberInner());
 }
 
 /** checkSmsRegistration, answered in words whatever its guards throw (lib/sms/actionGuard). */

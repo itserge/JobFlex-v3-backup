@@ -56,9 +56,11 @@ const v6 = estimateValleys(house());
 check("the asked-about house: 2 valleys, about 42 ft", v6?.count === 2 && Math.abs((v6?.totalFt ?? 0) - 42) < 1.5, JSON.stringify(v6));
 check("billed total equals count × each", v6 != null && Math.abs(v6.totalFt - v6.count * v6.ftEach) < 0.051);
 const v8 = estimateValleys(house({ facetCount: 8, footprintSqft: 2400, perimeterFt: 210, pitchFamilies: [{ pitch12: 6, share: 1 }] }));
-check("8-facet hip: 4 valleys, 50–65 ft", v8?.count === 4 && (v8?.totalFt ?? 0) >= 50 && (v8?.totalFt ?? 0) <= 65, JSON.stringify(v8));
+// 2026-11-19 (owner: "it's measuring too short … don't be conservative"): the third to sixth valleys run a quarter of
+// the narrow dimension, not a sixth — four valleys here are about 72 ft, where they were about 58.
+check("8-facet hip: 4 valleys, 65–80 ft", v8?.count === 4 && (v8?.totalFt ?? 0) >= 65 && (v8?.totalFt ?? 0) <= 80, JSON.stringify(v8));
 const v12 = estimateValleys(house({ facetCount: 12, shape: "Complex", footprintSqft: 3200, perimeterFt: 300, pitchFamilies: [{ pitch12: 8, share: 1 }] }));
-check("12-facet complex: 2–4 ft of valley per square", v12 != null && v12.totalFt / 32 >= 2 && v12.totalFt / 32 <= 4, JSON.stringify(v12));
+check("12-facet complex: 7 valleys, 3–4.5 ft of valley per square of footprint", v12 != null && v12.count === 7 && v12.totalFt / 32 >= 3 && v12.totalFt / 32 <= 4.5, JSON.stringify(v12));
 check("a zero footprint and no perimeter is no figure, never NaN", estimateValleys(house({ footprintSqft: 0, perimeterFt: null })) === null);
 // A count the provider scored low still gives a ROUGH figure (owner, 2026-10-13: "at least a rough estimate … about
 // the length of the ridge and hips"), never longer than the ridges and hips together.
@@ -66,7 +68,9 @@ const low = estimateValleys(house({ facetConfidence: 0.19 }));
 check("a low facet confidence gives a rough figure, not a dash", low?.rough === true && (low?.count ?? 0) > 0 && (low?.totalFt ?? 0) > 0, JSON.stringify(low));
 const lowBig = estimateValleys(house({ facetCount: 18, shape: "Complex", facetConfidence: 0.2, footprintSqft: 3300, perimeterFt: 260, pitchFamilies: [{ pitch12: 5, share: 0.7 }, { pitch12: 11, share: 0.3 }] }));
 const lowEdges = estimateEdges(house({ facetCount: 18, shape: "Complex", facetConfidence: 0.2, footprintSqft: 3300, perimeterFt: 260, pitchFamilies: [{ pitch12: 5, share: 0.7 }, { pitch12: 11, share: 0.3 }] }));
-check("an 18-facet two-pitch house scored low (the Sammamish roof): valleys, no longer than ridge + hips", !!lowBig && !!lowEdges && lowBig.totalFt > 0 && lowBig.totalFt <= lowEdges.ridgeFt + lowEdges.hipFt + 0.5 && lowEdges.valleyFt === lowBig.totalFt, `${JSON.stringify(lowBig)} · ridge+hip ${lowEdges ? lowEdges.ridgeFt + lowEdges.hipFt : "—"}`);
+// 2026-11-19: the "no longer than ridge + hips" ceiling on a rough figure is gone (it held a ten-valley roof to the
+// ONE body's ridge and hips); the ridge and hips now carry the wings' own, so they still come out the longer.
+check("an 18-facet two-pitch house scored low (the Sammamish roof): 10 rough valleys, and ridge + hips longer still", !!lowBig && !!lowEdges && lowBig.rough === true && lowBig.count === 10 && lowBig.totalFt > 120 && lowBig.totalFt <= lowEdges.ridgeFt + lowEdges.hipFt + 0.5 && lowEdges.valleyFt === lowBig.totalFt, `${JSON.stringify(lowBig)} · ridge+hip ${lowEdges ? lowEdges.ridgeFt + lowEdges.hipFt : "—"}`);
 check("a trusted score is not capped (not rough)", !estimateValleys(house({ facetConfidence: 0.8 }))?.rough);
 check("a trusted facet confidence gives a figure", estimateValleys(house({ facetConfidence: 0.8 }))?.count === 2);
 check("facets below the shape's base is no figure", estimateValleys(house({ facetCount: 3 })) === null);
@@ -75,15 +79,16 @@ check("facets below the shape's base is no figure", estimateValleys(house({ face
 // — no valley metal, no valley labor, no ice & water band in the valleys — on
 // the most cut-up roof in the set. This check pinned that hole; what it pins
 // now is the pair of caps that replaced it. The wing model is coarse this far
-// out, so the count stops at 12 and the plan run at half the perimeter (the
+// out, so the count stops at 14 (12 until 2026-11-19) and the plan run at half the perimeter (the
 // billed figure is that run along the slope), and the lines carry the
 // "estimated" basis that says so.
 const v24 = estimateValleys(house({ facetCount: 24 }));
 check("a very cut-up roof still prices valleys", (v24?.count ?? 0) > 0, JSON.stringify(v24));
-check("the count stops at 12", v24?.count === 12, JSON.stringify(v24));
+const v40 = estimateValleys(house({ facetCount: 40 }));
+check("the count stops at 14", v24?.count === 12 && v40?.count === 14, JSON.stringify([v24, v40]));
 check("the run stops at half the perimeter, along the slope", v24 != null && v24.totalFt <= 0.5 * 232 * Math.sqrt(2 + (5 / 12) ** 2) + 0.05, JSON.stringify(v24));
-check("12 valleys of 12.5 ft", v24?.ftEach === 12.5 && v24?.totalFt === 150, JSON.stringify(v24));
-check("past the cap, more facets change nothing", JSON.stringify(estimateValleys(house({ facetCount: 40 }))) === JSON.stringify(v24));
+check("12 valleys of 14.2 ft: the half-perimeter ceiling, rounded down", v24?.ftEach === 14.2 && v24?.totalFt === 170.4, JSON.stringify(v24));
+check("past the cap, more facets change nothing", JSON.stringify(estimateValleys(house({ facetCount: 60 }))) === JSON.stringify(v40));
 check("a tiny body is no figure", estimateValleys(house({ footprintSqft: 180, perimeterFt: 54 })) === null);
 check("a flat roof has no valleys", estimateValleys(flatRoof({ facetCount: 5 }))?.count === 0);
 
@@ -125,6 +130,21 @@ check("the house and a ticked outbuilding add their valleys", estimateValleys(ho
 check("the fallback's plane count stands in for a facet count", estimateValleys(house({ facetCount: null, shape: null, facetCountEstimated: 7 }))?.count === 3 && estimateValleys(house({ facetCount: null, shape: null })) === null);
 check("the edges carry the outline's valley feet", (() => { const e = estimateEdges(house({ outlines: [L], facetConfidence: 0.1 })); return !!e && e.valleyFt != null && Math.abs(e.valleyFt - 13.3) < 0.15; })());
 check("a flat roof's outline makes no valleys", estimateValleys(flatRoof({ outlines: [L] }))?.count === 0);
+// THE FACETS ON TOP OF THE OUTLINE (owner, 2026-11-19: "sometimes I see like 6 valleys and it's about 100 lineal feet
+// and you say only 40 … it's just better to have extra"). The footprint's wings take their own faces; what the facet
+// count has past them is cross gables and dormers, and each brings valleys the footprint cannot show.
+const six = estimateValleys(house({ outlines: [L], facetCount: 6 }));
+check("an L-shaped six-face hip roof keeps its one valley (the wing's faces are its own)", six?.count === 1 && Math.abs((six?.totalFt ?? 0) - 13.3) < 0.15, JSON.stringify(six));
+const twelve = estimateValleys(house({ outlines: [L], facetCount: 12, footprintSqft: 1960, perimeterFt: 190, pitchFamilies: [{ pitch12: 6, share: 1 }] }));
+check("the same footprint under a 12-face hip roof: 5 valleys, not 1", twelve?.count === 5 && (twelve?.totalFt ?? 0) > 60 && (twelve?.totalFt ?? 0) < 90, JSON.stringify(twelve));
+const sixValleys = estimateValleys(house({ facetCount: 12, footprintSqft: 1960, perimeterFt: 190, pitchFamilies: [{ pitch12: 6, share: 1 }] }));
+check("six valleys on a 35-ft-wide house are about 95 ft (the owner's rule of thumb: about 100)", sixValleys?.count === 6 && Math.abs((sixValleys?.totalFt ?? 0) - 95) < 5, JSON.stringify(sixValleys));
+check("a T-shaped seven-face roof keeps its two", estimateValleys(house({ outlines: [T], facetCount: 7 }))?.count === 2);
+const plainEdges = estimateEdges(house({ facetCount: 4 }));
+const wingEdges = estimateEdges(house({ facetCount: 12 }));
+check("a roof with valleys has more ridge and more hip than the plain body: every wing brings its own", !!plainEdges && !!wingEdges && wingEdges.ridgeFt > plainEdges.ridgeFt + 5 && wingEdges.hipFt > plainEdges.hipFt + 5 && wingEdges.eaveFt === plainEdges.eaveFt, JSON.stringify([plainEdges, wingEdges]));
+const gableWings = estimateEdges(house({ shape: "Gable", facetCount: 8 }));
+check("on a gable roof the wings add ridge, and no hip", !!gableWings && gableWings.hipFt === 0 && gableWings.ridgeFt > (estimateEdges(house({ shape: "Gable", facetCount: 2 }))?.ridgeFt ?? 0) + 5, JSON.stringify(gableWings));
 const measuredZero = defaultSpec(house({ measured: { reportId: 9, eaveFt: 200, rakeFt: 30, ridgeFt: 40, hipFt: 80, valleyFt: 0, stepFlashFt: 0 } }));
 check("a report that measured zero valleys stays zero", measuredZero.valleyCount === 0 && measuredZero.valleyBasis === "measured");
 const est = defaultSpec(house());

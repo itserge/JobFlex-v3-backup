@@ -34,7 +34,7 @@
 //   Open proposal    → /dashboard/proposals/<id>          (the live editor)
 //   View public page → /portal/q/<publicId>               (the client page)
 //   Duplicate        → duplicateProposal()
-//   Send to client   → sendProposal()
+//   Send to client   → the Send box (components/send/ProposalSendSheet) → sendProposal()
 //   Send reminder    → notifyPaymentReminder()
 //   Request payment  → notifyPaymentReminder() (no instalment = whole balance)
 //   Mark accepted / completed / un-accept → updateProposalStatus()
@@ -49,6 +49,7 @@
 // components — so it loads the same book itself through ./proposals-actions.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { photoDataUrlForAction } from "@/lib/imageShrink";
 import Link from "next/link";
 import { Fragment } from "react";
 import { useRouter } from "next/navigation";
@@ -60,12 +61,14 @@ import { lockScroll } from "@/lib/scrollLock";
 import {
   bulkDeleteProposals,
   duplicateProposal,
-  sendProposal,
   updateProposalStatus,
   uploadProposalPhoto,
 } from "@/actions/proposals";
-import { getInvoiceOptions, notifyPaymentReminder, sendInstallmentInvoice } from "@/actions/notify";
+import { getInvoiceOptions, notifyPaymentReminder } from "@/actions/notify";
+import { ProposalSendSheet, type ProposalSendTarget, type ProposalSent } from "@/components/send/ProposalSendSheet";
+import { InvoicePreviewSheet, type InvoiceAsk, type InvoiceSent } from "@/components/send/InvoicePreviewSheet";
 import { markInstallmentPaid } from "@/actions/installments";
+import { sendFinancingLink } from "@/actions/financing";
 import { loadProposalBook } from "./proposals-actions";
 import {
   FILTERS,
@@ -88,13 +91,11 @@ import {
   payState,
   sendState,
   stageFacts,
-  statusAfterSend,
   type Installment,
   type PaidTier,
 } from "@/components/v3/proposals-blueprint/proposals-data";
 import { familyCounts, kindWord, type ProposalKind, type WorkFamily } from "@/lib/proposalKind";
 import { clientProposalUrl, proposalTextMessage, smsHref } from "@/lib/proposalLink";
-import { ensureCompanyName } from "@/components/company-name/company-name-gate";
 
 /**
  * VIEWS — what the contractor checks after sending (owner, 2026-09-20). A
@@ -140,35 +141,38 @@ function PaymentSummary({ p }: { p: ProposalRow }) {
 }
 
 /**
- * SEND ON THE CARD (owner, 2026-10-23: "Send proposal, or it's been sent") — the desk row's rule
- * (proposals-data → sendState): a draft gets the green button across the card; one out and waiting says when it
- * went, with Send again; a signed or declined one keeps the stamp alone.
+ * THE ALL-TAB CARD ON THE PHONE (owner, 2026-10-30: keep card C, "we also need the mobile version", and "the cards
+ * gotta be separated") — the desk's two-panel dossier (proposals-blueprint/cards/card-c.ts) stacked for one column:
+ * each proposal its own framed card, a gap between cards. Top, the job: kind, title, client · city, the client's
+ * design, then a ruled Status | Views | Updated ledger. Under it the money plate on its tinted ground: Quote /
+ * Contract, the amount, the paid track with a tick where each stage ends, then the stages — the one being chased
+ * framed, with Mark paid / Invoice / Remind (each 44px). Foot: one ruled bar — Open (blue), Send or Sent ⇄ Resend,
+ * and ⋮ for the rest (client view, change order, copy link, delete live in the actions sheet).
  */
-function RowSend({ p, onSend }: { p: ProposalRow; onSend: () => void }) {
-  const s = sendState(p);
-  if (s === "none") return null;
-  if (s === "send") {
-    return (
-      <button className={styles.mSend} type="button" data-row-send="send" onClick={onSend}>
-        <Icon id="i-send" />Send proposal
-      </button>
-    );
-  }
-  return (
-    <div className={styles.mSent} data-row-send={s}>
-      <span className={styles.mSentStamp}><Icon id="i-check" />Sent {p.sentAgo}</span>
-      {s === "resend" ? <button className={styles.mSentAgain} type="button" onClick={onSend}>Send again</button> : null}
-    </div>
-  );
+const SIGNED = new Set(["ACCEPTED", "COMPLETED", "PAID"]);
+
+function paidPct(p: ProposalRow): number {
+  const contract = p.contract ?? p.total;
+  if (contract > 0 && p.owed <= 0) return 100;
+  return contract > 0 ? Math.max(0, Math.min(100, Math.round(((p.paidAmt ?? 0) / contract) * 100))) : 0;
 }
 
-/**
- * PAYMENTS ON THE CARD (owner, 2026-10-23: "get the payment options visible at the main proposal row"). Each
- * stage with where it stands; once signed, the next stage's Mark paid, Invoice and Remind — the contract card's
- * writes, the invoice through the sheet's card / bank / client's-choice step. Before signing, the schedule the
- * client will pay by.
- */
-function RowPay({ p, writing, onMarkPaid, onInvoice, onRemind }: {
+/** Stage boundaries as % of the contract — skipped within a point of either end. */
+function stageTicks(p: ProposalRow): number[] {
+  const contract = p.contract ?? p.total;
+  const insts = p.inst ?? [];
+  if (contract <= 0 || insts.length < 2) return [];
+  const out: number[] = [];
+  let acc = 0;
+  for (let i = 0; i < insts.length - 1; i++) {
+    acc += instDollars(p, insts[i]);
+    const at = Math.round((acc / contract) * 10000) / 100;
+    if (at > 1 && at < 99) out.push(at);
+  }
+  return out;
+}
+
+function CardMoney({ p, writing, onMarkPaid, onInvoice, onRemind }: {
   p: ProposalRow;
   writing: boolean;
   onMarkPaid: (it: Installment) => void;
@@ -176,59 +180,158 @@ function RowPay({ p, writing, onMarkPaid, onInvoice, onRemind }: {
   onRemind: (it: Installment | null) => void;
 }) {
   const state = payState(p);
-  if (!state) return null;
+  const contract = p.contract ?? p.total;
+  const head = (
+    <>
+      <div className={styles.cmMk}>{SIGNED.has(p.status) ? "Contract" : "Quote"}</div>
+      <div className={styles.cmAmt}>{money(contract)}</div>
+    </>
+  );
+  // Nothing to collect: declined, archived, or no payment plan yet — one calm line.
+  if (!state) {
+    const calm = p.status === "DECLINED" ? "Declined — nothing to collect" : p.status === "ARCHIVED" ? "Archived" : "No payment plan yet";
+    return (
+      <div className={`${styles.cmMoney} ${styles.cmCalm}${p.status === "DECLINED" ? " " + styles.cmDeclined : ""}`}>
+        {head}
+        <p className={styles.cmCalmLine}>{calm}</p>
+      </div>
+    );
+  }
   const insts = p.inst ?? [];
   const next = state === "collect" ? nextStage(p) : null;
   const pending = next?.status === "PENDING";
-  return (
-    <div className={`${styles.mPay} ${state === "paid" ? styles.mPayPaid : state === "plan" ? styles.mPayPlan : ""}`} data-row-pay={state}>
-      <div className={styles.mPayHead}>
-        <span className={styles.mPayLbl}><Icon id="i-card" />Payments</span>
-        {state === "plan" ? (
-          <span className={styles.mPayNote}>Billed after {p.clientId ? p.client.split(/\s+/)[0] : "the client"} accepts</span>
-        ) : state === "paid" ? (
-          <span className={styles.mPayOk}><Icon id="i-check" />Paid in full</span>
-        ) : (
-          <span className={styles.mPayNote}><b>{money(p.owed)}</b> left</span>
-        )}
+  const pct = state === "plan" ? 0 : paidPct(p);
+  const tier = state === "plan" ? styles.cmBarPlan : styles[TRACK_TIER[paidTier(p)]];
+  const acts = (it: Installment | null) =>
+    p.canBill === false ? null : (
+      <div className={styles.cmActs}>
+        {it ? (
+          <button className={`${styles.cmAct} ${styles.cmActPaid}`} type="button" disabled={writing || pending}
+            onClick={() => onMarkPaid(it)}><Icon id="i-check" />Mark paid</button>
+        ) : null}
+        <button className={`${styles.cmAct} ${styles.cmActInv}`} type="button" disabled={writing || pending}
+          onClick={() => onInvoice(it)}><Icon id="i-send" />Invoice</button>
+        <button className={`${styles.cmAct} ${styles.cmActRem}`} type="button" disabled={writing || !p.clientEmail}
+          onClick={() => onRemind(it)}><Icon id="i-bell" />Remind</button>
       </div>
-      <ul className={styles.mPayList}>
-        {insts.map((it) => {
+    );
+  return (
+    <div className={styles.cmMoney} data-row-pay={state}>
+      {head}
+      <div className={`${styles.cmBar} ${tier ?? ""}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}
+        aria-valuetext={state === "plan" ? "Not billed yet" : `${money(p.paidAmt ?? 0)} paid of ${money(contract)}`}>
+        <span style={{ width: pct + "%" }} />
+        {stageTicks(p).map((t) => <i key={t} className={styles.cmTick} style={{ left: t + "%" }} />)}
+      </div>
+      {state === "plan" ? (
+        <div className={styles.cmLine}>
+          <span>{insts.length || 1} {insts.length === 1 ? "payment" : "payments"}</span>
+          <span>Billed after {p.clientId && p.client ? p.client.split(/\s+/)[0] : "the client"} accepts</span>
+        </div>
+      ) : state === "paid" ? (
+        <div className={`${styles.cmLine} ${styles.cmLineOk}`}><span><Icon id="i-check" />Paid in full</span></div>
+      ) : (
+        <div className={styles.cmLine}>
+          <span><b>{money(p.paidAmt ?? 0)}</b> paid</span>
+          <span className={styles.cmDue}><b>{money(p.owed)}</b> due</span>
+        </div>
+      )}
+      <ol className={styles.cmStages}>
+        {insts.map((it, i) => {
+          const share = it.pct ? <em>{Math.round(it.amount)}%</em> : null;
+          const amount = money(instDollars(p, it));
+          if (next && it.id === next.id) {
+            return (
+              <li key={it.id} className={`${styles.cmSt} ${styles.cmStNext}${it.overdue ? " " + styles.cmStLate : ""}`} data-stage={it.id}>
+                <span className={styles.cmStK}>{it.label}{share}</span>
+                <span className={styles.cmStV}>{amount}</span>
+                <span className={styles.cmStFacts}>{stageFacts(it).join(" · ") || "Next to collect"}</span>
+                {acts(next)}
+              </li>
+            );
+          }
           const paid = it.status === "PAID";
-          const isNext = next?.id === it.id;
-          const tail = paid ? (it.paidOn ? `paid ${it.paidOn}` : "paid") : it.status === "WAIVED" ? "closed" : isNext ? stageFacts(it).join(" · ") : "";
-          const tone = paid ? styles.mStPaid : isNext ? (it.overdue ? `${styles.mStNext} ${styles.mStLate}` : styles.mStNext) : state === "plan" ? styles.mStPlan : "";
+          const tail = paid ? (it.paidOn ? `Paid ${it.paidOn}` : "Paid")
+            : it.status === "WAIVED" ? "Closed"
+            : it.due ? `Due ${it.due}`
+            // Not signed yet: only the first stage is billed on signing; the rest follow it.
+            : state === "plan" && i === 0 ? "After signing" : "Later";
           return (
-            <li key={it.id} className={`${styles.mSt} ${tone}`} data-stage={it.id}>
-              <span className={styles.mStL}>
-                {paid ? <Icon id="i-check" /> : null}
-                {it.label}
-                {state === "plan" && it.pct ? <em>{Math.round(it.amount)}%</em> : null}
-              </span>
-              <span className={styles.mStV}>{money(instDollars(p, it))}</span>
-              {tail ? <span className={styles.mStT}>{tail}</span> : null}
+            <li key={it.id} className={`${styles.cmSt}${paid ? " " + styles.cmStPaid : it.status === "WAIVED" ? " " + styles.cmStClosed : ""}`} data-stage={it.id}>
+              <span className={styles.cmStM}>{paid ? <Icon id="i-check" /> : <i aria-hidden="true" />}</span>
+              <span className={styles.cmStK}>{it.label}{share}</span>
+              <span className={styles.cmStS}>{tail}</span>
+              <span className={styles.cmStV}>{amount}</span>
             </li>
           );
         })}
+        {/* Signed with no schedule: the balance is the one thing to collect. */}
         {!insts.length && state === "collect" ? (
-          <li className={`${styles.mSt} ${styles.mStNext}`}>
-            <span className={styles.mStL}>Balance</span>
-            <span className={styles.mStV}>{money(p.owed)}</span>
+          <li className={`${styles.cmSt} ${styles.cmStNext}`}>
+            <span className={styles.cmStK}>Balance</span>
+            <span className={styles.cmStV}>{money(p.owed)}</span>
+            <span className={styles.cmStFacts}>Next to collect</span>
+            {acts(null)}
           </li>
         ) : null}
-      </ul>
-      {state === "collect" && p.canBill !== false ? (
-        <div className={styles.mPayActs}>
-          {next ? (
-            <button className={`${styles.mPayAct} ${styles.mActPaid}`} type="button" disabled={writing || pending}
-              onClick={() => onMarkPaid(next)}><Icon id="i-check" />Mark paid</button>
-          ) : null}
-          <button className={`${styles.mPayAct} ${styles.mActInv}`} type="button" disabled={writing || pending}
-            onClick={() => onInvoice(next)}><Icon id="i-send" />Invoice</button>
-          <button className={`${styles.mPayAct} ${styles.mActRem}`} type="button" disabled={writing || !p.clientEmail}
-            onClick={() => onRemind(next)}><Icon id="i-bell" />Remind</button>
-        </div>
+      </ol>
+      {/* A sales rep or an estimator reads what is left instead of the billing buttons. */}
+      {state === "collect" && p.canBill === false ? <p className={styles.cmLeft}><b>{money(p.owed)}</b> left to collect</p> : null}
+      <RowFinancing p={p} />
+    </div>
+  );
+}
+
+function CardSend({ p, onSend }: { p: ProposalRow; onSend: () => void }) {
+  const s = sendState(p);
+  if (s === "none") return <span className={styles.cmCellFill} aria-hidden="true" />;
+  if (s === "send") {
+    return (
+      <button className={`${styles.cmCell} ${styles.cmSend}`} type="button" data-row-send="send" onClick={onSend}
+        title={p.clientEmail ? "Send to " + p.clientEmail : "Send to the client"}>
+        <Icon id="i-send" />Send
+      </button>
+    );
+  }
+  // One button (owner, 2026-10-29): Sent and when; on hover or focus it reads Resend. A phone has no hover, so
+  // there both halves show side by side.
+  return (
+    <button className={`${styles.cmCell} ${styles.cmSwap}`} type="button" data-row-send={s} onClick={onSend}
+      title={"Sent " + (p.sentAgo ?? "") + " — send it again" + (p.clientEmail ? " to " + p.clientEmail : "")}
+      aria-label={"Sent " + (p.sentAgo ?? "") + ". Resend"}>
+      <span className={styles.cmSwapSent}><Icon id="i-check" />Sent <small>{p.sentAgo}</small></span>
+      <span className={styles.cmSwapResend}><Icon id="i-send" />Resend</span>
+    </button>
+  );
+}
+
+/** Wisetack financing (2026-10-28): where the client's loan stands, and Send financing link for the office. */
+function RowFinancing({ p }: { p: ProposalRow }) {
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState("");
+  const f = p.fin;
+  if (!f || (!f.line && !f.canSend)) return null;
+  async function send() {
+    setBusy(true);
+    setSaid("");
+    try {
+      const r = await sendFinancingLink(p.id, "auto");
+      setSaid(r.ok ? (r.via === "text" ? "Texted" : "Emailed") : r.error);
+    } catch {
+      setSaid("Couldn't send — try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className={styles.mPayActs} data-fin-row>
+      {f.line ? <span className={styles.mPayNote}><Icon id="i-bank" />{f.line}</span> : null}
+      {f.canSend ? (
+        <button className={styles.mPayAct} type="button" disabled={busy} onClick={() => void send()} data-fin-send>
+          <Icon id="i-send" />{busy ? "Sending…" : "Send financing link"}
+        </button>
       ) : null}
+      {said ? <span className={styles.mPayNote} role="status">{said}</span> : null}
     </div>
   );
 }
@@ -445,9 +548,12 @@ export function MobileProposals({ rows }: { rows?: ProposalRow[] }) {
   const [pageDone, setPageDone] = useState(1);
   const [sheetId, setSheetId] = useState<string | null>(null);
   const [confirmDel, setConfirmDel] = useState(false);
-  // "Send to client" as a step in the sheet (owner, 2026-10-13): the client's
-  // email shown and editable — and a name for a proposal with no client yet.
-  const [sendAsk, setSendAsk] = useState<{ email: string; name: string; err: string } | null>(null);
+  // "Send to client" (2026-11-28): the Send box — components/send/ProposalSendSheet — with the address (editable, and a
+  // name for a proposal with no client yet, as the sheet's step had since 2026-10-13), what changed, the message and
+  // the email itself.
+  const [sendTo, setSendTo] = useState<ProposalSendTarget | null>(null);
+  // The invoice before it goes (2026-11-28): the rail picked in the sheet opens components/send/InvoicePreviewSheet.
+  const [invPreview, setInvPreview] = useState<InvoiceAsk | null>(null);
   // "Send invoice" as a step in the sheet (2026-10-23): the stage, then how the client pays — card, bank or
   // their choice — as on the desk. The rails a company has are read the first time the step opens.
   const [invAsk, setInvAsk] = useState<{ instId: string | null; what: string; err: string } | null>(null);
@@ -611,7 +717,9 @@ export function MobileProposals({ rows }: { rows?: ProposalRow[] }) {
       if (ticking) return;
       ticking = true;
       requestAnimationFrame(() => {
-        host.style.setProperty("--gy", `${(-(host.scrollTop * 0.06)).toFixed(1)}px`);
+        // --grid-y is registered non-inheriting (globals.css), so this restyles the scroller and its
+        // grid ::before only, not every row under it.
+        host.style.setProperty("--grid-y", `${(-(host.scrollTop * 0.06)).toFixed(1)}px`);
         ticking = false;
       });
     };
@@ -653,7 +761,6 @@ export function MobileProposals({ rows }: { rows?: ProposalRow[] }) {
       if (e.key !== "Escape") return;
       setSheetId(null);
       setConfirmDel(false);
-      setSendAsk(null);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -861,79 +968,53 @@ export function MobileProposals({ rows }: { rows?: ProposalRow[] }) {
     }
   }
 
-  async function runSend(p: ProposalRow, to: { email: string; name: string }) {
-    if (writing) return;
-    const email = to.email.trim();
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setSendAsk({ ...to, err: "That email address doesn't look right." });
-      return;
-    }
-    // The first send to a client names the business first (lib/orgName).
-    if (!(await ensureCompanyName())) return;
-    setWriting(true);
-    try {
-      // The typed address goes onto the client record first (sendProposal), or
-      // makes the client for a proposal that has none.
-      const r = await sendProposal(p.id, email ? { email, name: to.name.trim() } : undefined);
-      patch(p.id, (x) => ({
-        ...x,
-        status: statusAfterSend(x.status),
-        sentAgo: "just now",
-        updated: "just now",
-        clientEmail: r.to ?? x.clientEmail,
-        ...(r.clientId ? { clientId: r.clientId, client: r.client ?? x.client } : {}),
-      }));
-      setSendAsk(null);
-      setSheetId(null);
-      setNote({
-        tone: "ok",
-        text: r.to ? `Sent to ${r.to}.` : "Marked sent — no email went out, there is no client email.",
-      });
-      router.refresh();
-    } catch (err) {
-      setSendAsk({ ...to, err: actionError(err) });
-    } finally {
-      setWriting(false);
-    }
+  /** After the Send box sent it: the card says so at once (the status the send left — an accepted proposal sent as an
+   *  update waits for the client again). */
+  function proposalSent(p: ProposalRow, r: ProposalSent) {
+    patch(p.id, (x) => ({
+      ...x,
+      status: r.status,
+      sentAgo: "just now",
+      updated: "just now",
+      clientEmail: r.to ?? x.clientEmail,
+      ...(r.clientId ? { clientId: r.clientId, client: r.client ?? x.client } : {}),
+    }));
+    setSendTo(null);
+    setNote({
+      tone: "ok",
+      text: r.to ? `Sent to ${r.to}.${r.reopened ? " It waits for their OK again." : ""}` : "Marked sent — no email went out, there is no client email.",
+    });
+    router.refresh();
   }
 
-  /** The card's Send / Send again: the sheet's send step, straight away. */
+  /** The card's Send / Send again, and the menu's: the Send box. */
   function openSend(p: ProposalRow) {
-    setSheetId(p.id);
+    setSheetId(null);
     setConfirmDel(false);
     setInvAsk(null);
-    setSendAsk({ email: p.clientEmail ?? "", name: "", err: "" });
+    setSendTo({ id: p.id, title: p.title, clientId: p.clientId ?? null, clientName: p.clientId ? p.client : null, clientEmail: p.clientEmail ?? null });
   }
   /** The card's Invoice: the sheet's invoice step for the next stage (or the balance). */
   function openInvoice(p: ProposalRow, it: Installment | null) {
     setSheetId(p.id);
     setConfirmDel(false);
-    setSendAsk(null);
     setInvAsk({ instId: it?.id ?? null, what: it ? `${it.label} · ${money(instDollars(p, it))}` : `The balance · ${money(p.owed)}`, err: "" });
     if (!invOpts) {
       getInvoiceOptions().then(setInvOpts, () => setInvOpts({ card: false, bank: false, cardVia: [] }));
     }
   }
-  async function runInvoice(p: ProposalRow, method: "card" | "bank" | "any") {
+  /** The rail picked: the preview opens over the sheet; Back comes back to the rails. */
+  function runInvoice(p: ProposalRow, method: "card" | "bank" | "any") {
     if (writing || !invAsk) return;
-    const ask = invAsk;
-    setWriting(true);
-    try {
-      const r = await sendInstallmentInvoice(p.id, ask.instId, method);
-      if (!r.ok) {
-        setInvAsk({ ...ask, err: r.error ?? "Couldn't send the invoice." });
-        return;
-      }
-      // sendInvoice stamps the stage (Installment.invoiceSentAt); the card says so at once.
-      patch(p.id, (x) => ({ ...x, inst: x.inst?.map((i) => (i.id === ask.instId ? { ...i, invoiced: "just now", invoiceVia: method } : i)) }));
-      setInvAsk(null);
-      setSheetId(null);
-      setNote({ tone: "ok", text: `Invoice sent — ${r.label}, ${money(r.amount)}.` });
-    } catch (err) {
-      setInvAsk({ ...ask, err: actionError(err) });
-    } finally {
-      setWriting(false);
-    }
+    setInvPreview({ proposalId: p.id, installmentId: invAsk.instId, method });
+  }
+  function invoiceSent(r: InvoiceSent, ask: InvoiceAsk) {
+    // sendInvoice stamps the stage (Installment.invoiceSentAt); the card says so at once.
+    patch(ask.proposalId, (x) => ({ ...x, inst: x.inst?.map((i) => (i.id === ask.installmentId ? { ...i, invoiced: "just now", invoiceVia: ask.method } : i)) }));
+    setInvPreview(null);
+    setInvAsk(null);
+    setSheetId(null);
+    setNote({ tone: "ok", text: `Invoice sent — ${r.label}, ${money(r.amount)}.` });
   }
 
   async function runDuplicate(p: ProposalRow) {
@@ -979,12 +1060,8 @@ export function MobileProposals({ rows }: { rows?: ProposalRow[] }) {
     if (writing) return;
     setWriting(true);
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const fr = new FileReader();
-        fr.onload = () => resolve(String(fr.result));
-        fr.onerror = () => reject(new Error("Couldn't read that file."));
-        fr.readAsDataURL(file);
-      });
+      // Redrawn small first (lib/imageShrink): a raw iPhone photo as a data URL is over Vercel's 4.5 MB body limit.
+      const dataUrl = await photoDataUrlForAction(file);
       const photo = await uploadProposalPhoto(p.id, dataUrl, file.name, slot);
       patch(p.id, (x) => ({
         ...x,
@@ -1006,7 +1083,6 @@ export function MobileProposals({ rows }: { rows?: ProposalRow[] }) {
   const sheetDrag = useSheetDrag(sheetProposal !== null, () => {
     setSheetId(null);
     setConfirmDel(false);
-    setSendAsk(null);
   });
 
   const menuRows = useMemo<MenuRow[]>(() => {
@@ -1052,7 +1128,7 @@ export function MobileProposals({ rows }: { rows?: ProposalRow[] }) {
       return;
     }
     if (act === "send") {
-      setSendAsk({ email: p.clientEmail ?? "", name: "", err: "" });
+      openSend(p);
       return;
     }
     setSheetId(null);
@@ -1077,6 +1153,7 @@ export function MobileProposals({ rows }: { rows?: ProposalRow[] }) {
   const tabIndex = TABS.findIndex((t) => t.key === tab);
 
   return (
+    <>
     <div className={styles.app} onClick={onRootClick}>
 
       {/* Shared handheld nav: topbar + drawer + sprite. Owns its own open
@@ -1129,11 +1206,11 @@ export function MobileProposals({ rows }: { rows?: ProposalRow[] }) {
           </div>
 
           {/* TABS */}
-          <div className={styles.ptabs}>
+          <div className={styles.ptabs} data-active={tab}>
             <span className={styles.ptabInd} style={{ transform: `translateX(${tabIndex * 100}%)` }} />
             {TABS.map((t) => (
               <button key={t.key} className={`${styles.ptab} ${tab === t.key ? styles.active : ""}`}
-                type="button" aria-current={tab === t.key ? "page" : undefined} onClick={() => setTab(t.key)}>
+                type="button" data-tab={t.key} aria-current={tab === t.key ? "page" : undefined} onClick={() => setTab(t.key)}>
                 {t.label}
                 <span className={styles.ptabCount}>{counts[t.key]}</span>
               </button>
@@ -1211,7 +1288,7 @@ export function MobileProposals({ rows }: { rows?: ProposalRow[] }) {
                   : "No proposals match this filter."}
               </div>
             ) : (
-              <div className={styles.pledger}>
+              <div className={styles.cmList}>
                 {sliceAll.map((p, i) => {
                   const st = statusPlate(p.status);
                   const c = p.projectId ? chains.get(p.projectId) : undefined;
@@ -1235,51 +1312,55 @@ export function MobileProposals({ rows }: { rows?: ProposalRow[] }) {
                         </span>
                       </Link>
                     ) : null}
-                    <div className={`${styles.prow} ${styles.rowIn} ${styles.prowTap}${inChain ? " " + styles.prowChain : ""}${last ? " " + styles.prowChainEnd : ""}`} style={{ animationDelay: `${i * 45}ms` }} data-mrow={p.id}
+                    <article className={`${styles.cm} ${styles.rowIn}${inChain ? " " + styles.cmChain : ""}${last ? " " + styles.cmChainEnd : ""}`} style={{ animationDelay: `${i * 45}ms` }} data-mrow={p.id}
                       role="link" tabIndex={0} aria-label={`Open ${p.title}`}
-                      onClick={(e) => openFromTap(e, p.id)} onKeyDown={(e) => { if (e.key === "Enter") router.push(`/dashboard/proposals/${p.id}`); }}>
-                      <div>
-                        {/* The owner only when it is someone else (2026-09-25); no "1mo ago" above the
-                            title (owner, 2026-10-20). */}
+                      onClick={(e) => openFromTap(e, p.id)} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) router.push(`/dashboard/proposals/${p.id}`); }}>
+                      <div className={styles.cmJob}>
+                        {/* The owner only when it is someone else (2026-09-25). */}
                         {p.mine ? null : (
                           <div className={styles.prowId}>{p.ownerWho ? <Who who={p.ownerWho} compact /> : p.owner}</div>
                         )}
                         <KindMark k={p.kind} />
-                        <div className={styles.prowTitle}>{p.title}</div>
+                        <div className={styles.cmTitle}>{p.title}</div>
+                        {p.client || p.city || (p.projectName && !inChain) ? (
+                          <div className={styles.cmSub}>
+                            {[p.client, p.city].filter(Boolean).join(" · ")}
+                            {p.projectName && !inChain ? <span className={styles.prowProj}> · {p.projectName}</span> : null}
+                          </div>
+                        ) : null}
+                        {/* The client's deck design on this proposal (2026-10-13): where it stands; Open when it came back. */}
+                        {p.clientDesign ? (
+                          <div className={`${styles.prowClient}${p.clientDesign.unseen ? " " + styles.prowClientNew : p.clientDesign.standing === "returned" ? " " + styles.prowClientBack : ""}`} data-client-design={p.clientDesign.standing}>
+                            <Icon id="i-deck" />
+                            <span>{p.clientDesign.line}</span>
+                            {p.clientDesign.draftId ? <Link href={`/dashboard/deck-estimator?draft=${p.clientDesign.draftId}`} onClick={(e) => e.stopPropagation()}>Open design</Link> : null}
+                          </div>
+                        ) : null}
+                        <dl className={styles.cmFacts}>
+                          <div className={styles.cmF}>
+                            <dt>Status</dt>
+                            <dd>
+                              <span className={`${styles.pstatus} ${st.cls ? styles[st.cls] : ""}`}>{st.label}</span>
+                              {p.decided ? <small className={p.status === "DECLINED" ? styles.prowDeclined : styles.prowAccepted}>{p.decided}</small> : null}
+                            </dd>
+                          </div>
+                          <div className={styles.cmF}><dt>Views</dt><dd><Views p={p} /></dd></div>
+                          <div className={styles.cmF}><dt>Updated</dt><dd>{p.updated}</dd></div>
+                        </dl>
                       </div>
-                      <button className={styles.prowOpen} type="button"
-                        aria-label={`Actions for ${p.title}`} onClick={() => setSheetId(p.id)}>
-                        <Icon id="i-dots" />
-                      </button>
-                      {/* Row 2 — who and where, hard left; accepted / declined on its own line under it
-                          (owner, 2026-10-20). */}
-                      <div className={styles.prowWho}>
-                        {[p.client, p.city].filter(Boolean).join(" · ")}
-                        {p.projectName && !inChain ? <span className={styles.prowProj}> · {p.projectName}</span> : null}
-                        {p.decided ? <div className={p.status === "DECLINED" ? styles.prowDeclined : styles.prowAccepted}>{p.decided}</div> : null}
-                      </div>
-                      {/* The client's deck design on this proposal (2026-10-13): where it stands; Open when it came back. */}
-                      {p.clientDesign ? (
-                        <div className={`${styles.prowClient}${p.clientDesign.unseen ? " " + styles.prowClientNew : p.clientDesign.standing === "returned" ? " " + styles.prowClientBack : ""}`} data-client-design={p.clientDesign.standing}>
-                          <Icon id="i-deck" />
-                          <span>{p.clientDesign.line}</span>
-                          {p.clientDesign.draftId ? <Link href={`/dashboard/deck-estimator?draft=${p.clientDesign.draftId}`} onClick={(e) => e.stopPropagation()}>Open design</Link> : null}
-                        </div>
-                      ) : null}
-                      {/* Row 3 — badge leads, price closes at the far right. */}
-                      <div className={styles.prowFoot}>
-                        <span className={`${styles.pstatus} ${st.cls ? styles[st.cls] : ""}`}>{st.label}</span>
-                        <Views p={p} />
-                        <span className={styles.prowMoney}>{money(p.contract ?? p.total)}
-                          {["ACCEPTED", "COMPLETED", "PAID"].includes(p.status) && <small className={styles.paidAmount}>{money(p.paidAmt ?? 0)} paid</small>}
-                        </span>
-                      </div>
-                      <RowSend p={p} onSend={() => openSend(p)} />
-                      <RowPay p={p} writing={writing}
+                      <CardMoney p={p} writing={writing}
                         onMarkPaid={(it) => void runMarkPaid(it.id)}
                         onInvoice={(it) => openInvoice(p, it)}
                         onRemind={(it) => void runReminder(p, it?.id ?? "")} />
-                    </div>
+                      <div className={styles.cmFoot}>
+                        <Link className={`${styles.cmCell} ${styles.cmOpen}`} href={`/dashboard/proposals/${p.id}`}><Icon id="i-file" />Open</Link>
+                        <CardSend p={p} onSend={() => openSend(p)} />
+                        <button className={`${styles.cmCell} ${styles.cmMore}`} type="button"
+                          aria-label={`More actions for ${p.title}`} onClick={() => setSheetId(p.id)}>
+                          <Icon id="i-dots" />
+                        </button>
+                      </div>
+                    </article>
                     </Fragment>
                   );
                 })}
@@ -1536,7 +1617,7 @@ export function MobileProposals({ rows }: { rows?: ProposalRow[] }) {
 
       {/* ============ ROW ACTIONS SHEET ============ */}
       <div className={`${styles.scrim} ${sheetProposal ? styles.on : ""}`}
-        onClick={() => { setSheetId(null); setConfirmDel(false); setSendAsk(null); setInvAsk(null); }} aria-hidden="true" />
+        onClick={() => { setSheetId(null); setConfirmDel(false); setInvAsk(null); }} aria-hidden="true" />
       <div className={`${styles.sheet} ${sheetProposal ? styles.on : ""}`} role="dialog" aria-modal="true"
         aria-label="Proposal actions" aria-hidden={!sheetProposal} {...sheetDrag.sheetProps}>
         <div className={styles.sheetGrab} {...sheetDrag.handleProps} />
@@ -1568,12 +1649,12 @@ export function MobileProposals({ rows }: { rows?: ProposalRow[] }) {
             </p>
             {invAsk.err ? <p className={styles.psendErr} role="alert">{invAsk.err}</p> : null}
             {([
-              ["card", "i-card", styles.pmiBpSolid, "Card", invOpts?.card ? `Hosted checkout · ${invOpts.cardVia.join(" / ")}` : "No card processor connected — Settings → Payments", !invOpts?.card],
-              ["bank", "i-out", styles.pmiBp, "Bank transfer", invOpts?.bank ? "Your transfer details go in the email" : "Add bank-transfer instructions in Settings → Payments", !invOpts?.bank],
+              ["card", "i-card", styles.pmiBpSolid, "Card", invOpts?.card ? `Hosted checkout · ${invOpts.cardVia.join(" / ")}` : "No card processor connected — Settings → Integrations / Payments", !invOpts?.card],
+              ["bank", "i-out", styles.pmiBp, "Bank transfer", invOpts?.bank ? "Your transfer details go in the email" : "Add bank-transfer instructions in Settings → Integrations / Payments", !invOpts?.bank],
               ["any", "i-send", styles.pmiOkSolid, "Client's choice", "Card or bank — they pick on the page", !(invOpts?.card || invOpts?.bank)],
             ] as const).map(([method, icon, tone, title, sub, off]) => (
               <button key={method} className={styles.pmenuItem} type="button" disabled={writing || !invOpts || off}
-                onClick={() => void runInvoice(sheetProposal, method)}>
+                onClick={() => runInvoice(sheetProposal, method)}>
                 <span className={`${styles.pmiIc} ${tone}`}><Icon id={icon} /></span>
                 <span>
                   <span className={styles.pmenuItemT}>{writing ? "Sending…" : title}</span>
@@ -1582,43 +1663,6 @@ export function MobileProposals({ rows }: { rows?: ProposalRow[] }) {
               </button>
             ))}
           </div>
-        ) : sendAsk && sheetProposal ? (
-          <form className={`${styles.sheetBody} ${styles.psend}`} data-send-step noValidate
-            onSubmit={(e) => { e.preventDefault(); void runSend(sheetProposal, sendAsk); }}>
-            {!sheetProposal.clientId ? (
-              <label className={styles.psendF}>
-                <span>Client name</span>
-                <input className={styles.psendIn} id="m-send-name" type="text" autoComplete="off" placeholder="Jane Cooper"
-                  value={sendAsk.name} onChange={(e) => setSendAsk({ ...sendAsk, name: e.target.value, err: "" })} />
-              </label>
-            ) : null}
-            <label className={styles.psendF}>
-              <span>Client email</span>
-              <input className={styles.psendIn} id="m-send-email" type="email" inputMode="email" autoComplete="off" placeholder="client@example.com"
-                value={sendAsk.email} onChange={(e) => setSendAsk({ ...sendAsk, email: e.target.value, err: "" })} />
-            </label>
-            <p className={styles.psendNote}>
-              {!sendAsk.email.trim()
-                ? sheetProposal.clientId
-                  ? `${sheetProposal.client} has no email on file. Add it and it is saved on their client record — or leave it empty to mark the proposal sent.`
-                  : "No client on this proposal yet. Add their name and email — they are added to your clients."
-                : sheetProposal.clientEmail && sendAsk.email.trim().toLowerCase() !== sheetProposal.clientEmail.toLowerCase()
-                  ? `This also changes ${sheetProposal.client}'s email on their client record.`
-                  : sheetProposal.clientEmail
-                    ? `The proposal email goes to ${sheetProposal.clientEmail}.`
-                    : sheetProposal.clientId
-                      ? `Saved on ${sheetProposal.client}'s client record, then sent.`
-                      : "Added to your clients, then sent."}
-            </p>
-            {sendAsk.err ? <p className={styles.psendErr} role="alert">{sendAsk.err}</p> : null}
-            <button className={styles.pmenuItem} type="submit" disabled={writing}>
-              <span className={`${styles.pmiIc} ${styles.pmiOkSolid}`}><Icon id="i-send" /></span>
-              <span>
-                <span className={styles.pmenuItemT}>{writing ? "Sending…" : sendAsk.email.trim() ? "Send proposal" : "Mark as sent"}</span>
-                <span className={styles.pmenuItemS}>{sheetProposal.title}</span>
-              </span>
-            </button>
-          </form>
         ) : (
           <div className={styles.sheetBody}>
             {menuRows.map((r) => (
@@ -1638,9 +1682,22 @@ export function MobileProposals({ rows }: { rows?: ProposalRow[] }) {
           </div>
         )}
         <button className={styles.sheetCancel} type="button"
-          onClick={() => { setSheetId(null); setConfirmDel(false); setSendAsk(null); setInvAsk(null); }}>Cancel</button>
+          onClick={() => { setSheetId(null); setConfirmDel(false); setInvAsk(null); }}>Cancel</button>
       </div>
     </div>
+    {/* The Send box and the invoice preview (2026-11-28) — bottom sheets of their own, over the page. */}
+    <ProposalSendSheet
+      open={sendTo !== null}
+      target={sendTo}
+      onClose={() => setSendTo(null)}
+      onSent={(r) => {
+        const p = sendTo ? data.find((x) => x.id === sendTo.id) : null;
+        if (p) proposalSent(p, r);
+        else setSendTo(null);
+      }}
+    />
+    <InvoicePreviewSheet ask={invPreview} onClose={() => setInvPreview(null)} onBack={() => setInvPreview(null)} onSent={invoiceSent} />
+    </>
   );
 }
 

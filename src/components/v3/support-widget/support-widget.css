@@ -646,6 +646,12 @@
   overflow-wrap: anywhere;
 }
 .jfsup .jfsup-answer p { margin: 0; }
+/* Cards in an answer (2026-10-29, lib/support/replyCards): an offer in blue, a note in ink. */
+.jfsup .jfsup-card { display: grid; gap: 3px; padding: 10px 12px; border: 2px solid var(--ink); border-radius: var(--radius, 2px); background: #fff; }
+.jfsup .jfsup-card b { font-size: 14px; font-weight: 800; line-height: 1.3; }
+.jfsup .jfsup-card--offer { border-color: #1854a0; background: #eef4fc; box-shadow: 3px 3px 0 #1854a0; }
+.jfsup .jfsup-card--offer b { color: #10223d; }
+.jfsup .jfsup-card--note { box-shadow: 3px 3px 0 var(--ink); }
 .jfsup .jfsup-answer a {
   color: var(--blueprint, var(--sky, var(--accent)));
   text-decoration: underline;
@@ -924,4 +930,42 @@
 @media (prefers-reduced-motion: reduce) {
   .jfsup-fab.jfsup-fab,
   .jfsup-fab .jfsup-fab-lbl { transition: none; }
+}
+
+/* ── THE OPERATOR'S PLATE (owner, 2026-12-03) ─────────────────
+   For those the AI Operator is open to, the same plate is the
+   Operator's (SupportFab): box, frame, offset shadow and insets
+   unchanged, so nothing in the corner moves — filled with the
+   Operator's blue, its AudioLines in white, widening to
+   "AI OPERATOR". Everyone else keeps the Support plate above. */
+.jfsup-fab.jfsup-fab--op {
+  background: var(--accent, #1854a0);
+  color: var(--mark-paper, #fff);
+}
+.jfsup-fab.jfsup-fab--op:hover,
+.jfsup-fab.jfsup-fab--op:focus-visible {
+  width: 172px;
+  background: var(--accent-ink, #0e3d7a);
+}
+.jfsup-fab--op:hover .jfsup-fab-lbl.jfsup-fab-lbl,
+.jfsup-fab--op:focus-visible .jfsup-fab-lbl.jfsup-fab-lbl {
+  max-width: 120px;
+}
+/* The Operator's own pages are the Operator. */
+.jfsup-fab.jfsup-fab--op.jfsup-fab--aside {
+  display: none;
+}
+/* Its desk panel stands on this edge while it is up, as the Support plate
+   gives way to its own composer. */
+@media (min-width: 769px) {
+  html[data-assistant-open] .jfsup-fab.jfsup-fab--op {
+    display: none;
+  }
+}
+/* On a phone, in a host that has the dial button (MobileNav), the dial is the
+   Operator in this corner. */
+@media (max-width: 768px) {
+  .jfsup-fab.jfsup-fab--op[data-dial] {
+    display: none;
+  }
 }

@@ -40,7 +40,7 @@ import { useSearchParams } from "next/navigation";
 import { toast } from "@/components/ui/Toast";
 import { resetPassword } from "@/actions/auth";
 import "./auth-reset.css";
-import { ProductMark } from "@/components/brand/ProductMark";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 
 /** The donor's inline sprite, verbatim — three symbols, same ids, same paths. */
 function Sprite() {
@@ -96,7 +96,7 @@ export function AuthResetContent() {
 
       <main className="auth">
         <section className="auth-form">
-          <Link className="brand" href="/"><ProductMark /><span className="brand-name">JobFlex</span></Link>
+          <Link className="brand" href="/"><BrandLockup name="JobFlex" nameClassName="brand-name" /></Link>
 
           {/* No `?token=` in the URL — the route has always guarded this, and the
               guard is kept. The mockup has no such state, so it is composed

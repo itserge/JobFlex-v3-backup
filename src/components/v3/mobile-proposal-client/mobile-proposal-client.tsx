@@ -2,6 +2,7 @@
 
 // Handheld proposal: required typed acceptance and the shared payment center.
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { useRouter } from "next/navigation";
 import { toast } from "@/components/ui/Toast";
 import { lockScroll } from "@/lib/scrollLock";
@@ -10,6 +11,7 @@ import type { PortalView } from "./portal-view";
 import type { PortalPayModel } from "@/lib/payments/portalModel";
 import { ProposalDecision } from "./proposal-decision";
 import { PaymentCenter } from "./payment-center";
+import { PayOverTime } from "@/components/v3/financing/pay-over-time";
 import { usePayReturn } from "./use-pay-return";
 import { StarsInline } from "@/components/reviews/StarsInline";
 import { FenceSceneFigure } from "@/components/v3/fence-scene/fence-scene-figure";
@@ -354,6 +356,13 @@ export function MobileProposalClient({ view }: { view: PortalView }) {
                 <b>{view.validUntil}</b>
               </div>
             </div>
+            {view.update ? (
+              <div className={`mpc-upd mpc-upd--${view.update.kind}`} role="note" data-proposal-update={view.update.kind}>
+                <b>{view.update.title}</b>
+                {view.update.figures ? <span className="mpc-upd-fig">{view.update.figures}</span> : null}
+                <span>{view.update.ask}</span>
+              </div>
+            ) : null}
 
             {/* THE CLIENT'S OWN JOB IN PICTURES — the fence's 3D and traced
                 layout, the roof from the air with one pin on the house (never
@@ -472,6 +481,12 @@ export function MobileProposalClient({ view }: { view: PortalView }) {
                 <span>Subtotal</span>
                 <b>{view.subtotalLabel}</b>
               </div>
+              {view.discountLabel && view.discountAmount ? (
+                <div className="mpc-tot-r mpc-tot-r--off" data-proposal-discount>
+                  <span>{view.discountLabel}</span>
+                  <b>{view.discountAmount}</b>
+                </div>
+              ) : null}
               <div className="mpc-tot-r">
                 <span>{view.taxLabel}</span>
                 <b>{view.taxAmount}</b>
@@ -501,6 +516,8 @@ export function MobileProposalClient({ view }: { view: PortalView }) {
                   ? s.paidOn
                     ? `Paid · ${s.paidOn}`
                     : "Paid"
+                  : s.financed
+                    ? "Monthly payments"
                   : s.status === "PENDING"
                     ? "Processing"
                     : s.status === "WAIVED"
@@ -549,6 +566,7 @@ export function MobileProposalClient({ view }: { view: PortalView }) {
               );
             })}
           </div>
+          {pay.financing ? <PayOverTime f={pay.financing} publicId={pay.publicId} accepted={settled === "accepted"} /> : null}
           {pay.paidMinor > 0 && pay.remainingMinor > 0 ? (
             <div className="mpc-pay-sum">
               <span>{`Paid to date ${pay.paid}`}</span>
@@ -583,7 +601,7 @@ export function MobileProposalClient({ view }: { view: PortalView }) {
         ) : null}
 
         <footer className="mpc-foot rv">
-          <i aria-hidden="true">JF</i>
+          <BrandMark tone="tile" />
           <span>{`Prepared by ${view.orgName} on JobFlex`}</span>
         </footer>
       </div>

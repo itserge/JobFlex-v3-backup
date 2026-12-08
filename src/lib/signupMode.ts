@@ -1,40 +1,7 @@
-/* THE SIGN-UP'S MODE (2026-10-10): the password sign-up as built, or the
-   passwordless one — name and email, a six-digit code from an email, then the
-   plan (lib/signupOtp). The owner's switch on Admin → Trials decides for
-   everybody (lib/trialPolicyServer readSignupFlow); `/auth/register?flow=otp`
-   turns it on in ONE browser whatever the switch says — so it can be tried on
-   production from a phone — and remembers it in a cookie; `?flow=off`
-   forgets it. Pure: read by the register page on the server and by the
-   register form in the browser. */
-
-export type SignupMode = "password" | "otp";
-
-/** The browser's own choice, set by `?flow=otp` (30 days). */
-export const SIGNUP_MODE_COOKIE = "jf_signup_flow";
-export const SIGNUP_MODE_MAX_AGE_S = 60 * 60 * 24 * 30;
-
-/** `?flow=` first, then this browser's cookie, then the owner's switch. */
-export function resolveSignupMode(param: string | string[] | undefined | null, cookie: string | undefined | null, passwordlessSwitch: boolean): SignupMode {
-  const p = Array.isArray(param) ? param[0] : param;
-  if (p === "otp") return "otp";
-  if (p === "off") return passwordlessSwitch ? "otp" : "password";
-  if (cookie === "otp") return "otp";
-  return passwordlessSwitch ? "otp" : "password";
-}
-
-/** Called in the browser as the register page opens: `?flow=otp` is kept,
- *  `?flow=off` forgotten. */
-export function rememberSignupMode(param: string | null): void {
-  if (param !== "otp" && param !== "off") return;
-  try {
-    document.cookie =
-      param === "otp"
-        ? `${SIGNUP_MODE_COOKIE}=otp; path=/; max-age=${SIGNUP_MODE_MAX_AGE_S}; samesite=lax`
-        : `${SIGNUP_MODE_COOKIE}=; path=/; max-age=0; samesite=lax`;
-  } catch {
-    /* cookies blocked: the parameter still decides this page */
-  }
-}
+/* THE SIGN-UP HAS ONE MODE (owner, 2026-11-15): passwordless — name and email or a phone, a six-digit code (or
+   Google), then the plan (lib/signupOtp). The password sign-up, the Admin → Trials switch that chose it and the
+   `?flow=` / `jf_signup_flow` cookie that overrode it in one browser are gone; an old cookie is read by nothing.
+   Pure: the draft's cookie below and the labels the reports still read. */
 
 /* The passwordless sign-up's draft (lib/signupOtp), named by this cookie as
    well as by `?d=` in the address. Written from the browser — a cookie set by
@@ -54,7 +21,8 @@ export function rememberOtpDraft(token: string | null): void {
 }
 
 /** The sign-up a completed account came through, as the reports split it:
- *  the owner's three settings (Admin → Trials). Carried on the pending signup,
+ *  the owner's three settings while they existed (Admin → Trials, until 2026-11-15; every sign-up since reads
+ *  "passwordless"). Carried on the pending signup,
  *  then on the server's completion events (jf_signup_completed, Meta's
  *  CompleteRegistration / StartTrial / Purchase as `signup_mode`). */
 export type SignupModeLabel = "3-step" | "2-step" | "passwordless";

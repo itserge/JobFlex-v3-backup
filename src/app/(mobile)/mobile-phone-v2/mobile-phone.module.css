@@ -781,6 +781,95 @@
   padding: 14px var(--pad-x);
   border-bottom: 1.5px solid var(--hair);
 }
+/* THE VISIT THE DESK BOOKED (2026-11-21) — a status band: the success rule on the left, the day and hour in ink,
+   the calendar one tap away. Sits between the badges and the sections, so it is the first thing read. */
+.dBooked {
+  display: flex; align-items: center; gap: 12px;
+  margin: 14px var(--pad-x) 0;
+  padding: 12px 12px 12px 14px;
+  border: 1.5px solid var(--success);
+  border-left-width: 8px;
+  border-radius: var(--radius);
+  background: var(--success-soft);
+}
+.dBookedTick {
+  flex: none;
+  display: grid; place-items: center;
+  width: 28px; height: 28px;
+  border-radius: var(--radius);
+  background: var(--success);
+  color: var(--sheet);
+}
+.dBookedTick .ic, .capTick .ic { width: 16px; height: 16px; stroke-width: 3; }
+.dBookedTxt { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.dBookedLbl {
+  font-size: 11.5px; font-weight: 800;
+  letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--success);
+}
+.dBookedWhen { font-size: 15px; font-weight: 700; line-height: 1.35; color: var(--ink); overflow-wrap: anywhere; }
+.dBookedWith { font-size: 13.5px; font-weight: 600; line-height: 1.35; color: var(--ink-soft); }
+.dBookedGo {
+  flex: none;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--sheet);
+  font-size: 11.5px; font-weight: 800;
+  letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--ink);
+}
+.isDesk { border-color: var(--blueprint); background: var(--blueprint-soft); color: var(--blueprint); }
+/* The quality check (2026-11-26): the captured-details rows — "Missed" and its cross in the danger tone, what to do
+   under the check in muted type. */
+.qRow dd { display: grid; gap: 3px; }
+.capLbl.qMissed { color: var(--danger); }
+.capTick.qCross { color: var(--danger); }
+.qWords { font-size: 13px; font-weight: 500; line-height: 1.45; color: var(--muted); }
+/* A test call (2026-11-26): a dashed plain tag — a note about the call, not a status. */
+.isTest { border-style: dashed; border-color: var(--ink); color: var(--ink); }
+/* WHAT THE DESK TOOK DOWN — rows in one frame: the label in annotation type, the answer in ink, a tick at the end. */
+.cap { margin: 0; border: 1.5px solid var(--hair); border-radius: var(--radius); background: var(--sheet); }
+.capRow {
+  display: grid; grid-template-columns: 96px minmax(0, 1fr) 18px;
+  align-items: start; gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1.5px solid var(--hair);
+}
+.capRow:last-child { border-bottom: none; }
+.capLbl {
+  padding-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--muted);
+}
+.capVal { margin: 0; font-size: 14.5px; font-weight: 600; line-height: 1.4; color: var(--ink); overflow-wrap: anywhere; }
+.capTick { display: grid; place-items: center; width: 18px; height: 20px; color: var(--success); }
+/* THE CALL'S RESULT CARD (2026-11-25, lib/aiDesk/callResult) — the result in ink with the state of its next step
+   beside it, then why / next step / who / by when in the captured-details frame, without the tick column. The state
+   badge may wrap: "Done — a visit was booked Nov 26" is longer than a phone's line. */
+.resHead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 11px; }
+.resTitle { font-size: 17px; font-weight: 800; line-height: 1.3; color: var(--ink); overflow-wrap: anywhere; }
+.resState { white-space: normal; }
+.resRow { grid-template-columns: 96px minmax(0, 1fr); }
+.resNext { font-weight: 800; }
+/* …and under the rows: when the team was reminded, and "Mark done" — 44px tall — with one line of why. */
+.resNote { margin-top: 10px; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.04em; color: var(--muted); }
+.resAct { display: grid; gap: 8px; margin-top: 12px; }
+.resDone {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--sheet);
+  font-size: 11.5px; font-weight: 800;
+  letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--ink);
+}
+.resDone:disabled { opacity: 0.55; }
+.resHint { font-size: 13px; line-height: 1.4; color: var(--muted); }
 .dSec { padding: var(--card-pad) var(--pad-x); border-bottom: 1.5px solid var(--hair); }
 .dSec:last-child { border-bottom: none; }
 .dSecLbl {

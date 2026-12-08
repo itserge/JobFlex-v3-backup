@@ -38,7 +38,8 @@ export function FormWatchLine({ f, active, timezone }: { f: LiveFormWatch; activ
         <span className={s.fwRow}>
           {f.problems.map((p) => (
             <em key={p.at + p.reason} className={s.fwProblem} data-form-problem={p.reason} data-side={p.side} title={p.message || p.words}>
-              {p.side === "ours" ? "Ours · " : p.side === "outside" ? "Not ours · " : ""}
+              {/* The browser's own failure says "not ours" in its words, in grey (2026-10-30). */}
+              {p.side === "ours" ? "Ours · " : ""}
               {p.words}
               <i>{clock(p.at, timezone)}</i>
               {/* What the browser said, in plain sight — it used to wait in a hover (2026-10-16). */}
@@ -53,7 +54,7 @@ export function FormWatchLine({ f, active, timezone }: { f: LiveFormWatch; activ
           {f.cameBack && !f.away && <em className={s.fwBack} data-form-back>Came back after {durationWords(f.cameBack.secs * 1000)}</em>}
           {f.left && (
             <em className={s.fwLeft} data-form-left={f.left.kind}>
-              {f.left.kind === "closed" ? `Closed the page on the ${f.left.screen} screen` : f.left.kind === "google" ? "Went to Google" : f.left.kind === "checkout" ? "Went to the checkout" : "Finished"}
+              {f.left.kind === "closed" ? `Closed the page on the ${f.left.screen} screen` : f.left.kind === "google" ? "Went to Google" : f.left.kind === "checkout" ? "Went to Stripe's card page · not signed up yet" : f.left.kind === "done" ? "Account made" : "Left"}
               {f.left.kind === "closed" ? ` · ${durationWords(f.left.screenSecs * 1000)} on it${f.left.field ? ` · in ${f.left.field}` : ""}${f.left.awaySecs ? ` · after ${durationWords(f.left.awaySecs * 1000)} away` : ""}` : ""}
             </em>
           )}

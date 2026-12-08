@@ -23,6 +23,8 @@ export function MobileSprite() {
         <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 15c-.2-1-.7-1.7-1.4-2.4A4.9 4.9 0 0 1 7.1 9.4a4.9 4.9 0 0 1 9.8 0c0 1.2-.5 2.3-1.5 3.2-.7.7-1.2 1.4-1.4 2.4" /><path d="M9.5 18h5" /><path d="M10.5 21h3" /><path d="M12 1.5V3" /><path d="m5.4 4.2 1.1 1.1" /><path d="m18.6 4.2-1.1 1.1" /><path d="M3 9.5h1.5" /><path d="M19.5 9.5H21" /></symbol>
         <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="1" /><path d="M16 2v4" /><path d="M8 2v4" /><path d="M3 10h18" /></symbol>
         <symbol id="i-card" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="1" /><path d="M2 10h20" /></symbol>
+        {/* Tutorials (2026-11-11): a screen with a play mark. */}
+        <symbol id="i-learn" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="1" /><path d="M10 8.25v5.5L14.5 11z" /><path d="M8 21h8" /></symbol>
         <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18" /><path d="M18 17V9" /><path d="M13 17V5" /><path d="M8 17v-3" /></symbol>
         <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
         <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
@@ -46,7 +48,6 @@ export function MobileSprite() {
         <symbol id="i-hourglass" viewBox="0 0 24 24"><path d="M5 22h14" /><path d="M5 2h14" /><path d="M17 22v-4.2a2 2 0 0 0-.6-1.4L12 12l-4.4 4.4a2 2 0 0 0-.6 1.4V22" /><path d="M7 2v4.2a2 2 0 0 0 .6 1.4L12 12l4.4-4.4a2 2 0 0 0 .6-1.4V2" /></symbol>
         <symbol id="i-imgplus" viewBox="0 0 24 24"><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21" /><path d="M18 3v6" /><path d="M21 6h-6" /></symbol>
         <symbol id="i-jobs" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="1" /><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2" /><path d="M2 13h20" /></symbol>
-        <symbol id="i-logo" viewBox="0 0 24 24"><path d="M15 4v11a4 4 0 0 1-4 4 4 4 0 0 1-4-4" /><path d="M11 4h6" /></symbol>
         <symbol id="i-mail" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="1" /><path d="m2 6 10 7 10-7" /></symbol>
         <symbol id="i-megaphone" viewBox="0 0 24 24"><path d="m3 11 18-5v12L3 13z" /><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" /></symbol>
         <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16" /><path d="M4 12h16" /><path d="M4 18h16" /></symbol>
@@ -78,6 +79,8 @@ export function MobileSprite() {
         <symbol id="i-deck" viewBox="0 0 24 24"><path d="M2 10h20" /><path d="M2 13h20" /><path d="M4 13v8" /><path d="M20 13v8" /><path d="M12 13v8" /><path d="M5 10V5h14v5" /></symbol>
         <symbol id="i-sofa" viewBox="0 0 24 24"><path d="M5 10V7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3" /><path d="M3 11a2 2 0 0 1 2 2v2h14v-2a2 2 0 1 1 4 0v4a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1v-4a2 2 0 0 1 2-2Z" /><path d="M5 18v2" /><path d="M19 18v2" /></symbol>
         <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" /><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" /></symbol>
+        {/* Wood Studio (2026-11-20): a board with its grain. */}
+        <symbol id="i-wood" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="1.5" /><path d="M3 10.5c3.2 0 4.6-1.6 7.6-1.6S16 11.6 21 10.8" /><path d="M3 14.6c2.6 0 5-1 8-1s5.2 1.6 10 1" /></symbol>
         {/* Added 2026-09-20 with the desktop sprite: the views plate. */}
         <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" /><circle cx="12" cy="12" r="3" /></symbol>
         <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></symbol>

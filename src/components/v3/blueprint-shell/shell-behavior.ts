@@ -56,7 +56,8 @@ export function initBlueprintShell(root: HTMLElement, opts: {
     on(burger, "click", () => setNav(!sb.classList.contains("open")));
     on(overlay, "click", () => setNav(false));
     on(sb, "click", (e) => {
-      if ((e.target as HTMLElement).closest(".sb-link")) setNav(false);
+      // An inventory's stock count is a link of its own beside its row (sidebar.tsx, audit CON-003): it closes it too.
+      if ((e.target as HTMLElement).closest(".sb-link, .sb-badge-link")) setNav(false);
     });
   })();
 
@@ -140,7 +141,10 @@ export function initBlueprintShell(root: HTMLElement, opts: {
           if (ticking) return;
           ticking = true;
           requestAnimationFrame(() => {
-            mainEl.style.setProperty("--gy", (-(scrolled * 0.06)).toFixed(1) + "px");
+            // Write background-position itself, not a `--gy` custom property: custom properties inherit,
+            // so setting one on .main restyled every node in the page on every scroll frame (2026-10-30,
+            // perf: ~23ms of style recalc per frame on /dashboard/proposals, scrolling ran under 45fps).
+            mainEl.style.backgroundPosition = "0 " + (-(scrolled * 0.06)).toFixed(1) + "px";
             ticking = false;
           });
         },
@@ -160,7 +164,15 @@ export function initBlueprintShell(root: HTMLElement, opts: {
   const SLIDE_MS = 450;
   let slideUntil = 0;
   const moveIndicator = (link: HTMLElement | null, slide = false) => {
-    if (!link || !sbIndicator) return;
+    if (!sbIndicator) return;
+    // A page with no row of its own (Tutorials, in the top bar since 2026-11-11; Support; Settings) lights none: the
+    // plate used to stay on the row last lit — Overview, after the top bar's Tutorials button. It hides until a row
+    // is lit again, and slides from where it was.
+    if (!link) {
+      sbIndicator.style.visibility = "hidden";
+      return;
+    }
+    sbIndicator.style.visibility = "";
     if (slide) slideUntil = performance.now() + SLIDE_MS;
     const snap = performance.now() > slideUntil;
     // A folded subtree keeps the current page selected, with its parent

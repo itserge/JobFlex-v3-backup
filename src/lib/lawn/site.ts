@@ -8,6 +8,7 @@ import type { SlopeBands, YardMeasures } from "./measure";
 import { measureYard } from "./measure";
 import { DEFAULT_REACH_FT, keepYard } from "./yard";
 import type { LawnShape } from "./shapes";
+import type { CanopyGrid } from "./clearing";
 
 export type LawnSite = {
   v: 1;
@@ -33,6 +34,16 @@ export type LawnSite = {
   /** The contractor's own outlines — lawns, beds, cut-outs (2026-10-19). When present they are the measure; the
    *  labels then only name what the shapes' edges meet. Absent on estimates read before. */
   shapes?: LawnShape[];
+  /** The tree-height map, coarse, for reading what stands on ground drawn to clear (2026-11-17, lib/lawn/clearing).
+   *  Absent on estimates read before, and where the map has no tile. */
+  canopy?: CanopyGrid;
+  /** The driveway and the other paving as found on the photo by their shape and place (2026-11-20, lib/lawn/paving):
+   *  a class a pixel (0 none, 1 driveway, 2 patio and walks), run-length encoded like the labels; "" when none was
+   *  found. Absent on estimates read before — those offer whatever the photo's classes call a hard surface. */
+  paved?: string;
+  /** Every tree found on the photo (2026-11-20, lib/lawn/treetops): three numbers a tree — x, y (the photo's pixels)
+   *  and its height in tenths of a metre. Absent on estimates read before, and where there is no height map. */
+  trees?: number[];
   slope: SlopeBands;
   sources: { parcel: boolean; footprints: boolean; footprintSource?: "county" | "usa-structures" | null; canopyMap: boolean; lidar: boolean };
   readAt: string;
@@ -102,4 +113,31 @@ export function measureSite(site: LawnSite, labels?: Uint8Array): YardMeasures {
   const L = labels ?? decodeLabels(site.labels, g.w * g.h);
   const { ring, mask } = lotMaskOf(site);
   return measureYard({ grid: g, labels: L, lot: mask, lotRing: ring, slope: site.slope, photo: { date: site.photo?.date ?? null, gsdM: site.photo?.gsdM ?? g.gsdM }, parcel: site.sources.parcel, footprints: site.sources.footprints, canopyMap: site.sources.canopyMap });
+}
+
+/** The paving found on the photo, a class a pixel (lib/lawn/paving PAVED) — null on an estimate read before it was
+ *  looked for. Decoded once a property. */
+const pavedCache = new WeakMap<object, Uint8Array>();
+export function pavedOf(site: LawnSite): Uint8Array | null {
+  if (typeof site.paved !== "string") return null;
+  let m = pavedCache.get(site);
+  if (!m) {
+    m = site.paved ? decodeLabels(site.paved, site.grid.w * site.grid.h) : new Uint8Array(site.grid.w * site.grid.h);
+    pavedCache.set(site, m);
+  }
+  return m;
+}
+
+/** The trees found on the photo — null on an estimate read before they were looked for. */
+export function treesOf(site: Pick<LawnSite, "trees">): Array<{ x: number; y: number; m: number }> | null {
+  const t = site.trees;
+  if (!Array.isArray(t)) return null;
+  const out: Array<{ x: number; y: number; m: number }> = [];
+  for (let i = 0; i + 2 < t.length; i += 3) {
+    const x = Number(t[i]);
+    const y = Number(t[i + 1]);
+    const m = Number(t[i + 2]) / 10;
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(m) && m > 0) out.push({ x, y, m });
+  }
+  return out;
 }

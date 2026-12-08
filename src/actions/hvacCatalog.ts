@@ -37,7 +37,12 @@ export type CatalogPage = {
 };
 
 const missingTable = (err: unknown) => /does not exist|no such table|relation .* Hvac/i.test(err instanceof Error ? err.message : String(err));
-const failed = (what: string, err: unknown): string => (missingTable(err) ? "The catalog table isn't in this database yet — run `prisma db push` first." : `Couldn't ${what}: ${err instanceof Error ? err.message : String(err)}`);
+/** Log the real error on the server; the browser gets a sentence without table or column names. */
+const failed = (what: string, err: unknown): string => {
+  if (missingTable(err)) return "This part isn't set up yet — contact support.";
+  console.error(`[hvacCatalog] ${what}:`, err instanceof Error ? err.message : err);
+  return `Couldn't ${what} — try again in a moment. If it keeps happening, contact support.`;
+};
 const stateKey = (orgId: string) => `hvacCatalogState:${orgId}`;
 const ESTIMATOR = "/dashboard/hvac-estimator";
 
@@ -213,7 +218,8 @@ export async function setHvacCatalogAllOn(): Promise<{ ok: true; changed: number
 }
 
 /** Rows a newer build of the US list has that the shop's catalog lacks — added, nothing of the shop's touched
- *  (the estimator's own "Load the US catalog" rewrites the US rows, which would drop costs and switches). */
+ *  (the estimator's own "Load the US catalog" rewrites the US rows; it carries each row's cost, switch and note
+ *  across, but this one rewrites nothing at all). */
 export async function addMissingUsRows(): Promise<{ ok: true; added: number; items: CatalogItem[] } | Fail> {
   const organizationId = await gate();
   try {

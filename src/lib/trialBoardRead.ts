@@ -7,7 +7,10 @@ import "server-only";
 // alone and fails quietly — a missing table (PageView is pushed to Neon by hand) costs that count, never the board.
 // Accounts an admin took out of the statistics (lib/statsHidden) are left out entirely, as on the signups list.
 import { db } from "@/lib/db";
+import { toolPlanBySlug } from "@/lib/toolPlans/shared";
 import { statsHiddenIds } from "@/lib/statsHidden";
+import { COMP_ONLY_ORG } from "@/lib/compPlan/shared";
+import { compCountedFrom, signupAt, signupsBetween } from "@/lib/compPlan/stats";
 import { cardlessKey, type CardlessRecord } from "@/lib/trialState";
 import { valueSignups } from "@/lib/trialProjectionRead";
 import { TIER_LABEL } from "@/lib/trialProjection";
@@ -41,16 +44,28 @@ const ms = (iso: string | null | undefined) => {
 };
 const planWords = (plan: string) => {
   const p = (plan || "").trim();
-  return p && p.toUpperCase() !== "FREE" ? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase() : "";
+  // A new plan by its size ("Professional"), never the stored "TOOLS-PROFESSIONAL" (owner, 2026-11-12).
+  return p && p.toUpperCase() !== "FREE" ? (toolPlanBySlug(p)?.name ?? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase()) : "";
 };
 const countBy = (rows: ReadonlyArray<{ organizationId: string; _count: { _all: number } }>) => new Map(rows.map((r) => [r.organizationId, r._count._all]));
 
 export async function readTrialBoard(now = Date.now()): Promise<TrialBoard> {
   const since = new Date(Math.max(now - WINDOW_DAYS * DAY_MS, TRAFFIC_SINCE_MS));
+  // A company that only ever held the complimentary plan took no trial: not on the board — left out in the query, so
+  // the giveaway's accounts never crowd the board's rows out. One that bought a plan is on it from the day it bought
+  // it: its trial began then (lib/compPlan/stats).
   const hidden = new Set(await safe(statsHiddenIds(), []));
-  const found = await db.organization.findMany({
+  const paidFrom = await compCountedFrom();
+  const window = signupsBetween([], paidFrom, since);
+  const raw = await db.organization.findMany({
     // The window's accounts, and every trial still running however old it is.
-    where: { deletedAt: null, OR: [{ createdAt: { gte: since } }, { subscription: { is: { status: "TRIALING" } } }] },
+    // …and every hand grant, so an admin trial (lib/adminTrial) is on its own line however old the account is (a
+    // complimentary-plan row is FREE, never ACTIVE, so this brings none of the giveaway's accounts back).
+    where: {
+      deletedAt: null,
+      NOT: COMP_ONLY_ORG,
+      OR: [...(Array.isArray(window.OR) ? window.OR : []), { subscription: { is: { status: "TRIALING" } } }, { subscription: { is: { provider: "MANUAL", status: "ACTIVE" } } }],
+    },
     orderBy: { createdAt: "desc" },
     take: LIMIT,
     select: {
@@ -64,12 +79,15 @@ export async function readTrialBoard(now = Date.now()): Promise<TrialBoard> {
       subscription: { select: { plan: true, status: true, provider: true, externalSubId: true, trialEndsAt: true, canceledAt: true, stripePriceId: true, updatedAt: true } },
     },
   });
+  const found = raw.map((o) => ({ ...o, createdAt: signupAt(paidFrom, o) }));
   const orgs = found.filter((o) => !hidden.has(o.id));
   const ids = orgs.map((o) => o.id);
   const inOrgs = { organizationId: { in: ids } };
   const has = ids.length > 0;
 
-  const [cardlessRows, proposals, sent, roofs, hvacs, briefs, clients, leads, jobs, views, lastActs, valued] = await Promise.all([
+  const grantIds = orgs.filter((o) => o.subscription?.provider === "MANUAL" && o.subscription.status === "ACTIVE").map((o) => o.id);
+  const [grantRows, cardlessRows, proposals, sent, roofs, hvacs, briefs, clients, leads, jobs, views, lastActs, valued, firstFails] = await Promise.all([
+    grantIds.length ? safe(db.syncState.findMany({ where: { key: { in: grantIds.map((id) => `planGrant:${id}`) } }, select: { key: true, cursor: true } }), []) : [],
     has ? safe(db.syncState.findMany({ where: { key: { in: ids.map(cardlessKey) } }, select: { key: true, cursor: true } }), []) : [],
     has ? safe(db.proposal.groupBy({ by: ["organizationId"], where: inOrgs, _count: { _all: true } }), []) : [],
     has ? safe(db.proposal.groupBy({ by: ["organizationId"], where: { ...inOrgs, sentAt: { not: null } }, _count: { _all: true } }), []) : [],
@@ -96,12 +114,29 @@ export async function readTrialBoard(now = Date.now()): Promise<TrialBoard> {
       ),
       null,
     ),
+    // The first charges after a trial that failed (lib/paymentFailures), to date a payer by the day the money came.
+    has
+      ? safe(
+          db.paymentFailure.findMany({
+            where: { ...inOrgs, isTrialEnd: true, ignored: false },
+            select: { organizationId: true, stripeInvoiceId: true, createdAt: true, recoveredAt: true },
+            orderBy: { createdAt: "asc" },
+          }),
+          [],
+        )
+      : [],
   ]);
 
   const cardless = new Map<string, CardlessRecord>();
   for (const row of cardlessRows) {
     const rec = parse<CardlessRecord>(row.cursor);
     if (rec?.subId) cardless.set(row.key.slice("cardlessTrial:".length), rec);
+  }
+  const adminTrialEnds = new Map<string, number>();
+  for (const row of grantRows) {
+    const g = parse<{ trial?: boolean; endsAt?: string | null }>(row.cursor);
+    const end = ms(g?.endsAt);
+    if (g?.trial && end !== null && end > now) adminTrialEnds.set(row.key.slice("planGrant:".length), end);
   }
   const proposalsBy = countBy(proposals);
   const sentBy = countBy(sent);
@@ -121,6 +156,17 @@ export async function readTrialBoard(now = Date.now()): Promise<TrialBoard> {
     seen.set(v.organizationId, e);
   }
   const actedBy = new Map(lastActs.map((r) => [r.organizationId, r._max.createdAt?.getTime() ?? 0]));
+  // Each company's first failed first-charge bill: its first failure, its failed tries, when it was paid in the end.
+  const firstChargeBy = new Map<string, { invoice: string; failedAt: number; tries: number; paidAt: number | null }>();
+  for (const f of firstFails) {
+    if (!f.organizationId) continue;
+    const e = firstChargeBy.get(f.organizationId);
+    if (!e) firstChargeBy.set(f.organizationId, { invoice: f.stripeInvoiceId, failedAt: f.createdAt.getTime(), tries: 1, paidAt: f.recoveredAt?.getTime() ?? null });
+    else if (e.invoice === f.stripeInvoiceId) {
+      e.tries += 1;
+      if (f.recoveredAt) e.paidAt = Math.max(e.paidAt ?? 0, f.recoveredAt.getTime());
+    }
+  }
 
   const accounts: BoardAccount[] = orgs.map((o) => {
     const sub = o.subscription;
@@ -146,9 +192,14 @@ export async function readTrialBoard(now = Date.now()): Promise<TrialBoard> {
       trialEndsAt: sub?.trialEndsAt?.getTime() ?? null,
       canceledAt: sub?.canceledAt?.getTime() ?? null,
       subUpdatedAt: sub?.updatedAt?.getTime() ?? null,
+      adminTrialEndsAt: adminTrialEnds.get(o.id) ?? null,
       cardless: rec
         ? { startedAt: ms(rec.startedAt), endsAt: ms(rec.endsAt), cardAt: ms(rec.cardAt), endedAt: ms(rec.endedAt), restartedAt: ms(rec.restartedAt), test: rec.mode === "test" }
         : null,
+      firstCharge: (() => {
+        const f = firstChargeBy.get(o.id);
+        return f ? { failedAt: f.failedAt, tries: f.tries, paidAt: f.paidAt } : null;
+      })(),
       monthlyCents: value?.monthlyCents ?? null,
       chance: value?.chance ?? null,
       tierLabel: value?.tier ? TIER_LABEL[value.tier] : null,

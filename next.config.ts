@@ -16,8 +16,10 @@ const CSP_REPORT_ONLY = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "img-src 'self' data: blob: https:",
-  "media-src 'self' blob: https://*.public.blob.vercel-storage.com",
-  "connect-src 'self' https://api.stripe.com https://checkout.stripe.com https://us.i.posthog.com https://us-assets.i.posthog.com https://maps.googleapis.com https://places.googleapis.com https://www.paypal.com https://www.sandbox.paypal.com https://pci-connect.squareup.com https://pci-connect.squareupsandbox.com https://*.public.blob.vercel-storage.com https://vercel.live wss://ws-us3.pusher.com https://www.facebook.com https://connect.facebook.net https://accounts.google.com https://*.ingest.sentry.io https://*.ingest.us.sentry.io",
+  "media-src 'self' blob: https://*.public.blob.vercel-storage.com https://*.private.blob.vercel-storage.com",
+  "connect-src 'self' https://api.stripe.com https://checkout.stripe.com https://us.i.posthog.com https://us-assets.i.posthog.com https://maps.googleapis.com https://places.googleapis.com https://www.paypal.com https://www.sandbox.paypal.com https://pci-connect.squareup.com https://pci-connect.squareupsandbox.com https://*.public.blob.vercel-storage.com https://vercel.live wss://ws-us3.pusher.com https://www.facebook.com https://connect.facebook.net https://accounts.google.com https://*.ingest.sentry.io https://*.ingest.us.sentry.io wss://streaming.assemblyai.com",
+  // wss://streaming.assemblyai.com: the AI Operator's streaming ears (lib/assistant/streamEars, 2026-11-16) — the
+  // phone streams the microphone there with a one-minute pass from api/assistant/ears.
   "frame-src https://js.stripe.com https://hooks.stripe.com https://checkout.stripe.com https://www.paypal.com https://www.sandbox.paypal.com https://web.squarecdn.com https://sandbox.web.squarecdn.com https://www.google.com https://accounts.google.com https://vercel.live https://www.facebook.com",
   "worker-src 'self' blob:",
   "object-src 'none'",
@@ -38,7 +40,32 @@ const nextConfig: NextConfig = {
   // under a running `next start` — the sweep then measures half of someone else's build.
   ...(process.env.JOBFLEX_DIST_DIR ? { distDir: process.env.JOBFLEX_DIST_DIR } : {}),
   reactStrictMode: true,
-  typedRoutes: true,
+  // TYPED ROUTES OFF (2026-11-19). With `typedRoutes: true` Next types every <Link href> and every `x as Route`
+  // against one union of all the app's addresses. The app has outgrown it: at about 497 addresses (190 of them API
+  // routes) TypeScript gives up on that union — "TS2589: Type instantiation is excessively deep and possibly
+  // infinite" at the first `as Route` of each kind it meets. Measured on this tree: 496 addresses pass, 497 pass,
+  // 498 fail — so ONE more page anywhere failed the build's type check, in files nobody had touched (the roof
+  // report's buy page needed five). `Route` is now Next's own plain `string & {}`: the 433 `as Route` casts and
+  // every <Link> compile as before, and nothing at run time reads this flag. What is lost: a mistyped literal href
+  // is no longer a compile error — a dead link is caught by a walk, not by tsc. To turn it back on, the union has
+  // to shrink first.
+  typedRoutes: false,
+  // pdf.js (lib/subQuotes/pdfText, 2026-11-08) runs in Node for the estimate reader: loaded from node_modules at
+  // run time, not bundled — its legacy build carries browser globals the server bundle has no use for.
+  serverExternalPackages: ["pdfjs-dist"],
+  // The pitch deck PDF (lib/pitchDeckPdfData, 2026-11-18) reads its screens from public/investors/deck-pdf on the
+  // server's own disk; files under public/ are not part of a server function unless its route asks for them.
+  // Two routes make it: the admin's download and a deck link's own address (/pitch/<token> — `*` stands for the token).
+  outputFileTracingIncludes: {
+    "/api/admin/investors/pitch-deck": ["./public/investors/deck-pdf/*.jpg"],
+    "/pitch/*": ["./public/investors/deck-pdf/*.jpg"],
+  },
+  // THE TYPE CHECK RUNS BEFORE THE BUILD ON VERCEL (2026-10-28). Inside `next build` it ran after the compile, in a
+  // worker beside everything the compile still held, and the 8 GB build container was OOM-killed ("Running TypeScript
+  // … SIGKILL"). vercel.json's buildCommand now runs `next typegen && tsc --noEmit` on its own first (about 5 GB at
+  // peak) and sets JOBFLEX_TYPECHECKED=1 for `next build` only once that passed — a type error still fails the deploy.
+  // Everywhere else (a local `npm run build`) the build checks types itself, as before.
+  typescript: { ignoreBuildErrors: process.env.JOBFLEX_TYPECHECKED === "1" },
   // Readable stacks on Vercel PREVIEW builds only: a minified "reading '0' at
   // b (3jtyjojq….js:1:5704)" is undebuggable, and previews are where the
   // owner reproduces production-data bugs. Production stays without maps —
@@ -46,6 +73,13 @@ const nextConfig: NextConfig = {
   productionBrowserSourceMaps: process.env.VERCEL_ENV === "preview",
   // Do not advertise the framework in every response.
   poweredByHeader: false,
+  skipTrailingSlashRedirect: true,
+  async rewrites() {
+    return [
+      { source: "/ingest/static/:path*", destination: "https://us-assets.i.posthog.com/static/:path*" },
+      { source: "/ingest/:path*", destination: "https://us.i.posthog.com/:path*" },
+    ];
+  },
   // Deployment skew protection. A phone that loaded the app from one build and
   // is still open when the next one ships will, on its next navigation, ask the
   // CDN for a chunk filename only the old build ever emitted — a 404 that
@@ -89,6 +123,17 @@ const nextConfig: NextConfig = {
     // Next ships a fix; cold starts are a few seconds slower, nothing else
     // changes. Re-enable by deleting this line (the default is true).
     turbopackFileSystemCacheForDev: false,
+    // BUILD MEMORY (2026-11-06). Vercel's standard build box has 8 GB and 4
+    // vCPUs; Next forks (vCPUs - 1) workers to collect page data and prerender,
+    // each loading the server bundle (~0.6 GB). Measured cold on this app: the
+    // build process alone peaks at ~8.3 GB and the whole build at ~9.1 GB, so
+    // the standard box is killed during "Collecting page data" (SIGKILL, OOM)
+    // whenever the restored build cache can't carry most of the compile. The
+    // fix is the bigger box (Vercel → Project → Settings → Build and Deployment
+    // → Build Machine); this keeps the worker count at 3 there too (8 vCPUs
+    // would fork 7), so the page-data phase never adds more than ~2 GB on top
+    // of the compile.
+    cpus: 3,
     // "Jest worker encountered 2 child process exceptions, exceeding retry
     // limit" — the dev server's static-paths worker, not app code.
     //
@@ -155,6 +200,13 @@ const nextConfig: NextConfig = {
             value: "camera=(), microphone=(self), geolocation=(self)",
           },
         ],
+      },
+      // The website estimators (2026-10-27): a contractor embeds /estimate/<slug>/<trade> in an iframe on their own
+      // site, so that route may be framed anywhere — a CSP frame-ancestors rule, which browsers honour over the
+      // X-Frame-Options above. The shop's own domain allow-list is enforced in the page (lib/webEstimator hostAllowed).
+      {
+        source: "/estimate/:path*",
+        headers: [{ key: "Content-Security-Policy", value: "frame-ancestors *" }],
       },
     ];
   },

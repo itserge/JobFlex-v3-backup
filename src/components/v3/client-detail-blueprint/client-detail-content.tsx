@@ -38,7 +38,6 @@
 // code, and a caveat pinned beside the actions reads as part of the actions.
 
 import { useCallback, useMemo, useRef, useState } from "react";
-import { Who } from "@/components/v3/who/who";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
 import { type ProposalFilter, bucketOf, money } from "./client-detail-data";
@@ -48,7 +47,6 @@ import {
   ClampedName,
   EmptyNote,
   Fact,
-  Ic,
   Panel,
   PaymentBadge,
   ProposalBadge,
@@ -65,8 +63,13 @@ import styles from "./client-detail.module.css";
 import { AddToProjectSheet } from "@/components/v3/project-links/add-to-project-sheet";
 import { openAddToProject } from "@/components/v3/project-links/open-add-to-project";
 import { useReveal } from "./use-reveal";
+import { BriefBand, MemoryPanel, MergeBanner, PromisesPanel, StoryPanel } from "./client-360";
+import { SmartCrmOffer } from "@/components/v3/crm-blueprint/smart-crm-offer";
 import { activateServicePlan, cancelServicePlan, enrollClientInPlan, renewServicePlan, sendServicePlan } from "@/actions/servicePlans";
 import { EquipmentPanel } from "./equipment-panel";
+import { openRepairSheet } from "@/components/v3/repairs/repair-sheet";
+import { ClientPageLink } from "./client-page-link";
+import { ContactStops } from "@/components/v3/contact-stops/contact-stops";
 
 const FILTERS: { value: ProposalFilter; label: string }[] = [
   { value: "all", label: "All" },
@@ -133,7 +136,7 @@ function ClientMissing({ view }: { view: ClientDetailMiss }) {
 }
 
 function ClientRecordPage({ view }: { view: ClientDetailRecord }) {
-  const { clientId, client: CLIENT, proposals: PROPOSALS, payments: PAYMENTS, activity: ACTIVITY } = view;
+  const { clientId, client: CLIENT, proposals: PROPOSALS, payments: PAYMENTS } = view;
   // The membership (2026-09-22): the live plan, else the one waiting to be signed.
   const PLAN = view.plans.find((p) => p.status === "ACTIVE") ?? view.plans.find((p) => p.status === "SENT" || p.status === "DRAFT") ?? null;
   const PLAN_LABEL: Record<string, string> = { draft: "Draft — not sent", sent: "Sent — waiting to be signed", active: "Member", expiring: "Member · expiring", lapsed: "Ended — renew", expired: "Expired", canceled: "Canceled" };
@@ -157,8 +160,9 @@ function ClientRecordPage({ view }: { view: ClientDetailRecord }) {
   );
 
   const figures = useMemo(() => {
-    const paid = PAYMENTS.filter((p) => p.status === "PAID").reduce((a, p) => a + p.amount, 0);
-    const due = PAYMENTS.filter((p) => p.status === "PENDING").reduce((a, p) => a + p.amount, 0);
+    // (With what they paid, and still owe, from the program they came from — 2026-11-16, lib/import.)
+    const paid = PAYMENTS.filter((p) => p.status === "PAID").reduce((a, p) => a + p.amount, 0) + (view.imported?.paid ?? 0);
+    const due = PAYMENTS.filter((p) => p.status === "PENDING").reduce((a, p) => a + p.amount, 0) + (view.imported?.due ?? 0);
     const sent = PROPOSALS.filter((p) => p.status !== "DRAFT").length;
     const won = PROPOSALS.filter((p) => p.status === "ACCEPTED").length;
     return {
@@ -169,7 +173,7 @@ function ClientRecordPage({ view }: { view: ClientDetailRecord }) {
       // drafts sitting in a folder.
       rate: sent === 0 ? 0 : Math.round((won / sent) * 100),
     };
-  }, [PAYMENTS, PROPOSALS]);
+  }, [PAYMENTS, PROPOSALS, view.imported]);
 
   // NEW PROPOSAL opens the estimator picker rather than routing straight to an
   // engine, because the record page has no business deciding whether this job
@@ -235,6 +239,22 @@ function ClientRecordPage({ view }: { view: ClientDetailRecord }) {
             <Btn icon="msg" onClick={() => messageRef.current?.open()}>
               Message
             </Btn>
+            {/* Their one lasting page (2026-11-10, Smart CRM part 5): copy, open, text or email it. */}
+            {view.smartCrm.open ? (
+              <ClientPageLink clientId={clientId} clientName={view.client.name}>
+                {(open) => (
+                  <Btn icon="link" onClick={open}>
+                    Client&apos;s page
+                  </Btn>
+                )}
+              </ClientPageLink>
+            ) : null}
+            {/* Send someone back to this client's house (2026-11-09) — the office's, when there's work to go back to. */}
+            {view.repairJobs > 0 ? (
+              <Btn icon="wrench" onClick={() => openRepairSheet({ clientId })}>
+                Repair
+              </Btn>
+            ) : null}
             <Btn tone="primary" icon="plus" onClick={newProposal}>
               New proposal
             </Btn>
@@ -243,6 +263,10 @@ function ClientRecordPage({ view }: { view: ClientDetailRecord }) {
       </div>
 
       <div className={styles.stack}>
+        {/* THE SAME PERSON TWICE (2026-11-08): shown only when another live record shares this one's email or phone —
+            and only with Smart CRM (owner, 2026-11-16: the paid parts are never drawn where they can't work). */}
+        {view.smartCrm.open ? <MergeBanner clientId={clientId} duplicates={view.duplicates} /> : null}
+
         {/* PARTICULARS ---------------------------------------------- */}
         <section data-rv="" className={styles.card} aria-label="Client particulars">
           <div className={styles.bandGrid}>
@@ -278,7 +302,13 @@ function ClientRecordPage({ view }: { view: ClientDetailRecord }) {
               <Fact label="Job address" icon="pin" value={CLIENT.address} wide />
             </div>
           </div>
+          {/* "Don't email" · "Don't text" (2026-11-11): the office stops a client hearing from the company by hand. */}
+          <ContactStops key={clientId} clientId={clientId} />
         </section>
+
+        {/* WHERE THEY STAND (2026-11-08): the saved AI brief, rebuilt when the timeline moves. Without Smart CRM, the
+            one card that says what the 360 adds and how to get it (lib/crm/smartAccess). */}
+        {view.smartCrm.open ? <BriefBand clientId={clientId} brief={view.brief} /> : <SmartCrmOffer access={view.smartCrm} place="client" />}
 
         {/* FIGURES --------------------------------------------------- */}
         <div data-rv="" className={styles.kpis}>
@@ -301,6 +331,14 @@ function ClientRecordPage({ view }: { view: ClientDetailRecord }) {
             </div>
           </div>
         </div>
+
+        {/* MEMORY AND PROMISES (2026-11-08): the source-linked facts, and what either side owes — Smart CRM's. */}
+        {view.smartCrm.open ? (
+          <div className={styles.duo}>
+            <MemoryPanel clientId={clientId} facts={view.facts} />
+            <PromisesPanel clientId={clientId} promises={view.promises} />
+          </div>
+        ) : null}
 
         {/* THE PLAN (2026-09-22): the client's membership, or the way in. */}
         <Panel title="Service plan" note={PLAN ? PLAN_LABEL[PLAN.phase] ?? PLAN.status : view.planTemplates.length ? "Not a member" : "No plans set up"}>
@@ -442,28 +480,9 @@ function ClientRecordPage({ view }: { view: ClientDetailRecord }) {
             )}
           </Panel>
 
-          <Panel title="Activity" bodyClass={styles.scroll}>
-            {ACTIVITY.length === 0 ? (
-              <EmptyNote kicker="Nothing recorded">
-                No signals from this client yet.
-              </EmptyNote>
-            ) : (
-              ACTIVITY.map((a) => (
-                <div key={a.id} className={styles.aRow}>
-                  <span className={styles.aIcon} aria-hidden="true">
-                    <Ic name={a.icon} />
-                  </span>
-                  <span className={styles.aBody}>
-                    <span className={styles.aText}>{a.text}</span>
-                    <span className={styles.aFoot}>
-                      <Who who={a.who} compact />
-                      <span className={styles.aStamp}>{a.stamp}</span>
-                    </span>
-                  </span>
-                </div>
-              ))
-            )}
-          </Panel>
+          {/* THE STORY (2026-11-08): the full timeline took the Activity panel's chair — the trail lines it showed
+              ride inside it, with everything the trail never saw (emails, texts, desk calls, invoices, reviews). */}
+          <StoryPanel story={view.story} />
         </div>
       </div>
 

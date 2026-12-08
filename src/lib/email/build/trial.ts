@@ -97,6 +97,13 @@ export interface TrialEndingSoonInput {
   href: string;
   shop?: ShopOnJobflex | null;
   tools?: string[];
+  /** The new plans (Base + Tools, part 5 — lib/toolPlans/numbers toolsFirstBill): what the first bill is made of,
+   *  "Professional $75", "Deck Studio $79", "2 more people $19.98". A Classic plan's letter has none. */
+  bill?: string[];
+  /** The new plans (owner, 2026-11-21): the tools on a free try of the trial — they close on the day, never billed. */
+  trying?: string[];
+  /** The new plans (owner, 2026-11-22): the tools waiting for the company's texting number — not on this bill. */
+  waiting?: string[];
 }
 
 const SHORT_DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
@@ -107,8 +114,12 @@ export function buildTrialEndingSoon(i: TrialEndingSoonInput): EmailDoc {
   const rows = shopRows(i.shop);
   const tools = (i.tools ?? []).slice(0, 4);
   const hasNumbers = rows.length > 0;
+  const trying = i.trying ?? [];
   const box: BoxRow[] = [
     ...(hasNumbers ? rows : tools.length ? [{ type: "field" as const, label: `In ${i.planName}`, value: listWords(tools) }] : []),
+    ...(i.bill && i.bill.length > 1 ? [{ type: "field" as const, label: "Your first bill", value: i.bill.join(" + ") }] : []),
+    // The tools only tried in the free days: they close on the day and are never on the bill (owner, 2026-11-21).
+    ...(trying.length ? [{ type: "field" as const, label: "Tried, not billed", value: `${listWords(trying)} ${trying.length === 1 ? "closes" : "close"} on ${day}` }] : []),
     { type: "cond", label: `From ${day}`, chip: `${i.planName} · ${i.price}`, tone: "neutral" },
   ];
   return {
@@ -125,9 +136,86 @@ export function buildTrialEndingSoon(i: TrialEndingSoonInput): EmailDoc {
     cta: { label: "Review my plan", href: i.href },
     after: [
       `Nothing to do if ${i.planName} fits — it carries on by itself on ${day}.`,
-      `Want a smaller or bigger plan? Change it any time on the same page. Not for you? Cancel in Settings → Billing before ${day} and nothing is charged.`,
+      ...(trying.length
+        ? [
+            `The ${trying.length === 1 ? "tool" : "tools"} you tried ${trying.length === 1 ? "closes" : "close"} on ${day} and ${trying.length === 1 ? "is" : "are"} never billed. Want to keep one? Make it your main tool before ${day}, or add it on the Subscription page after: 7 days free, then its own price.`,
+          ]
+        : []),
+      ...((i.waiting ?? []).length
+        ? [`${listWords(i.waiting ?? [])} isn't on this bill. Its 7 free days start the day your texting number is approved, and it's billed only after them.`]
+        : []),
+      `Want a smaller or bigger plan? Change it any time on the same page. Not for you? Cancel on the Subscription page before ${day} and nothing is charged.`,
       "Questions? Reply to this email and we'll help.",
     ],
+    footer: PLATFORM_FOOTER,
+  };
+}
+
+/* A FREE TRY ENDS TOMORROW (Base + Tools, part 3b — owner, 2026-11-10: "a reminder a day before"). A paying shop's
+   tool tries go on the bill by themselves when they end, unless removed; this says so the day before: the tool, the
+   day, the price, nothing to do to keep it, and the one place to remove it. One letter per shop, naming every try
+   that ends (lib/toolPlans/billing sendTryReminders, which also rings the owner's bell with the same line). A try of
+   the free days is never billed and gets no letter (owner, 2026-11-21). */
+export interface ToolTryEndingInput {
+  name: string | null;
+  /** lib/toolPlans/shared tryReminderWords: "Your Roof estimator is free until tomorrow". */
+  subject: string;
+  /** The same function's sentence: the tools, the day, the price, "Nothing to do to keep it…". */
+  line: string;
+  items: ReadonlyArray<{ label: string; cents: number; day: string }>;
+  /** Absolute link to /dashboard/subscription#tools. */
+  href: string;
+}
+
+const usd = (cents: number) => `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+
+export function buildToolTryEnding(i: ToolTryEndingInput): EmailDoc {
+  const first = i.name?.trim().split(/\s+/)[0] || "there";
+  const box: BoxRow[] = i.items.map((t) => ({ type: "field" as const, label: t.label, value: `Free until ${t.day}, then ${usd(t.cents)}/mo` }));
+  return {
+    subject: i.subject,
+    lockup: PLATFORM_LOCKUP,
+    kicker: { text: i.items.length === 1 ? "Free try" : "Free tries", tone: "neutral" },
+    headline: i.subject,
+    prose: [`Hi ${first}. ${i.line}`],
+    box,
+    cta: { label: "Open Subscription", href: i.href },
+    after: ["Questions? Reply to this email and we'll help."],
+    footer: PLATFORM_FOOTER,
+  };
+}
+
+/* THE TEXTING NUMBER IS APPROVED (owner, 2026-11-22: "the trial will start after the Twilio will get approved … and we
+   should give him a note for that"). The carriers approved the company's own number: texts go out from it now. For a
+   try of Text messaging that waited for it, the letter says its 7 free days start today, the last free day, the price
+   after, and where to remove it (lib/sms/approvalNotice; the words are lib/toolPlans/shared numberApprovedWords). */
+export interface NumberApprovedInput {
+  name: string | null;
+  subject: string;
+  line: string;
+  /** "(866) 555-0142" — the company's number, when known. */
+  number: string | null;
+  /** The tries whose free days start today: the tool, its price, its last free day. Empty: only the number's news. */
+  items: ReadonlyArray<{ label: string; cents: number; day: string }>;
+  /** Absolute link: Subscription when free days started, else the Texting page. */
+  href: string;
+}
+
+export function buildNumberApproved(i: NumberApprovedInput): EmailDoc {
+  const first = i.name?.trim().split(/\s+/)[0] || "there";
+  const box: BoxRow[] = [
+    ...(i.number ? [{ type: "field" as const, label: "Your number", value: `${i.number} · approved for texts` }] : []),
+    ...i.items.map((t) => ({ type: "field" as const, label: t.label, value: `Free until ${t.day}, then ${usd(t.cents)}/mo` })),
+  ];
+  return {
+    subject: i.subject,
+    lockup: PLATFORM_LOCKUP,
+    kicker: { text: "Texting number", tone: "neutral" },
+    headline: i.items.length ? "Your number is approved. Your free days start today" : "Your texting number is approved",
+    prose: [`Hi ${first}. ${i.line}`],
+    box,
+    cta: { label: i.items.length ? "Open Subscription" : "Open Texting", href: i.href },
+    after: ["Clients get texts only after they tick the texting box when they book online.", "Questions? Reply to this email and we'll help."],
     footer: PLATFORM_FOOTER,
   };
 }

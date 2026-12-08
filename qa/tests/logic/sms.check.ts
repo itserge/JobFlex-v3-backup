@@ -246,7 +246,7 @@ check("the monthly allowance grows with the plan and defaults to the free tier",
     D.callsGo({ mode: "ANSWER", assistantOnPlan: false, companyPhone: null }) === "none");
   const fwd = V.forwardTwiml({ baseUrl: "https://www.jobflex.app", number: "+14255550100" });
   check("forwarding rings the company phone and comes back to the dial result", /<Dial action="https:\/\/www\.jobflex\.app\/api\/twilio\/voice\/dial" method="POST" timeout="25">\+14255550100<\/Dial>/.test(fwd));
-  check("the assistant's greeting names the company", D.greetingFor("Ridgeline Roofing").startsWith("Thanks for calling Ridgeline Roofing.") && /<Say voice="alice">Thanks for calling Ridgeline Roofing\./.test(V.recordingTwiml({ baseUrl: "https://x", greeting: D.greetingFor("Ridgeline Roofing") })));
+  check("the assistant's greeting names the company", D.greetingFor("Ridgeline Roofing").startsWith("Thanks for calling Ridgeline Roofing.") && /<Say language="en-US" voice="Polly\.Joanna-Neural">Thanks for calling Ridgeline Roofing\./.test(V.recordingTwiml({ baseUrl: "https://x", greeting: D.greetingFor("Ridgeline Roofing") })));
 }
 
 // ── every texting action answers in words (lib/sms/actionGuard, 2026-10-14) ──
@@ -282,6 +282,12 @@ async function guardChecks() {
   const bad2 = await A.guardSms(async () => ({ ok: false as const, error: "That doesn't look like a US or Canadian mobile number." }));
   check("…and a plain refusal through untouched", !bad2.ok && /US or Canadian/.test(bad2.error));
 }
+
+// The allowance stop (lib/sms/send, 2026-10-26): JobFlex's own texts pass it, a company's own stop at it.
+check("allowance: billing / payment-failure text passes", F.isSystemText("jobflex-billing"));
+check("allowance: JobFlex lead texts pass", F.isSystemText("jobflex-lead-texts-on"));
+check("allowance: verification code and HELP pass", F.isSystemText("verify") && F.isSystemText("help"));
+check("allowance: client, follow-up, campaign and team texts stop", ["client-message", "client-proposal", "follow-up", "invoice", "payment-reminder", "change-order", "welcome", "rule-test", "test"].every((k) => !F.isSystemText(k)));
 
 void guardChecks().then(() => {
   console.log(bad ? `\n${bad} check(s) FAILED` : "\nall checks passed");

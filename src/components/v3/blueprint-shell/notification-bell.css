@@ -6,10 +6,19 @@
    palette is declared locally for the same reason it is in materials-sheet.css:
    these tokens live on page roots, never on `:root`.
 
-   Every rule is prefixed with `.bell-wrap` on purpose: each blueprint page
-   module ships a `.bp * { margin: 0; padding: 0 }` reset that matches at the
-   same specificity as a lone class and wins on source order, which flattened
-   this panel into an unpadded block. Two classes puts it out of reach.
+   Every rule is prefixed with `.bell-wrap` (the button and its count) or
+   `.bell-layer` (the open panel) on purpose: each blueprint page module ships
+   a `.bp * { margin: 0; padding: 0 }` reset that matches at the same
+   specificity as a lone class and wins on source order, which flattened this
+   panel into an unpadded block. Two classes puts it out of reach.
+
+   The open panel is PORTALLED into `.bell-layer` (owner, 2026-12-03), not
+   drawn inside the host's header: every host bar is a z-index 30 stacking
+   context, and the phone's dim painted there stayed under the support plate
+   and the Operator's dial. Desk: the shell's overlay layer (still under FLUID
+   SCALE); phone: <body>. `.bell-layer` is `display: contents` (a handheld
+   frame's root is a grid) and carries `data-nest`, so the page roots' resets
+   step around it as well.
 
    `.bell-dot` is deliberately NOT re-styled here — the page modules already own
    it, and two definitions of one dot is how they drift apart. */
@@ -57,17 +66,36 @@
   }
 }
 
-.bell-wrap {
+/* The palette: on the button's wrapper (the count reads it) and on the
+   portalled layer (the panel reads it there, away from the wrapper). */
+.bell-wrap,
+.bell-layer {
   --paper: #f2f0eb;
+  --white: #ffffff;
   --ink: #0a0a0a;
   --muted: #555;
   --muted-light: #888;
   --blueprint: #1854a0;
   --hair-soft: #d5d1c8;
   --font-mono: var(--font-jbmono), ui-monospace, "SF Mono", Menlo, monospace;
+}
 
+.bell-wrap {
   position: relative;
   display: inline-flex;
+}
+
+/* No box of its own — on a handheld frame the host is a grid, and a box here
+   would become a grid item. It hands the panel its palette, its type (the
+   header's are no longer above it) and its tier: the dim one under it. */
+.bell-layer {
+  --bell-z: 140;
+  display: contents;
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  color: var(--ink);
+  /* No leading or smoothing of its own: the desk panel inherits the shell
+     root's `normal` leading, as it did in the top bar, and the owner's `auto`
+     smoothing (never antialiased); the phone panel, under <body>, the page's. */
 }
 
 /* Fixed and fed its offsets by the component (`--bell-top` / `--bell-right`,
@@ -77,40 +105,62 @@
    border drew OVER the panel's top border. Fixed-position keeps working under
    a sticky bar: the bar never leaves the top while the panel is open, and the
    panel closes on any outside press. */
-.bell-wrap .bell-pop {
+.bell-layer .bell-pop {
   position: fixed;
   top: var(--bell-top, 72px);
   right: var(--bell-right, 16px);
-  z-index: 140;
+  z-index: var(--bell-z);
   width: min(360px, calc(100vw - 32px));
   background: var(--paper);
   border: 2px solid var(--ink);
   border-radius: 2px;
   box-shadow: 5px 5px 0 var(--ink);
+  text-align: left;
   animation: bellIn 160ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
+/* Focused on open for the keyboard and a screen reader; its ink frame already
+   shows where it is. */
+.bell-layer .bell-pop:focus { outline: none; }
 @keyframes bellIn {
   from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: none; }
 }
 
-.bell-wrap .bell-head {
+/* The dim and the × are the phone's (the ≤768 block below); a desk has neither. */
+.bell-layer .bell-scrim,
+.bell-layer .bell-x { display: none; }
+
+/* The title (owner, 2026-12-03): the house sheet title (BlueprintSheet's
+   `.bps-title`) — 15px 900 ink caps — at every width. It was a 10px grey mono
+   kicker that read as a label, not a title. On a phone the × stands at its
+   right. */
+.bell-layer .bell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding: 12px 14px;
   border-bottom: 1.5px solid var(--hair-soft);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.18em;
+}
+.bell-layer .bell-title {
+  min-width: 0;
+  margin: 0;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--ink);
 }
 
-.bell-wrap .bell-body {
+.bell-layer .bell-body {
   max-height: 384px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
-.bell-wrap .bell-row {
+.bell-layer .bell-row {
   display: block;
   width: 100%;
   padding: 11px 14px;
@@ -118,10 +168,13 @@
   text-align: left;
   transition: background 0.12s;
 }
-.bell-wrap .bell-row:last-child { border-bottom: none; }
-.bell-wrap a.bell-row:hover { background: #ffffff; }
+.bell-layer .bell-row:last-child { border-bottom: none; }
+/* The page roots' link reset (`.bp a`) does not reach a portalled row. */
+.bell-layer a.bell-row { color: inherit; text-decoration: none; }
+.bell-layer a.bell-row:hover { background: var(--white); }
+.bell-layer a.bell-row:focus-visible { outline: 2px solid var(--blueprint); outline-offset: -2px; }
 
-.bell-wrap .bell-kind {
+.bell-layer .bell-kind {
   display: block;
   font-family: var(--font-mono);
   font-size: 9.5px;
@@ -130,7 +183,7 @@
   text-transform: uppercase;
   color: var(--blueprint);
 }
-.bell-wrap .bell-sum {
+.bell-layer .bell-sum {
   display: block;
   margin-top: 4px;
   font-size: 12.5px;
@@ -140,12 +193,12 @@
 }
 /* Who did it — the member's mark (components/v3/who/who.css), under the
    sentence. Only drawn when a row has an author. */
-.bell-wrap .bell-who {
+.bell-layer .bell-who {
   display: inline-flex;
   margin-top: 5px;
   max-width: 100%;
 }
-.bell-wrap .bell-when {
+.bell-layer .bell-when {
   display: block;
   margin-top: 4px;
   font-family: var(--font-mono);
@@ -154,7 +207,7 @@
   color: var(--muted-light);
 }
 
-.bell-wrap .bell-empty {
+.bell-layer .bell-empty {
   padding: 22px 14px;
   font-size: 12.5px;
   font-weight: 500;
@@ -165,6 +218,65 @@
 @media (max-width: 768px) {
   /* Full-width under the bar, so a 360px panel cannot hang off the edge of a
      phone. `--bell-top` still comes from the measured bar edge. */
-  .bell-wrap .bell-pop { right: 12px; left: 12px; width: auto; }
-  .bell-wrap .bell-row { padding: 14px; min-height: 48px; }
+  .bell-layer .bell-pop { right: 12px; left: 12px; width: auto; }
+  .bell-layer .bell-row { padding: 14px; min-height: 48px; }
+
+  /* The dim (owner, 2026-12-03): the house sheets' scrim, blurred by
+     `--msheet-scrim-blur` — the one blurred backdrop in the Blueprint
+     (DESIGN.md). It covers the whole screen, the bar included, as the
+     drawer's does; the panel stays where it hangs under the bar. A tap on it
+     closes the panel and goes no further. */
+  .bell-layer .bell-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--bell-z) - 1);
+    background: var(--msheet-scrim);
+    -webkit-backdrop-filter: blur(var(--msheet-scrim-blur));
+    backdrop-filter: blur(var(--msheet-scrim-blur));
+    touch-action: none;
+    animation: bellScrimIn 180ms linear;
+  }
+
+  /* × — the house close at this width (BlueprintSheet's `.bps-x`): a 44px
+     square in a 1.5px hair frame around a 16px cross, in ink. The negative
+     margin lets it reach the head's edges without making the head taller. */
+  .bell-layer .bell-x {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
+    margin: -8px -8px -8px 0;
+    padding: 0;
+    border: 1.5px solid var(--hair-soft);
+    border-radius: var(--r-sm, 2px);
+    background: none;
+    color: var(--ink);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  .bell-layer .bell-x:hover,
+  .bell-layer .bell-x:active { background: var(--white); border-color: var(--ink); }
+  .bell-layer .bell-x:focus-visible { outline: 2px solid var(--blueprint); outline-offset: 2px; }
+  .bell-layer .bell-x svg {
+    display: block;
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+}
+@keyframes bellScrimIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bell-layer .bell-pop,
+  .bell-layer .bell-scrim { animation: none; }
 }

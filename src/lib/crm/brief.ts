@@ -115,9 +115,18 @@ export type CallRow = {
   leadId: string | null;
   leadName: string | null;
   fromNumber: string;
+  /** The AI desk's own call to a lead (2026-10-31, lib/aiDesk/leadCalls): how it went — read from the call's state,
+   *  since the transcript's summary replaces the words the desk wrote during the call. */
+  desk?: "booked" | "reached" | "missed" | "calling" | null;
+  /** The caller asked the AI desk about a visit on this call and none was booked (2026-11-25, lib/aiDesk/callResult):
+   *  what the calendar answered, in a few words — "asked for Thursday, November 26 at 2:00 PM". Null otherwise. */
+  wanted?: string | null;
 };
 
 export type BookingRow = { id: string; name: string; serviceLabel: string; startsAt: Date; status: string; createdAt: Date; appointmentId: string | null };
+
+/** A visit on the calendar for a lead (2026-10-31) — any day, so "reached, no visit booked" can tell. */
+export type LeadVisitRow = { leadId: string; startsAt: Date; status: string };
 
 export type AppointmentRow = {
   id: string;
@@ -176,6 +185,10 @@ export type ClientRow = { id: string; name: string; createdAt: Date };
 
 /** Who is reading: the office sees everything; a sales rep sees the pipeline
  *  and the calendar, never the money; an estimator sees proposals only. */
+/** An Inbox thread that waits for a reply and whose newest item is a message the AI desk took on a call
+ *  (2026-11-25, lib/aiDesk/onFile). */
+export type DeskMessageRow = { id: string; name: string; leadId: string | null; clientId: string | null; lastAt: Date; preview: string | null };
+
 export type ViewerKind = "office" | "sales" | "estimator";
 
 export type BriefInput = {
@@ -195,8 +208,12 @@ export type BriefInput = {
   followUps: FollowUpRow[];
   /** Change orders SENT and unanswered. */
   changeOrders: ChangeOrderRow[];
-  /** Calls, the last 2 days. */
+  /** Calls, the last 2 days — the desk's own calls to leads (direction OUTBOUND) among them. */
   calls: CallRow[];
+  /** Visits booked for leads, the last 180 days and ahead, canceled ones left out (2026-10-31). */
+  leadVisits?: LeadVisitRow[];
+  /** Messages the AI desk took that still wait in the Inbox, the last 14 days (2026-11-25). */
+  deskMessages?: DeskMessageRow[];
   /** Bookings made in the last 2 days or still ahead. */
   bookings: BookingRow[];
   /** From yesterday to eight days out. */
@@ -427,6 +444,7 @@ export const HREF = {
   reviews: "/dashboard/reviews",
   servicePlans: "/dashboard/hvac-estimator/service-desk",
   messages: "/dashboard/messages",
+  inbox: "/dashboard/inbox",
   phone: "/dashboard/phone",
   workers: "/dashboard/workers",
 };
@@ -616,8 +634,53 @@ export function buildToday(input: BriefInput): TodayBrief {
 
   // ── SALES ────────────────────────────────────────────────────────────────
   if (viewer !== "estimator") {
+    // The AI desk's own calls to leads (lib/aiDesk/leadCalls), newest first: what it tried shows on the lead's line.
+    const deskCalls = input.calls.filter((c) => c.direction === "OUTBOUND" && c.leadId).sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
+    const deskTried = new Map<string, CallRow>();
+    for (const c of deskCalls) if (!deskTried.has(c.leadId!)) deskTried.set(c.leadId!, c);
+
+    // WANTED A VISIT, NONE BOOKED (2026-11-25, lib/aiDesk/callResult). The caller asked the AI desk for a visit — the
+    // day and hour they named was not open, nothing was open, or they heard the times and picked none. Until now the
+    // call read "answered". They were ready to book: the sharpest thing this list can say about a lead, so the two
+    // lists below ("not called back", "messages the desk took") leave these people to this row. Off the row once a
+    // visit is on the calendar for them after the call, someone reached them after it, or the lead is closed; and
+    // after two days (the calls this list reads) the lists below have them again.
+    const wantedBy = new Map<string, CallRow>();
+    for (const c of input.calls.filter((c) => c.wanted && c.leadId).sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())) if (!wantedBy.has(c.leadId!)) wantedBy.set(c.leadId!, c);
+    const leadOf = new Map(input.leads.map((l) => [l.id, l]));
+    const wanting = Array.from(wantedBy.values())
+      .flatMap((c) => {
+        const l = leadOf.get(c.leadId!);
+        if (!l || !myLead(l)) return [];
+        if ((input.leadVisits ?? []).some((v) => v.leadId === l.id && v.status !== "CANCELED" && v.startsAt.getTime() > c.startedAt.getTime())) return [];
+        // Reached since (a call of the desk's own marks its lead reached as it ends — half an hour's grace).
+        if (l.contactedAt && l.contactedAt.getTime() > c.startedAt.getTime() + 1_800_000) return [];
+        return [{ call: c, lead: l }];
+      })
+      .sort((a, b) => a.call.startedAt.getTime() - b.call.startedAt.getTime());
+    const wantingIds = new Set(wanting.map((w) => w.lead.id));
+    if (wanting.length) {
+      drafts.push({
+        key: "sales.desk-wanted",
+        group: "sales",
+        tone: daysBetween(wanting[0].call.startedAt, now) >= 1 ? "danger" : "warn",
+        title: `${plural(wanting.length, "caller")} wanted a visit — not booked`,
+        why: "They asked the AI desk for a visit and none was booked on the call. They were ready to book — call and set a time.",
+        count: wanting.length,
+        amount: null,
+        cta: "Call to set a time",
+        href: wanting.length === 1 ? HREF.lead(wanting[0].lead.id) : HREF.leads,
+        goto: null,
+        items: wanting.map((w) => ({ label: w.lead.name, sub: `${w.call.wanted} · ${ago(w.call.startedAt, now)}${w.lead.assigneeName ? ` · ${w.lead.assigneeName}` : ""}`, href: HREF.lead(w.lead.id), amount: null })),
+      });
+    }
+
+    // A lead with a visit on the calendar is not "nobody has reached them" (2026-11-25): the AI desk, the booking
+    // page and SmartBook book visits for people no one on the team has called — the visit is the next step, and the
+    // day's visits are listed below.
+    const onCalendar = new Set((input.leadVisits ?? []).filter((v) => v.status !== "CANCELED").map((v) => v.leadId));
     const uncontacted = input.leads
-      .filter((l) => myLead(l) && !l.contactedAt && ["NEW", "ROUTED", "CLAIMED"].includes(l.status) && now.getTime() - l.createdAt.getTime() >= 3_600_000)
+      .filter((l) => myLead(l) && !l.contactedAt && ["NEW", "ROUTED", "CLAIMED"].includes(l.status) && !onCalendar.has(l.id) && !wantingIds.has(l.id) && now.getTime() - l.createdAt.getTime() >= 3_600_000)
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
     if (uncontacted.length) {
       const oldest = daysBetween(uncontacted[0].createdAt, now);
@@ -632,7 +695,78 @@ export function buildToday(input: BriefInput): TodayBrief {
         cta: "Call back",
         href: uncontacted.length === 1 ? HREF.lead(uncontacted[0].id) : HREF.leads,
         goto: null,
-        items: uncontacted.map((l) => ({ label: l.name, sub: `${l.projectType ?? "enquiry"} · waiting ${ago(l.createdAt, now).replace(" ago", "")}${l.assigneeName ? ` · ${l.assigneeName}` : ""}`, href: HREF.lead(l.id), amount: null })),
+        items: uncontacted.map((l) => {
+          const tried = deskTried.get(l.id);
+          return { label: l.name, sub: `${l.projectType ?? "enquiry"} · waiting ${ago(l.createdAt, now).replace(" ago", "")}${tried ? ` · AI desk tried ${ago(tried.startedAt, now)}` : ""}${l.assigneeName ? ` · ${l.assigneeName}` : ""}`, href: HREF.lead(l.id), amount: null };
+        }),
+      });
+    }
+
+    // Reached, but nothing on the calendar (2026-10-31): the step between the first call and a price. A day after
+    // the contact, so the call that is booking it right now is not nagged.
+    const visited = new Set((input.leadVisits ?? []).filter((v) => v.status !== "CANCELED").map((v) => v.leadId));
+    const noVisit = input.leads
+      .filter((l) => myLead(l) && (l.contactedAt || l.status === "CONTACTED") && !["QUOTED", "WON", "LOST", "ARCHIVED"].includes(l.status) && !visited.has(l.id) && now.getTime() - (l.contactedAt ?? l.createdAt).getTime() >= 86_400_000)
+      .sort((a, b) => (a.contactedAt ?? a.createdAt).getTime() - (b.contactedAt ?? b.createdAt).getTime());
+    if (noVisit.length) {
+      drafts.push({
+        key: "sales.no-visit",
+        group: "sales",
+        tone: "warn",
+        title: `${plural(noVisit.length, "lead")} reached, no visit booked`,
+        why: "You've talked — now get on their calendar. Book the visit from the lead's page while the call is fresh.",
+        count: noVisit.length,
+        amount: null,
+        cta: "Book the visit",
+        href: noVisit.length === 1 ? HREF.lead(noVisit[0].id) : HREF.leads,
+        goto: null,
+        items: noVisit.map((l) => ({ label: l.name, sub: `${l.projectType ?? "enquiry"} · reached ${ago(l.contactedAt ?? l.createdAt, now)}${l.assigneeName ? ` · ${l.assigneeName}` : ""}`, href: HREF.lead(l.id), amount: null })),
+      });
+    }
+
+    // What the AI desk did with new leads since yesterday: the visits it booked, and the people it didn't reach — a
+    // person calls those back.
+    const deskSince = Array.from(deskTried.values()).filter((c) => c.startedAt >= yesterday && (office || !sales || input.leads.some((l) => l.id === c.leadId && myLead(l))));
+    if (deskSince.length) {
+      const booked = deskSince.filter((c) => c.desk === "booked");
+      const missed = deskSince.filter((c) => c.desk === "missed");
+      const how = (c: CallRow) => (c.desk === "booked" ? "booked a visit" : c.desk === "reached" ? "talked with them" : c.desk === "missed" ? "didn't reach them" : c.desk === "calling" ? "calling now" : (c.summary ?? c.status.toLowerCase()));
+      drafts.push({
+        key: "sales.desk-calls",
+        group: "sales",
+        tone: missed.length ? "warn" : "ok",
+        title: `The AI desk called ${plural(deskSince.length, "lead")}${booked.length ? ` · ${booked.length} booked` : ""}`,
+        why: missed.length ? "The ones it didn't reach still need a person — a call from you is the next try." : "Check the visits it booked and the notes it took.",
+        count: deskSince.length,
+        amount: null,
+        cta: missed.length ? "Call them back" : "See the calls",
+        href: HREF.phone,
+        goto: null,
+        items: deskSince.map((c) => ({ label: c.leadName ?? c.fromNumber, sub: `${how(c)} · ${ago(c.startedAt, now)}`, href: HREF.lead(c.leadId!), amount: null })),
+      });
+    }
+
+    // Messages the AI desk took that still wait in the Inbox (2026-11-25) — from people the lists above do not
+    // already name: a caller whose lead was reached long ago and who rang again, a client. A new caller's message IS
+    // the lead "not called back" (an hour in), so a lead nobody has reached yet is left to that list.
+    const unreached = new Set(input.leads.filter((l) => !l.contactedAt && ["NEW", "ROUTED", "CLAIMED"].includes(l.status)).map((l) => l.id));
+    const waiting = (input.deskMessages ?? [])
+      .filter((m) => !(m.leadId && (unreached.has(m.leadId) || wantingIds.has(m.leadId))))
+      .filter((m) => office || !sales || !m.leadId || input.leads.some((l) => l.id === m.leadId && myLead(l)))
+      .sort((a, b) => a.lastAt.getTime() - b.lastAt.getTime());
+    if (waiting.length) {
+      drafts.push({
+        key: "sales.desk-messages",
+        group: "sales",
+        tone: daysBetween(waiting[0].lastAt, now) >= 1 ? "danger" : "warn",
+        title: `${plural(waiting.length, "message")} the AI desk took, not answered`,
+        why: "They called and left a message, and the desk told them someone would call back. Call, or answer from the Inbox.",
+        count: waiting.length,
+        amount: null,
+        cta: "Open the Inbox",
+        href: HREF.inbox,
+        goto: null,
+        items: waiting.map((m) => ({ label: m.name, sub: `${(m.preview ?? "").replace(/^Message taken by the AI desk:\s*/i, "").slice(0, 70) || "left a message"} · ${ago(m.lastAt, now)}`, href: m.leadId ? HREF.lead(m.leadId) : m.clientId ? HREF.client(m.clientId) : HREF.inbox, amount: null })),
       });
     }
 
@@ -732,8 +866,9 @@ export function buildToday(input: BriefInput): TodayBrief {
   }
 
   if (viewer !== "estimator") {
+    // The rows say INBOUND (lib/aiPhoneCalls); "IN" was never written, so this check never fired before 2026-10-31.
     const missed = input.calls
-      .filter((c) => c.direction === "IN" && c.startedAt >= yesterday && !c.leadId)
+      .filter((c) => (c.direction === "INBOUND" || c.direction === "IN") && c.startedAt >= yesterday && !c.leadId)
       .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
     if (missed.length) {
       drafts.push({
@@ -1205,6 +1340,8 @@ export function buildOffice(input: BriefInput): OfficeBrief {
   // ── Funnel, 30 days ────────────────────────────────────────────────────
   const leadsIn = input.leads.filter((l) => l.createdAt >= d30);
   const contacted = leadsIn.filter((l) => l.contactedAt || !["NEW", "ROUTED", "CLAIMED"].includes(l.status));
+  const visitedIds = new Set((input.leadVisits ?? []).filter((v) => v.status !== "CANCELED").map((v) => v.leadId));
+  const visited = leadsIn.filter((l) => visitedIds.has(l.id));
   const sent30 = input.proposals.filter((x) => x.sentAt && x.sentAt >= d30);
   const won30 = input.proposals.filter((x) => x.acceptedAt && x.acceptedAt >= d30);
   const paid30 = paid.filter((x) => x.paidAt >= d30);
@@ -1213,6 +1350,7 @@ export function buildOffice(input: BriefInput): OfficeBrief {
     steps: [
       { key: "leads", label: "Leads in", count: leadsIn.length, value: null },
       { key: "contacted", label: "Contacted", count: contacted.length, value: null },
+      { key: "visited", label: "Visit booked", count: visited.length, value: null },
       { key: "sent", label: "Proposals sent", count: sent30.length, value: sum(sent30.map((x) => ({ amount: x.total }))) },
       { key: "won", label: "Won", count: won30.length, value: sum(won30.map((x) => ({ amount: x.total }))) },
       { key: "paid", label: "Paid", count: new Set(paid30.map((x) => x.proposalId ?? x.id)).size, value: sum(paid30) },

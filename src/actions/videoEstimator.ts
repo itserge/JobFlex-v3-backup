@@ -14,11 +14,12 @@ import { enforceRateLimit, HOUR } from "@/lib/rateLimit";
 // WHY FRAMES + TRANSCRIPT, NOT THE VIDEO
 // OpenAI is the one model vendor configured for this app (OPENAI_API_KEY), and
 // its chat models take images and text, not video. The browser already has a
-// decoder for the clip it just picked, so it samples ~14 stills and renders the
+// decoder for the clip it just picked, so it pulls up to 30 stills (the best 16
+// of which are sent — lib/estimate/video-stills) and renders the
 // audio track to 16kHz PCM itself (components/v3/video-estimator-blueprint/
 // video-ingest.ts); Whisper transcribes the audio in chunks through
 // app/api/estimator/video/transcribe. Net effect: a 200MB walkthrough never
-// uploads — about 2MB of JPEG and a few MB of speech do — and there is no
+// uploads — 2–3MB of JPEG and a few MB of speech do — and there is no
 // storage bucket, no ffmpeg and no background worker to run. Swapping in a
 // native-video model later (Gemini) is a change to THIS file's model call and
 // the ingest module; nothing downstream would notice.
@@ -26,21 +27,37 @@ import { enforceRateLimit, HOUR } from "@/lib/rateLimit";
 // Same gates as the Smart Proposal actions, in the same order: role, plan
 // feature, monthly run quota. Same result union too, so the page's failure
 // funnel is shared.
+//
+// THE CALL ITSELF, SINCE 2026-11-21 (owner: "very professional and high
+// accuracy … fast responding, working professionally"):
+//   · every still goes at HIGH detail — a door frame or a tape's numbers are
+//     what a size is read off, and "auto" let the service shrink them;
+//   · a busy service is asked once more after a breath, and an answer that is
+//     not a reading (cut-off JSON, no scope and no task) is asked for once
+//     more — the contractor waited for the clip, not for a retry button;
+//   · nothing the model writes can refuse a reading any more (video-schema
+//     clips and drops instead), and the reading is then HELD TO WHAT BACKS IT
+//     in code (lib/estimate/video-settle): a "spoken" size that was never
+//     said, a picture size with nothing to measure it against, and what this
+//     kind of job includes before the finish;
+//   · a failure reaches the page in words for a contractor, never as the
+//     provider's or the parser's own text, and gives the trial's run back.
 
 import { z } from "zod";
 import { requireEstimatorOrManager } from "@/lib/orgContext";
-import { getOpenAI, getVisionModel, isOpenAIEnabled, isReasoningModelName, resolveOpenAIModel } from "@/lib/sdk/openai";
+import { friendlyAIError, getOpenAI, isOpenAIEnabled, isTransientAIError, resolveVisionModel, samplingOptions } from "@/lib/sdk/openai";
 import { HVAC_READING_ADDENDUM, isHvacBrief } from "@/lib/estimate/hvac-prompt";
 import { WALKTHROUGH_READER_PROMPT } from "@/lib/estimate/video-prompt";
 import { checkPlanLimit } from "@/lib/limitsEngine";
 import { PLAN_LIMIT_MESSAGE, type LimitKey } from "@/lib/planLimits";
 import {
-  VIDEO_PROJECT_TYPES,
   clock,
   walkthroughAnalysisSchema,
   walkthroughInputSchema,
   type WalkthroughAnalysis,
 } from "@/lib/estimate/video-schema";
+import { readerJson, settleReading } from "@/lib/estimate/video-settle";
+import { getAiSpecialtyByIdSync } from "@/lib/estimate/legacy/specialties";
 import { trackActivation } from "@/lib/activation-events";
 import { logServerError } from "@/lib/server-events";
 import { takeTrialCap } from "@/lib/trialMeter";
@@ -48,18 +65,17 @@ import { requirePage } from "@/lib/customPageAccess";
 
 /** The reader reads with the model the rest of JobFlex runs on (gpt-4.1 on
  *  jobflex.app since 2026-09-19), through the pictures' rule in lib/sdk/openai
- *  getVisionModel: OPENAI_VISION_MODEL when one is set, else OPENAI_MODEL, never
- *  a mini or nano tier — reading a fence run off a frame against a door for
+ *  resolveVisionModel: OPENAI_VISION_MODEL when one is set, else OPENAI_MODEL, never
+ *  a small tier — reading a fence run off a frame against a door for
  *  scale is spatial reasoning, exactly where those fall over.
  *  The reader's own knob, OPENAI_VIDEO_MODEL, is gone (owner, 2026-10-15:
  *  "JobFlex already uses 4.1 — add it to video as well"): a value left in an
  *  environment (the example file set it to gpt-4o) could hold the video a model
  *  behind everything else. The availability check runs first, so a main model
- *  the key's project cannot use falls back to gpt-4o here exactly as it does
- *  for the planner. Read at call time. */
+ *  the key's project cannot use falls back to the default here exactly as it does
+ *  for the planner. Read at call time, for whoever is asking (the model switch). */
 async function videoModel(): Promise<string> {
-  await resolveOpenAIModel();
-  return getVisionModel();
+  return resolveVisionModel();
 }
 
 type Fail = { ok: false; error: string; code?: "PLAN_LIMIT_REACHED"; resource?: LimitKey };
@@ -78,6 +94,14 @@ async function runBlocked(organizationId: string): Promise<Fail | null> {
 }
 
 const INLINE_JPEG = /^data:image\/(jpe?g|png|webp);base64,[A-Za-z0-9+/=]+$/i;
+
+/** The reader is asked at most twice: once, and once more when the service was busy or its answer was no reading. */
+const READ_TRIES = 2;
+/** A second ask starts only while this much of the page's five minutes is left. */
+const SECOND_TRY_BEFORE_MS = 150_000;
+/** The breath before asking a busy service again. */
+const BUSY_WAIT_MS = 2_500;
+const UNREADABLE = "The walkthrough could not be read this time. Tap Analyze video again.";
 
 export async function analyzeWalkthrough(
   raw: unknown,
@@ -140,7 +164,7 @@ export async function analyzeWalkthrough(
   const hvac = isHvacBrief([input.project, input.notes, input.transcript].join(" "));
 
   const content: Array<
-    { type: "text"; text: string } | { type: "image_url"; image_url: { url: string; detail: "auto" } }
+    { type: "text"; text: string } | { type: "image_url"; image_url: { url: string; detail: "high" } }
   > = [
     {
       type: "text",
@@ -149,71 +173,92 @@ export async function analyzeWalkthrough(
   ];
   frames.forEach((f, i) => {
     content.push({ type: "text", text: `Frame ${i} · ${clock(f.t)}` });
-    content.push({ type: "image_url", image_url: { url: f.dataUrl, detail: "auto" } });
+    content.push({ type: "image_url", image_url: { url: f.dataUrl, detail: "high" } });
   });
 
+  const started = Date.now();
+  let lastProviderError: unknown = null;
   try {
     const client = getOpenAI();
     const model = await videoModel();
     console.info(
       `[videoEstimator] reading walkthrough · model=${model} · ${frames.length} frames · audio=${input.audioState} · hvac=${hvac} · ${clock(input.duration)}`,
     );
-    const completion = await client.chat.completions.create({
-      model,
-      // A reasoning model rejects a temperature.
-      ...(isReasoningModelName(model) ? {} : { temperature: 0.2 }),
-      messages: [
-        {
-          role: "system",
-          // The reader's instructions live in lib/estimate/video-prompt.ts, next
-          // to the schema they must match.
-          content: WALKTHROUGH_READER_PROMPT + (hvac ? `\n\n${HVAC_READING_ADDENDUM}` : ""),
-        },
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        { role: "user", content: content as any },
-      ],
-      response_format: { type: "json_object" },
-    });
-    const text = completion.choices[0]?.message?.content ?? "{}";
-    const parsed = walkthroughAnalysisSchema.parse(JSON.parse(text));
-
-    // Belt and braces on the model's output, as the Smart Proposal gate does:
-    // frame indexes must point at frames that were actually sent (and each one
-    // once), a select without options is unanswerable, and "not enough detail"
-    // with no questions is not a gate anyone can pass.
-    const seen = new Set<number>();
-    const framesOut = parsed.frames
-      .filter((f) => f.index < frames.length && !seen.has(f.index) && seen.add(f.index))
-      .slice(0, 6);
-    const questions = parsed.questions
-      .slice(0, 8)
-      .map((q) =>
-        q.kind === "select" && (!q.options || q.options.length === 0)
-          ? { ...q, kind: "text" as const }
-          : q,
-      );
-    const projectType = VIDEO_PROJECT_TYPES.includes(parsed.projectType)
-      ? parsed.projectType
-      : "other";
-    const data: WalkthroughAnalysis = {
-      ...parsed,
-      projectType,
-      frames: framesOut,
-      questions,
-      enoughDetail: parsed.enoughDetail || questions.length === 0,
-      confidence: Math.round(parsed.confidence),
-      location: parsed.location?.trim() || null,
+    const ask = async (): Promise<string> => {
+      const completion = await client.chat.completions.create({
+        model,
+        // A reasoning model rejects a temperature.
+        ...(await samplingOptions(0.2, undefined, { model })),
+        messages: [
+          {
+            role: "system",
+            // The reader's instructions live in lib/estimate/video-prompt.ts, next
+            // to the schema they must match.
+            content: WALKTHROUGH_READER_PROMPT + (hvac ? `\n\n${HVAC_READING_ADDENDUM}` : ""),
+          },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          { role: "user", content: content as any },
+        ],
+        response_format: { type: "json_object" },
+      });
+      return completion.choices[0]?.message?.content ?? "";
     };
+
+    let settled: ReturnType<typeof settleReading> = null;
+    for (let attempt = 0; attempt < READ_TRIES && !settled; attempt++) {
+      if (attempt > 0 && Date.now() - started > SECOND_TRY_BEFORE_MS) break;
+      let text: string;
+      try {
+        text = await ask();
+        lastProviderError = null;
+      } catch (err) {
+        lastProviderError = err;
+        // Busy, or broken on the service's own side: one more ask after a breath. Anything else is its answer.
+        if (!isTransientAIError(err) || attempt === READ_TRIES - 1) throw err;
+        console.warn(`[videoEstimator] the service was busy (try ${attempt + 1}) — asking again`);
+        await new Promise((r) => setTimeout(r, BUSY_WAIT_MS));
+        continue;
+      }
+      const parsed = walkthroughAnalysisSchema.safeParse(readerJson(text));
+      settled = parsed.success
+        ? settleReading(parsed.data, {
+            frameCount: frames.length,
+            transcript: input.audioState === "ok" ? input.transcript : "",
+            typed: [input.project, input.address, input.notes].join("\n"),
+          })
+        : null;
+      if (!settled) {
+        console.warn(
+          `[videoEstimator] the answer was not a reading (try ${attempt + 1}, ${text.length} chars)${parsed.success ? "" : `: ${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`}`,
+        );
+      }
+    }
+    if (!settled) {
+      await trial.refund();
+      return { ok: false, error: UNREADABLE };
+    }
+    // The trade the reader named is kept only when the pricing engine's catalog has it: pricing is pinned to it.
+    const named = settled.reading.trade;
+    const data: WalkthroughAnalysis = { ...settled.reading, trade: named && getAiSpecialtyByIdSync(named) ? named : undefined };
+    if (named && !data.trade) console.warn(`[videoEstimator] the reader named a trade the catalog does not have: ${named}`);
     console.info(
-      `[videoEstimator] read "${data.title}" · type=${data.projectType} · ${data.work.length} work · ${data.behind.length} behind · ${data.steps.length} steps · ${data.measurements.length} measurements · ${data.questions.length} questions · confidence ${data.confidence}`,
+      `[videoEstimator] read "${data.title}" · type=${data.projectType}${data.jobKind ? ` (${data.jobKind})` : ""} · trade=${data.trade ?? "none"} · ${data.work.length} work · ${data.behind.length} behind · ${data.steps.length} steps · ${data.measurements.length} measurements · ${data.questions.length} questions · confidence ${data.confidence} · ${Date.now() - started} ms${settled.notes.length ? ` · ${settled.notes.join("; ")}` : ""}`,
     );
     trackActivation("estimator_used", organizationId, { estimator: "video" });
     return { ok: true, data };
   } catch (err) {
     logServerError("videoEstimator.analyzeWalkthrough", err, { kind: "action", organizationId });
-    const msg = err instanceof Error ? err.message : "Could not read the walkthrough";
-    console.error(`[videoEstimator] reading failed: ${msg}`);
-    if (typeof (err as { status?: unknown })?.status === "number") await trial.refund();
-    return { ok: false, error: msg };
+    await trial.refund();
+    // The provider's refusal in a contractor's words (and its own text in the server log only).
+    if (lastProviderError && typeof (lastProviderError as { status?: unknown })?.status === "number") {
+      const status = (lastProviderError as { status: number }).status;
+      if (status === 413 || (status === 400 && /too large|maximum context|image/i.test(err instanceof Error ? err.message : ""))) {
+        console.error(`[videoEstimator] reading refused for its size: ${err instanceof Error ? err.message : err}`);
+        return { ok: false, error: "This clip's pictures were too heavy to read in one go. Tap Analyze video again, or use a shorter clip." };
+      }
+      return { ok: false, error: friendlyAIError(lastProviderError, "videoEstimator.read") };
+    }
+    console.error(`[videoEstimator] reading failed: ${err instanceof Error ? err.message : err}`);
+    return { ok: false, error: UNREADABLE };
   }
 }

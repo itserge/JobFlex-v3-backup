@@ -75,6 +75,40 @@
 .brief .line { margin: 6px 0 0; font-size: 14px; font-weight: 600; color: var(--b-muted); line-height: 1.4; }
 .brief .headClear .line { color: var(--b-ok); }
 
+/* "N can't wait" opens the cards it counts (audit WORK-020). Phone first: a full 44px target; tighter on a desk. */
+.brief .urgentBtn {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 44px; padding: 0 12px; margin: 2px 0;
+  border: 1.5px solid var(--b-danger); border-radius: 2px;
+  background: var(--b-danger-soft); color: var(--b-danger);
+  font: inherit; font-weight: 800; line-height: 1.2;
+  vertical-align: middle; cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.brief .urgentBtn:hover, .brief .urgentOn { background: var(--b-danger); color: var(--b-white); }
+.brief .urgentNote {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin: 8px 0 0;
+  font-size: 13px; font-weight: 600; color: var(--b-muted);
+}
+.brief .urgentAll {
+  min-height: 44px; padding: 0 12px;
+  border: 1.5px solid var(--b-ink); border-radius: 2px;
+  background: var(--b-paper); color: var(--b-ink);
+  font: inherit; font-weight: 800; cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.brief .urgentAll:hover { background: var(--b-ink); color: var(--b-paper); }
+.brief .urgentBtn:focus-visible, .brief .urgentAll:focus-visible { outline: 2px solid var(--b-bp); outline-offset: 2px; }
+/* The desk band (follow-ups waiting, promises): in its usual place under the head, and below the cards while only
+   the urgent ones are asked for — the press shows them at once, not a screen further down. */
+.brief .extraWrap { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.brief .extraWrap:empty { display: none; }
+.brief .extraLast { order: 2; }
+@media (min-width: 640px) {
+  .brief .urgentBtn, .brief .urgentAll { min-height: 32px; }
+}
+
 .brief .rail { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .brief .railChip {
   display: inline-flex; align-items: center; gap: 6px;
@@ -304,9 +338,10 @@
 .brief .fL { font-size: 12px; font-weight: 800; }
 .brief .fBarWrap { height: 16px; background: var(--b-paper); border: 1px solid var(--b-hair); border-radius: 2px; overflow: hidden; }
 .brief .fBar { display: block; height: 100%; background: var(--b-bp); transition: width 0.6s var(--b-ease); }
-.brief .fstep:nth-child(2) .fBar { background: var(--b-sky); }
-.brief .fstep:nth-child(4) .fBar { background: var(--b-ok); }
-.brief .fstep:nth-child(5) .fBar { background: var(--b-ink); }
+/* By the step, not its place: "Visit booked" (2026-10-31) sits between Contacted and Proposals sent. */
+.brief .fstep[data-step="contacted"] .fBar { background: var(--b-sky); }
+.brief .fstep[data-step="won"] .fBar { background: var(--b-ok); }
+.brief .fstep[data-step="paid"] .fBar { background: var(--b-ink); }
 .brief .fN { font-family: var(--b-mono); font-size: 13px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
 .brief .fV { font-family: var(--b-mono); font-size: 11px; color: var(--b-faint); text-align: right; font-variant-numeric: tabular-nums; }
 

@@ -1,6 +1,6 @@
 "use server";
 import { db } from "@/lib/db";
-import { requireManager, requireOrg, requireRouteAccess } from "@/lib/orgContext";
+import { isOwnerRole, requireManager, requireOrg, requireRouteAccess } from "@/lib/orgContext";
 import { SEEN_SURFACES, countNewForSurface, type SeenKey } from "@/lib/badgeCounts";
 import { allowsInApp, loadPrefs, prefKeyForEvent } from "@/lib/notificationPrefs";
 import { ActivityKind } from "@/lib/prismaEnums";
@@ -9,6 +9,9 @@ import type { WhoLike } from "@/lib/team/who";
 import { isEmailEnabled, sendEmail } from "@/lib/sdk/resend";
 import { renderEmail } from "@/lib/email/renderEmail";
 import { buildTestEmail } from "@/lib/email/build/platform";
+
+/** lib/toolPlans/billing TRY_REMINDER_KIND — written out here: that module brings Stripe into this action file. */
+const TRY_REMINDER_KIND = "PLAN_TOOL_TRY";
 
 /**
  * Stamp a nav surface as seen for the current user — clears its badge until
@@ -28,7 +31,10 @@ export async function markNavSeen(key: SeenKey): Promise<{ hadNew: boolean }> {
     where: { userId_organizationId_key: { userId: user.id, organizationId, key } },
     select: { seenAt: true },
   });
-  const hadNew = (await countNewForSurface(key, organizationId, prev?.seenAt, user.id)) > 0;
+  const hadNew =
+    (await countNewForSurface(key, organizationId, prev?.seenAt, user.id)) > 0 ||
+    // The calendar's badge carries the online bookings too (badgeCounts → getBadgeCounts).
+    (key === "calendar" && (await countNewForSurface("booking", organizationId, prev?.seenAt)) > 0);
   await db.navSeen.upsert({
     where: { userId_organizationId_key: { userId: user.id, organizationId, key } },
     create: { userId: user.id, organizationId, key },
@@ -71,7 +77,7 @@ function hrefFor(e: {
   // (2026-09-22), a deck design a client sent back (2026-10-11, the draft
   // it landed in) or a room design a client approved (2026-10-19, the design
   // in the studio) names its own page in meta.
-  if (e.kind && /^(STOCK_|PURCHASE_ORDER_|PLAN_|SMS_|EXPENSE_SUBMITTED|DECK_DESIGN_RETURNED|DESIGN_CLIENT_)/.test(e.kind) && e.meta) {
+  if (e.kind && /^(STOCK_|PURCHASE_ORDER_|PLAN_|SMS_|EXPENSE_SUBMITTED|DECK_DESIGN_RETURNED|DESIGN_CLIENT_|FINANCING_|SUB_)/.test(e.kind) && e.meta) {
     try {
       const href = (JSON.parse(e.meta) as { href?: string }).href;
       if (href) return href;
@@ -174,7 +180,7 @@ export async function notificationFeed(): Promise<NotificationItem[]> {
  * ActivityEvent — there is no dedicated Notification model.
  */
 export async function recentNotifications(): Promise<NotificationItem[]> {
-  const { organizationId, user } = await requireManager();
+  const { organizationId, user, role } = await requireManager();
   const [events, prefs, actors] = await Promise.all([
     db.activityEvent.findMany({
       // The trail's own kinds (an expense, a photo, a stock count…) stay on
@@ -199,10 +205,16 @@ export async function recentNotifications(): Promise<NotificationItem[]> {
   ]);
 
   // The caller's own matrix decides what the bell shows. A TEST row is only
-  // ever for the person who pressed the button.
+  // ever for the person who pressed the button; a free try ending tomorrow
+  // (lib/toolPlans/billing sendTryReminders) only for the owner, who alone
+  // can remove it on Subscription.
   return events
     .filter((e) =>
-      e.kind === ActivityKind.TEST ? e.actorId === user.id : allowsInApp(prefs, prefKeyForEvent(e)),
+      e.kind === ActivityKind.TEST
+        ? e.actorId === user.id
+        : e.kind === TRY_REMINDER_KIND
+          ? isOwnerRole(role)
+          : allowsInApp(prefs, prefKeyForEvent(e)),
     )
     .slice(0, 12)
     .map((e) => ({
@@ -243,7 +255,7 @@ export async function sendTestNotification(): Promise<TestNotificationResult> {
   if (!anyEmailOn) return { inApp: true, email: "off" };
   if (!isEmailEnabled()) return { inApp: true, email: "disabled" };
   if (!user.email) return { inApp: true, email: "no-address" };
-  const { subject, html } = renderEmail(buildTestEmail({ org: { name: org?.name ?? "JobFlex", logoUrl: org?.logoUrl ?? null } }));
-  await sendEmail({ to: user.email, subject, html }).catch(() => null);
+  const { subject, html } = renderEmail(buildTestEmail({ org: { id: organizationId, name: org?.name ?? "JobFlex", logoUrl: org?.logoUrl ?? null } }));
+  await sendEmail({ mailClass: "transactional", to: user.email, subject, html }).catch(() => null);
   return { inApp: true, email: "sent" };
 }

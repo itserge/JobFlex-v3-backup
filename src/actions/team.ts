@@ -12,6 +12,7 @@ import { appBaseUrl } from "@/lib/appUrl";
 import { Role } from "@/lib/prismaEnums";
 import { hashToken } from "@/lib/tokens";
 import { enforceRateLimit, clientIp, HOUR } from "@/lib/rateLimit";
+import { requireTeamRoles } from "@/lib/toolPlans/gates";
 
 // Emails an invite magic link. The RAW token goes in the URL; only its hash is
 // stored (see createInvite / resendInvite), so a DB leak yields no usable links.
@@ -34,13 +35,13 @@ async function sendInviteEmail(
     const orgName = org?.name ?? "JobFlex";
     const { subject, html } = renderEmail(
       buildTeamInvite({
-        org: { name: orgName, logoUrl: org?.logoUrl, phone: org?.phone },
+        org: { id: organizationId, name: orgName, logoUrl: org?.logoUrl, phone: org?.phone },
         inviterName: inviterLabel,
         roleLabel: role.toLowerCase(),
         href: `${appUrl}/auth/invite/${rawToken}`,
       }),
     );
-    await sendEmail({ to: email, subject, html });
+    await sendEmail({ mailClass: "transactional", to: email, subject, html, kind: "invite" });
   } catch (err) {
     console.warn("[invite] email failed:", err);
   }
@@ -64,6 +65,8 @@ const inviteInput = z.object({
 
 export async function createInvite(raw: unknown) {
   const { organizationId, user, role: actorRole } = await requireManager();
+  // Team roles are a size's on the new plans (Professional and up — lib/toolPlans/gates); open on every Classic plan.
+  await requireTeamRoles(organizationId);
   const data = inviteInput.parse(raw);
   // Only an owner can mint another owner.
   if (data.role === "OWNER" && !isOwnerRole(actorRole)) {
@@ -170,6 +173,10 @@ export async function acceptInvite(token: string) {
     });
     requiresLogin = true;
   }
+  // The invite's link came in a letter to this address: opening it proves the inbox (lib/emailConfirm, 2026-12-02).
+  if (!user.emailVerified && user.email.toLowerCase() === invite.email.toLowerCase()) {
+    user = await db.user.update({ where: { id: user.id }, data: { emailVerified: new Date() } });
+  }
 
   // Create membership
   await db.membership.upsert({
@@ -222,6 +229,8 @@ export async function updateMembershipRole(membershipId: string, role: string) {
   const m = await db.membership.findUnique({ where: { id: membershipId }, include: { user: { select: { name: true, email: true } } } });
   if (!m || m.organizationId !== organizationId) throw new Error("Not found");
   if (!(TEAM_ROLES as readonly string[]).includes(role)) throw new Error("Invalid role");
+  // A role change is a size's on the new plans (Professional and up — lib/toolPlans/gates); open on every Classic plan.
+  if (m.role !== role) await requireTeamRoles(organizationId);
   // Owner seats are owner-managed: a manager can neither demote an owner nor
   // promote anyone into the owner role.
   if ((m.role === Role.OWNER || role === "OWNER") && !isOwnerRole(actorRole)) {

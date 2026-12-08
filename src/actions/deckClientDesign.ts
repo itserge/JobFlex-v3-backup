@@ -51,7 +51,7 @@ import {
   linkTitle,
 } from "@/lib/deck/clientDesign";
 import { markClientLinkSeen, unseenClientReturns, withProposals } from "@/lib/deck/clientLinksServer";
-import { keepHousePhoto, readHouseImage, type DeckPhotoResult, type HousePhotoRead } from "@/lib/deck/housePhotoServer";
+import { keepHousePhoto, readHouseCornerImage, readHouseImage, type DeckPhotoResult, type HouseCornerRead, type HousePhotoRead } from "@/lib/deck/housePhotoServer";
 import { readHouseDepthImage, type HouseDepthResult } from "@/lib/deck/houseDepth";
 import { isPrivateFileUnder } from "@/lib/media/privateStore";
 import { mediaHref } from "@/lib/media/signedLink";
@@ -372,10 +372,36 @@ export async function sendDeckClientDesign(
     summary: `${name} ${again ? "sent their deck design again" : "sent back their deck design"} — ${structureWords(settled)}${changes.filter((c) => !c.startsWith("size ")).length ? ` (${changes.filter((c) => !c.startsWith("size ")).join(", ")})` : ""}`,
     meta: { href, token, draftId },
   });
-  await emailTheMaker(link, { name, phone, note, unsure, settledWords: structureWords(settled), changes, href, again }).catch((err) => {
-    console.warn("[deck-client] email not sent:", err instanceof Error ? err.message : err);
-  });
+  // A website visitor's send (link.web) is told by the lead alert instead (actions/webEstimator webDeckSend).
+  if (!link.web) {
+    await emailTheMaker(link, { name, phone, note, unsure, settledWords: structureWords(settled), changes, href, again }).catch((err) => {
+      console.warn("[deck-client] email not sent:", err instanceof Error ? err.message : err);
+    });
+  }
   return { ok: true, at };
+}
+
+/** THE WEBSITE'S LINK JOINS THE SHOP'S LIST once it is sent with a lead (actions/webEstimator): the folder of client
+ *  designs shows it like any other, named by the visitor. */
+export async function fileWebClientLink(token: string, patch: { leadId: string; clientEmail: string | null; clientId?: string | null }): Promise<void> {
+  const link = await readLink(token);
+  if (!link || !link.web) return;
+  await writeLink({ ...link, clientEmail: patch.clientEmail ?? link.clientEmail, clientId: patch.clientId ?? link.clientId, web: { ...link.web, leadId: patch.leadId } });
+  const index = [token, ...(await readIndex(link.orgId)).filter((t) => t !== token)];
+  const dropped = index.slice(CLIENT_LINK_MAX);
+  await writeIndex(link.orgId, index.slice(0, CLIENT_LINK_MAX));
+  if (dropped.length) await db.syncState.deleteMany({ where: { key: { in: dropped.map(clientLinkKey) } } }).catch(() => {});
+}
+
+/** The website's new link (actions/webEstimator webDeckStart): written, not yet in the shop's list. */
+export async function writeWebClientLink(link: ClientDesignLink): Promise<void> {
+  await writeLink(link);
+}
+
+/** The website's read of its own link: the token is the key, the link must be the website's. */
+export async function readWebClientLink(token: string): Promise<ClientDesignLink | null> {
+  const link = await readLink(token);
+  return link && link.web && live(link) ? link : null;
 }
 
 /* ── the photo of the house (2026-10-23) ───────────────────────────── */
@@ -413,6 +439,15 @@ export async function readClientHouseDepth(token: string, form: FormData): Promi
   return readHouseDepthImage(form, { organizationId: link.orgId });
 }
 
+/** The same corner look the studio makes (lib/deck/houseCorner) — at most a few a photo, on its own brake. */
+export async function readClientHouseCorner(token: string, form: FormData): Promise<HouseCornerRead> {
+  const link = await readLink(token);
+  if (!live(link)) return { ok: false, error: CLOSED, configured: true };
+  const braked = (await brake(`deckclient-corner:${token}`, 16, "photo reads")) ?? (await brake(`deckclient-corner-ip:${await clientIp()}`, 40, "photo reads"));
+  if (braked) return { ok: false, error: braked, configured: true };
+  return readHouseCornerImage(form, { organizationId: link.orgId });
+}
+
 /** A fresh read link for the client's own photo (never the contractor's — that is the shop's private file). */
 export async function clientHousePhotoHref(token: string, url: string): Promise<string | null> {
   const link = await readLink(token);
@@ -434,7 +469,7 @@ async function emailTheMaker(
   const to = maker?.email ?? owner?.user.email ?? org.billingEmail;
   if (!to) return;
   const doc = returnedEmailDoc({
-    org: { name: org.name, logoUrl: org.logoUrl ?? null, phone: org.phone ?? null },
+    org: { id: link.orgId, name: org.name, logoUrl: org.logoUrl ?? null, phone: org.phone ?? null },
     name: i.name,
     phone: i.phone,
     note: i.note,
@@ -445,5 +480,5 @@ async function emailTheMaker(
     again: i.again,
   });
   const { subject, html, text } = renderEmail(doc);
-  await sendEmail({ to, subject, html, text });
+  await sendEmail({ mailClass: "transactional", to, subject, html, text });
 }

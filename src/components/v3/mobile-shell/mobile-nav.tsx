@@ -29,7 +29,7 @@
 // it is mounted inside. Custom properties inherit, so a page declaring them on
 // its `.app` is enough. See mobile-nav.module.css for the full list.
 
-import Image from "next/image";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 import Link from "next/link";
 import type { Route } from "next";
 import { usePathname } from "next/navigation";
@@ -54,8 +54,12 @@ import {
   type NavLimit,
 } from "@/components/v3/blueprint-shell/nav-role";
 import { NotificationBell } from "@/components/v3/blueprint-shell/notification-bell";
+import { CompPlanButton } from "@/components/v3/comp-welcome/comp-welcome";
 import { SignOutButton } from "@/components/v3/blueprint-shell/sign-out";
 import { EstimatorPicker } from "@/components/v3/estimators-blueprint/estimator-picker";
+import { RepairSheet } from "@/components/v3/repairs/repair-sheet";
+import { PaymentsSheet } from "@/components/v3/payments-panel/payments-sheet";
+import { ProposalMoreSheet } from "@/components/v3/proposal-more/proposal-more-sheet";
 import { FilingChip } from "@/components/v3/filing-chip/filing-chip";
 import { SupportWidget } from "@/components/v3/support-widget/support-widget";
 import { ACTIVE_ENGINE_HREFS } from "@/components/v3/estimators-blueprint/estimators-data";
@@ -63,6 +67,10 @@ import styles from "./mobile-nav.module.css";
 import "@/components/v3/estimators-blueprint/estimators-global.css";
 import { MobileSprite } from "./sprite";
 import { TourChip } from "@/components/v3/onboarding-tour/tour-chip";
+import { SmartHelpRow } from "@/components/v3/smarthelp/smarthelp-row";
+import { AssistantRow } from "@/components/v3/assistant/assistant-row";
+import { OperatorFab } from "@/components/v3/assistant/operator-fab";
+import { UpgradePlanCard } from "@/components/v3/blueprint-shell/upgrade-plan-card";
 
 const prefersReducedMotion = () =>
   typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -80,6 +88,19 @@ function Icon({ id }: { id: string }) {
 function roleTitle(role: string | null): string {
   if (!role) return "";
   return role.charAt(0) + role.slice(1).toLowerCase();
+}
+
+/** The account plate's one role line (owner, 2026-12-03): the role, then "· Platform admin" for a platform admin in
+ *  their own organization — never "Unlimited", never "Admin" alone (ADMIN is a real seat). The CSS drops the second
+ *  part whole when the line cannot hold it. Same line in app/(mobile)/mobile-v2/mobile-dashboard.tsx. */
+function FootRole({ role, platformAdmin }: { role: string; platformAdmin: boolean }) {
+  if (!role && !platformAdmin) return null;
+  return (
+    <span className={styles.sbFootRole}>
+      {role ? <span>{role}</span> : null}
+      {platformAdmin ? <span>{role ? "· " : ""}Platform admin</span> : null}
+    </span>
+  );
 }
 
 /** The pill's spoken copy: what the number counts and when it resets — the
@@ -132,6 +153,8 @@ export function MobileNav() {
   const [open, setOpen] = useState(false);
   const navScrollRef = useRef<HTMLElement>(null);
   const indicatorRef = useRef<HTMLDivElement>(null);
+  // Where focus goes back when SmartHelp, opened from the drawer, closes: the drawer's row is gone by then.
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
 
   /* Derived from the URL, never held in state. A label string only moved the
      highlight, which is why the drawer could once change the plate without
@@ -324,16 +347,24 @@ export function MobileNav() {
           one page. Its stylesheet carries its own tokens and keyframes, so it
           does not need the blueprint shell to be present. */}
       <EstimatorPicker />
+      <RepairSheet />
+      <PaymentsSheet />
+      <ProposalMoreSheet />
       {/* Where the estimate on screen will be filed, when the picker was opened from a project or a client (2026-09-18). */}
       <FilingChip />
 
       {/* The support composer, mounted for the same reason and in the same slot
           as the picker: it is on every handheld surface, so it belongs beside
-          the nav rather than in any one page. Its LAUNCHER is the topbar
-          button below — nothing floats at this width.
+          the nav rather than in any one page. Its LAUNCHER is the plate it
+          brings to the bottom-right corner. `dial`: for those who have the AI
+          Operator that plate is the Operator's (owner, 2026-12-03), and on a
+          phone this host's dial button below is it — one Operator control in
+          the corner, not two.
           `accountName` is empty on the standalone /mobile-*-v2 review URLs,
           which have no session and no NavRoleProvider. */}
-      <SupportWidget signedIn={signedIn} />
+      <SupportWidget signedIn={signedIn} dial />
+      {/* The AI Operator's dial button (components/v3/assistant/operator-fab, 2026-11-05): on every phone page. */}
+      <OperatorFab />
 
       <header className={styles.tbar} onClick={press} data-mnav="">
         <button
@@ -341,30 +372,14 @@ export function MobileNav() {
           type="button"
           aria-label="Open navigation"
           data-tour="nav-menu"
+          ref={menuBtnRef}
           aria-expanded={open}
           onClick={() => setOpen(true)}
         >
           <Icon id="i-menu" />
         </button>
-        {/* The real product mark, not a drawn glyph. Only ~42.5% of the asset is
-            ink; the rest is transparent margin, so an oversized <img> is cropped
-            by its box to keep that margin out of the layout.
-            brightness(0) invert(1) makes the black asset paper-white for the ink
-            plate without a second colourway. */}
-        <span className={styles.tbarMarkBox}>
-          <Image
-            className={styles.tbarMarkImg}
-            src="/jobflex-mark.png"
-            alt=""
-            width={108}
-            height={108}
-            priority
-          />
-        </span>
-        <span className={styles.tbarTxt}>
-          <span className={styles.tbarName}>JOBFLEX</span>
-          <span className={styles.tbarSub}>Contractor OS</span>
-        </span>
+        {/* The JobFlex lockup (components/brand/BrandLockup): the mark sized from the two lines beside it. */}
+        <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" className={styles.tbarLockup} markClassName={styles.tbarMarkBox} textClassName={styles.tbarTxt} nameClassName={styles.tbarName} subClassName={styles.tbarSub} />
         <div className={styles.tbarRight}>
           {/* New Estimate — the handheld twin of the desktop topbar's button,
               and the only way onto the estimator picker from a phone. An icon
@@ -409,6 +424,9 @@ export function MobileNav() {
               desktop topbar mounts, wearing this shell's chrome classes; the
               dot now appears only when something is genuinely newer than the
               last time this person opened it. */}
+          {/* What's included in my plan — the Complimentary plan's film (components/v3/comp-welcome), on that plan
+              only: a third control, so under 390px the wordmark gives way (mobile-nav.module.css). */}
+          <CompPlanButton variant="phone" className={styles.tbarBtn} iconClassName={styles.ic} />
           <NotificationBell buttonClassName={styles.tbarBtn} iconClassName={styles.ic} />
         </div>
       </header>
@@ -427,13 +445,7 @@ export function MobileNav() {
         onClick={press}
       >
         <div className={styles.sbHead}>
-          <span className={styles.sbMarkBox}>
-            <Image className={styles.sbMarkImg} src="/jobflex-mark.png" alt="" width={108} height={108} />
-          </span>
-          <div className={styles.sbHeadTxt}>
-            <div className={styles.sbHeadName}>JOBFLEX</div>
-            <div className={styles.sbHeadSub}>Contractor OS</div>
-          </div>
+          <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" markClassName={styles.sbMarkBox} textClassName={styles.sbHeadTxt} nameClassName={styles.sbHeadName} subClassName={styles.sbHeadSub} />
           <button
             className={styles.sbClose}
             type="button"
@@ -444,9 +456,13 @@ export function MobileNav() {
           </button>
         </div>
 
-        {/* The first-estimate tour, paused or under way (components/v3/onboarding-tour) — at the head of
-            the drawer, where the trial ribbon's dock never covers it. */}
-        <TourChip onPick={() => setOpen(false)} />
+        {/* SmartHelp (components/v3/smarthelp): the drawer closes, then the sheet comes up. */}
+        <SmartHelpRow variant="drawer" onBeforeOpen={() => setOpen(false)} opener={() => menuBtnRef.current} />
+        {/* The first-estimate tour, paused or under way (components/v3/onboarding-tour) — right under
+            SmartHelp, as in the desk sidebar (owner, 2026-11-05); the trial ribbon's dock never covers it. */}
+        <TourChip variant="drawer" onPick={() => setOpen(false)} />
+        {/* The Assistant (components/v3/assistant, 2026-11-04): its own page on a phone. */}
+        <AssistantRow variant="drawer" onBeforeOpen={() => setOpen(false)} />
         <nav className={styles.sbScroll} ref={navScrollRef}>
           <div className={styles.sbIndicator} ref={indicatorRef} />
           {sections.map((sec) => (
@@ -483,6 +499,8 @@ export function MobileNav() {
               )}
             </div>
           ))}
+          {/* The new plans' "Upgrade your plan" (owner, 2026-11-10) — the desk sidebar's card, owner only. */}
+          <UpgradePlanCard variant="drawer" onPick={() => setOpen(false)} />
         </nav>
 
 
@@ -504,8 +522,7 @@ export function MobileNav() {
               <span className={styles.sbFootAv}>{monogram(accountName || "Account")}</span>
               <span className={styles.sbFootTxt}>
                 <span className={styles.sbFootName}>{accountName || "Account"}</span>
-                <span className={styles.sbFootRole}>{roleTitle(role)}</span>
-                {limitsExempt ? <span className={`${styles.sbFootRole} ${styles.sbFootUnlim}`}>Unlimited · platform admin</span> : null}
+                <FootRole role={roleTitle(role)} platformAdmin={limitsExempt} />
               </span>
             </Link>
           ) : (
@@ -513,8 +530,7 @@ export function MobileNav() {
               <span className={styles.sbFootAv}>{monogram(accountName || "Account")}</span>
               <span className={styles.sbFootTxt}>
                 <span className={styles.sbFootName}>{accountName || "Account"}</span>
-                <span className={styles.sbFootRole}>{roleTitle(role)}</span>
-                {limitsExempt ? <span className={`${styles.sbFootRole} ${styles.sbFootUnlim}`}>Unlimited · platform admin</span> : null}
+                <FootRole role={roleTitle(role)} platformAdmin={limitsExempt} />
               </span>
             </div>
           )}

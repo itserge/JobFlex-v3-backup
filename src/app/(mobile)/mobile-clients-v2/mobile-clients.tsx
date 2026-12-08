@@ -54,7 +54,10 @@ import { useSheetDrag } from "@/components/v3/mobile-shell/use-sheet-drag";
 import { lockScroll } from "@/lib/scrollLock";
 import { createClient, updateClient } from "@/actions/clients";
 import { clientChannels, messageClient, type ClientChannel } from "@/actions/clientMessage";
+import { isPlanLimitFailure } from "@/lib/planLimits";
+import { reportPlanLimitResult } from "@/stores/usePlanLimitStore";
 import { loadClientBook } from "./client-book";
+import { canImportClients } from "@/actions/dataImport";
 import { AddToProjectSheet } from "@/components/v3/project-links/add-to-project-sheet";
 import { openAddToProject } from "@/components/v3/project-links/open-add-to-project";
 import { ensureCompanyName } from "@/components/company-name/company-name-gate";
@@ -94,7 +97,7 @@ function fullAddress(c: Client): string {
    always hands off to the phone's own messenger. */
 
 /** Where the two gates send the reader. Both are real routes. */
-const PHONE_ROUTE = "/dashboard/phone" as Route;
+const TEXTING_ROUTE = "/dashboard/texting" as Route;
 const GMAIL_ROUTE = "/dashboard/settings/gmail" as Route;
 
 /** Gmail's and Outlook's documented compose deep links. Everything is
@@ -236,6 +239,21 @@ export function MobileClients() {
   }, [newOpen, saving]);
 
   const filterRef = useRef<HTMLDivElement>(null);
+
+  // The Import button (bring a book over from another program) is the owner's, an admin's or a manager's; the
+  // component is mounted without props on the live URL, so it asks.
+  const [canImport, setCanImport] = useState(false);
+  useEffect(() => {
+    let live = true;
+    canImportClients()
+      .then((ok) => {
+        if (live) setCanImport(ok);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
 
   /* ---- message sheet ---------------------------------------------------
      The desktop record's Message dialog, re-cut as a bottom sheet. Same two
@@ -607,6 +625,11 @@ export function MobileClients() {
     setMsgErr(null);
     try {
       const res = await messageClient({ clientId: msgId, channel, subject, body: msgBody });
+      // The month's texts are used: the plan dialog says so (lib/sms/send).
+      if (isPlanLimitFailure(res)) {
+        reportPlanLimitResult(res);
+        return;
+      }
       // `delivered: false` means the transport is switched off in this
       // environment and the message went to a server log. Saying "Sent" there
       // would be a lie the contractor only discovers from the client.
@@ -824,6 +847,12 @@ export function MobileClients() {
           <div className={styles.pageHead}>
             <h1 className={styles.pageTitle}>Clients</h1>
             <div className={styles.pageActions}>
+              {canImport ? (
+                // Moving from Housecall Pro, Jobber, ServiceTitan or a spreadsheet (2026-11-16).
+                <Link className={`${styles.btn} ${styles.btnGhost}`} href={"/dashboard/clients/import" as Route} data-clients-import>
+                  Import
+                </Link>
+              ) : null}
               <button className={`${styles.btn} ${styles.btnPrimary}`} type="button" onClick={openNew}>
                 <Icon id="i-plus" />New client
               </button>
@@ -1291,8 +1320,8 @@ export function MobileClients() {
 
               {channel === "sms" && reach?.phone && !reach.smsConfigured ? (
                 <span className={styles.msgNote}>
-                  Texting needs a Twilio number set up —{" "}
-                  <Link className={styles.msgLink} href={PHONE_ROUTE}>set one up on the Phone page</Link>
+                  Texting is not switched on yet —{" "}
+                  <Link className={styles.msgLink} href={TEXTING_ROUTE}>see the Texting page</Link>
                   . Meanwhile, Open in Messages hands this to your phone.
                 </span>
               ) : null}

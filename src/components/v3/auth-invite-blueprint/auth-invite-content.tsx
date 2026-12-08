@@ -19,8 +19,6 @@
  *
  * ── BEHAVIOUR ───────────────────────────────────────────────────────────
  * The donor's IIFE is React state now; the rendered result is the same DOM.
- *   • password show/hide — swaps input type and the <use> href between
- *     #i-eye and #i-eye-off, exactly the donor's branch.
  *   • the three `.state` panels stay mounted and toggle `is-hidden`, the
  *     donor's own mechanism, rather than unmounting.
  *   • client validation strings, order and the `.err.is-hidden` toggle are
@@ -35,12 +33,13 @@
  * unchanged. Two mismatches are DELIBERATELY left as-is because the data
  * layer is out of scope; both are called out in the port report:
  *
- *   1. The mockup collects "Your name" and "Create a password".
+ *   1. The mockup collects "Your name" (and had "Create a password").
  *      `acceptInvite(token)` accepts neither — it derives the name from the
- *      invited email and never sets a password. The fields are ported (they
- *      are the design of record) and validated exactly as the donor
- *      validates them, but their values are not yet persisted. Honouring
- *      them needs a server-action signature change, which requires approval.
+ *      invited email and never sets a password. The password field was
+ *      REMOVED (owner, 2026-11-15): it was never saved, and a field that
+ *      asks for a password nobody keeps is a lie. The name is still drawn
+ *      and checked as the donor does, not persisted. A teammate who wants a
+ *      password sets one from "Forgot password" or Settings → Account.
  *   2. The donor has no server-error path at all. A thrown action error is
  *      surfaced in the donor's own `.err` box, which is the only place on
  *      the page built to hold a message.
@@ -55,7 +54,7 @@ import Link from "next/link";
 import { acceptInvite, declineInvite } from "@/actions/team";
 import { AuthInviteSprite } from "./auth-invite-sprite";
 import "./auth-invite.css";
-import { ProductMark } from "@/components/brand/ProductMark";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 
 interface AuthInviteContentProps {
   token: string;
@@ -81,13 +80,11 @@ export function AuthInviteContent({
     expired ? "expired" : "accept",
   );
   const [declined, setDeclined] = useState(false);
-  const [pwShown, setPwShown] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [joinedHref, setJoinedHref] = useState("/dashboard");
 
   const nameRef = useRef<HTMLInputElement>(null);
-  const pwRef = useRef<HTMLInputElement>(null);
 
   // The donor writes "as an installer" — the article is only right for a
   // vowel-initial role, so it is derived rather than hardcoded. Sentence
@@ -99,13 +96,8 @@ export function AuthInviteContent({
     e.preventDefault();
     if (busy) return;
     const name = nameRef.current?.value.trim() ?? "";
-    const pw = pwRef.current?.value ?? "";
     if (!name) {
       setErr("Enter your name.");
-      return;
-    }
-    if (pw.length < 8) {
-      setErr("Password must be at least 8 characters.");
       return;
     }
     setErr(null);
@@ -143,7 +135,7 @@ export function AuthInviteContent({
 
       <main className="auth">
         <section className="auth-form">
-          <Link className="brand" href="/"><ProductMark /><span className="brand-name">JobFlex</span></Link>
+          <Link className="brand" href="/"><BrandLockup name="JobFlex" nameClassName="brand-name" /></Link>
 
           <div className={stage === "accept" ? "state" : "state is-hidden"} id="acceptState">
             {/* &apos; is the lint-required spelling of the donor's straight
@@ -161,15 +153,6 @@ export function AuthInviteContent({
             <form id="inviteForm" noValidate onSubmit={onSubmit}>
               <label className="fld" style={{ marginTop: 22 }}><span className="fld-lbl">Your name</span>
                 <input className="fld-in" id="name" placeholder="First and last" autoComplete="name" ref={nameRef} /></label>
-              <label className="fld"><span className="fld-lbl">Create a password</span>
-                <span className="pw-wrap">
-                  <input className="fld-in" type={pwShown ? "text" : "password"} id="pw" placeholder="••••••••" autoComplete="new-password" ref={pwRef} />
-                  {/* aria-label is static, exactly as the donor left it — its
-                      script swapped only the icon. Ported verbatim and
-                      flagged in the port report. */}
-                  <button className="pw-toggle" type="button" aria-label="Show password" onClick={() => setPwShown((v) => !v)}><svg className="ic"><use href={pwShown ? "#i-eye-off" : "#i-eye"} /></svg></button>
-                </span>
-                <span className="fld-note">At least 8 characters.</span></label>
 
               <div className="btn-pair" style={{ marginTop: 6 }}>
                 <button className="btn btn--ghost" type="button" id="declineBtn" onClick={onDecline}>Decline</button>

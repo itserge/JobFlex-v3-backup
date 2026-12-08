@@ -18,6 +18,7 @@ import s from "./admin-shared.module.css";
 import { LineChart } from "./admin-charts";
 import { useAdminMotion } from "./admin-motion";
 import { Ic, StatusChip, ago, shortDay } from "./admin-ui";
+import { PlanStack } from "./plan-stack";
 import { IntegrationsHealthCard } from "./integrations-health-card";
 import type { HealthReport } from "@/lib/integrationsHealth";
 import {
@@ -118,6 +119,9 @@ export function AdminOverviewContent({ data, health }: { data: AdminOverviewData
               db.organization.count, so the label names organizations. */}
           <div className="kpi-lbl">New orgs · This month</div>
           <div className="kpi-val">{data.orgsThisMonth}</div>
+          {/* The complimentary plan is kept apart (owner, 2026-11-19): its companies are in none of these counts
+              until they start a paid plan — named here so nobody wonders where they went. */}
+          {data.complimentary > 0 && <div className={s.kpiSrc} data-comp-apart="" title="Companies on the Complimentary plan that have bought nothing: in none of these counts until they start a paid plan">+ {data.complimentary} Complimentary, kept apart</div>}
         </div>
         <div className={`kpi ${s.kpiCell}`}>
           <div className="kpi-lbl">Support · Unread</div>
@@ -315,8 +319,8 @@ export function AdminOverviewContent({ data, health }: { data: AdminOverviewData
             <thead>
               <tr>
                 <th>Subscriber</th>
-                <th style={{ width: "18%" }}>Plan</th>
-                <th style={{ width: "18%" }}>Status</th>
+                <th style={{ width: "26%" }}>Plan</th>
+                <th style={{ width: "16%" }}>Status</th>
                 {/* Stripe carries no "updated" timestamp, so the cell names the
                     event it is showing rather than calling a start a change. */}
                 <th className={s.num} style={{ width: "22%" }}>
@@ -334,7 +338,7 @@ export function AdminOverviewContent({ data, health }: { data: AdminOverviewData
                     {!r.linked && <div className={s.sub}>{unlinkedShort(r.matchedBy)}</div>}
                   </td>
                   <td data-l="Plan">
-                    <span className={`chip ${s.chipInk}`} title={r.plan}>{r.planName}</span>
+                    <PlanStack parts={r.planParts} />
                   </td>
                   <td data-l="Status">
                     <StatusChip status={r.status.toUpperCase()} />

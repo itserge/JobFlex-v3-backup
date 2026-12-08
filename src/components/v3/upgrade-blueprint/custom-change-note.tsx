@@ -10,6 +10,7 @@
 import { useEffect, useState } from "react";
 import { previewCustomPagesChange } from "@/actions/billing";
 import { CUSTOM_PAGES, customPriceCents } from "@/lib/customPlan";
+import { Price } from "@/components/price/price";
 
 function names(ids: readonly string[]): string {
   return ids.map((id) => CUSTOM_PAGES.find((p) => p.id === id)?.label ?? id).join(", ");
@@ -58,7 +59,10 @@ export function CustomChangeNote({
             <>Nothing is charged during your trial.</>
           ) : preview && preview.dueNowCents !== null ? (
             <>
-              <b>{money(preview.dueNowCents)}</b> is charged today to the card on file for the rest of this
+              <b>
+                <Price cents={preview.dueNowCents} format={money} />
+              </b>{" "}
+              is charged today to the card on file for the rest of this
               billing period.
             </>
           ) : (
@@ -72,7 +76,11 @@ export function CustomChangeNote({
           refunded for the rest of this cycle.{" "}
         </>
       ) : null}
-      Your plan is <b>{money(monthly)}/mo</b> from the next bill.
+      Your plan is{" "}
+      <b>
+        <Price cents={monthly} format={money} />/mo
+      </b>{" "}
+      from the next bill.
     </>
   );
 }

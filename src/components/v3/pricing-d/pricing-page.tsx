@@ -23,11 +23,15 @@ import { CtaFooter } from "@/components/v3/landing-e/cta-footer";
 import { Reveal } from "@/components/v3/landing-e/reveal";
 import { REGISTER } from "@/components/v3/landing-e/routes";
 import { PricingPlans } from "@/components/v3/landing-e/pricing-plans";
-import type { SpotlightTool } from "@/lib/planSpotlight";
+import { showsTool, type SpotlightTool } from "@/lib/planSpotlight";
 import { PricingVisit } from "./pricing-visit";
 import { CustomPlanBlock } from "./custom-plan-block";
 import { DeckAddonPlate } from "./deck-addon-plate";
 import type { PlanDTO } from "@/lib/planCatalog";
+import { VisitorToolsBuilder } from "@/components/v3/tools-plan/tools-builder";
+import { RoofReportPlate } from "@/components/v3/roof-report-shop/report-only";
+import { fromCents, type ReportPack } from "@/lib/roofReportShop/shared";
+import type { Catalog, ToolId } from "@/lib/toolPlans/shared";
 import "@/components/v3/landing-e/landing-e.css";
 import "./pricing.css";
 
@@ -35,11 +39,26 @@ export function PricingPage({
   plans,
   customOffered = false,
   spotlight = null,
+  narrow = false,
+  spotlightUrl = null,
+  tools,
+  reportPacks = null,
 }: {
+  /** The instant roof report's packs on sale, at the prices in force (lib/roofReportShop/prices). */
+  reportPacks?: readonly ReportPack[] | null;
+  /** THE NEW PLANS (Plans switch on, lib/toolPlans/cards): the plan builder (owner, 2026-11-12) in place of the cards
+   *  — the sizes and tools at the prices in force, the ad's tool (ticked), and the sign-up link its start button
+   *  builds on. Deck Studio is a tool there, not the Classic add-on, and the Classic custom plan is not sold beside
+   *  them. Absent: today's page. */
+  tools?: { main: ToolId | null; registerHref: string; catalog: Catalog };
   /** CUSTOM_PLAN_ENABLED (lib/customPlanFlag): false hides "Build your plan". */
   customOffered?: boolean;
   /** The tool the visitor came for (lib/planSpotlight), marked on every card. */
   spotlight?: SpotlightTool | null;
+  /** Hide the other trade estimators — only during the ad visit (lib/planSpotlight spotlightNarrows). */
+  narrow?: boolean;
+  /** The spotlight this page's URL carried, remembered for the browser session. */
+  spotlightUrl?: SpotlightTool | null;
   plans: PlanDTO[];
 }) {
   // A $0 tier is what happens when somebody skips, not something to sell here.
@@ -59,8 +78,9 @@ export function PricingPage({
                 Pay for the shop you run.
               </h1>
               <p className="mt-6 max-w-[52ch] text-[16px] leading-[1.65] text-slate-500 sm:text-[17px]">
-                Every plan carries unlimited clients and the client portal. Move up, move down, or
-                build your own from the pages you actually open. No setup fee, cancel whenever.
+                {tools
+                  ? "Pick a plan, tick the tools you want to try, and start free. Every plan carries unlimited clients and the client portal. Remove what you don't use before the trial ends. No setup fee, cancel whenever."
+                  : "Every plan carries unlimited clients and the client portal. Move up, move down, or build your own from the pages you actually open. No setup fee, cancel whenever."}
               </p>
             </Reveal>
           </div>
@@ -73,12 +93,26 @@ export function PricingPage({
               {sellable.length > 0 ? (
                 <>
                   <Reveal className="pr-plans">
-                    <PricingPlans plans={sellable} registerHref={REGISTER} spotlight={spotlight} />
+                    {tools ? (
+                      <VisitorToolsBuilder catalog={tools.catalog} adTool={tools.main} registerHref={tools.registerHref} narrow={narrow} reportFromCents={reportPacks?.length ? fromCents(reportPacks) : null} />
+                    ) : (
+                      <PricingPlans plans={sellable} registerHref={REGISTER} spotlight={spotlight} narrow={narrow} fromUrl={spotlightUrl} />
+                    )}
                   </Reveal>
-                  {/* The Deck Studio add-on (owner, 2026-10-26): on any plan, in the trial. */}
-                  <div className="mt-10 sm:mt-12">
-                    <DeckAddonPlate registerHref={REGISTER} cta="pricing-deck" delay={120} />
-                  </div>
+                  {/* The Deck Studio add-on (owner, 2026-10-26): on any plan, in the trial. A trade estimator: hidden
+                      while a roofer/fencer/HVAC ad visit narrows the cards (lib/planSpotlight, owner 2026-11-07). */}
+                  {!tools && showsTool("deck", narrow ? spotlight : null) ? (
+                    <div className="mt-10 sm:mt-12">
+                      <DeckAddonPlate registerHref={REGISTER} cta="pricing-deck" delay={120} />
+                    </div>
+                  ) : null}
+                  {/* The roof report on its own (owner, 2026-11-19: "show it that they can buy only report"): under
+                      the plans, old and new; hidden while another trade's ad visit narrows the page. */}
+                  {reportPacks?.length && showsTool("roof", narrow ? spotlight : null) ? (
+                    <Reveal delay={140} className="mt-10 sm:mt-12">
+                      <RoofReportPlate packs={reportPacks} cta="pricing-roof-report" />
+                    </Reveal>
+                  ) : null}
                 </>
               ) : (
                 <p className="py-12 text-center text-[15px] text-slate-500">
@@ -91,7 +125,7 @@ export function PricingPage({
 
         {/* Build your own — the page that prices itself. Off sale unless
             CUSTOM_PLAN_ENABLED (lib/customPlanFlag). */}
-        {customOffered ? (
+        {customOffered && !tools ? (
           <section className="px-5 sm:px-6">
             <div className="mx-auto lp-wrap py-[8vmin]">
               <CustomPlanBlock registerHref={REGISTER} cta="pricing-custom" />

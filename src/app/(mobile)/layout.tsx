@@ -35,6 +35,9 @@ const DESKTOP_TWIN: Record<string, string> = {
   "/mobile-leads-v2": "/dashboard/leads",
   "/mobile-projects-v2": "/dashboard/projects",
   "/mobile-project-detail-v2": "/dashboard/projects",
+  "/mobile-project-subs-v1": "/dashboard/projects",
+  "/mobile-subcontractors-v1": "/dashboard/subcontractors",
+  "/mobile-quotes-v1": "/dashboard/quotes",
   "/mobile-crm-v2": "/dashboard/crm",
   "/mobile-calendar-v2": "/dashboard/calendar",
   "/mobile-jobs-v2": "/dashboard/jobs",
@@ -66,6 +69,11 @@ const DESKTOP_TWIN: Record<string, string> = {
   // and the other limited roles exactly as their desktop twins are.
   "/mobile-settings-v1": "/dashboard/settings",
   "/mobile-upgrade-v1": "/dashboard/upgrade",
+  // The JobFlex Assistant (2026-11-04): the office's and the pipeline's, never
+  // the crew's — gated on the page every one of those roles holds.
+  "/mobile-assistant-v1": "/dashboard/proposals",
+  // The Operator's own screen (2026-12-03, platform admins while it is tested): the same roles as the Operator.
+  "/operator": "/dashboard/proposals",
 };
 
 function desktopTwin(pathname: string): string | null {
@@ -125,7 +133,7 @@ export default async function MobileGroupLayout({ children }: { children: ReactN
   return (
     <>
       {children}
-      {organizationId && <TrialWatchMount organizationId={organizationId} email={email} />}
+      {organizationId && <TrialWatchMount />}
     </>
   );
 }

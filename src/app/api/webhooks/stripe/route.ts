@@ -5,7 +5,6 @@ import { getStripe, isStripeEnabled } from "@/lib/sdk/stripe";
 import { runWebhookEnvelope } from "@/lib/webhookEnvelope";
 import {
   syncSubscriptionFromStripe,
-  markSubscriptionCanceled,
   markSubscriptionPastDue,
   accrueForInvoice,
   reverseForCharge,
@@ -14,19 +13,23 @@ import {
   handleConnectAccountUpdate,
   handleTransferEvent,
 } from "@/lib/stripeSync";
-import { confirmSyncingFromStripe } from "@/lib/planGrant";
 import { processReferralEffectsForInvoice } from "@/lib/referralRewards";
 import { trackActivation } from "@/lib/activation-events";
-import { finishCardCheckout, noteCardlessTrialEnded } from "@/lib/cardlessTrial";
+import { finishCardCheckout } from "@/lib/cardlessTrial";
 import { CARD_UPDATE_PURPOSE, finishCardUpdate, sendDunningEmail } from "@/lib/cardUpdate";
 import { completeFromCheckoutSession, completeFromPaymentIntent } from "@/lib/leadCenter/purchase";
 import { completeFromPackSession } from "@/lib/aiDesk/packs";
+import { completeFromReportSession } from "@/lib/roofReportShop/checkout";
+import { appBaseUrl } from "@/lib/appUrl";
 import { cancelReplacedSubscription } from "@/lib/checkoutReturn";
 import { invoiceSubscriptionId, refId } from "@/lib/stripeCompat";
-import { alertInvoiceFailed, alertInvoicePaid, alertOneTimeCharge } from "@/lib/adminAlertsPayments";
-import { mirrorDeckAddon } from "@/lib/deckAddonBilling";
+import { capiPurchaseForInvoice, capiTestMoneyAllowed } from "@/lib/ads/capi";
+import { alertDisputeClosed, alertDisputeOpened, alertInvoiceFailed, alertInvoicePaid, alertOneTimeCharge } from "@/lib/adminAlertsPayments";
+import { onSubscriptionDeleted, onSubscriptionUpdated } from "@/lib/subscriptionEvents";
 import { markFailuresRecovered, noteInvoiceFailure } from "@/lib/paymentFailures";
 import { textOwnerPaymentFailed } from "@/lib/billingProblemText";
+import { isSignupCardHoldObject } from "@/lib/signupCardHold";
+import { completeFromSubCardSession, subCardDisputed, subCardSessionExpired, subPayoutAccountUpdated } from "@/lib/subPay/server";
 
 export const runtime = "nodejs";
 
@@ -58,9 +61,18 @@ export async function POST(req: Request) {
 }
 
 async function dispatch(event: Stripe.Event, stripe: Stripe) {
+  /* THE SIGN-UP'S $1 CARD CHECK (lib/signupCardHold): its PaymentIntent and charge (created, authorized, refused,
+     cancelled) belong to no lead, invoice, commission or letter — nothing here acts on them. The charge carries the
+     PaymentIntent's metadata, so one mark covers both. */
+  if ((event.type.startsWith("payment_intent.") || event.type.startsWith("charge.")) && isSignupCardHoldObject(event.data.object as { metadata?: Stripe.Metadata | null })) {
+    return;
+  }
   switch (event.type) {
     case "checkout.session.completed": {
       const session = event.data.object as Stripe.Checkout.Session;
+      // A sub paid by card through JobFlex (lib/subPay): the payment on its invoice here, or on the subs page's return
+      // if it got there first. The money is the sub's, not JobFlex's — no charge alert.
+      if (await completeFromSubCardSession(session)) break;
       // A Lead Center lead paid through Checkout (lib/leadCenter/purchase):
       // the contacts open here, or on the return page if it got there first.
       if (await completeFromCheckoutSession(session)) {
@@ -70,6 +82,13 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
       // An AI desk minute pack paid through Checkout (lib/aiDesk/packs): on the
       // balance here, or on the return page if it got there first.
       if (await completeFromPackSession(session)) {
+        await sessionChargeAlert(session, event.livemode);
+        break;
+      }
+      // A pack of roof reports paid through Checkout (lib/roofReportShop/checkout): on its buyer's page here, or on
+      // the return page if it got there first. The buyer has no account — the link to their page is emailed by
+      // whichever of the two lands the pack.
+      if (await completeFromReportSession(session, event.livemode, await appBaseUrl())) {
         await sessionChargeAlert(session, event.livemode);
         break;
       }
@@ -110,27 +129,15 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
     case "customer.subscription.updated": {
       const sub = await freshSubscription(stripe, event);
       if (!sub) break; // gone from Stripe: nothing live to write
-      await syncSubscriptionFromStripe(sub, stripe);
-      // An admin change written from Stripe's reply is "syncing" until Stripe
-      // reports the subscription back in that state (lib/planGrant).
-      await confirmSyncingFromStripe(sub).catch((err) => console.warn("[webhook] sync mark:", err));
-      // The Deck Studio add-on's line (lib/deckAddonBilling): on the subscription or not, the record follows.
-      await mirrorDeckAddon(sub).catch((err) => console.warn("[webhook] deck add-on mirror:", err));
+      // The mirror, the syncing mark and the add-on records (lib/subscriptionEvents — the admin's cancel runs it too).
+      await onSubscriptionUpdated(sub, stripe);
       break;
     }
     case "customer.subscription.deleted": {
       // Gone from Stripe altogether: the event's own copy is the last word,
       // and a deletion is final whenever it arrives.
       const sub = (await freshSubscription(stripe, event)) ?? (event.data.object as Stripe.Subscription);
-      // A card-less trial that ran out lands as TRIAL_ENDED, not CANCELED
-      // (lib/stripeSync, isCardlessTrialLapse) — both are the Free plan.
-      if (sub.status === "canceled" || sub.status === "incomplete_expired") {
-        await markSubscriptionCanceled(sub);
-        await noteCardlessTrialEnded(sub);
-      } else {
-        await syncSubscriptionFromStripe(sub, stripe);
-      }
-      await mirrorDeckAddon(sub, true).catch((err) => console.warn("[webhook] deck add-on mirror:", err));
+      await onSubscriptionDeleted(sub, stripe);
       break;
     }
     // Three days before any trial ends. The mirror follows the subscription
@@ -152,6 +159,13 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
       await alertInvoicePaid(invoice, event.livemode).catch((err) => console.warn("[adminAlerts] paid text:", err));
       // Its failed tries on record are won back (lib/paymentFailures, /admin/revenue/failed-payments).
       await markFailuresRecovered(invoice).catch((err) => console.warn("[payment-failure] recovered mark:", err));
+      // The company's first paid plan invoice → Meta's Purchase, server only, to the company's Pixel (lib/ads/capi,
+      // 2026-11-17; the company's bound Pixel since 2026-11-18). Live money only (a local stand may count test money);
+      // once per company; never in the way of the webhook. The sign-up's $1 card check is a PaymentIntent, not an
+      // invoice — it never comes here.
+      if (event.livemode || capiTestMoneyAllowed()) {
+        await capiPurchaseForInvoice({ id: invoice.id, amount_paid: invoice.amount_paid, currency: invoice.currency, subscriptionId: invoiceSubscriptionId(invoice) }).catch((err) => console.warn("[capi] purchase:", err instanceof Error ? err.message.slice(0, 200) : err));
+      }
       break;
     }
     // A lead paid through Checkout with a method that settles later (a Link
@@ -159,6 +173,7 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
     case "checkout.session.async_payment_succeeded": {
       const session = event.data.object as Stripe.Checkout.Session;
       if (await completeFromCheckoutSession(session)) await sessionChargeAlert(session, event.livemode);
+      else if (await completeFromReportSession(session, event.livemode, await appBaseUrl())) await sessionChargeAlert(session, event.livemode);
       break;
     }
     // The backstop for a lead charged to the card on file: the synchronous
@@ -223,15 +238,32 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
     // fresh hold if it is won. The event's own time is the date the dispute
     // opened or closed — a retried delivery must not move the hold clock.
     case "charge.dispute.created": {
+      // A sub paid by card through JobFlex (lib/subPay): the card payment marked, the office told.
+      await subCardDisputed(event.data.object as Stripe.Dispute).catch((err) => console.warn("[subPay] dispute:", err));
       await holdForDispute(event.data.object as Stripe.Dispute, new Date(event.created * 1000));
+      // The team's "Disputes" text (owner, 2026-10-29): who, how much, why, the evidence date (lib/disputeWords).
+      await alertDisputeOpened(event.data.object as Stripe.Dispute, event.livemode, stripe).catch((err) => console.warn("[adminAlerts] dispute text:", err));
+      break;
+    }
+    case "charge.dispute.funds_withdrawn": {
+      // An inquiry the bank escalated: the same dispute, now a chargeback — the team's second text (an ordinary
+      // chargeback already texted on created; disputeOpenedKey keeps it to one).
+      await alertDisputeOpened(event.data.object as Stripe.Dispute, event.livemode, stripe).catch((err) => console.warn("[adminAlerts] dispute text:", err));
       break;
     }
     case "charge.dispute.closed": {
       await settleDispute(event.data.object as Stripe.Dispute, event.id, new Date(event.created * 1000));
+      await alertDisputeClosed(event.data.object as Stripe.Dispute, event.livemode, stripe).catch((err) => console.warn("[adminAlerts] dispute text:", err));
       break;
     }
     case "account.updated": {
+      // A sub's card-deposit account (lib/subPay), else a partner's payout account.
+      if (await subPayoutAccountUpdated(event.data.object as Stripe.Account)) break;
       await handleConnectAccountUpdate(event.data.object as Stripe.Account);
+      break;
+    }
+    case "checkout.session.expired": {
+      await subCardSessionExpired(event.data.object as Stripe.Checkout.Session);
       break;
     }
     case "transfer.created": {
@@ -256,6 +288,7 @@ async function sessionChargeAlert(session: Stripe.Checkout.Session, livemode: bo
     paymentIntentId: refId(session.payment_intent),
     purpose: session.metadata?.jf_purpose,
     organizationId: session.metadata?.organizationId,
+    who: session.customer_details?.email ?? session.customer_email ?? null,
     cents: session.amount_total ?? 0,
     currency: session.currency,
     livemode,

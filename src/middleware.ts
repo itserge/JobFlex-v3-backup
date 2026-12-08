@@ -6,6 +6,8 @@ import { ROLE_ROUTE_GATES, isPathAllowed } from "@/lib/roleRoutes";
 import { isPartnerPublic, principalRedirect } from "@/lib/principalRoutes";
 import { REGION_COOKIE, REGION_MAX_AGE_S, consentModeFor } from "@/lib/consent";
 import { TRIAL_OFFER_COOKIE, TRIAL_OFFER_MAX_AGE, TRIAL_TEST_ENDED } from "@/lib/trialOffer";
+import { movedPricePath } from "@/lib/home/portalPrice";
+import { deploymentHostRedirect } from "@/lib/publicUrl";
 
 // The standalone handheld URLs (/mobile-*, /trade-services) are protected too:
 // they render the same org data as their /dashboard twins and the (mobile)
@@ -84,6 +86,23 @@ const MOVED_PAGES: Record<string, string> = {
   "/dashboard/advanced-ai/roof": "/dashboard/roof-estimator",
 };
 
+/* ONE ADDRESS PER PAGE, WITHOUT THE TRAILING SLASH (2026-11-02). next.config.ts
+   sets skipTrailingSlashRedirect for the PostHog proxy (/ingest/e/ must reach
+   PostHog with its slash), which also took Next's own /page/ → /page redirect off
+   every other route — /cost/roof-replacement/dallas-tx/ answered 200 as a
+   duplicate of the canonical page. The redirect is put back here: 308, query
+   kept. Not for /ingest (the proxy), /api, /_next, or a file with an extension. */
+function trailingSlashTarget(req: NextRequest): URL | null {
+  const { pathname } = req.nextUrl;
+  if (pathname === "/" || !pathname.endsWith("/")) return null;
+  if (/^\/(ingest|api|_next)(\/|$)/.test(pathname)) return null;
+  const trimmed = pathname.replace(/\/+$/, "") || "/";
+  if (/\.[\w]+$/.test(trimmed)) return null;
+  // A plain URL, not req.nextUrl.clone(): NextURL remembers the incoming slash and
+  // writes it back onto any pathname set on it, so the redirect pointed at itself.
+  return new URL(trimmed + req.nextUrl.search, req.url);
+}
+
 /* THE CONSENT MODEL BY COUNTRY (owner, 2026-09-30; lib/consent). Vercel's
    x-vercel-ip-country decides notice or opt-in once, on the first page this
    browser asks for, and the answer — never the country — is kept a year in
@@ -91,6 +110,15 @@ const MOVED_PAGES: Record<string, string> = {
    request header read there rendered every page per request, /pricing's
    catalogue read included. No header (localhost) is the US: notice. */
 export async function middleware(req: NextRequest) {
+  // A LINK TO THE DEPLOYMENT'S OWN ADDRESS (2026-11-22, lib/publicUrl). Letters sent from a cron before the fix name
+  // jobflex-v3-<hash>-….vercel.app: on the live site it is 308 to the same path on www, query kept. Previews never.
+  // First here: no cookie is set on that host. Deployment Protection answers before the middleware does.
+  const moved = deploymentHostRedirect({ host: req.headers.get("host"), pathname: req.nextUrl.pathname, search: req.nextUrl.search, method: req.method });
+  if (moved) return NextResponse.redirect(moved, 308);
+  // An API call that came in on that host and stays (a cron, a webhook's POST) meets none of the page rules below.
+  if (req.nextUrl.pathname.startsWith("/api/")) return NextResponse.next();
+  const slashless = trailingSlashTarget(req);
+  if (slashless) return NextResponse.redirect(slashless, 308);
   const offerPath = req.nextUrl.pathname === "/" || req.nextUrl.pathname === "/pricing" || req.nextUrl.pathname.startsWith("/auth/register");
   const existingOffer = req.cookies.get(TRIAL_OFFER_COOKIE)?.value;
   let assigned: string | null = null;
@@ -135,6 +163,15 @@ async function route(req: NextRequest): Promise<NextResponse> {
     // page's, and the trade is its path now (2026-10-10), never a parameter.
     url.searchParams.delete("trade");
     for (const [k, v] of new URLSearchParams(query)) url.searchParams.set(k, v);
+    return NextResponse.redirect(url, 308);
+  }
+  // ONE HOMEOWNER PORTAL (2026-10-28, lib/home/portalPrice): /price, /price/roof and the house estimators'
+  // /estimate/jobflex/<trade> live in the portal now. 308 with the query kept — a saved range's ?home=&plan=, a
+  // cost guide's ?city=&state= — so the emails already sent and the guides' links land on the same estimator.
+  const movedPrice = movedPricePath(pathname);
+  if (movedPrice) {
+    const url = req.nextUrl.clone();
+    url.pathname = movedPrice;
     return NextResponse.redirect(url, 308);
   }
   const movedPage = MOVED_PAGES[pathname];
@@ -182,7 +219,10 @@ async function route(req: NextRequest): Promise<NextResponse> {
   // user) are the boundary; this is the redirect that keeps it from being felt.
   if (sessionToken) {
     try {
-      const principal = (await decodeSession(req))?.principal;
+      const claims = await decodeSession(req);
+      // A cookie that no longer decodes (run out, or signed with a secret since rotated) is no sign-in either.
+      if (!claims && isServerAction(req) && !pathname.startsWith("/admin")) return signInAgain();
+      const principal = claims?.principal;
       const home = principalRedirect(pathname, typeof principal === "string" ? principal : null);
       if (home) {
         const url = req.nextUrl.clone();
@@ -209,6 +249,7 @@ async function route(req: NextRequest): Promise<NextResponse> {
     const isLogin = pathname === "/admin/login" || pathname.startsWith("/admin/login/");
     const adminCookie = req.cookies.get("jf_admin")?.value;
     if (!isLogin && !sessionToken && !adminCookie) {
+      if (isServerAction(req)) return signInAgain();
       const url = req.nextUrl.clone();
       url.pathname = "/admin/login";
       url.search = "";
@@ -218,6 +259,11 @@ async function route(req: NextRequest): Promise<NextResponse> {
   }
 
   if (!sessionToken) {
+    // A SERVER ACTION WITH NO SIGN-IN (ticket 6MBXAY, 2026-11-20). A redirect is a 307: the browser re-sent the
+    // action's POST to /auth/login, which does not have that action and answered 404 — Next then printed "Server
+    // Action … was not found on the server" over the form, and it looked like a broken deploy. An action gets a 401
+    // the client reads (lib/actionGuard → "Your session expired — sign in again", back to this page after).
+    if (isServerAction(req)) return signInAgain();
     const url = req.nextUrl.clone();
     url.pathname = pathname.startsWith("/influencer") ? "/influencer/login" : "/auth/login";
     url.searchParams.set("next", pathname);
@@ -255,6 +301,19 @@ async function route(req: NextRequest): Promise<NextResponse> {
   return NextResponse.next({ request: { headers: requestHeaders } });
 }
 
+/** A Server Action call (the POST Next's client sends with the action's id in a header). */
+function isServerAction(req: NextRequest): boolean {
+  return req.method === "POST" && req.headers.has("next-action");
+}
+
+/** The answer to an action that needs a sign-in it does not have: 401 + x-jf-auth: signin (lib/actionGuard). */
+function signInAgain(): NextResponse {
+  return new NextResponse("Your session expired — sign in again.", {
+    status: 401,
+    headers: { "content-type": "text/plain; charset=utf-8", "x-jf-auth": "signin", "cache-control": "no-store" },
+  });
+}
+
 /** The session JWT's claims, or null. Same cookie rules NextAuth uses. */
 async function decodeSession(req: NextRequest) {
   const secureCookie =
@@ -275,5 +334,10 @@ export const config = {
   // rules inside still apply only to the paths they name. API routes, Next's
   // own files and anything with a file extension (images, fonts, robots.txt)
   // never come through here.
-  matcher: ["/((?!api/|_next/|_vercel/|.*\\.[\\w]+$).*)"],
+  // The second entry is the *.vercel.app hosts alone (deploymentHostRedirect): there an API link in an old letter and
+  // a file need the redirect too. The crons are left out by path as well: nothing may come between Vercel and them.
+  matcher: [
+    "/((?!api/|_next/|_vercel/|.*\\.[\\w]+$).*)",
+    { source: "/((?!api/cron/|_next/|_vercel/).*)", has: [{ type: "host", value: "(?<deployment>.*)\\.vercel\\.app" }] },
+  ],
 };

@@ -32,6 +32,13 @@ import { db } from "@/lib/db";
 import { CUSTOM_PLAN_SLUG, customPriceCents } from "@/lib/customPlan";
 import { getPlanBySlug } from "@/lib/planCatalogServer";
 import { currentTrialPlan } from "@/lib/trialPlan";
+import { CARD_ONLY_CHECKOUT } from "@/lib/stripeCheckoutCard";
+import { emptyToolsRecord, isToolsSlug, toolPlanBySlug, YEAR_MONTHS, type ToolId } from "@/lib/toolPlans/shared";
+import { toolsPlansOn } from "@/lib/toolPlans/server";
+import { recordBill } from "@/lib/toolPlans/cards";
+import { readToolCatalog } from "@/lib/toolPlans/prices";
+import { readToolsRecord } from "@/lib/toolPlans/billing";
+import { mailNameOf } from "@/lib/ownerName";
 
 export type CardlessStart =
   | {
@@ -42,6 +49,10 @@ export type CardlessStart =
       interval: SignupInterval;
       customPages: string[];
       mode: "live" | "test";
+      /** The new plans: the main tool on the subscription (null: none). Absent on a Classic plan. */
+      mainTool?: ToolId | null;
+      /** The new plans: the other tools ticked — free tries, no line (owner, 2026-11-21). */
+      extraTools?: ToolId[];
     }
   | { ok: false; error: string };
 
@@ -59,6 +70,9 @@ export async function createCardlessSubscription(opts: {
   customPages: string[];
   attribution: { kind: "promo" | "ref"; code: string } | null;
   trialOffer?: TrialOffer;
+  /** The new plans: the pick — tool ids, comma-separated, the first the main tool — the same lines the card checkout
+   *  bills (lib/signupPricing). */
+  mainTool?: string | null;
 }): Promise<CardlessStart> {
   const { stripe, mode } = await getStripeClient();
   const priced = await resolveSignupPrice({
@@ -68,6 +82,7 @@ export async function createCardlessSubscription(opts: {
     interval: opts.interval,
     customPages: opts.customPages,
     trialOffer: opts.trialOffer,
+    mainTool: opts.mainTool,
   });
   if (!priced.ok) return { ok: false, error: priced.error };
   const discount = await resolveSignupDiscount({
@@ -86,6 +101,8 @@ export async function createCardlessSubscription(opts: {
     jf_cardless: "1",
     ...trialOfferMetadata(opts.trialOffer),
     ...(priced.isCustom ? { customPages: opts.customPages.join(",") } : {}),
+    // The new plans: the main tool rides the subscription, as on the card checkout (lib/signupCheckoutSession).
+    ...(priced.mainTool !== undefined ? { mainTool: priced.mainTool ?? "", extraTools: (priced.extraTools ?? []).join(",") } : {}),
   };
   try {
     // REHEARSALS ONLY: STRIPE_TEST_CLOCKS=1 puts each new trial customer on a
@@ -126,6 +143,7 @@ export async function createCardlessSubscription(opts: {
       interval: priced.interval,
       customPages: priced.isCustom ? opts.customPages : [],
       mode,
+      ...(priced.mainTool !== undefined ? { mainTool: priced.mainTool, extraTools: priced.extraTools ?? [] } : {}),
     };
   } catch (err) {
     console.error("[cardless-trial] Stripe refused the trial:", err);
@@ -169,6 +187,14 @@ export async function trialPlanSummary(orgId: string, rec: CardlessRecord): Prom
   const { planSlug, interval, customPages } = await currentTrialPlan(orgId, rec);
   const per = interval === "YEAR" ? "/yr" : "/mo";
   if (planSlug === CUSTOM_PLAN_SLUG) return { name: "Custom", cents: customPriceCents(customPages, interval), per };
+  // The new plans: the size with the shop's main tool and the tools still on its bill ("Professional + Deck Studio +
+  // Fence estimator" — a try removed in the free days is not), at the prices in force.
+  const tools = toolPlanBySlug(planSlug);
+  if (tools) {
+    const [catalog, record] = await Promise.all([readToolCatalog(), readToolsRecord(orgId).catch(() => null)]);
+    const bill = recordBill(record ? { ...record, plan: tools.id } : emptyToolsRecord(tools.id), catalog);
+    return { name: bill.label, cents: interval === "YEAR" ? bill.cents * YEAR_MONTHS : bill.cents, per };
+  }
   const plan = await getPlanBySlug(planSlug);
   const cents = interval === "YEAR" ? (plan?.yearlyPriceCents ?? plan?.priceCents ?? 0) : (plan?.priceCents ?? 0);
   return { name: plan?.name ?? planSlug, cents, per };
@@ -189,6 +215,7 @@ export async function openCardCheckout(orgId: string, origin: string): Promise<{
     const session = await stripe.checkout.sessions.create({
       mode: "setup",
       currency: "usd",
+      ...CARD_ONLY_CHECKOUT,
       customer: rec.customerId,
       client_reference_id: orgId,
       metadata: { organizationId: orgId, jf_purpose: "trial-card", subscriptionId: rec.subId },
@@ -202,13 +229,19 @@ export async function openCardCheckout(orgId: string, origin: string): Promise<{
   // The plan on the subscription when it ended (and a custom plan's pages
   // now), not the signup pick (lib/trialPlan).
   const plan = await currentTrialPlan(orgId, rec);
-  const priced = await resolveSignupPrice({ stripe, mode, planSlug: plan.planSlug, interval: plan.interval, customPages: plan.customPages });
+  // A trial that ended on a CLASSIC plan is not restarted on it once the new plans are on sale (owner, 2026-11-20 —
+  // lib/comeBack): the company comes back through the builder on its Subscription page. Nothing to add a card to here.
+  if (!isToolsSlug(plan.planSlug) && (await toolsPlansOn().catch(() => false))) return null;
+  // The new plans restart on the size and the main tool the shop had (its record, lib/toolPlans/billing).
+  const mainTool = isToolsSlug(plan.planSlug) ? ((await readToolsRecord(orgId).catch(() => null))?.main ?? null) : undefined;
+  const priced = await resolveSignupPrice({ stripe, mode, planSlug: plan.planSlug, interval: plan.interval, customPages: plan.customPages, mainTool });
   if (!priced.ok) throw new Error(priced.error);
   // The win-back's 10% (lib/trialWinback), applied by itself while the offer stands.
   const { winbackOffer } = await import("@/lib/trialWinback");
   const offer = await winbackOffer(orgId).catch(() => null);
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
+    ...CARD_ONLY_CHECKOUT,
     customer: rec.customerId,
     client_reference_id: orgId,
     line_items: priced.lineItems,
@@ -220,6 +253,7 @@ export async function openCardCheckout(orgId: string, origin: string): Promise<{
         interval: priced.interval,
         jf_after_trial: "1",
         ...(priced.isCustom ? { customPages: plan.customPages.join(",") } : {}),
+        ...(priced.mainTool !== undefined ? { mainTool: priced.mainTool ?? "" } : {}),
       },
     },
     metadata: { organizationId: orgId, jf_purpose: "trial-restart", planSlug: priced.planLabel, ...(offer ? { jf_winback: `${offer.pct}` } : {}) },
@@ -291,10 +325,22 @@ export type TrialView = {
   price: string;
   /** The win-back's offer while it stands (lib/trialWinback): the trial page says so and the card step applies it. */
   offer: { pct: number; months: number; until: string } | null;
+  /** An admin trial (lib/adminTrial): no card and no Stripe subscription — the way on is a plan from
+   *  /dashboard/upgrade (billed from that day), never the card-less trial's card step. Absent on a card-less trial. */
+  source?: "admin";
 };
 
 export async function trialView(orgId: string): Promise<TrialView | null> {
   const state = await cardlessTrialState(orgId);
+  // No card-less trial: an admin trial, running or ended, draws the same ribbon (lib/adminTrial).
+  if (!state) {
+    const { adminTrialRibbon } = await import("@/lib/adminTrial");
+    const a = await adminTrialRibbon(orgId).catch(() => null);
+    if (!a) return null;
+    const leftMs = a.endsAt.getTime() - Date.now();
+    const daysLeft = a.kind === "ended" ? 0 : leftMs <= 24 * 60 * 60 * 1000 ? 0 : Math.ceil(leftMs / (24 * 60 * 60 * 1000));
+    return { offer: null, kind: a.kind, daysLeft, endsAt: a.endsAt.toISOString(), hasCard: false, toFree: false, planName: a.planName, price: a.price, source: "admin" };
+  }
   const { winbackOffer } = await import("@/lib/trialWinback");
   const offer = state?.kind === "ended" ? await winbackOffer(orgId).then((o) => (o ? { pct: o.pct, months: o.months, until: o.until } : null)).catch(() => null) : null;
   if (!state) return null;
@@ -315,10 +361,11 @@ async function ownerContact(orgId: string): Promise<{ email: string; name: strin
   const owner = await db.membership.findFirst({
     where: { organizationId: orgId, role: "OWNER", organization: { deletedAt: null } },
     orderBy: { createdAt: "asc" },
-    select: { user: { select: { email: true, name: true } }, organization: { select: { billingEmail: true } } },
+    select: { user: { select: { id: true, email: true, name: true } }, organization: { select: { billingEmail: true } } },
   });
   const email = owner?.organization.billingEmail || owner?.user.email;
-  return email ? { email, name: owner?.user.name ?? null } : null;
+  // A company name standing in for the person's (lib/ownerName) is no greeting: the letter says "Hi there".
+  return email ? { email, name: await mailNameOf(owner?.user.id, owner?.user.name) } : null;
 }
 
 /**
@@ -368,7 +415,7 @@ export async function runCardlessTrialSweep(now = new Date()): Promise<{ scanned
           when,
         }),
       );
-      await sendEmail({ to: to.email, subject, html });
+      await sendEmail({ mailClass: "marketing", to: to.email, subject, html });
       // The "today" email stands for both when the trial was already inside
       // its last day at the first look: the two-day one is not sent late.
       await patchCardlessRecord(orgId, when === "today" ? { mailedTodayAt: now.toISOString(), mailedSoonAt: state.record.mailedSoonAt ?? now.toISOString() } : { mailedSoonAt: now.toISOString() });

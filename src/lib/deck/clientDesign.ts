@@ -20,7 +20,8 @@
 // in the studio is a deck the tables carry. The client's page never prices.
 
 import type { BoxRow, EmailDoc } from "../email/doc";
-import { deckingProduct, railType } from "./catalog";
+import { deckingProduct, railColorOf, railType } from "./catalog";
+import { deckingColor } from "./deckingColors";
 import { applyDeckPatch } from "./checks";
 import { defaultDeckDesign, normalizeDeckDesign, ROOF_KIND_LABEL, structureWords, type DeckDesign, type ElectricalDesign, type FixtureKind, type RoofDesign } from "./design";
 import { deckShapeForHouse } from "./house";
@@ -89,6 +90,9 @@ export interface ClientDesignLink {
   seenAt: string | null;
   /** When what came back was priced onto a proposal (a convert or an update with this link); null = not yet. */
   pricedAt: string | null;
+  /** A link the shop's WEBSITE made for a visitor (2026-10-28, lib/webEstimator): nobody knows them yet; the send
+   *  makes the lead (`leadId`), and only then does the link join the shop's list. `priced` = the visitor saw a price. */
+  web?: { slug: string; leadId: string | null; priced: boolean } | null;
 }
 
 /** The row the contractor's list shows. */
@@ -159,6 +163,9 @@ export function parseClientLink(cursor: string): ClientDesignLink | null {
       byName: strOrNull(raw.byName, 120),
       seenAt: iso(raw.seenAt),
       pricedAt: iso(raw.pricedAt),
+      ...(raw.web && typeof raw.web === "object" && typeof (raw.web as { slug?: unknown }).slug === "string"
+        ? { web: { slug: str((raw.web as Record<string, unknown>).slug, 64), leadId: strOrNull((raw.web as Record<string, unknown>).leadId, 64), priced: (raw.web as Record<string, unknown>).priced === true } }
+        : {}),
     };
   } catch {
     return null;
@@ -265,9 +272,19 @@ export function standingLine(l: Pick<ClientLinkRow, "clientName" | "expired" | "
   }
 }
 
+/** A deck made from a reference photo (lib/deck/photoDeck), without it: the picture, what was read off it and the
+ *  contractor's notes on it are the shop's own working papers — the client gets the deck. */
+function withoutReference(design: DeckDesign): DeckDesign {
+  if (!design.fromPhoto) return design;
+  const rest = { ...design };
+  delete rest.fromPhoto;
+  return rest;
+}
+
 /** The contractor's design as the client gets it: no photo of the house (it is the shop's private file). */
 export function clientCopyOf(design: DeckDesign): DeckDesign {
-  return design.photo ? { ...design, photo: null } : design;
+  const d = withoutReference(design);
+  return d.photo ? { ...d, photo: null } : d;
 }
 
 /** Where the photos a client sends through their link are kept: the shop's private folder, under the link's own. */
@@ -275,7 +292,8 @@ export const clientPhotoFolder = (orgId: string, token: string) => `deck-photos/
 
 /** A design as the client's page shows it (2026-10-23): the house a photo built stays, the shop's own picture never
  *  reaches the page — only a photo the client sent themselves (`ownPhoto`, a test on its stored URL). */
-export function forTheClient(design: DeckDesign, ownPhoto: (url: string) => boolean): DeckDesign {
+export function forTheClient(design0: DeckDesign, ownPhoto: (url: string) => boolean): DeckDesign {
+  const design = withoutReference(design0);
   const keepHouse = !design.house.photo || ownPhoto(design.house.photo.url);
   if (!design.photo && keepHouse) return design;
   return { ...design, photo: null, house: keepHouse ? design.house : { ...design.house, photo: null } };
@@ -353,9 +371,12 @@ export function mergeClientDesign(base: DeckDesign, raw: unknown, opts: { settle
     // was built from only when it came through their link (`photoOk`); else the contractor's, as it was.
     house: { ...c.house, photo: c.house.photo && opts.photoOk?.(c.house.photo.url) ? c.house.photo : (base.house.photo ?? null) },
     photo: base.photo,
+    // (A deck made from a photo: the reference and its notes are the contractor's, as they were — never the client's to send.)
+    fromPhoto: base.fromPhoto,
     electrical: mergeFixtures(base.electrical, c.electrical),
-    rail: { ...c.rail, heightIn: base.rail.heightIn, postSpacingFt: base.rail.postSpacingFt, customPerFt: base.rail.customPerFt, type: c.rail.type === "custom" && base.rail.type !== "custom" ? base.rail.type : c.rail.type },
-    decking: { ...c.decking, fastening: base.decking.fastening, fascia: base.decking.fascia, wastePct: base.decking.wastePct },
+    rail: { ...c.rail, heightIn: base.rail.heightIn, postSpacingFt: base.rail.postSpacingFt, customPerFt: base.rail.customPerFt, mount: base.rail.mount, mountBy: base.rail.mountBy, type: c.rail.type === "custom" && base.rail.type !== "custom" ? base.rail.type : c.rail.type },
+    // The colour is the client's to pick from the line's own list; a colour typed in is the contractor's.
+    decking: { ...c.decking, fastening: base.decking.fastening, fascia: base.decking.fascia, wastePct: base.decking.wastePct, ownColor: base.decking.ownColor },
     roof,
   });
   // The deck and the house agree: a step in the wall under the deck notches it.
@@ -397,7 +418,10 @@ export function changesFrom(base: DeckDesign, next: DeckDesign): string[] {
   if (base.stairs.length !== next.stairs.length) out.push(`${next.stairs.length} ${next.stairs.length === 1 ? "stair" : "stairs"}`);
   if (base.rail.type !== next.rail.type) out.push(next.rail.type === "none" ? "no railing" : `${railType(next.rail.type).label.toLowerCase()} railing`);
   if (base.decking.product !== next.decking.product) out.push(`boards: ${deckingProduct(next.decking.product).label}`);
-  if (base.lower.on !== next.lower.on) out.push(next.lower.on ? "a lower level" : "no lower level");
+  const boardColour = deckingColor(next.decking.product, next.decking.color);
+  if (boardColour && (base.decking.color !== next.decking.color || base.decking.product !== next.decking.product)) out.push(`board colour: ${boardColour.name}`);
+  if (next.rail.type !== "none" && base.rail.color !== next.rail.color && base.rail.type === next.rail.type) out.push(`rail colour: ${railColorOf(next.rail.type, next.rail.color)?.name.toLowerCase() ?? "the usual"}`);
+  if (base.lower.on !== next.lower.on) out.push(next.lower.on ? (next.lower.place === "under" ? "a second deck under it" : "a lower level") : base.lower.place === "under" ? "no second deck under it" : "no lower level");
   if (base.roof.kind !== next.roof.kind && next.structure !== "deck") out.push(`${ROOF_KIND_LABEL[next.roof.kind].split(" — ")[0].toLowerCase()} roof`);
   const wall = (d: DeckDesign) => JSON.stringify([d.house.leftFt, d.house.rightFt, d.house.jogs.map((j) => [j.atFt, j.dir, j.depthFt])]);
   if (wall(base) !== wall(next)) {
@@ -412,7 +436,7 @@ export function changesFrom(base: DeckDesign, next: DeckDesign): string[] {
 
 /** The email to the member who made the link when the design comes back. */
 export function returnedEmailDoc(i: {
-  org: { name: string; logoUrl: string | null; phone: string | null };
+  org: { id?: string | null; name: string; logoUrl: string | null; phone: string | null };
   name: string;
   phone: string | null;
   note: string;
@@ -433,7 +457,7 @@ export function returnedEmailDoc(i: {
   ];
   return {
     subject: `${i.name} ${i.again ? "sent their deck design again" : "sent back their deck design"}`,
-    lockup: { kind: "org", name: i.org.name, logoUrl: i.org.logoUrl },
+    lockup: { kind: "org", name: i.org.name, logoUrl: i.org.logoUrl, orgId: i.org.id ?? null },
     kicker: { text: "Deck design", tone: "ok" },
     headline: `${i.name} ${i.again ? "changed their deck design" : "designed their deck"}`,
     prose: i.note ? [`“${i.note}”`] : undefined,

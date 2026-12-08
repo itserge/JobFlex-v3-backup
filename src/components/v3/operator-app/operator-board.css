@@ -1,0 +1,2217 @@
+/* ============================================================================
+   THE OPERATOR ON A PHONE — THE BOARD (component: ./operator-board.tsx)
+   ============================================================================
+
+   Owner, 2026-12-07 — DESIGN.md "The Operator on a phone: the board". His own
+   design ("Your business, in motion."), chosen by him over the paper of the rest
+   of the app FOR THIS ONE SCREEN ON A PHONE: night sky, an aurora, glass cards
+   whose colour is their state, one glowing microphone. "And wow effect."
+
+   PLAIN STYLESHEET, NOT A CSS MODULE — as the handheld pages: every selector starts
+   with the literal root `.jf-opb`, element prefix `opb-`.
+
+   Its own tokens, ALL defined in the first rule below — no rule after it names a
+   colour that is not a token, so the look is changed in one place
+   (qa/tests/logic/assistant-board.check.ts holds that).
+
+   The colours of a request: running = violet (a schedule or a crew: cyan),
+   complete = emerald, needs him = amber into coral, didn't go = rose, next in
+   line = slate. Nothing else is coloured by meaning.
+
+   FAST ON A PHONE: everything that moves is a transform or an opacity; the sky is
+   plain gradients (one blurred ribbon, never repainted); glass that blurs what is
+   behind it is kept to the dock, the tabs and the sheets — never the cards, which
+   scroll. Motion stops under prefers-reduced-motion.
+   ========================================================================= */
+
+.jf-opb {
+  --opb-night: #04050f;
+  --opb-deep: #080a1e;
+  --opb-card: #10132e;
+  --opb-sheet-a: #1b1f49;
+  --opb-sheet-b: #0b0e25;
+  --opb-ink: #f5f7ff;
+  --opb-soft: #c5cdea;
+  --opb-muted: #8e99c2;
+  --opb-on: #ffffff;
+  --opb-dark: #0b0d22;
+
+  --opb-violet: #9b5cf6;
+  --opb-indigo: #5b4be0;
+  --opb-magenta: #d76bf2;
+  --opb-blue: #3d7bff;
+  --opb-cyan: #34e3ff;
+  --opb-teal: #2dd4bf;
+  --opb-ok: #3ee0a0;
+  --opb-amber: #ffbe3d;
+  --opb-coral: #ff7a59;
+  --opb-rose: #ff5a7e;
+  --opb-slate: #7c88b8;
+
+  --opb-glass: rgba(255, 255, 255, 0.055);
+  --opb-glass-2: rgba(255, 255, 255, 0.1);
+  --opb-edge: rgba(170, 186, 255, 0.24);
+  --opb-hair: rgba(170, 186, 255, 0.14);
+  --opb-shine: rgba(255, 255, 255, 0.16);
+  --opb-track: rgba(255, 255, 255, 0.12);
+  --opb-scrim: rgba(4, 5, 15, 0.72);
+
+  --opb-spring: cubic-bezier(0.2, 0.85, 0.25, 1);
+  --opb-sans: var(--font-sans), system-ui, sans-serif;
+
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  /* (one cell exactly as big as the screen: what is inside never makes it wider) */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  background: var(--opb-night);
+  color: var(--opb-ink);
+  font: 500 16px/1.45 var(--opb-sans);
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+}
+
+.jf-opb *,
+.jf-opb *::before,
+.jf-opb *::after {
+  box-sizing: border-box;
+}
+.jf-opb p,
+.jf-opb h1,
+.jf-opb h2,
+.jf-opb ol,
+.jf-opb dl,
+.jf-opb dd {
+  margin: 0;
+  padding: 0;
+}
+.jf-opb ol {
+  list-style: none;
+}
+.jf-opb button {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.jf-opb button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.jf-opb a {
+  color: inherit;
+  text-decoration: none;
+  /* (a link under a swipe is not picked up and dragged away) */
+  -webkit-user-drag: none;
+}
+.jf-opb svg {
+  display: block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.jf-opb i,
+.jf-opb em {
+  font-style: normal;
+}
+.jf-opb ::selection {
+  background: color-mix(in srgb, var(--opb-violet) 55%, transparent);
+  color: var(--opb-on);
+}
+.jf-opb :where(button, a, textarea, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--opb-cyan);
+  outline-offset: 3px;
+}
+
+/* ── the phone ───────────────────────────────────────────────────────────── */
+.jf-opb .opb-phone {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  /* (clip, where the browser has it: a clipped box cannot be scrolled sideways by a focus the way a hidden one can) */
+  overflow: hidden;
+  overflow: clip;
+  background: linear-gradient(172deg, var(--opb-deep), var(--opb-night) 78%);
+}
+@media (min-width: 560px) {
+  .jf-opb .opb-phone {
+    width: 430px;
+    height: min(100% - 40px, 920px);
+    border: 1px solid var(--opb-edge);
+    border-radius: 36px;
+    box-shadow: 0 0 120px -30px var(--opb-violet), 0 0 60px -30px var(--opb-cyan);
+  }
+}
+
+/* ── the sky: an aurora that drifts ──────────────────────────────────────── */
+.jf-opb .opb-sky {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.jf-opb .opb-sky i {
+  position: absolute;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  will-change: transform;
+}
+.jf-opb .opb-sky i:nth-child(1) {
+  width: 130%;
+  left: -62%;
+  top: -24%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--opb-violet) 46%, transparent), transparent);
+  animation: opb-drift-a 19s ease-in-out infinite alternate;
+}
+.jf-opb .opb-sky i:nth-child(2) {
+  width: 110%;
+  right: -58%;
+  top: -6%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--opb-cyan) 30%, transparent), transparent);
+  animation: opb-drift-b 23s ease-in-out infinite alternate;
+}
+.jf-opb .opb-sky i:nth-child(3) {
+  width: 150%;
+  left: -25%;
+  bottom: -62%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--opb-blue) 34%, transparent), transparent);
+  animation: opb-drift-a 27s ease-in-out infinite alternate-reverse;
+}
+/* (the one ribbon of light across the top, as in his picture) */
+.jf-opb .opb-sky b {
+  position: absolute;
+  left: -30%;
+  right: -30%;
+  top: 150px;
+  height: 120px;
+  background: linear-gradient(96deg, transparent 8%, var(--opb-violet) 30%, var(--opb-cyan) 52%, var(--opb-ok) 66%, transparent 88%);
+  opacity: 0.28;
+  filter: blur(34px);
+  transform: rotate(-11deg);
+  animation: opb-sway 14s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+/* ── the head ────────────────────────────────────────────────────────────── */
+.jf-opb .opb-hd {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: max(14px, env(safe-area-inset-top)) 16px 8px;
+}
+.jf-opb .opb-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 44px;
+  margin-right: auto;
+}
+.jf-opb .opb-mark {
+  width: 34px;
+  height: 29px;
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--opb-cyan) 50%, transparent));
+}
+.jf-opb .opb-brand-t {
+  padding-left: 9px;
+  border-left: 1px solid var(--opb-edge);
+  white-space: nowrap;
+}
+.jf-opb .opb-brand-t b {
+  display: block;
+  font: 800 17px/1 var(--opb-sans);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.jf-opb .opb-brand-t small {
+  display: block;
+  margin-top: 4px;
+  font: 600 12px/1 var(--opb-sans);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--opb-soft);
+}
+.jf-opb .opb-ready,
+.jf-opb .opb-biz {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font: 600 13px/1 var(--opb-sans);
+  white-space: nowrap;
+}
+.jf-opb .opb-biz {
+  min-width: 44px;
+  height: 44px;
+  padding: 0 12px;
+  justify-content: center;
+}
+@media (max-width: 439px) {
+  .jf-opb .opb-biz {
+    width: 44px;
+    padding: 0;
+  }
+  .jf-opb .opb-biz span {
+    display: none;
+  }
+}
+.jf-opb .opb-ready {
+  --c: var(--opb-ok);
+  border: 1px solid color-mix(in srgb, var(--c) 46%, transparent);
+  background: color-mix(in srgb, var(--c) 13%, transparent);
+  transition: border-color 0.3s, background 0.3s;
+}
+.jf-opb .opb-ready i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 0 12px var(--c);
+}
+.jf-opb .opb-ready[data-on="work"] {
+  --c: var(--opb-violet);
+}
+.jf-opb .opb-ready[data-on="hear"] {
+  --c: var(--opb-cyan);
+}
+.jf-opb .opb-ready[data-on="talk"] {
+  --c: var(--opb-magenta);
+}
+.jf-opb .opb-ready:not([data-on="rest"]) i {
+  animation: opb-blink 1.1s ease-in-out infinite;
+}
+.jf-opb .opb-biz {
+  border: 1px solid var(--opb-edge);
+  background: var(--opb-glass);
+}
+.jf-opb .opb-biz svg {
+  width: 18px;
+  height: 18px;
+}
+/* ── the pages: side by side, following the finger ───────────────────────── */
+.jf-opb .opb-pages {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  overflow: clip;
+}
+.jf-opb .opb-track {
+  display: flex;
+  height: 100%;
+  touch-action: pan-y;
+  transition: transform 0.42s var(--opb-spring);
+  will-change: transform;
+}
+.jf-opb .opb-track[data-drag] {
+  transition: none;
+}
+.jf-opb .opb-page {
+  flex: 0 0 100%;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 16px 26px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  -webkit-mask-image: linear-gradient(var(--opb-on) calc(100% - 26px), transparent);
+  mask-image: linear-gradient(var(--opb-on) calc(100% - 26px), transparent);
+}
+.jf-opb .opb-page::-webkit-scrollbar {
+  display: none;
+}
+
+.jf-opb .opb-eye {
+  margin-top: 4px;
+  font: 700 12px/1 var(--opb-sans);
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--opb-muted);
+}
+.jf-opb .opb-h1 {
+  margin: 8px 0 12px;
+  font: 800 clamp(26px, 7.4vw, 31px) / 1.08 var(--opb-sans);
+  letter-spacing: -0.03em;
+}
+.jf-opb .opb-h1.big {
+  margin-top: 4px;
+}
+.jf-opb .opb-h1 em {
+  padding-right: 0.1em;
+  font-style: italic;
+  background: linear-gradient(92deg, var(--opb-cyan), var(--opb-blue) 45%, var(--opb-magenta));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+}
+.jf-opb .opb-lede {
+  margin: -4px 0 14px;
+  font-size: 14px;
+  color: var(--opb-soft);
+}
+.jf-opb .opb-sub {
+  margin: 18px 0 8px;
+  font: 700 12px/1 var(--opb-sans);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--opb-muted);
+}
+.jf-opb .opb-none {
+  padding: 18px 2px;
+  font-size: 15px;
+  color: var(--opb-soft);
+}
+
+/* ── the count line ──────────────────────────────────────────────────────── */
+.jf-opb .opb-count {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-height: 42px;
+  max-width: 100%;
+  padding: 8px 16px 8px 13px;
+  border: 1px solid var(--opb-edge);
+  border-radius: 999px;
+  background: linear-gradient(120deg, var(--opb-glass-2), var(--opb-glass));
+  box-shadow: inset 0 1px 0 var(--opb-shine);
+  font: 600 15px/1.2 var(--opb-sans);
+}
+.jf-opb .opb-count svg {
+  width: 22px;
+  height: 22px;
+  margin-right: 3px;
+  color: var(--opb-cyan);
+}
+.jf-opb .opb-count span > i {
+  margin-right: 6px;
+  color: var(--opb-muted);
+}
+.jf-opb .opb-count b {
+  display: inline-block;
+  font-weight: 800;
+  animation: opb-pop 0.45s var(--opb-spring);
+}
+.jf-opb .opb-count [data-tone="run"] b {
+  color: var(--opb-cyan);
+}
+.jf-opb .opb-count [data-tone="done"] b {
+  color: var(--opb-ok);
+}
+.jf-opb .opb-count [data-tone="need"] b {
+  color: var(--opb-amber);
+}
+.jf-opb .opb-count [data-tone="bad"] b {
+  color: var(--opb-rose);
+}
+
+/* ── the cards ───────────────────────────────────────────────────────────── */
+.jf-opb .opb-cards {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+.jf-opb [data-tone="run"] {
+  --c: var(--opb-violet);
+  --c2: var(--opb-magenta);
+}
+.jf-opb [data-tone="run"]:is([data-kind="schedule"], [data-kind="crew"], [data-kind="people"]) {
+  --c: var(--opb-cyan);
+  --c2: var(--opb-blue);
+}
+.jf-opb [data-tone="done"] {
+  --c: var(--opb-ok);
+  --c2: var(--opb-teal);
+}
+.jf-opb [data-tone="need"] {
+  --c: var(--opb-amber);
+  --c2: var(--opb-coral);
+}
+.jf-opb [data-tone="bad"] {
+  --c: var(--opb-rose);
+  --c2: var(--opb-coral);
+}
+.jf-opb [data-tone="next"] {
+  --c: var(--opb-slate);
+  --c2: var(--opb-indigo);
+}
+.jf-opb .opb-card {
+  position: relative;
+  /* Words in a column beside the tile: the top of it is one button (the whole request), the foot is its state and
+     what it offers — two controls one under the other, never one inside the other. */
+  --pad: 68px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--c) 44%, transparent);
+  border-radius: 20px;
+  background: linear-gradient(118deg, color-mix(in srgb, var(--c) 17%, transparent), var(--opb-glass) 44%, color-mix(in srgb, var(--c2) 10%, transparent)), var(--opb-card);
+  box-shadow: inset 3px 0 0 var(--c), inset 0 1px 0 var(--opb-shine), 0 0 28px -14px var(--c);
+  animation: opb-in 0.46s var(--opb-spring) both;
+}
+/* (a sweep of light when a card arrives and each time its state changes) */
+.jf-opb .opb-flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent 32%, color-mix(in srgb, var(--c) 42%, transparent) 50%, transparent 68%);
+  transform: translateX(-110%);
+  animation: opb-sweep 0.95s ease-out 0.08s 1 both;
+}
+.jf-opb .opb-card-m {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px 14px 2px var(--pad);
+}
+/* (a running card, and one in line, have no foot: the button is the whole card, clear of the small control at its right) */
+.jf-opb .opb-card:has(.opb-dots) .opb-card-m {
+  padding-right: 58px;
+}
+.jf-opb .opb-card[data-tone="run"] .opb-card-m {
+  min-height: 72px;
+  padding-bottom: 13px;
+  align-content: center;
+}
+/* (the tile stands in the middle of the card's height, whatever the words do) */
+.jf-opb .opb-tile {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  margin-top: -23px;
+  border-radius: 14px;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--c) 80%, var(--opb-deep)), color-mix(in srgb, var(--c2) 44%, var(--opb-deep)));
+  box-shadow: inset 0 1px 0 var(--opb-shine), 0 8px 18px -10px var(--c);
+  color: var(--opb-on);
+}
+.jf-opb .opb-tile svg {
+  width: 24px;
+  height: 24px;
+}
+.jf-opb .opb-card-t {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font: 700 16px/1.25 var(--opb-sans);
+  letter-spacing: -0.01em;
+}
+.jf-opb .opb-card-run {
+  display: grid;
+  gap: 6px;
+}
+.jf-opb .opb-card-l {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font: 500 13px/1.2 var(--opb-sans);
+  color: var(--opb-soft);
+}
+.jf-opb .opb-card-l b {
+  font: 700 15px/1 var(--opb-sans);
+  color: var(--opb-ink);
+}
+.jf-opb .opb-card-l span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jf-opb .opb-bar {
+  position: relative;
+  display: block;
+  height: 7px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--opb-track);
+}
+.jf-opb .opb-bar i {
+  position: relative;
+  display: block;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--c, var(--opb-violet)), var(--c2, var(--opb-cyan)));
+  box-shadow: 0 0 12px var(--c, var(--opb-violet));
+  transition: width 0.7s var(--opb-spring);
+}
+.jf-opb .opb-bar i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, var(--opb-shine) 50%, transparent);
+  animation: opb-sheen 1.6s linear infinite;
+}
+/* (work with no steps to count: a light that runs, never a made-up number) */
+.jf-opb .opb-bar.free i {
+  width: 40%;
+  animation: opb-run 1.5s ease-in-out infinite;
+}
+.jf-opb .opb-card-f {
+  overflow: hidden;
+  font: 500 13.5px/1.3 var(--opb-sans);
+  color: var(--opb-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jf-opb .opb-card-foot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  min-height: 44px;
+  padding: 2px 10px 7px var(--pad);
+}
+.jf-opb .opb-st {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  font: 650 13px/1.2 var(--opb-sans);
+  color: var(--c, var(--opb-soft));
+  white-space: nowrap;
+}
+.jf-opb .opb-st svg {
+  width: 15px;
+  height: 15px;
+}
+.jf-opb .opb-dots {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-top: -24px;
+  border-left: 1px solid var(--opb-hair);
+  color: var(--opb-soft);
+}
+.jf-opb .opb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  margin-left: auto;
+  padding: 0 6px 0 12px;
+  border: 1px solid color-mix(in srgb, var(--c) 58%, transparent);
+  border-radius: 999px;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--c) 30%, transparent), color-mix(in srgb, var(--c2) 20%, transparent));
+  box-shadow: inset 0 1px 0 var(--opb-shine);
+  font: 650 13px/1 var(--opb-sans);
+  white-space: nowrap;
+  transition: transform 0.15s;
+}
+.jf-opb .opb-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jf-opb .opb-pill:active,
+.jf-opb .opb-btn:active,
+.jf-opb .opb-row:active,
+.jf-opb .opb-chip:active {
+  transform: scale(0.97);
+}
+.jf-opb .opb-pill svg {
+  width: 16px;
+  height: 16px;
+}
+.jf-opb .opb-pill[data-tone="need"] {
+  border-color: color-mix(in srgb, var(--opb-coral) 70%, var(--opb-on));
+  background: linear-gradient(105deg, var(--opb-coral), var(--opb-rose));
+  box-shadow: inset 0 1px 0 var(--opb-shine), 0 6px 20px -8px var(--opb-coral);
+  color: var(--opb-on);
+}
+
+.jf-opb .opb-empty {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px dashed var(--opb-edge);
+  border-radius: 20px;
+  font-size: 15px;
+  color: var(--opb-soft);
+}
+.jf-opb .opb-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  margin-top: 8px;
+  font: 600 14px/1 var(--opb-sans);
+  color: var(--opb-cyan);
+}
+.jf-opb .opb-more svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* ── rows, chips, glass ──────────────────────────────────────────────────── */
+.jf-opb .opb-glass {
+  padding: 16px;
+  border: 1px solid var(--opb-edge);
+  border-radius: 20px;
+  background: linear-gradient(130deg, color-mix(in srgb, var(--opb-violet) 18%, transparent), var(--opb-glass));
+  box-shadow: inset 0 1px 0 var(--opb-shine);
+}
+.jf-opb .opb-hero h2 {
+  font: 800 20px/1.2 var(--opb-sans);
+  letter-spacing: -0.02em;
+}
+.jf-opb .opb-hero p {
+  margin-top: 6px;
+  font-size: 14.5px;
+  color: var(--opb-soft);
+}
+.jf-opb .opb-rows {
+  display: grid;
+  gap: 8px;
+}
+.jf-opb .opb-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 14px;
+  border: 1px solid var(--opb-hair);
+  border-radius: 16px;
+  background: var(--opb-glass);
+  transition: transform 0.15s;
+}
+.jf-opb .opb-row-i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid color-mix(in srgb, var(--c, var(--opb-cyan)) 40%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--c, var(--opb-cyan)) 14%, transparent);
+  color: var(--c, var(--opb-cyan));
+}
+.jf-opb .opb-row-g {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.jf-opb .opb-row-g b {
+  font: 650 15px/1.3 var(--opb-sans);
+}
+.jf-opb .opb-row-g small {
+  overflow: hidden;
+  font: 500 13px/1.35 var(--opb-sans);
+  color: var(--opb-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* (in a sheet there is room to say it whole) */
+.jf-opb .opb-sheet .opb-row-g small {
+  white-space: normal;
+}
+.jf-opb .opb-row-a {
+  width: 18px;
+  height: 18px;
+  color: var(--opb-muted);
+}
+.jf-opb .opb-row-t {
+  flex: none;
+  font: 500 12px/1 var(--opb-sans);
+  color: var(--opb-muted);
+}
+.jf-opb .opb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.jf-opb .opb-sheet-b .opb-chips {
+  margin-top: 0;
+}
+.jf-opb .opb-chip {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid color-mix(in srgb, var(--opb-cyan) 46%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--opb-cyan) 10%, transparent);
+  font: 600 14px/1 var(--opb-sans);
+  transition: transform 0.15s;
+}
+
+/* ── the Voice page: what is heard, and the last word of each side ───────── */
+.jf-opb .opb-hear {
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--opb-cyan) 60%, transparent);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--opb-cyan) 9%, transparent);
+  box-shadow: 0 0 34px -14px var(--opb-cyan);
+  font: 650 20px/1.3 var(--opb-sans);
+  letter-spacing: -0.01em;
+}
+.jf-opb .opb-hear.wait {
+  color: var(--opb-soft);
+}
+.jf-opb .opb-hear i {
+  display: inline-block;
+  width: 3px;
+  height: 0.95em;
+  margin-left: 4px;
+  vertical-align: -0.1em;
+  border-radius: 2px;
+  background: var(--opb-cyan);
+  animation: opb-blink 0.9s steps(2) infinite;
+}
+.jf-opb .opb-talk {
+  display: grid;
+  gap: 8px;
+}
+.jf-opb .opb-talk .mine {
+  justify-self: end;
+  max-width: 86%;
+  padding: 10px 14px;
+  border: 1px solid var(--opb-edge);
+  border-radius: 18px 18px 4px 18px;
+  background: var(--opb-glass-2);
+  font-size: 15px;
+}
+.jf-opb .opb-talk .theirs {
+  justify-self: start;
+  max-width: 92%;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--opb-violet) 55%, transparent);
+  border-radius: 18px 18px 18px 4px;
+  background: linear-gradient(130deg, color-mix(in srgb, var(--opb-violet) 24%, transparent), color-mix(in srgb, var(--opb-blue) 12%, transparent));
+  font-size: 15.5px;
+  white-space: pre-wrap;
+}
+.jf-opb .opb-talk .theirs small {
+  display: block;
+  margin-top: 7px;
+  font: 650 13px/1.2 var(--opb-sans);
+  color: var(--opb-amber);
+}
+
+/* ── the Activity page: a line of what it did ────────────────────────────── */
+.jf-opb .opb-line {
+  position: relative;
+  display: grid;
+  gap: 14px;
+  padding-left: 6px;
+}
+.jf-opb .opb-line li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 12px;
+}
+.jf-opb .opb-line li > i {
+  width: 12px;
+  height: 12px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 0 12px var(--c);
+}
+.jf-opb .opb-line li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 22px;
+  bottom: -14px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--opb-hair);
+}
+.jf-opb .opb-line-h {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.jf-opb .opb-line-h b {
+  font: 700 15px/1.3 var(--opb-sans);
+}
+.jf-opb .opb-line-b {
+  margin-top: 2px;
+  font-size: 14px;
+  color: var(--opb-soft);
+}
+.jf-opb .opb-line-t {
+  margin-top: 3px;
+  font: 500 12px/1.2 var(--opb-sans);
+  color: var(--opb-muted);
+}
+.jf-opb .opb-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  font: 650 14px/1 var(--opb-sans);
+  color: var(--opb-cyan);
+}
+.jf-opb .opb-link svg {
+  width: 16px;
+  height: 16px;
+}
+.jf-opb .opb-link.bad {
+  justify-self: center;
+  min-height: 44px;
+  color: var(--opb-rose);
+}
+
+/* ── a word from the screen ──────────────────────────────────────────────── */
+.jf-opb .opb-tell {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 12px 8px;
+  padding: 8px 6px 8px 14px;
+  border: 1px solid color-mix(in srgb, var(--opb-cyan) 50%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--opb-cyan) 12%, var(--opb-card));
+  font-size: 14px;
+  animation: opb-in 0.3s var(--opb-spring) both;
+}
+.jf-opb .opb-tell[data-bad] {
+  border-color: color-mix(in srgb, var(--opb-rose) 60%, transparent);
+  background: color-mix(in srgb, var(--opb-rose) 14%, var(--opb-card));
+}
+.jf-opb .opb-tell span {
+  flex: 1;
+}
+.jf-opb .opb-x {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--opb-soft);
+}
+.jf-opb .opb-sheet-h .opb-x {
+  border: 1px solid var(--opb-edge);
+  background: var(--opb-glass);
+}
+
+/* ── the dock: the microphone ────────────────────────────────────────────── */
+.jf-opb .opb-dock {
+  position: relative;
+  flex: none;
+  margin: 0 12px;
+  padding: 14px 12px 12px;
+  overflow: hidden;
+  border: 1px solid var(--opb-edge);
+  border-radius: 26px;
+  background:
+    radial-gradient(120% 90% at 50% 120%, color-mix(in srgb, var(--opb-blue) 30%, transparent), transparent 62%),
+    radial-gradient(70% 80% at 0% 100%, color-mix(in srgb, var(--opb-violet) 26%, transparent), transparent 66%),
+    linear-gradient(160deg, var(--opb-glass-2), var(--opb-glass));
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: inset 0 1px 0 var(--opb-shine), 0 -10px 44px -22px var(--opb-violet);
+  text-align: center;
+}
+.jf-opb .opb-mic-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+/* (the keyboard sits at the right: its twin on the left keeps the microphone in the middle) */
+.jf-opb .opb-mic-row::before {
+  content: "";
+  flex: none;
+  width: 48px;
+}
+.jf-opb .opb-mic {
+  --m1: var(--opb-cyan);
+  --m2: var(--opb-blue);
+  --m3: var(--opb-violet);
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 24%, color-mix(in srgb, var(--opb-on) 70%, var(--m1)) 0, var(--m1) 24%, var(--m2) 58%, var(--m3) 100%);
+  box-shadow: inset 0 0 0 1px var(--opb-shine), inset 0 -10px 22px -8px var(--m3), 0 0 26px -2px var(--m1), 0 0 64px -10px var(--m3);
+  color: var(--opb-on);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: transform 0.16s var(--opb-spring), box-shadow 0.3s;
+}
+.jf-opb .opb-mic:active {
+  transform: scale(0.94);
+}
+.jf-opb .opb-mic svg {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  filter: drop-shadow(0 2px 6px color-mix(in srgb, var(--opb-dark) 50%, transparent));
+}
+/* (rings that leave the microphone: slowly at rest, quickly while it listens) */
+.jf-opb .opb-mic i,
+.jf-opb .opb-mic::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border: 1.5px solid color-mix(in srgb, var(--m1) 70%, transparent);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  animation: opb-ring 3.2s ease-out infinite;
+}
+.jf-opb .opb-mic::after {
+  animation-delay: 1.6s;
+}
+.jf-opb[data-opb-phase="listening"] .opb-mic {
+  --m1: var(--opb-ok);
+  --m2: var(--opb-cyan);
+  --m3: var(--opb-blue);
+  transform: scale(1.06);
+}
+.jf-opb[data-opb-phase="listening"] .opb-mic i,
+.jf-opb[data-opb-phase="listening"] .opb-mic::after {
+  animation-duration: 1.3s;
+}
+.jf-opb[data-opb-phase="listening"] .opb-mic::after {
+  animation-delay: 0.65s;
+}
+.jf-opb[data-opb-phase="writing"] .opb-mic {
+  --m1: var(--opb-violet);
+  --m2: var(--opb-indigo);
+  --m3: var(--opb-blue);
+}
+.jf-opb[data-opb-phase="speaking"] .opb-mic {
+  --m1: var(--opb-magenta);
+  --m2: var(--opb-violet);
+  --m3: var(--opb-indigo);
+}
+.jf-opb .opb-wave {
+  --k: 0.4;
+  --t: 2.2s;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  height: 46px;
+  min-width: 0;
+}
+.jf-opb .opb-wave[data-side="r"] {
+  justify-content: flex-start;
+  flex-direction: row-reverse;
+}
+.jf-opb .opb-wave i {
+  flex: none;
+  width: 4px;
+  height: 100%;
+  border-radius: 4px;
+  background: linear-gradient(var(--opb-cyan), var(--opb-violet));
+  opacity: 0.85;
+  transform: scaleY(calc(var(--a) * var(--k) * 0.4));
+  animation: opb-wave var(--t) ease-in-out infinite;
+  animation-delay: calc(var(--d) * var(--t));
+  will-change: transform;
+}
+/* (taller toward the microphone; each bar on its own beat) */
+.jf-opb .opb-wave i:nth-child(1) { --a: 0.14; --d: -0.1; opacity: 0.3; }
+.jf-opb .opb-wave i:nth-child(2) { --a: 0.22; --d: -0.55; opacity: 0.45; }
+.jf-opb .opb-wave i:nth-child(3) { --a: 0.2; --d: -0.3; opacity: 0.55; }
+.jf-opb .opb-wave i:nth-child(4) { --a: 0.42; --d: -0.8; }
+.jf-opb .opb-wave i:nth-child(5) { --a: 0.62; --d: -0.2; }
+.jf-opb .opb-wave i:nth-child(6) { --a: 1; --d: -0.65; }
+.jf-opb .opb-wave i:nth-child(7) { --a: 0.74; --d: -0.4; }
+.jf-opb .opb-wave i:nth-child(8) { --a: 0.5; --d: -0.9; }
+.jf-opb .opb-wave i:nth-child(9) { --a: 0.3; --d: -0.15; }
+.jf-opb[data-opb-phase="listening"] .opb-wave {
+  --k: 0.7;
+  --t: 0.9s;
+}
+.jf-opb[data-opb-phase="listening"][data-opb-voiced] .opb-wave {
+  --k: 1;
+  --t: 0.42s;
+}
+.jf-opb[data-opb-phase="writing"] .opb-wave {
+  --k: 0.55;
+  --t: 0.6s;
+}
+.jf-opb[data-opb-phase="speaking"] .opb-wave {
+  --k: 0.9;
+  --t: 0.55s;
+}
+.jf-opb[data-opb-phase="speaking"] .opb-wave i {
+  background: linear-gradient(var(--opb-magenta), var(--opb-violet));
+}
+.jf-opb .opb-key {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 46px;
+  border: 1px solid var(--opb-edge);
+  border-radius: 15px;
+  background: var(--opb-glass-2);
+  box-shadow: inset 0 1px 0 var(--opb-shine);
+}
+.jf-opb .opb-key svg {
+  width: 24px;
+  height: 24px;
+}
+.jf-opb .opb-mic-t {
+  margin-top: 9px;
+  font: 800 20px/1.15 var(--opb-sans);
+  letter-spacing: -0.02em;
+}
+.jf-opb .opb-mic-s {
+  margin-top: 2px;
+  overflow: hidden;
+  font: 500 13.5px/1.3 var(--opb-sans);
+  color: var(--opb-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── the tabs ────────────────────────────────────────────────────────────── */
+.jf-opb .opb-tabs {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin: 10px 12px max(10px, env(safe-area-inset-bottom));
+  padding: 6px;
+  border: 1px solid var(--opb-edge);
+  border-radius: 22px;
+  background: linear-gradient(160deg, var(--opb-glass-2), var(--opb-glass));
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+.jf-opb .opb-tab {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  min-height: 52px;
+  padding: 7px 4px 6px;
+  border-radius: 16px;
+  font: 600 12.5px/1 var(--opb-sans);
+  color: var(--opb-muted);
+  transition: color 0.2s, background 0.2s, box-shadow 0.2s;
+}
+.jf-opb .opb-tab svg {
+  width: 22px;
+  height: 22px;
+}
+.jf-opb .opb-tab[aria-current] {
+  background: linear-gradient(160deg, var(--opb-violet), var(--opb-indigo));
+  box-shadow: inset 0 1px 0 var(--opb-shine), 0 8px 24px -10px var(--opb-violet);
+  color: var(--opb-on);
+}
+.jf-opb .opb-tab b {
+  position: absolute;
+  top: 3px;
+  left: calc(50% + 8px);
+  display: grid;
+  place-items: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--opb-amber);
+  color: var(--opb-dark);
+  font: 800 12px/1 var(--opb-sans);
+  animation: opb-pop 0.45s var(--opb-spring);
+}
+
+/* ── the toast ───────────────────────────────────────────────────────────── */
+.jf-opb .opb-toast {
+  position: absolute;
+  top: calc(max(14px, env(safe-area-inset-top)) + 50px);
+  left: 12px;
+  right: 12px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 50px;
+  padding: 8px 14px;
+  border: 1px solid color-mix(in srgb, var(--opb-ok) 60%, transparent);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--opb-ok) 16%, var(--opb-card));
+  box-shadow: 0 14px 40px -14px var(--opb-night), 0 0 30px -12px var(--opb-ok);
+  font-size: 14.5px;
+  animation: opb-drop 0.36s var(--opb-spring) both;
+}
+.jf-opb .opb-toast[data-bad] {
+  border-color: color-mix(in srgb, var(--opb-rose) 60%, transparent);
+  background: color-mix(in srgb, var(--opb-rose) 16%, var(--opb-card));
+}
+.jf-opb .opb-toast svg {
+  color: var(--opb-ok);
+}
+.jf-opb .opb-toast[data-bad] svg {
+  color: var(--opb-rose);
+}
+.jf-opb .opb-toast span {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.3;
+}
+.jf-opb .opb-toast b {
+  font-weight: 700;
+  color: var(--opb-cyan);
+}
+
+/* ── sheets ──────────────────────────────────────────────────────────────── */
+.jf-opb .opb-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: var(--opb-scrim);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  animation: opb-fade 0.22s ease-out both;
+}
+.jf-opb .opb-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 31;
+  display: flex;
+  flex-direction: column;
+  max-height: 90%;
+  padding-bottom: env(safe-area-inset-bottom);
+  border: 1px solid var(--opb-edge);
+  border-bottom: 0;
+  border-radius: 28px 28px 0 0;
+  background: linear-gradient(165deg, var(--opb-sheet-a), var(--opb-sheet-b) 70%);
+  box-shadow: 0 -24px 70px -24px var(--opb-violet);
+  outline: none;
+  animation: opb-up 0.36s var(--opb-spring) both;
+}
+.jf-opb .opb-grab {
+  flex: none;
+  width: 40px;
+  height: 4px;
+  margin: 10px auto 0;
+  border-radius: 4px;
+  background: var(--opb-muted);
+  opacity: 0.6;
+}
+.jf-opb .opb-sheet-h {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px 8px 20px;
+}
+.jf-opb .opb-sheet-h h2 {
+  margin-top: 4px;
+  font: 800 22px/1.18 var(--opb-sans);
+  letter-spacing: -0.025em;
+}
+.jf-opb .opb-sheet-b {
+  display: grid;
+  gap: 14px;
+  padding: 6px 20px 22px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.jf-opb .opb-quote {
+  font: 500 14.5px/1.4 var(--opb-sans);
+  color: var(--opb-soft);
+}
+.jf-opb .opb-answer {
+  font-size: 16px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.jf-opb .opb-answer.dim {
+  color: var(--opb-soft);
+}
+.jf-opb .opb-fine {
+  font: 500 13px/1.45 var(--opb-sans);
+  color: var(--opb-muted);
+}
+.jf-opb .opb-warn {
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--opb-amber) 55%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--opb-amber) 12%, transparent);
+  font-size: 14.5px;
+}
+.jf-opb .opb-facts {
+  display: grid;
+  border: 1px solid var(--opb-hair);
+  border-radius: 16px;
+  background: var(--opb-glass);
+}
+.jf-opb .opb-facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 14px;
+}
+.jf-opb .opb-facts > div + div {
+  border-top: 1px solid var(--opb-hair);
+}
+.jf-opb .opb-facts dt {
+  flex: none;
+  font-size: 14px;
+  color: var(--opb-muted);
+}
+.jf-opb .opb-facts dd {
+  font: 650 14.5px/1.35 var(--opb-sans);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.jf-opb .opb-steps {
+  display: grid;
+  gap: 9px;
+}
+.jf-opb .opb-steps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  color: var(--opb-muted);
+}
+.jf-opb .opb-steps li.done,
+.jf-opb .opb-steps li.now {
+  color: var(--opb-ink);
+}
+.jf-opb .opb-steps li > i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1.5px solid var(--opb-edge);
+  border-radius: 50%;
+}
+.jf-opb .opb-steps li.done > i {
+  border-color: var(--opb-ok);
+  background: var(--opb-ok);
+  color: var(--opb-dark);
+}
+.jf-opb .opb-steps li.done > i svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 3;
+}
+.jf-opb .opb-steps li.now > i {
+  border-color: var(--opb-cyan);
+  border-top-color: transparent;
+  animation: opb-spin 0.8s linear infinite;
+}
+.jf-opb .opb-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 16px;
+  border: 1px solid var(--opb-edge);
+  border-radius: 17px;
+  background: var(--opb-glass-2);
+  box-shadow: inset 0 1px 0 var(--opb-shine);
+  font: 700 16px/1 var(--opb-sans);
+  transition: transform 0.15s;
+}
+.jf-opb .opb-btn.pri {
+  border-color: color-mix(in srgb, var(--opb-cyan) 60%, transparent);
+  background: linear-gradient(105deg, var(--opb-violet), var(--opb-blue) 58%, var(--opb-cyan));
+  box-shadow: inset 0 1px 0 var(--opb-shine), 0 10px 30px -12px var(--opb-blue);
+  color: var(--opb-on);
+}
+.jf-opb .opb-acts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.jf-opb .opb-field {
+  display: grid;
+  gap: 7px;
+}
+.jf-opb .opb-field span {
+  font: 600 13px/1 var(--opb-sans);
+  color: var(--opb-soft);
+}
+.jf-opb .opb-field textarea {
+  width: 100%;
+  min-height: 96px;
+  padding: 13px 14px;
+  border: 1px solid var(--opb-edge);
+  border-radius: 16px;
+  background: var(--opb-dark);
+  color: var(--opb-ink);
+  font: 500 16px/1.45 var(--opb-sans);
+  resize: none;
+}
+.jf-opb .opb-field textarea::placeholder {
+  color: var(--opb-muted);
+}
+.jf-opb .opb-pin {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+}
+.jf-opb .opb-pin-b {
+  position: relative;
+  display: flex;
+  gap: 10px;
+}
+.jf-opb .opb-pin-b input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: none;
+  color: transparent;
+  caret-color: transparent;
+  font-size: 16px;
+  opacity: 0.01;
+}
+.jf-opb .opb-pin-b i {
+  width: 50px;
+  height: 56px;
+  border: 1.5px solid var(--opb-edge);
+  border-radius: 15px;
+  background: var(--opb-dark);
+}
+.jf-opb .opb-pin-b i.at {
+  border-color: var(--opb-cyan);
+  box-shadow: 0 0 18px -6px var(--opb-cyan);
+}
+.jf-opb .opb-pin-b i.on {
+  border-color: var(--opb-violet);
+  background: radial-gradient(circle, var(--opb-ink) 0 6px, var(--opb-dark) 7px);
+}
+.jf-opb .opb-set {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--opb-hair);
+  border-radius: 16px;
+  background: var(--opb-glass);
+}
+.jf-opb .opb-set .opb-bar {
+  margin-top: 8px;
+}
+/* Its voice, picked by ear (2026-12-07): ten voices in the open, two to a row; a tap says a line and keeps it. */
+.jf-opb .opb-voices {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--opb-hair);
+  border-radius: 16px;
+  background: var(--opb-glass);
+}
+.jf-opb .opb-voices-g {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.jf-opb .opb-voice {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  min-height: 56px;
+  padding: 9px 30px 9px 12px;
+  border: 1px solid var(--opb-edge);
+  border-radius: 14px;
+  background: var(--opb-glass);
+  text-align: left;
+  color: var(--opb-ink);
+}
+.jf-opb .opb-voice b {
+  font: 600 15px/1.2 var(--opb-sans);
+}
+.jf-opb .opb-voice small {
+  font: 500 12.5px/1.3 var(--opb-sans);
+  color: var(--opb-muted);
+}
+.jf-opb .opb-voice svg {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  width: 16px;
+  height: 16px;
+  color: var(--opb-ok);
+}
+.jf-opb .opb-voice[aria-pressed="true"] {
+  border-color: var(--opb-ok);
+  background: color-mix(in srgb, var(--opb-ok) 14%, transparent);
+}
+.jf-opb .opb-voice[data-trying] {
+  border-color: var(--opb-cyan);
+}
+.jf-opb .opb-sw {
+  position: relative;
+  flex: none;
+  width: 56px;
+  height: 44px;
+}
+.jf-opb .opb-sw::before {
+  content: "";
+  position: absolute;
+  inset: 6px 0;
+  border: 1px solid var(--opb-edge);
+  border-radius: 999px;
+  background: var(--opb-track);
+}
+.jf-opb .opb-sw i {
+  position: absolute;
+  top: 10px;
+  left: 4px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--opb-on);
+  transition: transform 0.22s var(--opb-spring);
+}
+.jf-opb .opb-sw[aria-checked="true"]::before {
+  border-color: transparent;
+  background: linear-gradient(105deg, var(--opb-violet), var(--opb-cyan));
+}
+.jf-opb .opb-sw[aria-checked="true"] i {
+  transform: translateX(24px);
+}
+
+/* ── a short screen: the microphone takes less of it ─────────────────────── */
+@media (max-height: 720px) {
+  .jf-opb .opb-dock {
+    padding: 10px 12px 9px;
+  }
+  .jf-opb .opb-mic {
+    width: 68px;
+    height: 68px;
+  }
+  .jf-opb .opb-mic svg {
+    width: 28px;
+    height: 28px;
+  }
+  .jf-opb .opb-mic-t {
+    margin-top: 6px;
+    font-size: 17px;
+  }
+  .jf-opb .opb-mic-s {
+    display: none;
+  }
+  .jf-opb .opb-tabs {
+    margin-top: 8px;
+  }
+  .jf-opb .opb-h1 {
+    font-size: 25px;
+  }
+}
+
+/* ── a card that follows the finger sideways (2026-12-07) ───────────────────
+   The row keeps the card's place: the card moves over a strip that says what letting go will do. Sent far enough, it
+   flies off that side and the row closes (a grid row going to nothing), so the cards under it glide up. */
+.jf-opb .opb-slide {
+  display: grid;
+  grid-template-rows: 1fr;
+  touch-action: pan-y;
+  transition: grid-template-rows 0.26s var(--opb-spring) 0.06s, margin 0.26s var(--opb-spring) 0.06s, opacity 0.2s linear 0.1s;
+}
+.jf-opb .opb-slide-in {
+  position: relative;
+  min-height: 0;
+}
+.jf-opb .opb-slide-c {
+  position: relative;
+  transition: transform 0.34s var(--opb-spring), opacity 0.22s;
+  will-change: transform;
+}
+.jf-opb .opb-slide[data-held] .opb-slide-c {
+  transition: none;
+}
+.jf-opb .opb-slide[data-gone] {
+  grid-template-rows: 0fr;
+  /* (the list's own gap goes with it) */
+  margin-bottom: -10px;
+  opacity: 0;
+  pointer-events: none;
+}
+.jf-opb .opb-slide[data-gone] .opb-slide-in {
+  overflow: hidden;
+}
+.jf-opb .opb-slide[data-gone="l"] .opb-slide-c {
+  transform: translate3d(-118%, 0, 0) rotate(-5deg);
+  opacity: 0;
+}
+.jf-opb .opb-slide[data-gone="r"] .opb-slide-c {
+  transform: translate3d(118%, 0, 0) rotate(5deg);
+  opacity: 0;
+}
+.jf-opb .opb-slide-b {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 20px;
+  border: 1px dashed var(--opb-edge);
+  border-radius: 20px;
+  background: var(--opb-glass);
+  font: 700 14px/1 var(--opb-sans);
+  color: var(--opb-muted);
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+/* (the strip shows on the side the card has left) */
+.jf-opb .opb-slide-b[data-side="l"] {
+  justify-content: flex-end;
+}
+.jf-opb .opb-slide-b svg {
+  width: 20px;
+  height: 20px;
+}
+.jf-opb .opb-slide-b[data-can] {
+  color: var(--opb-soft);
+}
+.jf-opb .opb-slide-b[data-ready] {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--opb-ok) 70%, transparent);
+  background: color-mix(in srgb, var(--opb-ok) 14%, transparent);
+  color: var(--opb-ok);
+}
+/* (Clear finished: everything that is over leaves in turn, the newest first) */
+.jf-opb .opb-cards[data-sweep] .opb-slide:has(.opb-card[data-state="done"], .opb-card[data-state="failed"]) .opb-slide-c {
+  transform: translate3d(118%, 0, 0) rotate(5deg);
+  opacity: 0;
+  transition: transform 0.36s var(--opb-spring), opacity 0.3s;
+}
+.jf-opb .opb-cards[data-sweep] .opb-slide:nth-child(2) .opb-slide-c {
+  transition-delay: 0.07s;
+}
+.jf-opb .opb-cards[data-sweep] .opb-slide:nth-child(3) .opb-slide-c {
+  transition-delay: 0.14s;
+}
+.jf-opb .opb-cards[data-sweep] .opb-slide:nth-child(4) .opb-slide-c {
+  transition-delay: 0.21s;
+}
+.jf-opb .opb-cards[data-sweep] .opb-slide:nth-child(5) .opb-slide-c {
+  transition-delay: 0.28s;
+}
+.jf-opb .opb-cards[data-sweep] .opb-slide:nth-child(n + 6) .opb-slide-c {
+  transition-delay: 0.35s;
+}
+.jf-opb .opb-tidy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin: 8px 14px 0 0;
+  vertical-align: top;
+  padding: 0 16px;
+  border: 1px solid var(--opb-edge);
+  border-radius: 999px;
+  background: var(--opb-glass);
+  font: 600 14px/1 var(--opb-sans);
+  color: var(--opb-soft);
+}
+.jf-opb .opb-tidy svg {
+  width: 18px;
+  height: 18px;
+  color: var(--opb-ok);
+}
+.jf-opb .opb-tidy:disabled {
+  opacity: 0.5;
+}
+/* (the link to earlier results can stand beside it: the two keep one line and a gap) */
+.jf-opb .opb-tidy + .opb-more {
+  vertical-align: top;
+}
+
+/* ── what a card built or found, shown (2026-12-07; ./build-show) ────────────
+   A deck's plan drawn on in its build order, a fence on its lot, a roof from the air. On the card's face it sits
+   under the words, the full width of the card; in the sheet it is larger and answers a touch. The tile then stands
+   beside the title instead of the middle of a card that has grown a picture. */
+.jf-opb .opb-card:has(.opb-show) .opb-tile {
+  top: 12px;
+  margin-top: 0;
+}
+/* (…and so does a running card's small control, clear of the picture; with no foot under it, the picture keeps its
+   own room at the bottom of the card) */
+.jf-opb .opb-card:has(.opb-show) .opb-dots {
+  top: 12px;
+  margin-top: 0;
+}
+.jf-opb .opb-card:not(:has(.opb-card-foot)) .opb-show-b {
+  padding-bottom: 10px;
+}
+.jf-opb .opb-show-b {
+  display: block;
+  width: 100%;
+  padding: 6px 10px 2px;
+}
+.jf-opb .opb-show {
+  position: relative;
+  display: grid;
+  overflow: hidden;
+  border: 1px solid var(--opb-edge);
+  border-radius: 16px;
+  background:
+    linear-gradient(transparent 23px, var(--opb-hair) 24px) 0 0 / 24px 24px,
+    linear-gradient(90deg, transparent 23px, var(--opb-hair) 24px) 0 0 / 24px 24px,
+    radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--opb-indigo) 34%, transparent), transparent 70%),
+    var(--opb-dark);
+  box-shadow: inset 0 1px 0 var(--opb-shine);
+  animation: opb-in 0.5s var(--opb-spring) both;
+}
+.jf-opb .opb-show[data-size="card"] {
+  height: 148px;
+}
+.jf-opb .opb-show[data-size="sheet"] {
+  height: 236px;
+}
+.jf-opb .opb-show-touch {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.jf-opb .opb-show svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 26px 10px 12px;
+}
+.jf-opb .opb-show[data-size="sheet"] svg {
+  padding: 32px 14px 16px;
+}
+.jf-opb .opb-show svg path {
+  fill: color-mix(in srgb, var(--opb-on) 6%, transparent);
+  stroke: color-mix(in srgb, var(--opb-cyan) 62%, var(--opb-on));
+  stroke-width: 0.9px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+/* (a deck: what carries it in the cool line, what is walked on in the warm one, the rail the brightest) */
+.jf-opb .opb-show[data-kind="deck"] path[data-layer="decking"],
+.jf-opb .opb-show[data-kind="deck"] path[data-layer="stair"] {
+  fill: color-mix(in srgb, var(--opb-violet) 26%, transparent);
+  stroke: color-mix(in srgb, var(--opb-magenta) 55%, var(--opb-on));
+}
+.jf-opb .opb-show[data-kind="deck"] path[data-layer="rail"],
+.jf-opb .opb-show[data-kind="deck"] path[data-layer="railing"] {
+  stroke: var(--opb-on);
+}
+.jf-opb .opb-show[data-kind="deck"] path[data-layer="house"] {
+  fill: color-mix(in srgb, var(--opb-on) 4%, transparent);
+  stroke: var(--opb-slate);
+}
+/* (a fence: lot lines dashed and faint, the house a washed block, the fence the bright line, a gate a short heavy one) */
+.jf-opb .opb-show[data-kind="fence"] path.lot {
+  fill: none;
+  stroke: var(--opb-muted);
+  stroke-dasharray: 3 2;
+}
+.jf-opb .opb-show[data-kind="fence"] path.house {
+  fill: color-mix(in srgb, var(--opb-on) 14%, transparent);
+  stroke: var(--opb-soft);
+}
+.jf-opb .opb-show[data-kind="fence"] path.neighbor {
+  fill: color-mix(in srgb, var(--opb-on) 4%, transparent);
+  stroke: var(--opb-hair);
+}
+.jf-opb .opb-show[data-kind="fence"] path.run {
+  fill: none;
+  stroke: var(--opb-cyan);
+  stroke-width: 2.4px;
+}
+.jf-opb .opb-show[data-kind="fence"] path.gate {
+  fill: none;
+  stroke: var(--opb-amber);
+  stroke-width: 4.5px;
+}
+/* (a roof: the photo fills the frame, the pin a dot ringed in white at its centre — never an outline) */
+/* (the photo is never a thing to drag or to press and hold: a swipe that starts on it turns the page as anywhere) */
+.jf-opb .opb-show img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+  transition: transform 0.5s var(--opb-spring), opacity 0.4s;
+}
+.jf-opb .opb-show[data-kind="roof"][data-state="loading"] img {
+  opacity: 0;
+}
+.jf-opb .opb-show[data-near] img {
+  transform: scale(1.9);
+}
+.jf-opb .opb-show-pin {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: var(--opb-rose);
+  box-shadow: 0 0 0 2.5px var(--opb-on), 0 0 0 5px color-mix(in srgb, var(--opb-night) 46%, transparent), 0 0 22px 4px var(--opb-rose);
+  pointer-events: none;
+}
+.jf-opb .opb-show[data-state="loading"] .opb-show-pin {
+  display: none;
+}
+/* (still being measured: a line of light goes over the house, top to bottom, again and again) */
+.jf-opb .opb-scan {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 44%;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--opb-cyan) 30%, transparent) 86%, var(--opb-cyan) 99%, transparent);
+  animation: opb-scan 2.2s ease-in-out infinite;
+  pointer-events: none;
+}
+/* (while a picture is on its way: the frame, with a sheen passing over it) */
+.jf-opb .opb-show[data-state="loading"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, var(--opb-shine) 50%, transparent 70%);
+  animation: opb-sheen 1.5s linear infinite;
+}
+.jf-opb .opb-show-cap {
+  position: absolute;
+  left: 9px;
+  top: 8px;
+  z-index: 1;
+  pointer-events: none;
+}
+.jf-opb .opb-show-cap b,
+.jf-opb .opb-show-tags b {
+  display: inline-block;
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--opb-night) 68%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  font: 700 11.5px/1 var(--opb-sans);
+  letter-spacing: 0.02em;
+  color: var(--opb-on);
+}
+.jf-opb .opb-show-tags {
+  position: absolute;
+  right: 9px;
+  bottom: 8px;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  max-width: calc(100% - 18px);
+  pointer-events: none;
+}
+.jf-opb .opb-show-tags b {
+  border: 1px solid color-mix(in srgb, var(--opb-cyan) 46%, transparent);
+}
+/* (the price of what was built, large, over its facts) */
+.jf-opb .opb-price {
+  font: 800 34px/1 var(--opb-sans);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(96deg, var(--opb-on) 20%, var(--opb-cyan));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.jf-opb .opb-price small {
+  display: block;
+  margin-top: 6px;
+  font: 600 13px/1 var(--opb-sans);
+  letter-spacing: 0;
+  color: var(--opb-muted);
+  -webkit-text-fill-color: var(--opb-muted);
+}
+
+/* ── what it is doing, as it happens (2026-12-07) ────────────────────────────
+   A running card names its steps: the ones done with a tick, the one it is on with a light that beats, the next one
+   faint. Before the first step there is nothing to name yet: three lights that think. */
+.jf-opb .opb-trail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 6px;
+  margin-top: 2px;
+}
+.jf-opb .opb-trail > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  max-width: 100%;
+  padding: 0 9px 0 7px;
+  border: 1px solid var(--opb-hair);
+  border-radius: 999px;
+  background: var(--opb-glass);
+  font: 600 12px/1 var(--opb-sans);
+  color: var(--opb-soft);
+  white-space: nowrap;
+  animation: opb-pop 0.32s var(--opb-spring) both;
+}
+.jf-opb .opb-trail > span svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--opb-ok);
+}
+.jf-opb .opb-trail > span i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.jf-opb .opb-trail > span[data-st="now"] {
+  border-color: color-mix(in srgb, var(--opb-cyan) 60%, transparent);
+  background: color-mix(in srgb, var(--opb-cyan) 13%, transparent);
+  color: var(--opb-ink);
+}
+.jf-opb .opb-trail > span[data-st="now"] i {
+  background: var(--opb-cyan);
+  box-shadow: 0 0 10px var(--opb-cyan);
+  animation: opb-blink 0.9s ease-in-out infinite;
+}
+.jf-opb .opb-trail > span[data-st="todo"] {
+  color: var(--opb-muted);
+  background: none;
+}
+.jf-opb .opb-trail > span[data-st="todo"] i {
+  border: 1.5px solid var(--opb-muted);
+}
+.jf-opb .opb-think {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 14px;
+  margin-top: 1px;
+}
+.jf-opb .opb-think i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--opb-cyan);
+  animation: opb-think 1.1s ease-in-out infinite;
+}
+.jf-opb .opb-think i:nth-child(2) {
+  background: var(--opb-violet);
+  animation-delay: 0.16s;
+}
+.jf-opb .opb-think i:nth-child(3) {
+  background: var(--opb-magenta);
+  animation-delay: 0.32s;
+}
+
+/* ── a card off the board, by a control that can be seen (2026-12-07) ─────── */
+.jf-opb .opb-card-x {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--opb-soft);
+}
+.jf-opb .opb-card-x svg {
+  box-sizing: content-box;
+  width: 16px;
+  height: 16px;
+  padding: 5px;
+  border: 1px solid var(--opb-hair);
+  border-radius: 50%;
+  background: var(--opb-glass-2);
+  transition: transform 0.15s;
+}
+.jf-opb .opb-card-x:active svg {
+  transform: scale(0.88);
+}
+.jf-opb .opb-card:has(.opb-card-x) .opb-card-m {
+  padding-right: 50px;
+}
+.jf-opb .opb-hint {
+  margin: 10px 2px 0;
+  font: 500 13px/1.45 var(--opb-sans);
+  color: var(--opb-muted);
+}
+.jf-opb .opb-hint svg {
+  display: inline-block;
+  box-sizing: content-box;
+  width: 12px;
+  height: 12px;
+  margin: 0 1px;
+  padding: 3px;
+  border: 1px solid var(--opb-hair);
+  border-radius: 50%;
+  background: var(--opb-glass-2);
+  vertical-align: -5px;
+  color: var(--opb-soft);
+}
+
+/* ── what just landed, shown large (2026-12-07) ──────────────────────────────
+   The card of what was just built, changed or opened stands first, with its drawing at full size, its price counted
+   up, what was done and what to do next — by itself, with the microphone still under the thumb. */
+.jf-opb .opb-card[data-spot] {
+  border-color: color-mix(in srgb, var(--opb-cyan) 62%, transparent);
+  box-shadow: inset 3px 0 0 var(--c), inset 0 1px 0 var(--opb-shine), 0 0 0 1px color-mix(in srgb, var(--opb-cyan) 22%, transparent), 0 22px 54px -22px var(--opb-cyan);
+  animation: opb-land 0.62s var(--opb-spring) both;
+}
+.jf-opb .opb-card[data-spot] .opb-tile {
+  top: 12px;
+  margin-top: 0;
+}
+.jf-opb .opb-spot-show {
+  padding: 6px 10px 2px;
+}
+.jf-opb .opb-made {
+  display: grid;
+  gap: 10px;
+}
+.jf-opb .opb-card .opb-made {
+  padding: 12px 14px 4px;
+}
+.jf-opb .opb-price > span {
+  display: inline-block;
+}
+.jf-opb .opb-price em {
+  display: block;
+  margin-top: 7px;
+  font: 650 13.5px/1.2 var(--opb-sans);
+  font-style: normal;
+  letter-spacing: 0;
+  color: var(--opb-soft);
+  -webkit-text-fill-color: var(--opb-soft);
+}
+.jf-opb .opb-price em[data-dir="up"] {
+  color: var(--opb-amber);
+  -webkit-text-fill-color: var(--opb-amber);
+}
+.jf-opb .opb-price em[data-dir="down"] {
+  color: var(--opb-ok);
+  -webkit-text-fill-color: var(--opb-ok);
+}
+.jf-opb .opb-made-d {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 11px 12px;
+  border: 1px solid var(--opb-hair);
+  border-radius: 14px;
+  background: var(--opb-glass);
+  font: 500 14.5px/1.42 var(--opb-sans);
+  color: var(--opb-ink);
+  animation: opb-in 0.5s var(--opb-spring) 0.18s both;
+}
+.jf-opb .opb-made-d svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: var(--opb-cyan);
+}
+.jf-opb .opb-made-d span {
+  min-width: 0;
+}
+.jf-opb .opb-card-next {
+  margin-top: 0;
+  padding: 8px 14px 2px;
+}
+.jf-opb .opb-card-next .opb-chip {
+  animation: opb-pop 0.36s var(--opb-spring) 0.3s both;
+}
+
+/* ── motion ──────────────────────────────────────────────────────────────── */
+@keyframes opb-land {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.94);
+  }
+  62% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.012);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes opb-think {
+  0%,
+  100% {
+    opacity: 0.3;
+    transform: translateY(0) scale(0.85);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.15);
+  }
+}
+@keyframes opb-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+}
+@keyframes opb-pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.6);
+  }
+}
+@keyframes opb-scan {
+  0% {
+    transform: translateY(-100%);
+  }
+  100% {
+    transform: translateY(230%);
+  }
+}
+@keyframes opb-sweep {
+  to {
+    transform: translateX(110%);
+  }
+}
+@keyframes opb-sheen {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes opb-run {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+@keyframes opb-ring {
+  0% {
+    opacity: 0.75;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+@keyframes opb-wave {
+  0%,
+  100% {
+    transform: scaleY(calc(var(--a) * var(--k) * 0.3));
+  }
+  50% {
+    transform: scaleY(calc(var(--a) * var(--k)));
+  }
+}
+@keyframes opb-blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+@keyframes opb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes opb-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes opb-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes opb-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+}
+@keyframes opb-drift-a {
+  to {
+    transform: translate3d(14%, 9%, 0) scale(1.12);
+  }
+}
+@keyframes opb-drift-b {
+  to {
+    transform: translate3d(-16%, 12%, 0) scale(0.92);
+  }
+}
+@keyframes opb-sway {
+  from {
+    opacity: 0.2;
+    transform: rotate(-13deg) translate3d(-6%, -10px, 0);
+  }
+  to {
+    opacity: 0.34;
+    transform: rotate(-8deg) translate3d(6%, 14px, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jf-opb *,
+  .jf-opb *::before,
+  .jf-opb *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .jf-opb .opb-wave i {
+    transform: scaleY(calc(var(--a) * var(--k)));
+  }
+}

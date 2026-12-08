@@ -1363,6 +1363,10 @@
 .bp :global(.content .cb-tile) { border: var(--border); border-radius: var(--radius); background: #fff; box-shadow: 3px 3px 0 var(--shadow); padding: 14px 16px 15px; }
 .bp :global(.content .cb-val) { margin-top: 8px; font-size: 26px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
 .bp :global(.content .cb-hint) { margin-top: 8px; font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; color: var(--muted); }
+/* Who is on the list, and where the others are (audit WORK-008). */
+.bp :global(.content .cb-note) { margin: -6px 0 14px; font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--muted); }
+.bp :global(.content .cb-note-link) { min-height: 28px; margin-left: 5px; padding: 0 2px; border: 0; background: none; font: inherit; font-weight: 800; color: var(--blueprint); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.bp :global(.content .cb-note-link:hover) { color: var(--ink); }
 .bp :global(.content .cb-filters) { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .bp :global(.content .cb-chips) { display: flex; flex-wrap: wrap; gap: 6px; }
 .bp :global(.content .cb-chip) {
@@ -1389,6 +1393,10 @@
 .bp :global(.content .cb-n) { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; opacity: 0.7; }
 .bp :global(.content .cb-caption) { margin-left: auto; font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--muted); }
 .bp :global(.content .cb-table .cb-name) { font-size: 13px; font-weight: 700; }
+/* A row opens the client's record: the name is the button (it takes the keyboard), the row takes the mouse. */
+.bp :global(.content .cb-table .cb-row) { cursor: pointer; }
+.bp :global(.content .cb-table button.cb-name) { display: block; padding: 0; border: 0; background: none; font-family: inherit; color: inherit; text-align: left; cursor: pointer; }
+.bp :global(.content .cb-table .cb-row:hover .cb-name), .bp :global(.content .cb-table button.cb-name:focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
 .bp :global(.content .cb-table .cb-mail) { margin-top: 3px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
 .bp :global(.content .cb-ltv) { color: var(--success-dark); }
 .bp :global(.content .cb-none) { color: var(--muted-faint); }

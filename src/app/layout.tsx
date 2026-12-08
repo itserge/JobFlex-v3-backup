@@ -3,10 +3,17 @@ import { Suspense } from "react";
 import localFont from "next/font/local";
 import Script from "next/script";
 import "./globals.css";
+import { publicOrigin } from "@/lib/publicUrl";
+import { MARK_INK } from "@/lib/brand/mark";
 import { ToastHostLazy } from "@/components/ui/toast-host-lazy";
 import { AttributionCapture } from "@/components/attribution-capture";
+import { FirstTouchCapture } from "@/components/first-touch-capture";
+import { pixelLive, pixelSnippet } from "@/lib/ads/pixelPick";
+import { EXISTING_PIXEL_ID } from "@/lib/ads/shared";
 import { PostHogCapture } from "@/components/providers/posthog-capture";
 import { CookieBanner } from "@/components/consent/cookie-banner";
+import { PixelFence } from "@/components/consent/pixel-fence";
+import { ActionHaltBanner } from "@/components/action-halt-banner";
 
 /* Bundle the official variable fonts so local and production builds never
    depend on a Google Fonts request. Every weight and axis is kept; licenses
@@ -39,10 +46,24 @@ export const metadata: Metadata = {
   title: "JobFlex — CRM · AI Estimating · Proposals for contractors",
   description:
     "The modern operating system for contractors. AI-powered proposals, lead pipelines, scheduling, and client portals.",
-  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"),
-  // The icons are files (2026-10-01, scripts/brand-icons.mjs): app/favicon.ico,
-  // app/icon.png 512², app/icon1.png 192², app/apple-icon.png 180² — Next writes their <link>s
-  // with type and sizes; app/manifest.ts lists the home-screen set.
+  metadataBase: new URL(publicOrigin()),
+  // The JobFlex mark's icons (owner, 2026-11-26; scripts/brand-icons.mts writes them from lib/brand/mark): the white
+  // JF on the black square, which reads in a light and a dark tab alike — and in Google's round frame on a light
+  // results page. GOOGLE'S RULES (2026-12-01): every address here is permanent and carries no ?v= (Google may ask
+  // for the bare one), each size is a multiple of 48 px or SVG — so the 32 px PNG is no longer declared (the .ico
+  // carries 16 / 32 / 48 for tabs); the 192 px PNG and the SVG first, the ones Google reads. These are declared on
+  // every page, the home page included, from this root layout. app/manifest.ts lists the home-screen set;
+  // mask-icon for Safari's pinned tab.
+  icons: {
+    icon: [
+      { url: "/brand/jf-icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/brand/jf-mark-tile.svg", type: "image/svg+xml" },
+      { url: "/favicon.ico", sizes: "16x16 32x32 48x48", type: "image/x-icon" },
+      { url: "/brand/jf-icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/brand/jf-apple-touch-180.png", sizes: "180x180", type: "image/png" }],
+    other: [{ rel: "mask-icon", url: "/brand/jf-mark-ink.svg", color: MARK_INK }],
+  },
 };
 
 export const viewport: Viewport = {
@@ -57,35 +78,21 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     // attributes, nothing below it.
     <html lang="en" className={`${inter.variable} ${jbMono.variable}`} suppressHydrationWarning>
       <head>
-        {/* Meta Pixel Code — the ad owner's snippet, word for word (2026-10-17).
-            Every page of the live site only (VERCEL_ENV=production: not preview,
-            not local, not the QA Lab), no consent gate. The one other event is
-            Lead (lib/metaLead). */}
-        {process.env.VERCEL_ENV === "production" ? (
-          <>
-            <Script
-              id="meta-pixel"
-              strategy="afterInteractive"
-              dangerouslySetInnerHTML={{
-                __html: `
-!function(f,b,e,v,n,t,s)
-{if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-n.queue=[];t=b.createElement(e);t.async=!0;
-t.src=v;s=b.getElementsByTagName(e)[0];
-s.parentNode.insertBefore(t,s)}(window, document,'script',
-'https://connect.facebook.net/en_US/fbevents.js');
-fbq('init', '1086396204114658');
-fbq('track', 'PageView');
-`,
-              }}
-            />
-            <noscript>
-              {/* eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text -- Meta's tag as given, no attributes added */}
-              <img height="1" width="1" style={{ display: "none" }} src="https://www.facebook.com/tr?id=1086396204114658&ev=PageView&noscript=1" />
-            </noscript>
-          </>
+        {/* Meta Pixel Code — the ad owner's snippet (2026-10-17), with ONE Pixel per person (owner, 2026-11-18,
+            lib/ads/pixelPick): the Pixel of the landing they came from, as Admin → Advertising → Meta accounts sets
+            it (api/pixel-map), kept for 30 days (`jf_px`) — or the company's / pending sign-up's, which the page
+            names (components/meta-pixel-hint). Only that Pixel is initialised and every event is sent to it by id
+            (trackSingle): PageView here, Lead (lib/metaLead), CompleteRegistration and StartTrial (dashboard
+            layout) through lib/ads/pixelClient; the server's copies (lib/ads/capi) carry the same event ids. Every page of the live site only
+            (VERCEL_ENV=production: not preview, not local, not the QA Lab); a stand off Vercel may turn it on with
+            META_PIXEL_STAND=1. Loaded after the page is interactive — never in the way of the form.
+            CONSENT (owner, 2026-11-30): the snippet itself asks lib/consent — nothing of Meta's loads or is sent
+            without marketing consent, and it follows `jf:consent` without a reload. Meta's <noscript> image is gone
+            for the same reason: a page without JavaScript cannot ask, so it sends nothing.
+            NEVER on a page for people who are not our own visitors — a contractor's client, a homeowner, a crew
+            member, a partner (lib/outsidePages): the snippet stops there before anything, whatever the consent. */}
+        {pixelLive() ? (
+          <Script id="meta-pixel" strategy="afterInteractive" dangerouslySetInnerHTML={{ __html: pixelSnippet(EXISTING_PIXEL_ID) }} />
         ) : null}
         {/* End Meta Pixel Code */}
       </head>
@@ -101,15 +108,25 @@ fbq('track', 'PageView');
         <Suspense fallback={null}>
           <AttributionCapture />
         </Suspense>
+        {/* The first ad this browser came from, written once (lib/ads/touch, 2026-11-17). Renders null. */}
+        <Suspense fallback={null}>
+          <FirstTouchCapture />
+        </Suspense>
         {/* Sends the $pageview events that /admin/traffic reads back. Renders
             null and no-ops entirely when NEXT_PUBLIC_POSTHOG_KEY is unset. */}
         <Suspense fallback={null}>
           <PostHogCapture />
         </Suspense>
-        {/* Opens by itself only in the opt-in countries while no choice is
-            recorded; the footer's "Cookie settings" opens it for everyone. */}
+        {/* Opens by itself only in the EU / EEA / UK / CH until a choice
+            (owner, 2026-12-02); the footer's "Cookie settings" opens it for anyone. */}
         <CookieBanner />
+        {/* A client's, homeowner's or crew member's page never has the Pixel speaking (lib/outsidePages). Renders null. */}
+        <PixelFence />
         <ToastHostLazy />
+        {/* A server action that never reached our code — a page from an older build, a sign-in that ran out, a body
+            Vercel refused (lib/actionGuard): "JobFlex was just updated. Reload to continue." / "Your session expired
+            — sign in again." instead of Next's raw words. Its import installs the fetch guard. */}
+        <ActionHaltBanner />
       </body>
     </html>
   );

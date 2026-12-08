@@ -17,6 +17,10 @@ export type Project = {
   name: string;
   description: string | null;
   status: string;
+  /** REMODEL, NEW_BUILD or JOB (2026-11-07; JOB 2026-11-09). */
+  kind?: string;
+  /** The workspace it lives in (2026-11-09, lib/projectSpaces): build, remodel or jobs. */
+  space?: "build" | "remodel" | "jobs";
   startsAt: string | null;
   endsAt: string | null;
   budget: number;
@@ -30,18 +34,43 @@ export type Project = {
   proposalCount?: number;
   /** Sold: accepted, completed and paid proposals, with approved change orders. */
   sold?: number;
-  /** Still with the client: sent and viewed proposals, and how many. */
+  /** Still to win: draft, sent and viewed proposals, before tax, and how many (the project page counts the same). */
   open?: number;
   openCount?: number;
-  /** Spent: costs logged on the project plus its jobs' expenses. */
+  /** Spent: costs logged on the project plus its jobs' receipts, crew pay and stock (lib/projectMoney). */
   spent?: number;
+  /** Before sales tax, as the project page shows it (2026-11-04). */
+  margin?: number | null;
+  marginState?: "none" | "short" | "projected" | "sold";
+  /** Categories over their budget, by name ("Subcontractors"). */
+  overCategories?: string[];
+  /** Billed and not yet paid by the client. */
+  owed?: number;
   inProgressJobs?: number;
   /** "2h ago" — when anything on the project last moved. */
   updatedAgo?: string;
+  // ── The stages (2026-11-05). ──
+  /** "#1042", or null on a project not numbered yet. */
+  number?: number | null;
+  /** % done from the stages (lib/projectStages percentDone), or null with none — the jobs-closed count then. */
+  done?: number | null;
+  /** The stage the project is on ("Framing"), or null. */
+  stageNow?: string | null;
+  stageCount?: number;
+  /** What the stages and the buying flag: a late stage, no stages on sold work, an AI draft to keep, materials
+   *  not ordered by their day, a delivery past its day; an inspection due, punch items open, the finish line's
+   *  next step (2026-11-06). */
+  attention?: Array<{ kind: "late" | "nostages" | "drafted" | "order-by" | "late-delivery" | "problem" | "inspection" | "punch" | "finish" | "quote-overdue" | "quote-in" | "invoice-in" | "selection-late" | "selection-due"; text: string }>;
 };
 
 /** What a row is flagged for, most urgent first. */
-export type ProjectFlag = { kind: "over" | "warn" | "waiting" | "unbudgeted"; text: string };
+export type ProjectFlag = { kind: "over" | "warn" | "loss" | "waiting" | "unbudgeted" | "late" | "nostages" | "drafted" | "order-by" | "late-delivery" | "problem" | "inspection" | "punch" | "finish" | "quote-overdue" | "quote-in" | "invoice-in" | "selection-late" | "selection-due"; text: string };
+
+/** The row's progress, 0–100: the stages' % done when it has stages, else the jobs closed out. */
+export function progressOf(p: Project): number {
+  if (p.done != null) return p.done;
+  return p.jobCount > 0 ? Math.round((p.completedJobs / p.jobCount) * 100) : 0;
+}
 
 /** "$3,860" — whole dollars. */
 export function money(n: number): string {
@@ -63,10 +92,17 @@ export function projectFlags(p: Project): ProjectFlag[] {
   const spent = p.spent ?? 0;
   const sold = p.sold ?? 0;
   if (p.budget > 0 && spent > p.budget) flags.push({ kind: "over", text: `${moneyShort(spent - p.budget)} over budget` });
+  // One category over is an overrun even while the whole budget has room (owner walk 2026-11-04: Subcontractors $3,000
+  // over read "all clear" on the list).
+  else if (p.overCategories?.length) flags.push({ kind: "over", text: `${p.overCategories.join(", ")} over budget` });
   else if (p.budget > 0 && spent >= p.budget * 0.8) flags.push({ kind: "warn", text: `${Math.round((spent / p.budget) * 100)}% of budget spent` });
+  if (p.marginState === "sold" && p.margin != null && p.margin < 0 && p.status !== "COMPLETED") flags.push({ kind: "loss", text: `Losing ${moneyShort(-p.margin)}` });
   else if (p.budget <= 0 && (sold > 0 || spent > 0) && p.status !== "COMPLETED") flags.push({ kind: "unbudgeted", text: "No budget set" });
   if ((p.openCount ?? 0) > 0 && p.status !== "COMPLETED") flags.push({ kind: "waiting", text: `${p.openCount} waiting on client` });
-  return flags;
+  // A late stage, a late delivery and materials not ordered lead (2026-11-05); the rest follow the money's.
+  const urgent = (p.attention ?? []).filter((f) => f.kind === "problem" || f.kind === "inspection" || f.kind === "late" || f.kind === "late-delivery" || f.kind === "order-by" || f.kind === "selection-late");
+  const rest = (p.attention ?? []).filter((f) => !urgent.includes(f));
+  return [...urgent, ...flags, ...rest];
 }
 
 /** A client the New Project dialog can file the project for. */

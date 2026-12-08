@@ -130,6 +130,9 @@ export function proposalKindOf(input: KindInput): ProposalKind {
   const { tool, via, projectType } = toolOf(input.events, input.trade);
   const fam = tradeFamily(input.trade);
   let work: { family: WorkFamily; work: string } | null = fam ? { family: fam, work: TRADE_WORD[fam] } : null;
+  // A lawn estimate is lawn work whatever its lines mention (2026-11-17: its mowing line trims "along the house, trees
+  // and fence lines", and the word rules below read that as a fence — the proposal's heading said "Fence").
+  if (!work && /^(lawn|lawns|landscape|landscaping)$/.test((input.trade ?? "").trim().toLowerCase())) work = { family: "other", work: "Lawn" };
   if (!work) {
     // The AI estimate's job words first (they ARE the job), then the title the office reads, then the scope and the lines.
     for (const text of [projectType, input.title, input.scope, input.description, (input.lineNames ?? []).join(" · ")]) {
@@ -154,6 +157,21 @@ export function familyCounts(kinds: Array<Pick<ProposalKind, "family">>): Array<
   const n = new Map<WorkFamily, number>();
   for (const k of kinds) n.set(k.family, (n.get(k.family) ?? 0) + 1);
   return WORK_FAMILIES.filter((f) => (n.get(f.key) ?? 0) > 0).map((f) => ({ ...f, count: n.get(f.key) ?? 0 }));
+}
+
+/** The tools in the order the "Made with" filter lists them (audit brief 03 WORK-009, 2026-11-30: a Blueprint
+ *  estimator proposal took four page turns to find — Type narrows by the work, not by the tool that made it). */
+export const PROPOSAL_TOOLS: readonly ProposalTool[] = ["deck", "roof", "fence", "hvac", "smart", "video", "blueprint", "template", "copy", "manual"];
+
+export function isProposalTool(x: string | null | undefined): x is ProposalTool {
+  return !!x && (PROPOSAL_TOOLS as readonly string[]).includes(x);
+}
+
+/** Counts per tool for the filter, tools with none left out, in the filter's order. */
+export function toolCounts(kinds: Array<Pick<ProposalKind, "tool">>): Array<{ key: ProposalTool; label: string; count: number }> {
+  const n = new Map<ProposalTool, number>();
+  for (const k of kinds) n.set(k.tool, (n.get(k.tool) ?? 0) + 1);
+  return PROPOSAL_TOOLS.filter((t) => (n.get(t) ?? 0) > 0).map((t) => ({ key: t, label: TOOL_WORDS[t], count: n.get(t) ?? 0 }));
 }
 
 /** The one word the list's tag prints (owner, 2026-10-20: "Roof", not "Roof · Manual"). "General" only means no

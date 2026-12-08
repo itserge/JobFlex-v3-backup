@@ -1,4 +1,5 @@
 // JOB DETAIL — BLUEPRINT · the shapes both editions read, and nothing else.
+import type { RepairFacts } from "@/lib/repairs/server";
 import type { CrewBoardData, CrewDoor } from "@/components/v3/crew-board/crew-board-data";
 import type { TradeId } from "@/lib/inventory";
 //
@@ -38,6 +39,21 @@ export const STATUS_BUTTONS: Array<[StatusKey, string]> = [
   ["done", "Completed"],
   ["can", "Canceled"],
 ];
+
+/**
+ * WHAT "COMPLETED" ALSO DOES, said beside it (audit brief 07, DEL-002, 2026-11-30). The Jobs row menu said "also asks
+ * the client for a review"; the job's own Completed button said nothing. The rule (actions/jobs updateJob →
+ * lib/reviewRequestInternal, lib/reviews/requestForProposal): the first time a job is completed, one review request is
+ * made for it — emailed to the client when there is an email on file, else left on Reviews to send by hand. There is
+ * no setting that turns it off, and completing again makes no second request.
+ */
+export function completeWords(contact: { name: string; email: string | null } | null): string {
+  const who = contact?.name?.trim() || "the client";
+  const email = contact?.email?.trim();
+  return email
+    ? `Completed also emails ${who} a review request (${email}) — once per job.`
+    : `Completed also makes a review request for ${who} — there is no email on file, so it waits on Reviews for you to send. Once per job.`;
+}
 
 /** `Job.status` values, exactly as `updateJob`'s zod schema accepts them. */
 export type JobStatusValue = "SCHEDULED" | "IN_PROGRESS" | "COMPLETED" | "CANCELED";
@@ -199,10 +215,16 @@ export type JdTrailRow = {
  * THE JOB'S OWN MONEY (2026-09-20) — office editions only, null for a field
  * worker. Worked out by lib/jobCosting from figures the app already holds:
  * the contract (proposal + approved change orders), what has been collected,
- * the estimate's own cost side, the crew's pay and the booked receipts.
+ * the plan (a project job's share of the project's cost budget), the crew's
+ * pay and the booked receipts.
  */
 export type JdMoney = {
   contract: number;
+  /** The contract before sales tax — the profit is worked from it. */
+  revenue: number;
+  salesTax: number;
+  /** Where the plan comes from: the project's cost budget, or none (a lone job has no cost plan). */
+  planFrom: "project" | null;
   collected: number;
   outstanding: number;
   plannedCost: number;
@@ -215,8 +237,13 @@ export type JdMoney = {
   stock: number;
   /** Stock lines with no price anywhere — counted at $0, named so the page can say so. */
   stockUnpriced: string[];
+  /** What its come-backs (repairs) cost, and how many there are (lib/jobCost, 2026-11-09). */
+  repairs: number;
+  repairsCount: number;
   cost: number;
   costIsPlanned: boolean;
+  /** False while nothing is booked and there is no plan — the profit is not known yet. */
+  costKnown: boolean;
   profit: number;
   marginPct: number;
   plannedProfit: number;
@@ -261,9 +288,17 @@ export type JdBooking = {
 export type JobDetailRecord = {
   id: string;
   title: string;
+  /** REPAIRS (2026-11-09, lib/repairs/server repairFactsFor): what this repair is (of which job, why, who pays),
+   *  and this job's own come-backs. The office's record only. */
+  repair?: RepairFacts["repair"];
+  comebacks?: RepairFacts["comebacks"];
+  /** "Call Nelly first · (425) 555-0101" — the office set it on the proposal (2026-11-10, part 4). */
+  callFirst?: string | null;
   status: StatusKey;
-  /** Page head: "Aug 11 → Aug 14, 2026", or "Unscheduled". */
+  /** Page head: "Aug 11 → Aug 14, 2026", or "No dates yet". */
   dates: string;
+  /** No start and no end: a "Scheduled" job is waiting for its dates, and the head says so. */
+  undated: boolean;
   /** Overview's Dates cell — the same span, terser. */
   fieldDates: string;
   clientName: string | null;
@@ -288,6 +323,8 @@ export type JobDetailRecord = {
   /** Null unless `Job.proposalId` resolves. The proposal section renders ONLY
    *  when this is set — no linked proposal, no section. */
   proposal: { id: string; title: string; total: number } | null;
+  /** The project the job belongs to — the head links back to it. Null off a project and on the worker edition. */
+  project: { id: string; name: string } | null;
   events: JdEvent[];
   crew: JdCrew[];
   changes: JdChange[];
@@ -345,4 +382,8 @@ export type JobDetailRecord = {
   chrome: "dashboard" | "portal";
   /** The portal's own bar: whose portal, which company, where "All jobs" is. */
   portal: { workerName: string; orgName: string | null; backHref: string } | null;
+  /** On site (the crew build, 2026-11-05): the project's tasks for this stage, the deliveries due, the problems
+   *  flagged, the reader's hours today and the weather — lib/crewField fieldOf. Null on the Free plan (owner,
+   *  2026-11-09): the crew field tools are a paid feature and are not read. */
+  field: import("@/lib/crewField/server").FieldData | null;
 };

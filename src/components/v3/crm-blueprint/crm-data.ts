@@ -7,6 +7,8 @@
 // a REQUIRED prop, so the sheet has no path that paints a demo record.
 
 import type { FollowUpChannel } from "@/lib/followUps/copy";
+import type { FollowUpMode, FollowUpWords } from "@/lib/followUps/agent";
+import type { SmartCrmAccess } from "@/lib/crm/smartAccess";
 import type { WhoLike } from "@/lib/team/who";
 
 export type CrmLead = {
@@ -47,6 +49,10 @@ export type FollowUpRule = {
   /** A starter rule (lib/followUps/defaults): deleting it turns it off, and
    *  the row stays, reading "Turned off". */
   isDefault?: boolean;
+  /** Who sends it — on its own, after a yes, or a person (lib/followUps/agent). */
+  mode?: FollowUpMode;
+  /** The standard words, or written for each client. */
+  words?: FollowUpWords;
 };
 
 export type QueueItem = {
@@ -59,6 +65,10 @@ export type QueueItem = {
   days: number;
   /** When it goes (epoch ms) — the Workflows status line's "next send". */
   runAt: number;
+  /** Handed to a person: its draft (or reminder) is on the Today tab. */
+  waiting?: boolean;
+  /** Why the agent is holding it, in words. */
+  reason?: string | null;
 };
 
 export const STATUS_ORDER = ['PAID', 'COMPLETED', 'ACCEPTED', 'VIEWED', 'SENT', 'DRAFT', 'DECLINED', 'EXPIRED', 'ARCHIVED'];
@@ -94,12 +104,15 @@ export const Q_PAGE = 20;
 // through the follow-up server actions in src/actions/followUps.ts.
 // ─────────────────────────────────────────────
 
-/** Overview counters. Derived server-side from Lead / FollowUp / Conversation. */
+/** Overview counters. Derived server-side from Lead / FollowUp, and lib/crm/sheetServer for the last two. */
 export type CrmStats = {
   won: number;
   lost: number;
   active: number;
-  conversations: number;
+  /** Team chats this person is in — what Messages shows them. */
+  teamChats: number;
+  /** Client threads waiting for an answer (the Inbox's "Needs answer"). Null = no Inbox on this plan. */
+  needsAnswer: number | null;
 };
 
 /** The sender the preview card renders as — the org's own lockup and footer, so
@@ -119,6 +132,9 @@ export type CrmContentData = {
   /** A configured Twilio number. Without one the TEXT channel is offered
    *  disabled, with the same note the client message dialog shows. */
   smsEnabled: boolean;
+  /** Smart CRM on this plan (lib/crm/smartAccess): without it the rule editor offers no agent choices, the Inbox and
+   *  Pipeline tabs leave a new-plan shop's sheet, and Win back / the pulse show the Smart CRM card. */
+  smartCrm: SmartCrmAccess;
   /** The server's clock at render, so "next send in 5 h" hydrates as rendered. */
   renderedAt: number;
 };

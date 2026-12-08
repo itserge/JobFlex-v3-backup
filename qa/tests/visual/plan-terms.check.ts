@@ -17,7 +17,7 @@
 //     a second server, where the Custom card must be in the row on the plan step and
 //     /dashboard/upgrade, while /pricing and the landing keep three cards and the wide "Build
 //     your plan" plate under them); a plan card's hard offset is not 3px; a sign-in page still
-//     draws the old "J" square (.brand-mark) instead of the product mark (.jf-pmark), or the
+//     draws the old "J" square (.brand-mark) instead of the JobFlex mark (.jf-mark, BrandMark), or the
 //     mark's ink is not 22–24px tall;
 //   · (2026-10-12, the year's saving shown louder) the Annual badge on the switch is missing on
 //     either side of it, or does not read what the cards' catalogue gives ("2–3 months free",
@@ -329,7 +329,7 @@ async function fitDesk(page: any, name: string, scope: string, cards: number) {
         // one column: the logo's ink, the heading and the first card on the left; the last step,
         // the switch and the last card on the right
         lefts: [
-          (document.querySelector("section.plan-sheet.is-in .jf-pmark") as HTMLElement).getBoundingClientRect().left + 0.5,
+          (document.querySelector("section.plan-sheet.is-in .jf-mark") as HTMLElement).getBoundingClientRect().left + 0.5,
           sheet.querySelector("#stepPlan .auth-h1")!.getBoundingClientRect().left,
           Math.min(...box.map((r) => r.left)),
         ].map((x) => Math.round(x * 10) / 10),
@@ -372,7 +372,7 @@ async function planStep(browser: any, width: number, n: number, cards = 3) {
     await Promise.all([page.waitForURL(/\/auth\/register/, { timeout: 120000 }), go.click()]);
     await page.locator("#nextBtn").waitFor({ timeout: 120000 });
     await page.waitForTimeout(800);
-    await page.getByPlaceholder("First and last").fill("Plan Terms");
+    await page.getByPlaceholder("Your business name").fill("Plan Terms");
     await page.getByPlaceholder("you@yourshop.com").fill(`terms.${n}@${MAIL_DOMAIN}`);
     const pw = page.locator('input[autocomplete="new-password"]');
     for (let i = 0; i < (await pw.count()); i++) if (await pw.nth(i).isVisible()) await pw.nth(i).fill("PlanTerms-2026!");
@@ -416,7 +416,7 @@ async function toPlanSheet(page: any, n: number, query = "") {
   await page.goto(BASE + "/auth/register" + query, { waitUntil: "load", timeout: 180000 });
   await page.locator("#nextBtn").waitFor({ timeout: 120000 });
   await page.waitForTimeout(800);
-  await page.getByPlaceholder("First and last").fill("Plan Tiles");
+  await page.getByPlaceholder("Your business name").fill("Plan Tiles");
   await page.getByPlaceholder("you@yourshop.com").fill(`tiles.${n}@${MAIL_DOMAIN}`);
   const pw = page.locator('input[autocomplete="new-password"]');
   for (let i = 0; i < (await pw.count()); i++) if (await pw.nth(i).isVisible()) await pw.nth(i).fill("PlanTiles-2026!");
@@ -662,7 +662,7 @@ async function authMarks(browser: any) {
       await page.waitForTimeout(1500);
       const m = await page.evaluate(() => ({
         old: document.querySelectorAll(".brand-mark").length,
-        mark: Array.from(document.querySelectorAll<HTMLElement>(".jf-pmark")).filter((e) => e.getClientRects().length).map((e) => { const r = e.getBoundingClientRect(); const img = e.querySelector("img") as HTMLImageElement | null; return { ink: Math.round((r.height - 1) * 10) / 10, link: !!e.closest('a[href="/"]'), loaded: !!img && img.complete && img.naturalWidth > 0 }; }),
+        mark: Array.from(document.querySelectorAll<HTMLElement>(".jf-mark")).filter((e) => e.getClientRects().length).map((e) => { const r = e.getBoundingClientRect(); const img = e.querySelector("img") as HTMLImageElement | null; return { ink: Math.round((r.height - 1) * 10) / 10, link: !!e.closest('a[href="/"]'), loaded: !!img && img.complete && img.naturalWidth > 0 }; }),
       }));
       const shown = m.mark.length > 0;
       check(`${path} @${width}: no "J" square`, m.old === 0, `${m.old} .brand-mark (HTTP ${res?.status()})`);

@@ -32,6 +32,14 @@ import { LIMIT_DEFS, type LimitScope } from "@/lib/planLimits";
 import { titleCaseSlug, type PlanDTO } from "@/lib/planCatalog";
 import type { SubscriptionInvoice } from "@/actions/billing";
 import { readPlanGrant } from "@/lib/planGrant";
+import { compPlanOnSafe } from "@/lib/compPlan/server";
+import { comeBackState } from "@/lib/comeBack";
+import { COMP_PLAN_NAME, isCompSlug } from "@/lib/compPlan/shared";
+import type { ComeBackView, CompPlanView } from "@/components/v3/comp-plan/comp-plan";
+import { toolsPlansOn } from "@/lib/toolPlans/server";
+import { readToolCatalog } from "@/lib/toolPlans/prices";
+import { trialDaysFor } from "@/lib/trialEligibility";
+import { storedTrialOffer } from "@/lib/trialOffer";
 import { readAccessSubscription } from "@/lib/subscriptionAccess";
 import { planLapsed } from "@/lib/planStatus";
 import { FREE_PLAN_NAME, freeSince, freeSwitchBooked, freeSwitchDate, onFreePlan } from "@/lib/freePlan";
@@ -40,8 +48,12 @@ import { planTermState } from "@/lib/planChange";
 import { includedDeskMinutes } from "@/lib/aiDesk/minutes";
 import { deskBalance, EMPTY_PACKS, EMPTY_USE, minutesOf, monthKey, parseDeskPacks, parseDeskUse } from "@/lib/aiDesk/shared";
 import { smsAllowanceFor } from "@/lib/entitlements";
+import { toolsSmsAllowance } from "@/lib/toolPlans/allowances";
 import { cardlessTrialState } from "@/lib/trialState";
 import { TRIAL_CAPS, TRIAL_CAP_KEYS, TRIAL_CAP_NOUN } from "@/lib/trialCaps";
+import { loadCancelOffer, type CancelOffer } from "@/lib/cancelOfferServer";
+import { loadToolsModel } from "@/lib/toolPlans/view";
+import { YEAR_MONTHS, type ToolsSubscriptionModel } from "@/lib/toolPlans/shared";
 
 // The result shape. These interfaces lived in ./subscription-view.tsx until
 // 2026-08-13, when that desktop view was superseded by the blueprint page at
@@ -94,7 +106,14 @@ export interface SubscriptionViewProps {
   freePlan?: { since: string | null; wasName: string } | null;
   /** The plan is a complimentary grant from JobFlex (lib/planGrant): nobody
    *  pays, nothing is billed, and it ends on `endsAt` (null = no end date). */
-  complimentary: { endsAt: string | null; after: "free" | "expired" } | null;
+  complimentary: { endsAt: string | null; after: "free" | "expired"; /** An admin trial (lib/adminTrial): "Free trial", not "Complimentary". */ trial?: boolean } | null;
+  /** THE COMPLIMENTARY PLAN (owner, 2026-11-19 — lib/compPlan): the company is on it now. The hero reads as a
+   *  complimentary plan (`complimentary` carries its end), this adds what it holds and the way to a paid plan. */
+  compPlan?: CompPlanView | null;
+  /** A PLAN THAT ENDED, with the new plans on sale (owner, 2026-11-20 — lib/comeBack): the company comes back on
+   *  them — the builder stands where the Classic plan cards were. Null when it holds a plan, or the Classic plans are
+   *  on sale. */
+  comeBack?: ComeBackView | null;
   /** The limits engine's enforced caps for this org (unlimited keys omitted). */
   usage: UsageRow[];
   /** Every accessible uncapped resource, including a real zero count. */
@@ -117,11 +136,18 @@ export interface SubscriptionViewProps {
   trialCard?: TrialCardLine | null;
   /** Pages a CUSTOM-plan org owns (lib/customPlan ids); [] otherwise. */
   customPages?: string[];
+  /** "Cancel subscription" at the foot of the plan card and what its window
+   *  asks and says (lib/cancelOfferServer — the one place an owner cancels,
+   *  2026-11-09). Null: no button (a grant, nothing live, already booked). */
+  cancel?: CancelOffer | null;
   /** What the embedded plan cards need to offer checkout (owner-only page). */
   checkoutReady: boolean;
   /** CUSTOM_PLAN_ENABLED (lib/customPlanFlag): "Build your plan" on sale. */
   customOffered: boolean;
   sandbox: boolean;
+  /** THE NEW PLANS (Base + Tools, part 3b): the plan, the shop's tools and what it can add (lib/toolPlans/view).
+   *  Only for a shop whose plan is a "tools-" slug; null (or absent) for every Classic shop, whose page is unchanged. */
+  tools?: (ToolsSubscriptionModel & { lapsed: boolean }) | null;
   referral: {
     code: string;
     rewardSummary: string;
@@ -254,7 +280,7 @@ export async function loadSubscriptionData(
       : storedStatus;
   const complimentary =
     !accessBlocked && sub?.provider === "MANUAL" && sub.status === "ACTIVE"
-      ? { endsAt: grant ? grant.endsAt : sub.currentPeriodEnd?.toISOString() ?? null, after: grant?.fallback ?? ("free" as const) }
+      ? { endsAt: grant ? grant.endsAt : sub.currentPeriodEnd?.toISOString() ?? null, after: grant?.fallback ?? ("free" as const), ...(grant?.trial ? { trial: true } : {}) }
       : null;
   const { plan: planDto, rawPlan } = planContext;
 
@@ -324,7 +350,9 @@ export async function loadSubscriptionData(
     const texts = await db.smsMessage.count({ where: {
       organizationId, direction: "OUT", status: { in: ["SENT", "DELIVERED", "QUEUED"] }, createdAt: { gte: monthStart },
     } }).catch(() => null);
-    const row = { resource: "smsAllowance", label: "Text messages", scope: "monthly" as const, hint: "Included text allowance per calendar month", limit: smsAllowanceFor(planContext.tier) };
+    // The new plans' allowance (lib/toolPlans/allowances); null keeps the Classic tier's.
+    const toolsTexts = await toolsSmsAllowance(organizationId).catch(() => null);
+    const row = { resource: "smsAllowance", label: "Text messages", scope: "monthly" as const, hint: "Included text allowance per calendar month", limit: toolsTexts ?? smsAllowanceFor(planContext.tier) };
     if (texts === null) usageUnavailable.push(row);
     else usage.push({ ...row, used: texts, informational: true });
   }
@@ -447,9 +475,82 @@ export async function loadSubscriptionData(
     };
   }
 
+  // The new plans (part 3b): their size is not a catalog row, so the hero names it and prices it from the shop's own
+  // lines ("Basic + Deck Studio", the month's bill). A Classic shop reads exactly as before (tools is null).
+  const tools = await loadToolsModel(organizationId).catch((err) => {
+    console.warn("[subscription] the new plans' view failed:", err);
+    return null;
+  });
+  const toolsPrice = tools ? (yearly ? tools.plan.monthlyCents * YEAR_MONTHS : tools.plan.monthlyCents) : null;
+
+  /* THE COMPLIMENTARY PLAN (owner, 2026-11-19 — lib/compPlan). A company whose two years are running and that holds no
+     live paid plan is on it: the page names it, shows the day it ends and bills nothing — never "Free", never "your
+     plan has ended". Under it, the plans on sale: the new plans' builder, or the Classic cards the page already draws. */
+  const compRec = accessBlocked ? await compPlanOnSafe(organizationId) : null;
+  if (compRec) {
+    const model = (await toolsPlansOn().catch(() => false)) ? ("tools" as const) : ("classic" as const);
+    const compPlan: CompPlanView = {
+      since: compRec.since,
+      endsAt: compRec.endsAt,
+      model,
+      trialDays: await trialDaysFor(organizationId, storedTrialOffer().days).catch(() => 0),
+      catalog: model === "tools" ? await readToolCatalog().catch(() => null) : null,
+      // Back from a paid plan that ended: the plan it had. The row a sign-up starts with names none.
+      wasName: isCompSlug(sub?.plan) ? null : tools ? tools.plan.name : wasName,
+    };
+    return {
+      planName: COMP_PLAN_NAME,
+      priceCents: 0,
+      interval: null,
+      scheduledSwitch: null,
+      currentSlug: "free",
+      plans,
+      status,
+      accessBlocked: false,
+      nextBill: null,
+      trialEndsAt: null,
+      cancelAtPeriodEnd: false,
+      cancellation: null,
+      freeSwitch: null,
+      freePlan: null,
+      complimentary: { endsAt: compRec.endsAt, after: "free" },
+      compPlan,
+      usage,
+      usageUnlimited,
+      usageUnavailable,
+      usageExempt: limitOverview.exempt,
+      canUpdatePaymentCard: false,
+      billingInformation: billingInformation ? { name: billingInformation.name, billingEmail: billingInformation.billingEmail ?? "" } : null,
+      invoices: invoiceResult,
+      nextCharge: null,
+      customPages: [],
+      cancel: null,
+      spotlight: await orgSpotlight(organizationId),
+      trialCard: null,
+      checkoutReady: isStripeEnabled(),
+      customOffered: customPlanOffered(),
+      sandbox: stripeMode === "test",
+      tools: null,
+      referral: { code: code.code, rewardSummary, uses: refUses, converted: refConverted, pending: refPending },
+    };
+  }
+
+  /* A PLAN THAT ENDED (lib/comeBack): with the new plans on sale the way back is their builder, whatever plan the
+     company had — a Classic one, or one of the new plans (whose page used to say "write to us"). */
+  const back = sub && onFreePlan({ status }) ? await comeBackState(organizationId, { plan: sub.plan, status }) : null;
+  const comeBack: ComeBackView | null = back?.back
+    ? {
+        catalog: await readToolCatalog().catch(() => null),
+        trialDays: await trialDaysFor(organizationId, storedTrialOffer().days).catch(() => 0),
+        wasName: tools ? tools.plan.name : (freePlan?.wasName ?? ""),
+        classic: back.classic,
+      }
+    : null;
+
   return {
-    planName: freePlan ? FREE_PLAN_NAME : wasName,
-    priceCents: freePlan ? 0 : accessBlocked ? null : priceCents,
+    comeBack,
+    planName: freePlan ? FREE_PLAN_NAME : tools ? tools.plan.label : wasName,
+    priceCents: freePlan ? 0 : accessBlocked ? null : (toolsPrice ?? priceCents),
     interval: accessBlocked || freePlan ? null : term.currentInterval,
     scheduledSwitch: accessBlocked || freePlan ? null : term.scheduledSwitch,
     // On Free no plan card is "current": every one is an upgrade, paid at once.
@@ -476,12 +577,18 @@ export async function loadSubscriptionData(
     invoices: invoiceResult,
     nextCharge,
     customPages,
+    // Read off the stored row (not the access view): the same rule Settings used.
+    cancel: await db.subscription
+      .findUnique({ where: { organizationId } })
+      .then((row) => loadCancelOffer(organizationId, row, tools ? tools.plan.name : wasName))
+      .catch(() => null),
     spotlight: await orgSpotlight(organizationId),
     // The card line belongs to a running card-less trial, never to the Free plan.
     trialCard: accessBlocked || freePlan ? null : trialCard,
     checkoutReady: isStripeEnabled(),
     customOffered: customPlanOffered(),
     sandbox: stripeMode === "test",
+    tools,
     referral: {
       code: code.code,
       rewardSummary,

@@ -12,11 +12,16 @@ import { ensureRecurringPrice } from "@/lib/stripePriceCache";
 import { REFERRAL_DISCOUNT_PCT, ensureReferralCoupon, referralCouponMonths } from "@/lib/referralDiscount";
 import { ensureYearFirstMonthCoupon, promoPercentOff } from "@/lib/yearDiscount";
 import { trialDaysFor } from "@/lib/trialEligibility";
+import { storedTrialOffer } from "@/lib/trialOffer";
 import { CUSTOM_PLAN_SLUG, customPriceCents, normalizeCustomPages } from "@/lib/customPlan";
 import { getCustomPlanTrialDays } from "@/lib/customPlanConfig";
 import { customLineItems, customMetadata } from "@/lib/customBilling";
 import { CUSTOM_PLAN_OFF_SALE, customPlanOffered } from "@/lib/customPlanFlag";
 import { deckAddonCheckoutItems, heldDeckAddonPrice } from "@/lib/deckAddonBilling";
+import { heldWebAddonPrices } from "@/lib/webAddonBilling";
+import { heldLawnAddonPrice } from "@/lib/lawnAddonBilling";
+import { COME_BACK_HREF, comeBackState, PLANS_CHANGED_WORDS } from "@/lib/comeBack";
+import { CARD_ONLY_CHECKOUT } from "@/lib/stripeCheckoutCard";
 
 // Real SaaS subscription checkout. A captured influencer promo (the org's
 // permanent signup stamp, falling back to the 30-day capture cookie) is
@@ -40,6 +45,13 @@ export async function POST(req: Request) {
   }
   if (interval !== "MONTH" && interval !== "YEAR") {
     return NextResponse.json({ error: "interval must be MONTH or YEAR." }, { status: 400 });
+  }
+
+  /* A PLAN THAT ENDED COMES BACK ON THE NEW PLANS (owner, 2026-11-20 — lib/comeBack). This route sells the Classic
+     plans; a company on the Free plan, with the new plans on sale, is not sold one — an old page left open, an old
+     link — and is told where its plans are. A shop that holds a Classic plan changes it here as before. */
+  if ((await comeBackState(organizationId)).back) {
+    return NextResponse.json({ error: PLANS_CHANGED_WORDS, code: "plans-changed", href: COME_BACK_HREF }, { status: 409 });
   }
 
   /* THE CUSTOM PLAN can be bought here by a shop on a catalog plan (or none)
@@ -147,6 +159,7 @@ export async function POST(req: Request) {
         code: true,
         active: true,
         customerPercentOff: true,
+        customerDiscountMonths: true,
         stripeCouponId: true,
         stripePromotionCodeId: true,
         influencer: { select: { status: true } },
@@ -159,6 +172,7 @@ export async function POST(req: Request) {
         stripeCouponId: stamped.stripeCouponId,
         stripePromotionCodeId: stamped.stripePromotionCodeId,
         customerPercentOff: stamped.customerPercentOff,
+        customerDiscountMonths: stamped.customerDiscountMonths,
       };
     }
   }
@@ -173,6 +187,7 @@ export async function POST(req: Request) {
           stripeCouponId: validated.stripeCouponId,
           stripePromotionCodeId: validated.stripePromotionCodeId,
           customerPercentOff: validated.percentOff,
+          customerDiscountMonths: validated.discountMonths,
         };
       }
     }
@@ -262,16 +277,26 @@ export async function POST(req: Request) {
      company that has had any subscription — paid, trialing, cancelled, ended
      for non-payment, a grant — or a card-less trial pays at once when it buys
      again. Until this, "Restart subscription" after a cancellation (even one
-     for not paying) opened Checkout with the catalog's trial again. */
-  const trialDays = replacesSubId ? 0 : await trialDaysFor(organizationId, plan.trialDays);
+     for not paying) opened Checkout with the catalog's trial again.
+     THE LENGTH IS THE TRIAL OFFER'S (2026-10-26, audit §4) — the sign-up's
+     seven days — never PricingPlan.trialDays, which is unused. */
+  const trialDays = replacesSubId ? 0 : await trialDaysFor(organizationId, storedTrialOffer().days);
   /* DECK STUDIO ON STRIPE'S PAGE (owner, 2026-10-26; lib/deckAddonBilling): "Add Deck Studio" ticked puts the add-on
      on the order; otherwise it is an optional row Stripe's page lets the owner switch on. A replaced subscription
      that holds it on this term passes ITS line's price on — a shop that bought it at $49 keeps $49. */
   const keepDeckPrice = replacesSubId ? await heldDeckAddonPrice(stripe, replacesSubId, interval) : null;
   const deck = await deckAddonCheckoutItems({ stripe, mode, interval, chosen: deckAddon === true, keepPriceId: keepDeckPrice });
+  // The website estimators' lines (lib/webAddonBilling, 2026-10-27) ride a replacement the same way: a shop keeps its
+  // estimators, at the prices it bought them at, through a plan bought again on this term.
+  const keepWebPrices = replacesSubId ? await heldWebAddonPrices(stripe, replacesSubId, interval) : [];
+  // A Classic shop's Yard and Lawn Works add-on (lib/lawnAddonBilling, 2026-11-20) rides a replacement the same way:
+  // the plan bought again on this term keeps the tool, at the price its line was bought at.
+  const keepLawnPrice = replacesSubId ? await heldLawnAddonPrice(stripe, replacesSubId, interval) : null;
   const baseParams = {
     mode: "subscription" as const,
-    line_items: [...lineItems, ...deck.lineItems],
+    // Cards only — the card form, not Link (lib/stripeCheckoutCard).
+    ...CARD_ONLY_CHECKOUT,
+    line_items: [...lineItems, ...deck.lineItems, ...keepWebPrices.map((price) => ({ price, quantity: 1 })), ...(keepLawnPrice ? [{ price: keepLawnPrice, quantity: 1 }] : [])],
     ...(deck.optionalItems.length ? { optional_items: deck.optionalItems } : {}),
     ...(sub?.externalCustomerId && mode === "live"
       ? { customer: sub.externalCustomerId }
@@ -291,6 +316,7 @@ export async function POST(req: Request) {
       interval,
       replacesSubId: replacesSubId ?? "",
       ...(deck.lineItems.length ? { deckAddon: keepDeckPrice ? "kept" : "1" } : {}),
+      ...(keepWebPrices.length ? { webAddons: "kept" } : {}),
       ...(isCustom ? { customPages: pages.join(",") } : {}),
     },
     success_url: `${origin}/dashboard/upgrade?session_id={CHECKOUT_SESSION_ID}`,
@@ -312,7 +338,7 @@ export async function POST(req: Request) {
     try {
       if (autoApplyPromotionCode && promoForCheckout) {
         const pct = await promoPercentOff(stripe, autoApplyPromotionCode, promoForCheckout.customerPercentOff);
-        if (pct) yearCoupon = await ensureYearFirstMonthCoupon(stripe, mode, { kind: "promo", pct, monthlyCents, months: referralCouponMonths(trialDays), promoCodeId: promoForCheckout.id, code: promoForCheckout.code });
+        if (pct) yearCoupon = await ensureYearFirstMonthCoupon(stripe, mode, { kind: "promo", pct, monthlyCents, months: referralCouponMonths(trialDays), periodMonths: promoForCheckout.customerDiscountMonths, promoCodeId: promoForCheckout.id, code: promoForCheckout.code });
       } else if (referralCoupon) {
         yearCoupon = await ensureYearFirstMonthCoupon(stripe, mode, { kind: "referral", pct: REFERRAL_DISCOUNT_PCT, monthlyCents, months: referralCouponMonths(trialDays) });
       }

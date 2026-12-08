@@ -1,0 +1,26 @@
+/* SUBCONTRACTORS IN THREE STEPS (2026-11-18, lib/projectSubs/flow) — the project card's own strip: find them, ask
+   them, pick one, each box with its count in words and its one button. Written `.flow.flow .x` so the project page's
+   resets (`.bp .content :not(…)`, two classes) do not strip the boxes. Blueprint: ink frames, flat fills. */
+.flow.flow .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+.flow.flow .step { position: relative; display: grid; grid-template-rows: auto auto 1fr auto; gap: 6px; align-content: start; padding: 14px 14px 12px; border: 1.5px solid var(--ink-line); border-radius: var(--radius); background: #fff; min-width: 0; }
+.flow.flow .stepNow { border: 2px solid var(--ink); box-shadow: 3px 3px 0 var(--ink); }
+.flow.flow .stepDone { border-color: var(--emerald); }
+.flow.flow .stepHead { display: flex; align-items: center; gap: 8px; font-size: 14.5px; font-weight: 900; letter-spacing: -0.01em; }
+.flow.flow .no { flex: 0 0 auto; width: 24px; height: 24px; border: 1.5px solid var(--ink); border-radius: 50%; display: grid; place-items: center; font-family: var(--font-mono); font-size: 11px; font-weight: 800; background: #fff; }
+.flow.flow .stepNow .no { background: var(--accent); border-color: var(--accent-ink); color: #fff; }
+.flow.flow .stepDone .no { background: var(--emerald); border-color: var(--emerald); color: #fff; }
+.flow.flow .words { font-size: 13px; line-height: 1.45; color: var(--ink-muted); min-height: 38px; }
+.flow.flow .words b { color: var(--ink); }
+.flow.flow .stepActs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+/* A narrow box (the page beside a working panel on a ~1700px window) breaks the button's words onto a second line
+   instead of letting "Ask my subs for quotes" run 9px out of its box. `> :is(button, a)` outranks the hub's
+   `.w.w .btnSm` nowrap, whichever stylesheet loads last. */
+.flow.flow .stepActs > :is(button, a) { max-width: 100%; white-space: normal; text-wrap: balance; text-align: center; line-height: 1.25; padding-block: 6px; }
+.flow.flow .fresh { font-family: var(--font-mono); font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #fff; background: var(--accent); border-radius: 3px; padding: 2px 6px; white-space: nowrap; }
+.flow.flow .sum { margin-left: auto; font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+
+@media (max-width: 768px) {
+  .flow.flow .steps { grid-template-columns: minmax(0, 1fr); }
+  .flow.flow .words { min-height: 0; }
+  .flow.flow .stepActs > * { flex: 1 1 auto; min-height: 44px; }
+}

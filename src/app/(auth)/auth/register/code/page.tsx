@@ -6,6 +6,10 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { ContinueWithCode } from "./continue-with-code";
+import { linkDraftPixel } from "@/lib/signupOtp";
+import { pixelLive } from "@/lib/ads/pixelPick";
+import { keptPixel } from "@/lib/ads/visitorPixel";
+import { MetaPixelHint } from "@/components/meta-pixel-hint";
 
 export const metadata: Metadata = {
   title: "JobFlex · Continue",
@@ -13,10 +17,17 @@ export const metadata: Metadata = {
   robots: { index: false },
 };
 
-export default function CodeLinkPage() {
+export default async function CodeLinkPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  /* THE SIGN-UP'S META PIXEL (2026-11-18, lib/ads/visitorPixel): the browser the mail app opens loads the Pixel the
+     sign-up's first browser was bound to — read off the draft, nothing redeemed here. */
+  const k = (await searchParams).k;
+  const px = pixelLive() ? await keptPixel(await linkDraftPixel(typeof k === "string" ? k : null), "code link") : null;
   return (
-    <Suspense fallback={null}>
-      <ContinueWithCode />
-    </Suspense>
+    <>
+      <MetaPixelHint pixel={px} />
+      <Suspense fallback={null}>
+        <ContinueWithCode />
+      </Suspense>
+    </>
   );
 }

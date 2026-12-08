@@ -37,7 +37,10 @@ export async function refreshSubscriptionAccess(sub: Subscription): Promise<Stri
     data: {
       status: mirrorStatusFor(live),
       currentPeriodEnd: mirrorPeriodEnd(live),
-      trialEndsAt: live.status === "trialing" && live.trial_end ? new Date(live.trial_end * 1000) : null,
+      // Stripe keeps trial_end after the trial is over; so does the row (2026-11-29). Erasing it here — this runs on a
+      // page view just after a trial ends — made the Trials board read a converted trial as "Paid at signup, no
+      // trial" dated by its sign-up, and the investor link count a first charge still failing as "retrying" forever.
+      trialEndsAt: live.trial_end ? new Date(live.trial_end * 1000) : sub.trialEndsAt,
       canceledAt: live.canceled_at ? new Date(live.canceled_at * 1000) : null,
     },
   });

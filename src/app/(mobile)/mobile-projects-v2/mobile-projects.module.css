@@ -763,6 +763,8 @@
 }
 .fldHint { margin-top: 7px; font-size: 12.5px; font-weight: 500; color: var(--muted-light); line-height: 1.45; }
 .fldErr { margin-top: 7px; font-size: 12.5px; font-weight: 700; color: var(--danger); }
+/* The new client's name and phone under the picker (2026-11-04). */
+.fldMore { margin-top: 8px; }
 .fld.invalid .pinput { border-color: var(--danger); background: var(--danger-soft); }
 /* Paired fields share an intrinsic row: at 320px two 143px date controls still
    fit, so the pair never breaks into two lines where it reads as unrelated. */
@@ -941,6 +943,9 @@
 .fsegBtn[data-v="ACTIVE"] .fsegDot { background: var(--blueprint); }
 .fsegBtn[data-v="ON_HOLD"] .fsegDot { background: var(--warning); }
 .fsegBtn[data-v="COMPLETED"] .fsegDot { background: var(--success); }
+/* The kind's one-line hint under its segment, and the New build tag on a row (2026-11-07). */
+.fldHint { display: block; margin-top: 6px; font: 500 12px/1.4 var(--font-sans, inherit); color: var(--muted); }
+.pjKind { margin-left: 6px; padding: 3px 6px; border: 1.5px solid var(--ink); font: 700 10px/1 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink); background: var(--blueprint-tint, transparent); }
 /* The submit pair sits in a beige foot OUTSIDE the scrolling body, so it is
    reachable without scrolling the form to its end. It reaches the form through
    the form= attribute. */
@@ -1042,7 +1047,24 @@
 .pjFacts { grid-column: 1 / -1; grid-row: 4; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--muted); }
 .pjFlag { display: inline-block; padding: 2px 6px; border: 1px solid; border-radius: var(--radius); font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
 .pjFlag_over { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+.pjFlag_loss { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
 .pjFlag_warn { border-color: var(--warning); color: var(--warning-dark); background: var(--warning-soft); }
 .pjFlag_waiting { border-color: var(--sky); color: var(--blueprint); background: rgba(74, 158, 255, 0.13); }
 .pjFlag_unbudgeted { border-color: var(--hair); color: var(--muted); }
+/* the stages' flags (2026-11-05) */
+.pjFlag_late { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+.pjFlag_nostages { border-color: var(--hair); color: var(--muted); }
+.pjFlag_drafted { border-color: var(--sky); color: var(--blueprint); background: rgba(74, 158, 255, 0.13); }
+.pjFlag_order-by { border-color: var(--warning); color: var(--warning-dark); background: var(--warning-soft); }
+.pjFlag_late-delivery { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+.pjFlag_problem { border-color: var(--danger); color: #fff; background: var(--danger); }
+/* contractors' quotes (2026-11-07) and selections (2026-11-07), as on the desk */
+.pjFlag_quote-overdue { border-color: var(--warning); color: var(--warning-dark); background: var(--warning-soft); }
+.pjFlag_quote-in, .pjFlag_invoice-in { border-color: var(--blueprint); color: var(--blueprint); background: var(--blueprint-tint, transparent); }
+.pjFlag_selection-late { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+.pjFlag_selection-due { border-color: var(--warning); color: var(--warning-dark); background: var(--warning-soft); }
+/* the timeline's and the finish line's flags (2026-11-06) */
+.pjFlag_inspection { border-color: var(--warning); color: var(--warning-dark); background: var(--warning-soft); }
+.pjFlag_punch { border-color: var(--hair); color: var(--muted); }
+.pjFlag_finish { border-color: var(--sky); color: var(--blueprint); background: rgba(74, 158, 255, 0.13); }
 .pjTrack { grid-row: 5; }

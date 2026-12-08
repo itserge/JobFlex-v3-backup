@@ -26,7 +26,8 @@ import { QUOTA_ALLTIME } from "@/lib/reportall";
 import { isReportAllEnabled } from "@/lib/reportall";
 import { isRegridEnabled } from "@/lib/parcel";
 import { isEagleViewEnabled } from "@/lib/eagleview";
-import { isOpenAIEnabled, getOpenAI, getOpenAIModel } from "@/lib/sdk/openai";
+import { isOpenAIEnabled, getOpenAI, getOpenAIModel, readModelSwitch } from "@/lib/sdk/openai";
+import { daysLeft, readableDate, retirementFor } from "@/lib/sdk/openaiModels";
 import { isResendEnabled, isEmailEnabled } from "@/lib/sdk/resend";
 import { isSmtpEnabled } from "@/lib/sdk/smtp";
 import { emailDaySummary } from "@/lib/emailLog";
@@ -102,25 +103,40 @@ async function readState(key: string) {
 }
 
 /* ── OpenAI ────────────────────────────────────────────────────────────────
-   models.retrieve on the model the environment names. Free: it returns the
-   model's metadata, not a completion. A 403 or 404 here is the failure that
-   used to surface as a broken estimator, so it is reported with the name. */
+   models.retrieve on the model everyone's requests run on — the one the
+   environment names, or the switch's once it says "everyone" (Admin → AI
+   models). Free: it returns the model's metadata, not a completion. A 403 or
+   404 here is the failure that used to surface as a broken estimator, so it
+   is reported with the name.
+
+   A model OpenAI has put a last day on is reported with that day
+   (2026-11-25): it works today, and it is a decision to make before the day
+   comes — "degraded", which wakes nobody (lib/sdk/openaiModels). */
 async function checkOpenAI(now: string): Promise<ServiceHealth> {
   const base = { key: "openai", name: "OpenAI", checkedAt: now };
   if (!isOpenAIEnabled()) return { ...base, level: "off", reason: "OPENAI_API_KEY is not set" };
-  const model = getOpenAIModel();
+  const own = getOpenAIModel();
+  const sw = await readModelSwitch(true);
+  const model = sw.mode === "everyone" ? sw.model : own;
   try {
     await getOpenAI().models.retrieve(model);
-    return { ...base, level: "ok", reason: `${model} available` };
   } catch (err) {
     const status = (err as { status?: number })?.status;
     const code = (err as { code?: string })?.code;
     if (status === 403 || status === 404 || code === "model_not_found") {
+      // The switch's model refused: requests are still answered, by the model before (lib/sdk/openai pickModel).
+      if (model !== own) return { ...base, level: "degraded", reason: `the switch names ${model}, which this project may not call (${status ?? "403"}) — still running on ${own}` };
       return { ...base, level: "down", reason: `this project may not call ${model} (${status ?? "403"})` };
     }
     if (status === 401) return { ...base, level: "down", reason: "the key was rejected (401)" };
     return { ...base, level: "degraded", reason: `could not verify ${model}${status ? ` (${status})` : ""}` };
   }
+  const ending = retirementFor(model);
+  if (ending) {
+    const days = daysLeft(ending.date, new Date(now));
+    return { ...base, level: "degraded", reason: `${model} available — OpenAI shuts it down on ${readableDate(ending.date)} (${days} day${days === 1 ? "" : "s"}). Admin → AI models moves JobFlex to ${ending.to}` };
+  }
+  return { ...base, level: "ok", reason: `${model} available` };
 }
 
 /* ── SerpAPI ───────────────────────────────────────────────────────────────
@@ -453,6 +469,30 @@ function short(err: unknown): string {
   return (err instanceof Error ? err.message : String(err)).replace(/\s+/g, " ").slice(0, 80);
 }
 
+/** SUBCONTRACTOR MAIL AND READS (2026-11-08, the subcontractors plan, part 2):
+ *  the letters nobody has matched (one that fits no company is the webhook's
+ *  own worry), the estimate reads that failed twice, a read queue the sweep is
+ *  not draining, and a sweep that has not run. Not load-bearing: a stuck read
+ *  is a job for the morning, not an outage. */
+export async function checkSubsMail(now: string): Promise<ServiceHealth> {
+  const { inboundCounts } = await import("@/lib/subInbound/server");
+  const { readSweepStatus } = await import("@/lib/subQuotes/sweep");
+  const { inboundConfig } = await import("@/lib/subInbound/config");
+  const [counts, sweep] = await Promise.all([inboundCounts(), readSweepStatus()]);
+  const cfg = inboundConfig();
+  const base: ServiceHealth = { key: "subsMail", name: "Subcontractor mail & reads", level: "ok", reason: "", optional: true, checkedAt: now, note: cfg.enabled ? "replies by email on" : "replies by email off" };
+  const problems: string[] = [];
+  if (counts.unowned) problems.push(`${counts.unowned} letter${counts.unowned === 1 ? "" : "s"} fit no company`);
+  if (counts.review) problems.push(`${counts.review} to match`);
+  if (counts.failedReads) problems.push(`${counts.failedReads} read${counts.failedReads === 1 ? "" : "s"} failed`);
+  if (counts.pendingReads > 10) problems.push(`${counts.pendingReads} reads waiting`);
+  const sweepAge = sweep ? Date.now() - Date.parse(sweep.at) : null;
+  if (sweep?.error) problems.push(`the sweep said: ${sweep.error}`);
+  if (sweepAge != null && sweepAge > 45 * 60_000) problems.push(`the sweep last ran ${Math.round(sweepAge / 60_000)} min ago`);
+  if (!problems.length) return { ...base, reason: sweep ? `sweep ${new Date(sweep.at).toISOString().slice(11, 16)}Z · ${sweep.reads.read} read, ${sweep.expired} expired, ${sweep.reminded} reminded` : "nothing waiting; the sweep has not run yet", asOf: sweep?.at };
+  return { ...base, level: counts.unowned || counts.failedReads || sweep?.error ? "degraded" : "ok", reason: problems.join("; "), asOf: sweep?.at };
+}
+
 /** Runs every check, writes the report, and returns it. Never throws: a health
  *  check that can fail is one more thing to watch. */
 export async function runIntegrationsHealth(): Promise<HealthReport> {
@@ -473,6 +513,7 @@ export async function runIntegrationsHealth(): Promise<HealthReport> {
       checkGmailOAuth,
       checkPaymentConnections,
       checkInfluencerPayouts,
+      checkSubsMail,
     ].map((fn) =>
       fn(now).catch(
         (err): ServiceHealth => ({
@@ -540,7 +581,7 @@ export async function alertIfDown(report: HealthReport): Promise<"sent" | "alrea
     .join(" · ");
   try {
     if (to.length) {
-      await sendEmail({
+      await sendEmail({ mailClass: "transactional",
         to,
         subject: `JobFlex — ${down.length} integration${down.length === 1 ? "" : "s"} down`,
         html:

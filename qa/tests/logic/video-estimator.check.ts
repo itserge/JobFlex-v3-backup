@@ -118,17 +118,19 @@ check("the order is scope → work → look-ahead → procedure → measured →
 check("the JSON contract names the four new fields", /"work": \[/.test(WALKTHROUGH_JSON_CONTRACT) && /"behind": \[/.test(WALKTHROUGH_JSON_CONTRACT) && /"steps": \[/.test(WALKTHROUGH_JSON_CONTRACT) && /"permits": string\[\]/.test(WALKTHROUGH_JSON_CONTRACT));
 check("the contract's handling words are the schema's", WALKTHROUGH_JSON_CONTRACT.includes('"handling": "include"|"allowance"|"verify"'));
 check("the rules say what sits under the sink, and not to pad", LOOK_AHEAD_GUIDE.includes("Sink or faucet: shutoff valves") && LOOK_AHEAD_GUIDE.includes("P-trap") && WALKTHROUGH_READER_PROMPT.includes("Do not pad"));
-check("the rules cover the look-ahead, the procedure, materials and labor, counts and permits", /THE LOOK-AHEAD/.test(WALKTHROUGH_READER_PROMPT) && /THE PROCEDURE/.test(WALKTHROUGH_READER_PROMPT) && /materials it uses/.test(WALKTHROUGH_READER_PROMPT) && /labor it takes/.test(WALKTHROUGH_READER_PROMPT) && /COUNT what you see/.test(WALKTHROUGH_READER_PROMPT) && /\(11\) permits/.test(WALKTHROUGH_READER_PROMPT));
+check("the rules cover the look-ahead, the procedure, materials and labor, counts and permits", /THE LOOK-AHEAD/.test(WALKTHROUGH_READER_PROMPT) && /THE PROCEDURE/.test(WALKTHROUGH_READER_PROMPT) && /materials it uses/.test(WALKTHROUGH_READER_PROMPT) && /labor it takes/.test(WALKTHROUGH_READER_PROMPT) && /COUNT what you see/.test(WALKTHROUGH_READER_PROMPT) && /\(\d+\) permits/.test(WALKTHROUGH_READER_PROMPT));
 check("spoken is still ground truth and nothing is invented", /Anything SAID is ground truth/.test(WALKTHROUGH_READER_PROMPT) && /Never invent a number/.test(WALKTHROUGH_READER_PROMPT));
 check("the trade memory spans the trades the app estimates", ["Roofing:", "Siding:", "Gutters:", "Deck:", "Fence:", "HVAC:", "Water heater:", "Flooring:", "Electrical:"].every((t) => LOOK_AHEAD_GUIDE.includes(t)));
 check("no store or brand prices asked of the reader", /never a store or a brand price/.test(WALKTHROUGH_READER_PROMPT));
-check("the prompt is one system message of a sane size", WALKTHROUGH_READER_PROMPT.length > 4000 && WALKTHROUGH_READER_PROMPT.length < 12000, `${WALKTHROUGH_READER_PROMPT.length} chars`);
+// (Grew on 2026-11-21 with the measuring method, the known sizes and the wider trade memory — video-estimator-deep.check.)
+check("the prompt is one system message of a sane size", WALKTHROUGH_READER_PROMPT.length > 4000 && WALKTHROUGH_READER_PROMPT.length < 20000, `${WALKTHROUGH_READER_PROMPT.length} chars`);
 
 // ── The input the action takes is unchanged ──────────────────────────────────
 check("the action still wants at least one frame", !walkthroughInputSchema.safeParse({ frames: [], duration: 10 }).success && walkthroughInputSchema.safeParse({ frames: [{ t: 1, dataUrl: "data:image/jpeg;base64,AAAA" }], duration: 10 }).success);
 
 // ── The browser-side frame maths ─────────────────────────────────────────────
-check("frame count: 4 for a 35-s clip, 10 for two minutes, 14 for five", frameCountFor(35) === 4 && frameCountFor(120) === 10 && frameCountFor(300) === 14 && frameCountFor(5) === 4);
+// (More are PULLED than the reader is sent since 2026-11-21 — which ones go is video-estimator-deep.check's.)
+check("stills pulled: 14 for a 35-s clip (it was 4), 30 for two minutes and for five, 8 at least", frameCountFor(35) === 14 && frameCountFor(120) === 30 && frameCountFor(300) === 30 && frameCountFor(5) === 8);
 const t35 = frameTimes(35, 4);
 check("frame times keep off the ends and spread evenly", t35.length === 4 && Math.abs(t35[0] - 0.4) < 1e-9 && Math.abs(t35[3] - 34.6) < 1e-9 && Math.abs(t35[1] - 11.8) < 1e-9);
 check("a one-frame clip takes the middle, never past the end", frameTimes(2, 1)[0] <= 1 && frameTimes(0.5, 4).every((t) => t >= 0 && t <= 0.5));

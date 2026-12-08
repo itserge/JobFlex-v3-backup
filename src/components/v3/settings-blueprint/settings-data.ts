@@ -16,8 +16,6 @@
  * five "use client" panes, so it must stay free of Prisma and "use server".
  */
 
-import type { FreeLoss, FreeTally } from "@/lib/freePlan";
-import type { TrialExtensionOffer } from "@/lib/trialExtension";
 
 /* ------------------------------------------------------------------ */
 /* Shared primitive types                                              */
@@ -25,12 +23,16 @@ import type { TrialExtensionOffer } from "@/lib/trialExtension";
 
 /** Every sprite symbol id used by the settings page. */
 import type { PaymentConnectionStatusView } from '@/lib/payments/connections';
+import type { OrgFinancing, ReadinessItem } from '@/lib/financing/state';
+import type { QboView } from '@/lib/quickbooks/shared';
 import type { NotificationPrefs, PrefKey } from '@/lib/notificationPrefsShared';
 import type { SmsRegistrationView } from '@/lib/sms/registrationShared';
 import type { CompanyFacts, DeskProfile } from '@/lib/aiDesk/profile';
 import type { DeskReviewItem } from '@/lib/aiDesk/tradePresets';
 import type { ForwardCheck } from '@/lib/aiDesk/forwardCheck';
-import type { CallsGo, DeskBalance, DeskForwarding, DeskMode, DeskPackRecord, DeskUse, DeskVoice } from '@/lib/aiDesk/shared';
+import type { CallsGo, DeskBalance, DeskForwarding, DeskListen, DeskMode, DeskPackRecord, DeskUse, DeskVoice } from '@/lib/aiDesk/shared';
+import type { DeskAnswerHours, LeadCallHours } from '@/lib/aiDesk/answerHours';
+import type { CompanyClockView } from '@/lib/companyClock';
 
 export type IconName =
   | 'i-arrow'
@@ -129,12 +131,14 @@ export const COPIED_LABEL = 'Copied' as const;
 
 export type RailKey =
   | 'account'
-  | 'payments'
   | 'billing'
   | 'integrations'
   | 'notifications'
   | 'desk'
-  | 'estimating';
+  | 'estimating'
+  | 'website'
+  | 'smartbook'
+  | 'assistant';
 
 export interface RailItem {
   readonly key: RailKey;
@@ -149,21 +153,59 @@ export interface RailItem {
 
 export const RAIL_ITEMS: readonly RailItem[] = [
   { key: 'account', label: 'Account', icon: 'i-users' },
-  { key: 'payments', label: 'Payments', icon: 'i-card' },
   { key: 'billing', label: 'Billing', icon: 'i-receipt' },
-  { key: 'integrations', label: 'Integrations', icon: 'i-globe' },
+  // Payments joined Integrations on 2026-10-30 (owner): one section, the processors are its Stripe / Square / Stax tabs.
+  { key: 'integrations', label: 'Integrations / Payments', icon: 'i-globe' },
   { key: 'notifications', label: 'Notifications', icon: 'i-bell' },
+  // SmartBook (2026-10-31): new leads — Facebook, the website estimators, Lead Center, the AI desk — get open times
+  // from the calendar by text and email and book themselves; a time they name comes to the company to confirm.
+  { key: 'smartbook', label: 'SmartBook', icon: 'i-cal', isNew: true, sub: 'New leads get open times from your calendar by text and email and book themselves. A time they name comes to you first.' },
+  // The JobFlex Assistant (2026-11-04): the phone that texts it — linked by a code texted from that phone.
+  { key: 'assistant', label: 'AI Operator', icon: 'i-phone', isNew: true, sub: 'Run JobFlex by talking or texting — link the phone you will text it from.' },
   // Texting left Settings on 2026-10-16 for its own page, /dashboard/texting (sidebar → Automation, under AI desk);
   // ?pane=texting and ?tab=texting redirect there (app/dashboard/settings/page.tsx).
   // Estimating (2026-10-16): the company's own estimating method — labor by the crew-hour or person-hour, its markup,
   // overhead, profit and sales-tax rule — for Smart Proposal and the video estimator. Off until the company turns it on.
   { key: 'estimating', label: 'Estimating', icon: 'i-hardhat', isNew: true, sub: 'Your own labor rate, markup and sales-tax rule for Smart Proposal and video estimates.' },
+  // Website estimators (2026-10-27): the shop's estimators on its own website — a link, a button or a frame; the
+  // homeowner's price in the shop's prices, their request on My leads. In preview (platform admins) until the owner
+  // opens it: settings-content hides the rail item when data.website.visible is false.
+  { key: 'website', label: 'Website estimators', icon: 'i-globe', isNew: true, sub: 'Put your roof, HVAC, fence or deck estimator on your own website — the price in your prices, the request on My leads.' },
 ];
 
 export const RAIL_NEW_BADGE = 'NEW' as const;
 
+/** A ?tab= / ?pane= value as a rail key. `payments` is the section's old name — the OAuth returns, emails and
+ *  guides still link to it — and opens Integrations / Payments. */
+export function railKeyFor(raw: string | null | undefined): RailKey | undefined {
+  if (raw === 'payments') return 'integrations';
+  return RAIL_ITEMS.some((r) => r.key === raw) ? (raw as RailKey) : undefined;
+}
+
 /** Donor default `.kicker` text (matches the initially active rail item). */
 export const DEFAULT_RAIL: RailKey = 'account';
+
+/**
+ * THE OPEN PANE RIDES IN THE ADDRESS (audit brief 10, SET-005, 2026-12-01). Choosing a pane changed only the page's
+ * memory, so Settings → SmartBook → "Texting" → Back came home to Account. The pane (and Integrations' sub-tab) is now
+ * written with replaceState as `?tab=` (+ `&sub=`): Back and Forward land on it, a link to it can be shared, and a
+ * clean /dashboard/settings still opens Account. The legacy `?pane=` is dropped once a pane is picked; every other
+ * parameter (a one-time ?stripe= note) is left alone. Pure — the two Settings shells write what this returns.
+ */
+export function settingsPlaceSearch(search: string, rail: RailKey, sub?: SubTabKey): string {
+  const q = new URLSearchParams(search);
+  q.delete('pane');
+  q.set('tab', rail);
+  if (rail === 'integrations' && sub) q.set('sub', sub);
+  else q.delete('sub');
+  const s = q.toString();
+  return s ? `?${s}` : '';
+}
+
+/** Which pane an address asks for — the same rule both shells open with. */
+export function settingsPaneOf(tab: string | null, sub: string | null, subKeys: ReadonlySet<string>, initialPane?: RailKey): RailKey {
+  return sub && subKeys.has(sub) ? 'integrations' : (railKeyFor(tab) ?? initialPane ?? DEFAULT_RAIL);
+}
 
 /* ------------------------------------------------------------------ */
 /* Account pane                                                        */
@@ -233,14 +275,38 @@ export const DELETE_ACCOUNT_ROW = {
   name: 'Delete my account',
   action: { label: 'Delete', icon: 'i-trash' } as ActionSpec,
 } as const;
+/** The confirm step (2026-11-20, ticket EDEGDD: a person opened it six times and
+ *  never saw why the red button stayed grey). The disabled button now says what
+ *  it waits for, the field says which address, and one line says what happens. */
 export const DELETE_ACCOUNT_MODAL = {
   title: 'Delete account',
-  sub: 'Type your email address exactly to confirm.',
-  inputLabel: 'Email address',
+  sub: "Immediate, no undo.",
+  inputLabel: 'Account email',
+  emailIs: 'Your account email is',
+  waiting: 'Type your account email above to confirm',
   confirmLabel: 'Delete my account',
   cancelLabel: 'Keep it',
-  mismatch: "That doesn't match your email address.",
+  mismatch: "That doesn't match your account email.",
 } as const;
+
+/** The typed address matches the account's: case and spaces at the ends do not
+ *  count (the server's deleteMyAccount compares the same way). */
+export function sameEmail(typed: string, account: string): boolean {
+  const want = account.trim().toLowerCase();
+  return want !== '' && typed.trim().toLowerCase() === want;
+}
+
+/** Still on the way to the address (a prefix of it) — no "doesn't match" yet. */
+export function emailOnTheWay(typed: string, account: string): boolean {
+  return account.trim().toLowerCase().startsWith(typed.trim().toLowerCase());
+}
+
+/** The one line above the field: what pressing the button does, for THIS account. */
+export function deleteAccountConsequence(a: Pick<AccountData, 'deleteTakesCompany' | 'business'>): string {
+  return a.deleteTakesCompany
+    ? `Your account and all of ${a.business.name}'s data are deleted, the subscription is cancelled right away, and there will be no more charges.`
+    : `Your account is deleted and you leave ${a.business.name}; the company, its data and its subscription stay with its other owner.`;
+}
 export function deleteAccountDesc(email: string, orgName: string): string {
   return `Deletes ${email} for good. If nobody else owns ${orgName}, the company goes too — its subscription is cancelled at once, and its proposals, leads, jobs and payment history are deleted (right away when you are its only member, after 30 days when it has a team). You can register the same address again afterwards.`;
 }
@@ -544,7 +610,7 @@ export const PLAN_ASK_OWNER = {
   label: 'Ask your owner',
   desc: 'Only the organization owner can change the plan or billing.',
 } as const;
-export const PLAN_CARD_NOTE = 'Plans, payment method and invoices live on the subscription page.' as const;
+export const PLAN_CARD_NOTE = 'Plans, payment method, invoices and cancelling live on the Subscription page.' as const;
 /** The card's sub-line once the company is on Free, or is moving there. */
 export const PLAN_CARD_SUB_FREE = 'Free plan · nothing is billed';
 export const PLAN_CARD_SUB_SWITCHING = 'Switches to Free at the end of the cycle';
@@ -562,7 +628,8 @@ export const BILLING_CONTACT_LABELS = { billingEmail: 'Billing email' } as const
 /* Integrations pane — subtabs                                         */
 /* ------------------------------------------------------------------ */
 
-export type SubTabKey = 'gmail' | 'meta' | 'stripe' | 'square' | 'stax';
+/** `getpaid` is the phone's Get paid tab (processor summary, bank transfer, defaults); the desktop has no such tab. */
+export type SubTabKey = 'getpaid' | 'gmail' | 'meta' | 'ramp' | 'quickbooks' | 'stripe' | 'square' | 'stax' | 'financing';
 
 export interface SubTab {
   readonly key: SubTabKey;
@@ -586,27 +653,21 @@ export function comingSoonNote(name: string): string {
    remains visible only for enabled or previously connected accounts. */
 export const INTEGRATION_SUBTABS: readonly SubTab[] = [
   { key: 'meta', label: 'Meta business' },
+  { key: 'ramp', label: 'Ramp cards' },
   { key: 'stripe', label: 'Stripe' },
   { key: 'square', label: 'Square' },
   { key: 'stax', label: 'Stax' },
 ];
 
-/** Add Gmail for viewers who can use or reconnect it. */
-export function integrationSubTabs(show: { gmail: boolean }): readonly SubTab[] {
+/** Add Gmail for viewers who can use or reconnect it, QuickBooks (2026-11-24) for viewers it is open to — JobFlex
+ *  staff only while the Intuit app is on its practice side — after Ramp, and Financing (Wisetack, 2026-10-28) once
+ *  JobFlex lets the account in. */
+export function integrationSubTabs(show: { gmail: boolean; financing?: boolean; quickbooks?: boolean }): readonly SubTab[] {
   const lead: SubTab[] = [];
   if (show.gmail) lead.push({ key: 'gmail', label: 'Gmail' });
-  return [...lead, ...INTEGRATION_SUBTABS];
-}
-
-export const DEFAULT_SUBTAB: SubTabKey = 'stripe';
-
-/* DESKTOP SPLIT (owner, 2026-09-26): the three payment processors moved from
-   Integrations into the Payments pane; Integrations keeps Gmail and Meta. The
-   handheld build still reads integrationSubTabs() above, unchanged. */
-export const PAYMENT_SUB_KEYS: ReadonlySet<SubTabKey> = new Set<SubTabKey>(['stripe', 'square', 'stax']);
-export const PAYMENT_SUBTABS: readonly SubTab[] = INTEGRATION_SUBTABS.filter((t) => PAYMENT_SUB_KEYS.has(t.key));
-export function connectionSubTabs(show: { gmail: boolean }): readonly SubTab[] {
-  return integrationSubTabs(show).filter((t) => !PAYMENT_SUB_KEYS.has(t.key));
+  const middle: SubTab[] = INTEGRATION_SUBTABS.flatMap((t) => (t.key === 'ramp' && show.quickbooks ? [t, { key: 'quickbooks', label: 'QuickBooks' }] : [t]));
+  const tail: SubTab[] = show.financing ? [{ key: 'financing', label: 'Financing' }] : [];
+  return [...lead, ...middle, ...tail];
 }
 
 export function isVisibleSubTab(key: SubTabKey | undefined, tabs: readonly SubTab[] = INTEGRATION_SUBTABS): boolean {
@@ -756,6 +817,7 @@ export const NOTIFICATION_ICONS: Record<PrefKey, IconName> = {
   'proposal-accepted': 'i-check',
   'proposal-declined': 'i-x',
   'payment-received': 'i-bank',
+  financing: 'i-bank',
   'billing-problems': 'i-card',
   'change-order': 'i-pen',
   'job-scheduled': 'i-cal',
@@ -766,7 +828,16 @@ export const NOTIFICATION_ICONS: Record<PrefKey, IconName> = {
   'worker-responded': 'i-hardhat',
   'review-received': 'i-thumb',
   'trade-reply': 'i-board',
+  // Subcontractors (2026-11-08): a sub's quote, revision, pass or invoice.
+  'sub-quote': 'i-hardhat',
+  // Part 4: a subcontract signed, a change order answered.
+  'sub-contract': 'i-pen',
+  // The Monday report (2026-11-10, Smart CRM part 7): email only.
+  'weekly-report': 'i-file',
   'appointment-booked': 'i-cal',
+  'booking-online': 'i-cal',
+  'smartbook-request': 'i-cal',
+  'client-message': 'i-mail',
   'appointment-moved': 'i-clock',
   'service-reminder': 'i-check',
   // Text-only crew events (never in the matrix) — listed so the map is total.
@@ -784,6 +855,14 @@ export const EMAIL_UNAVAILABLE_TAG = 'In-app only' as const;
 /** The In-app cell of an event the bell never carries (billing problems: the payment banner is the in-app notice). */
 export const INAPP_UNAVAILABLE_TITLE = 'Shown as the payment banner in the app — always on.' as const;
 export const INAPP_UNAVAILABLE_TAG = 'Banner' as const;
+
+/** What stands in the In-app cell of an event the bell never carries: the payment banner for billing problems, and
+ *  "Email only" for the Monday report (2026-11-10) — a mail, with nothing to ring about. */
+export function inAppOff(key: PrefKey): { tag: string; title: string } {
+  return key === 'weekly-report'
+    ? { tag: 'Email only', title: 'Sent by email on Monday mornings — nothing shows in the bell.' }
+    : { tag: INAPP_UNAVAILABLE_TAG, title: INAPP_UNAVAILABLE_TITLE };
+}
 
 export type MatrixAction = 'enable-all' | 'email-only' | 'test';
 
@@ -849,7 +928,8 @@ export const TEXTS_COPY = {
   quietTo: 'Until',
   testText: 'Send me a test text',
   usage: (n: number, allowance: number) => `${n} of ${allowance} texts this month`,
-  overage: 'Beyond the allowance, texts are billed through at 3¢ each.',
+  // A soft stop, nothing billed (owner, 2026-10-26 — lib/sms/send).
+  allowanceNote: 'At the allowance, texts stop until next month — upgrade for more.',
   clientsTitle: 'Text clients',
   clientsSub: 'The proposal link the moment it is sent, and a reminder the evening before a visit — signed with your company name, with the STOP line.',
   clientsOn: 'On',
@@ -959,7 +1039,10 @@ export const TEXTING_COPY = {
   saveMobile: 'Save',
   cancel: 'Cancel',
   stopTexts: 'Stop texts',
-  turnOn: 'Text this number',
+  // "Text this number" read like a one-off test text; it turns this person's alert texts on for what comes next
+  // (audit brief 09, 2026-11-30). Nothing is texted then — only a crew member's first welcome text with the STOP line.
+  turnOn: 'Turn their alerts on',
+  turnOnHelp: 'Starts texting this person the alerts ticked for them. No test text is sent now — a crew member gets one welcome text the first time.',
   theirMobile: (name: string) => `${name.split(' ')[0]}’s mobile`,
   typedInNote: 'They get a welcome text with the STOP line the moment you save — that text is their notice.',
   all: 'All',
@@ -1036,6 +1119,9 @@ export const DESK_COPY = {
   managersOnly: 'Owners and managers set up the AI desk.',
   noNumber: 'No number yet — the desk answers your company\u2019s own number.',
   getNumber: 'Get your number',
+  // One click, no form (owner, 2026-11-22): calls need no carrier approval.
+  gettingNumber: 'Getting your number\u2026',
+  numberOneClick: 'One click: JobFlex gets you a toll-free number and pays for it. The desk answers it within a minute. Texting from it is set up apart, under Texting.',
   changeNumber: 'Change',
   // The desk answers a line JobFlex lent (2026-10-14); texting is set up under Texting, on a number in the company's name.
   lentLine: 'A line JobFlex lent you for calls. Texts need a number registered in your company\u2019s name — Texting → Your number sets that up; calls keep coming here meanwhile.',
@@ -1048,9 +1134,27 @@ export const DESK_COPY = {
   notOnPlan: 'Your plan does not include AI phone answering, so calls ring your company phone. The desk picks up once the Phone page is on your plan.',
   whoAnswers: 'Who answers',
   modeAnswer: 'The desk answers every call',
-  modeAnswerSub: 'Callers get answers, visits booked and messages taken, around the clock. It hands the call to you when they ask.',
+  modeAnswerSub: 'Callers get answers, visits booked and messages taken. It hands the call to you when they ask.',
   modeForward: 'Ring my phone first',
   modeForwardSub: (phone: string) => `${phone ? `${phone} rings` : 'Your company phone rings'} for 25 seconds; the desk takes the calls nobody picks up.`,
+  // When the desk answers (owner, 2026-11-22; lib/aiDesk/answerHours).
+  whenAnswers: 'When the desk answers',
+  hoursAny: 'Any time (24 hours)',
+  hoursAnySub: 'Day and night, every day of the week.',
+  hoursSet: 'Only these hours',
+  hoursSetSub: (to: string) => `You pick the hours for each day. Outside them, calls ${to}.`,
+  hoursZone: (zone: string) => `Your company\u2019s time: ${zone}. The time zone is changed in the Booking step.`,
+  hoursOn: 'Answers',
+  hoursOff: 'Off',
+  hoursOvernight: (to: string) => `Until ${to} the next morning`,
+  hoursAllDay: 'All day and night',
+  hoursNextDay: (to: string) => `Until ${to} the next day`,
+  hoursTip: 'For the night, set a start later than the end: 6:00 PM to 8:00 AM runs until the next morning.',
+  hoursSave: 'Save hours',
+  hoursSaving: 'Saving\u2026',
+  hoursUnsaved: 'Not saved yet \u2014 press Save hours.',
+  hoursNowYes: (clock: string) => `It\u2019s ${clock} there now: the desk is answering.`,
+  hoursNowNo: (clock: string, to: string) => `It\u2019s ${clock} there now: outside the desk\u2019s hours, so calls ${to}.`,
   setupTitle: 'What the desk knows and says',
   setupSub: 'Tell it about your company the way you would brief a new receptionist — type it, or say it. JobFlex turns that into the desk\u2019s instructions, which you can edit line by line.',
   briefTitle: '1 · Tell us about your company',
@@ -1103,6 +1207,11 @@ export const DESK_COPY = {
   statCalls: 'Calls this month',
   statVoice: 'Voice',
   progressWords: (n: number) => `${n} of 4 set up`,
+  // what the desk can do on a call right now (2026-11-26, the desk audit's "readiness per task")
+  tasksTitle: 'On a call right now',
+  tasksSub: 'What the desk can do if someone calls this minute — and why not, where it can\'t.',
+  tasksOpen: (t: string) => `Open ${t}`,
+  tasksCount: (ok: number, n: number) => `${ok} of ${n} ready`,
   // the setup as a checklist (owner, 2026-10-16): every step a row that says it opens
   checklistTitle: 'Set up the desk',
   stepOpen: 'Open',
@@ -1170,6 +1279,47 @@ export const DESK_COPY = {
   // describe the business → the professional write-up (2026-10-14)
   describeTitle: 'Describe your business',
   describeSub: 'Talk or type the way you\u2019d brief a new office manager — what you do, how you work, your area, prices, warranty, what makes you different. JobFlex corrects it and writes it up professionally; the desk answers callers\u2019 questions from it.',
+  // read it off the company's own website (2026-11-21)
+  quickTitle: 'Quick setup',
+  quickSub: 'Two answers and the desk is ready to take calls: the name callers hear, and your website. No website? Type what you do in the next box instead.',
+  nameLabel: 'The name callers hear',
+  namePlaceholder: 'Smart Space Closet',
+  nameSave: 'Save the name',
+  nameSaving: 'Saving\u2026',
+  nameHears: (hello: string) => `Callers hear: \u201c${hello}\u201d`,
+  nameShort: (account: string) => `Your account\u2019s business name is \u201c${account}\u201d \u2014 not a name to answer the phone with. Type the name callers should hear.`,
+  helloOff: (name: string) => `Your hello doesn\u2019t say \u201c${name}\u201d.`,
+  helloFix: 'Use the standard hello',
+  helloFixing: 'Saving\u2026',
+  setupSiteLabel: 'Your website',
+  // ONE website path, with a preview (2026-11-26, the desk audit: "one company-knowledge path with preview + Apply").
+  setupSite: 'Read my website',
+  setupSiteBusy: 'Reading your site\u2026',
+  setupSiteSub: 'JobFlex reads your site and shows you what the desk would say \u2014 what you do, where, your hours, the prices you publish, the questions callers ask. Nothing changes on your calls until you press Apply.',
+  webTitle: (site: string, pages: number) => `From ${site} \u00b7 ${pages} page${pages === 1 ? '' : 's'} read`,
+  webNotLive: 'Not on your calls yet',
+  webSub: 'This is what the desk would say. Read it over, then apply it or leave the desk as it is.',
+  webColPart: 'Part',
+  webColNext: 'The desk would say',
+  webColNow: 'It says now',
+  webNowNone: 'Nothing yet',
+  webSame: 'Same as now',
+  webReplaces: 'Applying replaces what the desk knows now with this.',
+  webToCheck: (n: number) => (n ? `${n} part${n === 1 ? ' is' : 's are'} marked \u201cCheck this\u201d after you apply \u2014 prices, hours and anything your site does not say.` : 'Nothing will be left to check.'),
+  webApply: 'Apply to the desk',
+  webApplying: 'Applying\u2026',
+  webBoxOnly: 'Only add the description to my box',
+  webDiscard: 'Discard',
+  webDiscarded: 'Discarded \u2014 the desk is as it was.',
+  webInBox: 'The site\u2019s description is in the box below. Check every line, then press Write it professionally. Nothing changed on your calls.',
+  liveNow: (kind: string, when: string) => `On your calls now: ${kind}${when ? ` \u00b7 saved ${when}` : ''}`,
+  liveNone: 'No setup saved yet \u2014 the desk answers from your company details only.',
+  notLiveKind: (saved: string) => `Not on your calls yet \u2014 calls still answer as ${saved}. Press Preset the desk to switch.`,
+  notLiveBrief: 'Not on your calls yet \u2014 press Write it professionally and the desk answers from this.',
+  siteTitle: 'Have a website? Start from it',
+  siteSub: 'Read it in Quick setup at the top \u2014 you see what the desk would say before anything changes, and you can put just the description in this box.',
+  sitePlaceholder: 'yourcompany.com',
+  siteGo: 'Go to Quick setup',
   coverageTitle: 'Covered so far',
   writePro: 'Write it professionally',
   rewritePro: 'Write it again from this',
@@ -1208,20 +1358,57 @@ export const DESK_COPY = {
   showDetails: 'Read and edit the instructions',
   hideDetails: 'Hide the instructions',
   step3: 'When it can book visits',
-  step3Sub: 'The desk offers the same open times as your online booking page — your hours, your visits, around what is already on the calendar.',
+  step3Sub: 'The desk offers open times inside your hours, for the visits below, around what is already on the calendar.',
   tzTitle: 'Your time zone',
   tzSub: 'The clock the desk tells callers and books by.',
   bookingOn: 'Online booking is on — the desk books from this calendar.',
-  bookingOff: 'Online booking is off — the desk takes messages instead of booking. Turn it on and set your hours on the Online booking page.',
+  bookingOff: 'Booking is off — the desk takes messages instead of booking. Turn it on under Change hours and visits.',
   bookingHours: 'Hours',
   bookingServices: 'Visits it can book',
   bookingEdit: 'Change hours and visits',
+  // the hours and visits, edited right here (2026-11-11 — the Online booking page that held them is early access)
+  editOn: 'The desk books visits',
+  editOnSub: 'Off: it takes a message instead of booking.',
+  editHours: 'Hours',
+  editHoursSub: 'The days and times the desk can book a visit in.',
+  editClosed: 'Closed',
+  editVisits: 'Visits it can book',
+  editVisitsSub: 'The name callers hear, how long it takes, and the price the desk tells them.',
+  editName: 'Visit',
+  editLength: 'Length',
+  editPrice: 'Price callers hear',
+  editPricePh: 'Free · $149 · We\u2019ll confirm',
+  editAdd: '+ Add a visit',
+  editRemove: 'Remove',
+  editSave: 'Save hours and visits',
+  editSaving: 'Saving…',
+  editCancel: 'Cancel',
+  // pause (2026-11-11)
+  pause: 'Pause the desk',
+  pauseSure: (to: string) => `Pause the desk? Calls ${to} until you turn it back on, and it calls no new leads.`,
+  pauseYes: 'Pause now',
+  resume: 'Turn the desk back on',
+  pausedWords: (to: string) => `Paused — calls ${to}`,
+  // check them all at once (2026-11-11)
+  allRight: 'Looks right to all',
+  allRightSure: (n: number) => `The desk will tell callers all ${n} highlighted part${n === 1 ? '' : 's'} as written now. Read them first if you can.`,
+  allRightYes: (n: number) => `Yes — all ${n} look right`,
+  leaveUnsaved: 'The desk\u2019s instructions have changes that aren\u2019t saved. Leave without saving?',
   previewTitle: 'The next times it would offer a caller',
   previewLoad: 'Show the next open times',
   previewLoading: 'Looking…',
   previewNone: 'Nothing open in the next 7 days.',
   step4: 'Voice and a test',
-  step4Sub: 'Pick the voice, ask it something by text, then call it from this browser.',
+  step4Sub: 'Pick the voice and how patiently it listens, ask it something by text, then call it from this browser.',
+  // how it listens (2026-11-21: "it listens till the end … very fast reacting")
+  listenTitle: 'How it listens',
+  listenSub: 'The desk answers the moment a caller finishes a sentence, and waits when they stop mid-thought ("I was thinking about, um…"). This is how long it waits before it speaks.',
+  // the hello (2026-11-21: "hello, it's Smart Space Closet, how can I help you?")
+  helloTitle: 'One-click greetings',
+  helloUse: 'Use this',
+  helloInUse: 'In use',
+  helloFine: 'Said word for word when the desk picks up. Change any word.',
+  helloLaw: 'Not legal advice — the rules on recorded calls differ by state.',
   // a number customers already know: forwarded at the carrier, not in JobFlex
   forwardTip: (number: string) => `Have a number customers already know? Forward it to ${number} at your phone carrier and the desk answers that one too — Verizon: dial *72 then the number (*73 turns it off); AT&T and T-Mobile: dial **21*, the number, then # (##21# turns it off). Your own phone keeps working as before.`,
   // the voice, and the month's minutes (step 4)
@@ -1333,6 +1520,8 @@ export interface AccountData {
   hasPassword: boolean;
   /** Where the Security card's password "Change" button goes. */
   forgotHref: string;
+  /** Delete my account takes this company with it (lib/accountDeletion: nobody else would own it). */
+  deleteTakesCompany: boolean;
 }
 
 export interface PaymentsData {
@@ -1342,6 +1531,17 @@ export interface PaymentsData {
   receiptsOnPayment: boolean;
   /** PLATFORM_FEE_BPS / 100. */
   platformFeePct: number;
+  /** Wisetack financing (lib/financing) — null while JobFlex's switch keeps this account out or Wisetack is not connected. */
+  financing: FinancingSettingsData | null;
+}
+
+export interface FinancingSettingsData {
+  rec: OrgFinancing;
+  readiness: { items: ReadinessItem[]; ready: number; total: number };
+  /** Owner / manager — the only ones who apply or change the default. */
+  canManage: boolean;
+  /** The AI desk's financing answer: the Wisetack line ("ours"), the contractor's own ("theirs"), none yet. */
+  deskAnswer: 'ours' | 'theirs' | 'none';
 }
 
 export interface BillingData {
@@ -1360,25 +1560,9 @@ export interface BillingData {
   /** The switch to Free is booked (lib/freePlan): "Your plan switches to
    *  Free on <date>" and "Keep <plan>" stand where the cancel link was. */
   freeSwitch: { at: string | null; planName: string } | null;
-  /** The owner's "Cancel subscription" link and what its two windows say —
-   *  present only for the owner of a live, paid (not granted) subscription
-   *  with nothing booked yet. Null for every other role and state. */
-  cancel: {
-    planName: string;
-    /** ISO end of the paid cycle (or trial): what the plan is kept until. */
-    keepsUntil: string | null;
-    losses: FreeLoss[];
-    /** The company's own numbers (lib/freePlan freeTallyTiles draws them). */
-    tally: FreeTally;
-    /** Access already lapsed to Free while the Stripe subscription still renews. */
-    accessAlreadyFree?: boolean;
-    /** "Request a trial extension" on Before you go — present only on the
-     *  trial or within 14 days after it (lib/trialExtension). */
-    extension?: TrialExtensionOffer | null;
-  } | null;
-  /** The owner's manage window (owner, 2026-10-17 — the one place a plan is
-   *  cancelled): the plan's price, its date, the card and why there is no
-   *  cancel button when there is none. Null for every other role. */
+  /** The owner's manage window (owner, 2026-10-17): the plan's price, its
+   *  date and the card. Cancelling is on the Subscription page since
+   *  2026-11-09. Null for every other role. */
   manage: {
     /** Stripe was asked for the card (the page opened on Billing). False:
      *  the window shows what the database has, and the pane asks again. */
@@ -1391,9 +1575,6 @@ export interface BillingData {
     card: { value: string; addHref: string | null } | null;
     /** The existing Stripe card form (/api/billing/update-card) applies. */
     canUpdateCard: boolean;
-    /** One line on why there is nothing to cancel; null when `cancel` or
-     *  `freeSwitch` is there. */
-    noCancel: string | null;
   } | null;
 }
 
@@ -1430,6 +1611,8 @@ export interface MetaData {
   canManage: boolean;
   canResume: boolean;
   lastImportAt: string | null;
+  /** New Facebook leads come into Leads by themselves (lib/meta/autoImport, the cron every 5 minutes). */
+  autoImport: boolean;
 }
 
 /** The deep view of one payment link (Integrations → Stripe / Square). */
@@ -1442,9 +1625,32 @@ export interface ProcessorIntegrationData {
   lastEventAt: string | null;
 }
 
+/** Ramp cards (2026-10-29): the company's Ramp business, connected or not, and what the card is allowed to do. */
+export interface RampData {
+  enabled: boolean;
+  connected: boolean;
+  businessName: string;
+  connectedAt: string | null;
+  lastSyncAt: string | null;
+  lastSyncCount: number;
+  lastError: string | null;
+  fieldReady: boolean;
+  webhookReady: boolean;
+  askByText: boolean;
+  requireJob: boolean;
+  billsApproved: boolean;
+  connectHref: string;
+  canManage: boolean;
+}
+
+/** QuickBooks Online (2026-11-24, QuickBooks plan part 1): the shop's QuickBooks company and the setup answers. */
+export type QuickBooksData = QboView & { canManage: boolean };
+
 export interface IntegrationsData {
   gmail: GmailData;
   meta: MetaData;
+  ramp: RampData;
+  quickbooks: QuickBooksData;
   stripe: ProcessorIntegrationData;
   square: ProcessorIntegrationData;
   connections: PaymentConnectionStatusView;
@@ -1465,13 +1671,30 @@ export interface DeskSettingsData {
   mode: DeskMode;
   /** The voice the live desk speaks with (lib/aiDesk/shared VOICES). */
   voice: DeskVoice;
+  /** How long the desk waits on a caller's unfinished thought (lib/aiDesk/shared DESK_LISTEN). */
+  listen: DeskListen;
   /** How the company's own phone reaches the desk (set at the carrier). */
   forwarding: DeskForwarding;
   /** The number customers call the company on (Organization.phone), as typed. */
   businessPhone: string | null;
   timezone: string;
-  /** The online-booking calendar the desk books from. */
-  booking: { enabled: boolean; hoursWords: string; services: string[]; url: string };
+  /** The company's clock against the device's (2026-11-25, lib/companyClock): whether to ask which is right, and the
+   *  visits booked on the clock before the last change. */
+  clock: CompanyClockView;
+  /** The booking calendar the desk books from — its hours and visits, changed right in the Booking step (2026-11-11). */
+  booking: {
+    enabled: boolean;
+    hoursWords: string;
+    services: string[];
+    /** 0 = Sunday … 6 = Saturday; null = closed (lib/booking DayHours). */
+    hours: Array<{ open: string; close: string } | null>;
+    /** The visits the desk can book: name, length, the price callers hear. */
+    visits: Array<{ key: string; label: string; minutes: number; priceText: string }>;
+  };
+  /** The owner paused the desk (2026-11-11): calls ring the company phone or take a message. */
+  paused: boolean;
+  /** When the desk answers (2026-11-22, lib/aiDesk/answerHours): any time, or only the hours picked for each day. */
+  answerHours: DeskAnswerHours;
   /** Which of the four setup steps are done. */
   steps: { number: boolean; profile: boolean; booking: boolean; tested: boolean };
   /** This month's minutes: the desk's calls and the owner's browser tests. */
@@ -1486,11 +1709,39 @@ export interface DeskSettingsData {
   questions: string[];
   /** What the desk was preset for, as typed — or the trades on file before anything was typed. */
   business: string;
+  /** The kind of business the saved setup was made for — what calls answer as now ('' = no setup saved yet). */
+  savedBusiness: string;
+  /** The name callers hear when the desk has its own ('' = the account's business name), and the account's name. */
+  sayName: string;
+  accountName: string;
   /** The parts still to check, highlighted (lib/aiDesk/tradePresets). */
   review: DeskReviewItem[];
   /** Whether the business phone really forwards to the desk, for the forwarding chosen (lib/aiDesk/forwardCheck). */
   forwardCheck: ForwardCheck | null;
   facts: CompanyFacts;
+  /** Call new leads (2026-10-31, lib/aiDesk/leadCalls): the switch, the wait, and whether the desk could dial now —
+   *  `why` says what is missing when it could not. */
+  leadCalls: { on: boolean; afterMinutes: number; hours: LeadCallHours; ready: boolean; why: string | null };
+  /** Call backs (2026-11-23, lib/aiDesk/callBack): the desk calls a caller back itself when they ask — the switch,
+   *  and whether the desk could dial now (the same test as Call new leads). */
+  callBacks: { on: boolean; ready: boolean; why: string | null };
+  /** What the desk can do on a call RIGHT NOW (2026-11-26, the desk audit's "readiness per task instead of 4 of 4" —
+   *  components/v3/ai-desk/desk-overview deskTasks): the live desk is connected, where it books from and whether a
+   *  time is open at all, and whether the company's number may text a caller. Absent on a fixture. */
+  tasks?: DeskTaskFacts;
+}
+
+export interface DeskTaskFacts {
+  /** The voice server is connected: the desk talks. False = callers are asked to leave a recording. */
+  live: boolean;
+  /** Where the desk books from (lib/deskHours): the weekly open hours, or only hours someone reserved. */
+  hoursMode: "open-hours" | "reserved";
+  /** How many reservations there are — "Only hours we reserve" with none books nothing. */
+  reserved: number;
+  /** Open times the desk could offer in the next 14 days (up to six are looked for); null = not looked (booking off). */
+  openTimes: number | null;
+  /** The company's number may text a caller (a registered number, on the plan): the booking's text confirmation. */
+  canText: boolean;
 }
 
 export interface DeskMinutesData {
@@ -1512,6 +1763,10 @@ export interface SettingsData {
   integrations: IntegrationsData;
   notifications: NotificationsData;
   desk: DeskSettingsData;
+  /** Website estimators: shown while the feature is open to every account, or to a platform admin in the preview. */
+  website: { visible: boolean };
+  /** The JobFlex Assistant (2026-11-04): shown to those who have it — platform admins until the owner opens it, never the crew. */
+  assistant?: { visible: boolean };
 }
 
 /** Every pane takes exactly this. `navigate` jumps rails (and subtabs). */
@@ -1520,9 +1775,13 @@ export interface PaneProps {
   navigate: (rail: RailKey, sub?: SubTabKey) => void;
   /** Integrations only: the subtab the page wants open. */
   sub?: SubTabKey;
+  /** Integrations only: the person picked a subtab — the page writes it into the address (audit brief 10). */
+  onSub?: (sub: SubTabKey) => void;
   /** What an OAuth round trip came back with (?gmail= / ?stripe= / ?square=),
    *  shown once as a note on the tab it concerns. */
   notice?: OAuthNotice;
+  /** This pane is the one on screen — every pane stays mounted, the others hidden. */
+  shown: boolean;
 }
 
 /** The status words the OAuth routes redirect back with. */
@@ -1530,6 +1789,8 @@ export interface OAuthNotice {
   gmail?: string;
   stripe?: string;
   square?: string;
+  /** "back" — returned from Wisetack's application page. */
+  financing?: string;
 }
 
 /** One line per outcome of the Gmail round trip, in the user's words. */
@@ -1559,8 +1820,8 @@ export const PROCESSOR_OAUTH_NOTICE: Record<string, { title: string; sub: string
 };
 
 export const GMAIL_REVOKED_NOTE = {
-  title: 'Gmail disconnected — emails are going from the JobFlex address',
-  sub: 'Google no longer accepts the connection (the permission was removed or expired). Reconnect to send from your own address again.',
+  title: 'Reconnect Gmail to send from your own address',
+  sub: 'Google ended JobFlex’s access — usually after a Gmail password change or when access is removed in your Google account. Emails still go out from the JobFlex address meanwhile. Press Reconnect Gmail and approve; it takes a few seconds.',
 } as const;
 export const GMAIL_RECONNECT_ACTION: ActionSpec = { label: 'Reconnect Gmail', icon: 'i-google' };
 export const GMAIL_TEST_ACTION: ActionSpec = { label: 'Send test email' };

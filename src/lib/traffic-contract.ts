@@ -91,16 +91,22 @@ export interface StageVisitorsReport {
  *  it did give, read at `since`. `scope` names the part that is old when the
  *  rest is fresh ("the totals", "pages, funnel"); none = all of it. */
 export interface StaleNote { since: string; reason: string; scope?: string }
+/** 9:41 PM — or Oct 30, 9:41 PM for an answer from another day. */
+function staleClock(since: string, timezone: string): string {
+  try {
+    const d = new Date(since);
+    const day = (x: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(x);
+    return new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit", ...(day(d) === day(new Date()) ? {} : { month: "short", day: "numeric" }) }).format(d);
+  } catch { return since; /* an unreadable time or zone: the stamp as it came */ }
+}
 /** "PostHog unavailable, showing data from 9:41 PM" — the one wording, everywhere. */
 export function staleLabel(stale: StaleNote, timezone: string): string {
-  let at = stale.since;
-  try {
-    const d = new Date(stale.since);
-    const day = (x: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(x);
-    // An answer from another day says which day.
-    at = new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit", ...(day(d) === day(new Date()) ? {} : { month: "short", day: "numeric" }) }).format(d);
-  } catch { /* an unreadable time or zone: the stamp as it came */ }
-  return `PostHog unavailable${stale.scope ? ` for ${stale.scope}` : ""}, showing data from ${at}`;
+  return `PostHog unavailable${stale.scope ? ` for ${stale.scope}` : ""}, showing data from ${staleClock(stale.since, timezone)}`;
+}
+/** "as of 9:41 PM" — the small line under a figure that is PostHog's last
+ *  answer (2026-11-02); the banner is for a page with nothing to show. */
+export function asOfLabel(stale: StaleNote, timezone: string): string {
+  return `as of ${staleClock(stale.since, timezone)}`;
 }
 export interface TrafficReport {
   filters: TrafficFilters;
@@ -200,6 +206,14 @@ export const TRAFFIC_EVENTS = {
   // "error" with `reason` when it refuses. Fired by
   // auth-register-blueprint/register-content.tsx; the analyst alone reads it.
   signupStep1: "signup_step1",
+  // CONFIRMING THE ADDRESS AFTER THE MONEY (owner, 2026-12-02; components/v3/email-ribbon EmailConfirmSheet): the window
+  // shown, a code sent, the address confirmed, the address corrected in it, a code refused (`reason`). Never the
+  // address itself; `mandatory` (an unconfirmed address) or not (a bounced one, Settings), `state`.
+  emailConfirmShown: "email_confirm_shown",
+  emailConfirmCodeSent: "email_confirm_code_sent",
+  emailConfirmVerified: "email_confirm_verified",
+  emailConfirmChanged: "email_confirm_changed",
+  emailConfirmFailed: "email_confirm_failed",
   // WATCHING THE SIGN-UP FORM (owner, 2026-10-14: "we need to see in real
   // time what they're doing exactly, and at which point they leave — is it
   // our side?"). Fired by lib/signup-watch on /auth/register:
@@ -224,6 +238,10 @@ export const TRAFFIC_EVENTS = {
   // card page — `reason` step1 (the email step), google (back from Google), relogin (a sign-up reopened later),
   // plan_pick (a plan card pressed); `plan`, `interval`. Sent from the server (lib/traffic-capture-server).
   checkoutRedirect: "signup_checkout_redirect",
+  // THE $1 CARD CHECK REFUSED (owner, 2026-11-11, lib/signupCardHold): the bank declined the hold on the card the
+  // sign-up's Checkout saved — no account made. `code` (insufficient_funds, generic_decline, do_not_honor …), `plan`,
+  // `interval`, `livemode`. Once per Checkout Session, from the server (actions/signupCheckout).
+  cardDeclined: "signup_card_declined",
   // The plan cards drawn without a press (2026-10-19): `reason` returned (Stripe's back arrow, or Back) or
   // checkout_failed (the card page did not open). Fired by auth-register-blueprint/register-content.tsx.
   plansShown: "signup_plans_shown",
@@ -234,6 +252,34 @@ export const TRAFFIC_EVENTS = {
   // contractor landing). Fired by components/seo-cost/cost-track.tsx.
   seoCostView: "seo_cost_view",
   seoCostCta: "seo_cost_cta",
+  // "PRICE MY PROJECT" (2026-10-27; in the homeowner portal, /homeowner/price/<trade>, since 2026-10-28): the
+  // homeowner's own estimators. `price_start` once per flow load (`trade`), `price_address` when the house is
+  // confirmed (`state`), `price_range` when a range is shown (`basis` solar | size, `cached`), `price_lead` on "Get
+  // quotes", `price_email_only` on "Email me this range"; `price_pick` when the portal's box sends them into an
+  // estimator (`trade`, `via` nudge | tile — the nudge is the one their words lit). Fired by
+  // components/v3/price-my-project/*.
+  priceStart: "price_start",
+  priceAddress: "price_address",
+  priceRange: "price_range",
+  priceLead: "price_lead",
+  priceEmailOnly: "price_email_only",
+  pricePick: "price_pick",
+  // A SERVER ACTION THAT NEVER REACHED OUR CODE (2026-11-20, lib/actionGuard — tickets 6MBXAY / EDEGDD): the page is
+  // from an older build (`deploy_skew`), the sign-in cookie is gone (`session_expired`), or Vercel refused the body as
+  // over 4.5 MB (`upload_too_large`). `route` is the page (ids folded). The person saw the shell's banner or the
+  // field's own words, never the raw error — and none of these is one of OUR errors: signup-watch and the error
+  // boundary skip them (isActionHalt), so they are never a signup_problem or an $exception.
+  deploySkew: "deploy_skew",
+  sessionExpired: "session_expired",
+  uploadTooLarge: "upload_too_large",
+  // THE COOKIE BANNER (owner, 2026-11-30; components/consent/cookie-banner.tsx): `cookie_banner_shown` once per
+  // browser when it opens by itself, `cookie_accept_all` and `cookie_essential_only` on the choice — each with `mode`
+  // (notice | optin) and `country` (two letters, from api/consent). Only where analytics is allowed at that moment:
+  // an opt-in country sends nothing before a yes, and "Essential only" is this browser's last event. The whole count
+  // — every country, refusals included — is the banner's own (lib/consentStats, Admin → Traffic).
+  cookieShown: "cookie_banner_shown",
+  cookieAccept: "cookie_accept_all",
+  cookieEssential: "cookie_essential_only",
 } as const;
 
 /** Events that come several per visit: the report's `raw` CTE leaves them out (lib/traffic-query). */

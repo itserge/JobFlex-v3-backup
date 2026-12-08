@@ -26,17 +26,21 @@
 // does, and the studio shows it so nobody sends a client a placeholder.
 
 import { footingDepthIn, type BuildOptions, type DeckFrame } from "./frame";
-import { roofWords, type RoofFrame } from "./roof";
+import { roofByHandWords, roofWords, type RoofFrame } from "./roof";
 import { buildStructure, structureLevels, type DeckStructure } from "./structure";
 import { deckTakeoff, type BomLine, type BomStep, type DeckTakeoff } from "./takeoff";
+import { SKIRT_GAP_IN } from "./skirt";
+import { BENCH_SEAT_IN, KITCHEN_DEPTH_IN, KITCHEN_HEIGHT_IN, PLANTER_DEPTH_IN, SCREEN_GAP_IN, builtInWords } from "./builtins";
 import { isExampleSource, deckRate, type ResolvedRate } from "./rates";
-import { railType } from "./catalog";
+import { railType, speciesWords } from "./catalog";
+import { OC_POST } from "./ocLumber";
 import { GUARD_REQUIRED_ABOVE_IN, LEDGER_FASTENER_LABEL, RISER_MAX_IN, ftIn } from "./codeTables";
 import { codeWords } from "./stateCodes";
 import { type CustomSlot, CEILING_LABEL, FASCIA_FINISH_LABEL, FIXTURE_LABEL, GUTTER_LABEL, PLACEMENT_LABEL, ROOFING_LABEL, ROOF_KIND_LABEL, WALL_FILL_LABEL, sizeWords, structureWords, type DeckDesign } from "./design";
+import { bowsLine } from "./curve";
 import { RULE_RAFTER } from "./roofTables";
 import { TERMITE_LABEL } from "./site";
-import { railWords } from "./rails";
+import { railHeldWords, railNamed, railWords } from "./rails";
 import { electricalWords } from "./electrical";
 import type { MarketSnapshot } from "../fence/market";
 
@@ -186,8 +190,8 @@ export function priceStructure(s: DeckStructure, opts: DeckPriceOptions = {}): D
       const w2 = work("labor.pierBlock", posts - poured);
       const pads = [...new Set(allPosts.filter((p) => p.footing.type === "poured").map((p) => p.footing.padIn))].sort((a, b) => a - b);
       const description = poured
-        ? `Poured concrete, ${pads.length > 1 ? `${pads[0]}–${pads[pads.length - 1]}` : pads[0]} in. across and ${footingDepthIn(design)} in. deep; ${first && first.heightIn >= 1 ? `${design.framing.post} posts on stand-off bases` : "beams set on post bases"}${roofPostsOnDeck ? `; ${plural(roofPostsOnDeck, "footing")} under the roof's posts` : ""}${twoLevels ? "; the lower level's footings among them" : ""}${s.gradePct >= 2 ? `; the ground falls ${s.gradePct}% under the deck, so the downhill posts are longer` : ""}`
-        : `Precast pier blocks under ${design.framing.post} posts`;
+        ? `Poured concrete, ${pads.length > 1 ? `${pads[0]}–${pads[pads.length - 1]}` : pads[0]} in. across and ${footingDepthIn(design)} in. deep; ${first && first.heightIn >= 1 ? `${design.framing.post === OC_POST ? "OC Lumber posts (three 2x6 boards each)" : `${design.framing.post} posts`} on stand-off bases` : "beams set on post bases"}${roofPostsOnDeck ? `; ${plural(roofPostsOnDeck, "footing")} under the roof's posts` : ""}${twoLevels ? "; the lower level's footings among them" : ""}${s.gradePct >= 2 ? `; the ground falls ${s.gradePct}% under the deck, so the downhill posts are longer` : ""}`
+        : `Precast pier blocks under ${design.framing.post === OC_POST ? "OC Lumber posts" : `${design.framing.post} posts`}`;
       line({ id: "deck-footings", name: `Footings and posts — ${plural(posts, "footing")}`, description, quantity: posts, unit: "ea", material: stepMaterial("footings"), labor: w1.amount + w2.amount, exampleMaterial: stepExample("footings"), exampleLabor: w1.example + w2.example });
     }
 
@@ -207,8 +211,8 @@ export function priceStructure(s: DeckStructure, opts: DeckPriceOptions = {}): D
       const front = design.shape.kind === "rect" ? design.shape.front : undefined;
       line({
         id: "deck-framing",
-        name: `Framing — ${frame.species.short.toLowerCase()}${twoLevels ? ", two levels" : ""}`,
-        description: `${frame.joistSize} joists ${frame.spacingIn} in. on center; ${beamSizes.join(" and ")} ${frame.beamStyle === "flush" ? "flush " : ""}${beamSizes.length === 1 && levels.length === 1 && frame.beams.length === 1 ? "beam" : "beams"}${design.framing.doubleRim ? "; doubled rim and outside joists" : ""}${design.framing.joistTape ? "; joist tape" : ""}${front?.kind === "curve" ? `; the front bowed out ${front.bulgeFt} ft on a laminated rim, joists cut to the arc` : front?.kind === "clipped" ? `; corners clipped ${front.clipFt} ft` : ""}${twoLevels ? `; the lower level ${design.lower.widthFt} × ${design.lower.depthFt} ft, ${ftIn(design.lower.dropIn)} down` : ""}; hangers, ties and blocking`,
+        name: `Framing — ${speciesWords(frame.species)}${s.lower?.place === "under" ? ", a double deck" : twoLevels ? ", two levels" : ""}`,
+        description: `${frame.joistSize} joists ${frame.spacingIn} in. on center; ${beamSizes.join(" and ")} ${frame.beamStyle === "flush" ? "flush " : ""}${beamSizes.length === 1 && levels.length === 1 && frame.beams.length === 1 ? "beam" : "beams"}${design.framing.doubleRim ? "; doubled rim and outside joists" : ""}${design.framing.joistTape ? "; joist tape" : ""}${front?.kind === "curve" ? `; ${bowsLine(design.shape)} on a laminated rim, joists cut to the arc` : front?.kind === "clipped" ? `; corners clipped ${front.clipFt} ft` : ""}${twoLevels ? `; the lower level ${design.lower.widthFt} × ${design.lower.depthFt} ft, ${ftIn(design.lower.dropIn)} down` : ""}; hangers, ties and blocking`,
         quantity: deckArea,
         unit: "sqft",
         material: stepMaterial("framing"),
@@ -226,7 +230,7 @@ export function priceStructure(s: DeckStructure, opts: DeckPriceOptions = {}): D
       line({
         id: "deck-decking",
         name: `Decking — ${frame.decking.label}`,
-        description: `${surface.pattern === "straight" ? "Laid square to the joists" : surface.pattern === "diagonal" ? "Laid on the diagonal" : "Laid in a herringbone"}${surface.border ? `, ${surface.border === 2 ? "a double" : "a"} picture-frame border` : ""}, ${surface.fastening === "hidden" ? "hidden fasteners" : "deck screws"}`,
+        description: `${surface.pattern === "straight" ? "Laid square to the joists" : surface.pattern === "diagonal" ? "Laid on the diagonal" : "Laid in a herringbone"}${surface.border ? `, ${surface.border === 2 ? "a double" : "a"} picture-frame border${surface.product.border ? ` in ${surface.product.border.name}` : ""}` : ""}, ${surface.fastening === "hidden" ? "hidden fasteners" : "deck screws"}`,
         quantity: deckArea,
         unit: "sqft",
         material: stepMaterial("decking"),
@@ -236,11 +240,103 @@ export function priceStructure(s: DeckStructure, opts: DeckPriceOptions = {}): D
       });
     }
 
-    // Fascia.
+    // Fascia. (The skirting's panels are bought with the fascia and priced on their own line.)
+    const isSkirt = (l: PricedBomLine) => l.id.includes("skirt");
+    const notSkirt = (l: PricedBomLine) => !isSkirt(l);
     const fasciaFt = levels.reduce((a, l) => a + l.surface.fascia.lf, 0);
     if (fasciaFt > 0) {
       const w = work("labor.fascia", fasciaFt);
-      line({ id: "deck-fascia", name: "Fascia on the open edges", quantity: Math.round(fasciaFt * 10) / 10, unit: "ln ft", material: stepMaterial("fascia"), labor: w.amount, exampleMaterial: stepExample("fascia"), exampleLabor: w.example });
+      line({ id: "deck-fascia", name: "Fascia on the open edges", quantity: Math.round(fasciaFt * 10) / 10, unit: "ln ft", material: stepMaterial("fascia", notSkirt), labor: w.amount, exampleMaterial: stepExample("fascia", notSkirt), exampleLabor: w.example });
+    }
+
+    // Built-in benches and planter boxes (2026-11-14; lib/deck/builtins): a line for the benches, a line for the boxes.
+    {
+      const benches = s.builtIns.filter((b) => b.built && (b.kind === "bench" || b.kind === "bench-back"));
+      const planters = s.builtIns.filter((b) => b.built && b.kind === "planter");
+      const screens = s.builtIns.filter((b) => b.built && b.kind === "screen");
+      if (screens.length) {
+        const isScreen = (l: PricedBomLine) => l.id.includes("screen");
+        const sqFt = Math.round(screens.reduce((a, b) => a + b.sqFt, 0));
+        const w = work("labor.screen", sqFt);
+        line({
+          id: "deck-screens",
+          name: screens.length === 1 ? "Privacy screen" : `${screens.length} privacy screens`,
+          description: `${screens.map((b) => builtInWords(b).replace(/^an? /, "")).join("; ")} — the deck's own boards across ${[...new Set(screens.map((b) => b.postSize))].join(" and ")} posts no more than 6 ft apart, ${SCREEN_GAP_IN} in. between the boards, a cap board on top; each post in one piece from under the deck, through-bolted to the frame over solid blocking`,
+          quantity: Math.max(1, sqFt),
+          unit: "sqft",
+          material: stepMaterial("builtins", isScreen),
+          labor: w.amount,
+          exampleMaterial: stepExample("builtins", isScreen),
+          exampleLabor: w.example,
+        });
+      }
+      const kitchens = s.builtIns.filter((b) => b.built && b.kind === "kitchen");
+      if (kitchens.length) {
+        const isKitchen = (l: PricedBomLine) => l.id.includes("kitchen");
+        const ft = Math.round((kitchens.reduce((a, b) => a + b.lengthIn, 0) / 12) * 2) / 2;
+        const w = work("labor.kitchen", ft);
+        line({
+          id: "deck-kitchen",
+          name: kitchens.length === 1 ? "Outdoor kitchen island" : `${kitchens.length} outdoor kitchen islands`,
+          description: `${kitchens.map((b) => builtInWords(b).replace(/^an? /, "")).join("; ")} — ${KITCHEN_DEPTH_IN} in. deep and ${KITCHEN_HEIGHT_IN} in. high, framed in treated 2x4 and clad in the deck's own boards, the joists under it doubled; the top, the grill, gas and power are not included`,
+          quantity: ft,
+          unit: "ln ft",
+          material: stepMaterial("builtins", isKitchen),
+          labor: w.amount,
+          exampleMaterial: stepExample("builtins", isKitchen),
+          exampleLabor: w.example,
+        });
+      }
+      const ftOf = (list: typeof benches) => Math.round((list.reduce((a, b) => a + b.lengthIn, 0) / 12) * 2) / 2;
+      if (benches.length) {
+        const backs = benches.filter((b) => b.kind === "bench-back");
+        const isBench = (l: PricedBomLine) => l.id.includes("bench");
+        const w = sum(work("labor.bench", ftOf(benches)), backs.length ? work("labor.benchBack", ftOf(backs)) : none);
+        line({
+          id: "deck-benches",
+          name: `${benches.length === 1 ? "Built-in bench" : `${benches.length} built-in benches`}${backs.length === benches.length ? " with a back" : backs.length ? `, ${backs.length} with a back` : ""}`,
+          description: `${benches.map((b) => builtInWords(b).replace(/^an? /, "")).join("; ")} — the seat ${BENCH_SEAT_IN} in. above the deck in the deck's own boards, on 4x4 legs no more than 4 ft apart, a fascia apron under its edge, blocking between the joists under every support`,
+          quantity: ftOf(benches),
+          unit: "ln ft",
+          material: stepMaterial("builtins", isBench),
+          labor: w.amount,
+          exampleMaterial: stepExample("builtins", isBench),
+          exampleLabor: w.example,
+        });
+      }
+      if (planters.length) {
+        const isPlanter = (l: PricedBomLine) => l.id.includes("planter");
+        const w = work("labor.planter", ftOf(planters));
+        line({
+          id: "deck-planters",
+          name: planters.length === 1 ? "Planter box" : `${planters.length} planter boxes`,
+          description: `${planters.map((b) => builtInWords(b).replace(/^an? /, "")).join("; ")} — ${PLANTER_DEPTH_IN} in. deep, three boards high in the deck's own boards on a treated frame, a cap board round the rim; lined, with drain holes; soil and plants by the owner`,
+          quantity: ftOf(planters),
+          unit: "ln ft",
+          material: stepMaterial("builtins", isPlanter),
+          labor: w.amount,
+          exampleMaterial: stepExample("builtins", isPlanter),
+          exampleLabor: w.example,
+        });
+      }
+    }
+
+    // Skirting under the deck (2026-11-14; lib/deck/skirt): its panels or boards and the frame behind them, hung like
+    // the framed panels between a roof's posts.
+    if (s.skirt) {
+      const sk = s.skirt;
+      const w = work("labor.walls", sk.sqFt);
+      line({
+        id: "deck-skirt",
+        name: `Skirting under the deck — ${sk.kind === "lattice" ? "lattice in a border" : "the deck's boards laid level"}`,
+        description: `${Math.round(sk.lf)} ft of open edge, up to ${sk.heightIn} in. high, on a treated 2x4 frame hung under the rim; a hand clear of the ground${sk.kind === "boards" ? `, ${SKIRT_GAP_IN}-in. gaps between the boards for air` : ""}; one bay on hinges, to get under the deck`,
+        quantity: Math.max(1, Math.round(sk.sqFt)),
+        unit: "sqft",
+        material: stepMaterial("fascia", isSkirt),
+        labor: w.amount,
+        exampleMaterial: stepExample("fascia", isSkirt),
+        exampleLabor: w.example,
+      });
     }
 
     // The step between the levels (a low drop is a step the lower deck itself makes; the trim and the riser are the work).
@@ -264,11 +360,13 @@ export function priceStructure(s: DeckStructure, opts: DeckPriceOptions = {}): D
     const boxes = s.stairs.filter((st) => st.kind === "box");
     const w = sum(
       ...flights.map((st) => work("stairs.labor", st.risers * (st.widthIn / 12))),
-      ...boxes.map((st) => work("stairs.boxLabor", st.boxFrameLf)),
+      // (Wide steps on stringers are built as a stair as wide as the edge they follow: so many risers, so many feet.)
+      ...boxes.map((st) => (st.wide ? work("stairs.labor", st.risers * (st.wide.lengthIn / 12)) : work("stairs.boxLabor", st.boxFrameLf))),
       work("stairs.pad", s.stairs.filter((st) => st.pad).length),
-      work("stairs.landing", s.stairs.filter((st) => st.landing || st.midSupport).length),
+      // (Every landing is framed and posted; a stair with a beam under a long flight and no landing counts once, as it did.)
+      work("stairs.landing", s.stairs.reduce((a, st) => a + (st.landings.length || (st.midSupport ? 1 : 0)), 0)),
     );
-    const words = s.stairs.map((st) => (st.kind === "box" ? `box steps wrapping ${st.design.wrapSides === 4 ? "four sides" : st.design.wrapSides === 3 ? "three sides" : "the front"} (${plural(st.risers, "riser")})` : `a ${st.widthIn / 12}-ft flight of ${plural(st.risers, "riser")} down the ${st.design.side}${st.lands === "lower-deck" ? " to the lower level" : st.design.landing === "pad" ? " onto a new pad" : st.design.landing === "patio" ? " onto the patio" : " onto pavers"}${st.landing ? ", a landing midway" : st.midSupport ? ", a beam midway" : ""}${st.rail.sides ? `, ${st.rail.sides === 2 ? "rails both sides" : "a handrail"}` : ""}`));
+    const words = s.stairs.map((st) => (st.kind === "box" ? `${st.wide ? "wide steps on stringers" : "box steps"} wrapping ${st.design.wrapSides === 4 ? "four sides" : st.design.wrapSides === 3 ? "three sides" : "the front"} (${plural(st.risers, "riser")})` : `a ${st.widthIn / 12}-ft flight of ${plural(st.risers, "riser")} down the ${st.design.side}${st.lands === "lower-deck" ? " to the lower level" : st.design.landing === "pad" ? " onto a new pad" : st.design.landing === "patio" ? " onto the patio" : " onto pavers"}${st.landings.length > 1 ? `, ${st.landings.length} landings on the way down${st.landings.some((l) => l.turn !== "straight") ? ", turning" : ""}` : st.landing ? (st.landings[0]?.turn !== "straight" ? ", a landing and a turn midway" : ", a landing midway") : st.midSupport ? ", a beam midway" : ""}${st.rail.sides ? `, ${st.rail.sides === 2 ? "rails both sides" : "a handrail"}` : ""}`));
     line({ id: "deck-stairs", name: `Stairs — ${plural(s.stairs.length, "stair")}, ${plural(stairSteps, "riser")}`, description: `${words.length > 3 ? `${words.slice(0, 3).join("; ")}; and ${plural(words.length - 3, "more stair")}` : words.join("; ")}. ${flights.length ? `2x12 stringers ${flights[0].stringers.spacingIn} in. apart, treads of the deck's boards, riser boards` : "2x6 box frames on blocks over gravel, treads of the deck's boards"}`, quantity: stairSteps, unit: "ea", material: stepMaterial("stairs"), labor: w.amount, exampleMaterial: stepExample("stairs"), exampleLabor: w.example });
   }
 
@@ -282,7 +380,7 @@ export function priceStructure(s: DeckStructure, opts: DeckPriceOptions = {}): D
       line({ id: "deck-rail", name: `Railing — ${design.rail.customName || "custom"}`, description: `${railWords(rails)}; your installed price by the foot`, quantity: railFt, unit: "ln ft", material: each * railFt * 0.6, labor: each * railFt * 0.4, exampleMaterial: 0, exampleLabor: 0 });
     } else {
       const l = work(`rail.${t.id}.labor`, railFt);
-      line({ id: "deck-rail", name: `Railing — ${t.label.toLowerCase()}, ${rails.heightIn} in.`, description: `${plural(rails.posts + rails.stairPosts, "post")} bolted through the rim with tension ties; ${rails.infill === "balusters" ? `${rails.balusters} ${rails.system === "wood" ? "2x2 balusters" : "pickets"} at 5 in.` : rails.infill === "cable" ? `${rails.cableLf} ft of cable` : rails.infill === "glass" ? `${rails.panels} glass panels` : rails.infill === "panel" ? `${rails.panels} panels` : "horizontal rails"}${rails.capLf ? "; a flat 2x6 cap" : ""}${rails.stairLf ? `; ${Math.round(rails.stairLf)} ft on the stairs` : ""}`, quantity: railFt, unit: "ln ft", material: stepMaterial("rails"), labor: l.amount, exampleMaterial: stepExample("rails"), exampleLabor: l.example });
+      line({ id: "deck-rail", name: `Railing — ${railNamed(rails).toLowerCase()}, ${rails.heightIn} in.`, description: `${plural(rails.posts + rails.stairPosts, "post")} ${railHeldWords(rails)}; ${rails.infill === "balusters" ? (rails.baluster === "metal" && rails.type !== "aluminum" ? `${rails.balusters} round black metal balusters at 4½ in.` : `${rails.balusters} ${rails.system === "wood" ? "2x2 balusters" : "pickets"} at ${rails.baluster === "metal" ? "4½" : "5"} in.`) : rails.infill === "cable" ? `${rails.cableLf} ft of cable` : rails.infill === "glass" ? `${rails.panels} glass panels` : rails.infill === "panel" ? `${rails.panels} panels` : rails.infill === "mesh" ? `${rails.meshPanels} welded wire mesh panels` : "horizontal rails"}${rails.capLf ? "; a flat 2x6 cap" : ""}${rails.drinkLf ? "; a deck board on top as a drink rail" : ""}${rails.stairLf ? `; ${Math.round(rails.stairLf)} ft on the stairs` : ""}`, quantity: railFt, unit: "ln ft", material: stepMaterial("rails"), labor: l.amount, exampleMaterial: stepExample("rails"), exampleLabor: l.example });
     }
   }
 
@@ -297,7 +395,7 @@ export function priceStructure(s: DeckStructure, opts: DeckPriceOptions = {}): D
     {
       const n = roof.posts.length;
       const w = sum(work("labor.roofPost", n), work("labor.brace", roof.hardware.braces), roof.floor === "ground" ? work("labor.footing", n) : none);
-      const where = roof.floor === "deck" ? "from their own footings up through the deck" : roof.floor === "slab" ? "on bases anchored to the slab" : `on poured footings ${footingDepthIn(design.floor === "ground" ? { ...design, placement: roof.attach === "wall" ? "attached" : "detached" } : design)} in. deep`;
+      const where = roof.floor === "deck" ? "from their own footings up through the deck" : roof.floor === "slab" ? "on bases anchored to the slab" : roof.floor === "existing" ? "on bases wedge-anchored to the existing slab (no concrete in this price)" : `on poured footings ${footingDepthIn(design.floor === "ground" ? { ...design, placement: roof.attach === "wall" ? "attached" : "detached" } : design)} in. deep`;
       line({ id: "roof-posts", name: `${pergola ? "Pergola" : "Roof"} posts — ${plural(n, `${r.post} post`)}`, description: `${ftIn(r.eaveHeightIn)} to the headers, ${where}${roof.hardware.braces ? `; ${plural(roof.hardware.braces, "knee brace")}` : ""}`, quantity: n, unit: "ea", material: stepMaterial("roof-posts"), labor: w.amount, exampleMaterial: stepExample("roof-posts"), exampleLabor: w.example });
     }
 
@@ -317,7 +415,7 @@ export function priceStructure(s: DeckStructure, opts: DeckPriceOptions = {}): D
       const areaR = Math.round(roof.roofAreaSqFt);
       if (stepMaterial("roof-deck") > 0) {
         const w = roof.sheets > 0 ? work("labor.sheathing", areaR) : none;
-        line({ id: "roof-deck", name: roof.sheets > 0 ? "Roof deck — sheathing, underlayment, drip edge" : "Roof deck — drip edge and flashing", description: roof.sheets > 0 ? `${plural(roof.sheets, "sheet")} of 1/2-in. sheathing, synthetic underlayment, drip edge on ${Math.round(roof.eaveFt + roof.rakeFt)} ft of edge${roof.wallFt ? ", flashed to the house" : ""}` : `Metal on purlins; drip edge on ${Math.round(roof.eaveFt + roof.rakeFt)} ft of edge${roof.wallFt ? ", flashed to the house" : ""}`, quantity: areaR, unit: "sqft", material: stepMaterial("roof-deck"), labor: w.amount, exampleMaterial: stepExample("roof-deck"), exampleLabor: w.example });
+        line({ id: "roof-deck", name: roof.sheets > 0 ? "Roof deck — sheathing, underlayment, drip edge" : "Roof deck — drip edge and flashing", description: roof.sheets > 0 ? `${plural(roof.sheets, "sheet")} of 1/2-in. sheathing, synthetic underlayment, drip edge on ${Math.round(roof.eaveFt + roof.rakeFt)} ft of edge${roof.wallFt ? (roof.wallFlashing.some((wf) => wf.kind === "kickout") ? ", step-flashed to the house with kickouts" : ", flashed to the house") : roof.houseGap ? ", clear of the house for the back gutter" : ""}` : `Metal on purlins; drip edge on ${Math.round(roof.eaveFt + roof.rakeFt)} ft of edge${roof.wallFt ? (roof.wallFlashing.some((wf) => wf.kind === "kickout") ? ", step-flashed to the house with kickouts" : ", flashed to the house") : roof.houseGap ? ", clear of the house for the back gutter" : ""}`, quantity: areaR, unit: "sqft", material: stepMaterial("roof-deck"), labor: w.amount, exampleMaterial: stepExample("roof-deck"), exampleLabor: w.example });
       }
       {
         const metalRoof = r.roofing === "metal-panel" || r.roofing === "standing-seam";
@@ -437,17 +535,26 @@ export function deckScope(pkg: DeckPackage, where?: string | null): string[] {
   const out: string[] = [];
   if (frame && takeoff.surface) {
     const height = design.heightIn >= 24 ? ftIn(design.heightIn) : `${design.heightIn} in.`;
-    out.push(`Build a ${sizeWords(design)} ${design.structure === "covered-deck" ? "covered deck" : "deck"} (${Math.round(pkg.areaSqFt)} sq ft), ${height} above the ground${where ? `, at ${where}` : ""} — ${PLACEMENT_LABEL[design.placement].split(" — ")[0].toLowerCase()}${design.placement === "attached" ? ", carried on a ledger" : design.placement === "beside" ? ", standing on its own posts" : ""}.`);
+    out.push(`Build a ${sizeWords(design)} ${design.structure === "covered-deck" ? "covered deck" : "deck"} (${Math.round(pkg.areaSqFt)} sq ft), ${height} above the ground${where ? `, at ${where}` : ""} — ${PLACEMENT_LABEL[design.placement].split(" — ")[0].toLowerCase()}${frame.turned && design.placement !== "detached" ? ", standing on its own posts" : design.placement === "attached" ? ", carried on a ledger" : design.placement === "beside" ? ", standing on its own posts" : ""}.`);
     const allPosts = structureLevels(s).flatMap((l) => l.frame.posts);
     const poured = allPosts.filter((p) => p.footing.type === "poured").length;
-    out.push(poured ? `${plural(poured, "poured concrete footing")}, ${footingDepthIn(design)} in. deep, sized for the load each one carries; ${design.framing.post} posts on metal bases, held off the concrete${s.gradePct >= 2 ? `; the posts cut to the ground's fall` : ""}.` : `${plural(allPosts.length, "precast pier block")} under ${design.framing.post} posts.`);
+    const postWords = design.framing.post === OC_POST ? "OC Lumber posts (three 2x6 boards screwed together)" : `${design.framing.post} posts`;
+    out.push(poured ? `${plural(poured, "poured concrete footing")}, ${footingDepthIn(design)} in. deep, sized for the load each one carries; ${postWords} on metal bases, held off the concrete${s.gradePct >= 2 ? `; the posts cut to the ground's fall` : ""}.` : `${plural(allPosts.length, "precast pier block")} under ${postWords}.`);
     const beamSizes = [...new Set(frame.beams.map((b) => b.spec.size))].join(" and ");
-    out.push(`Frame in ${frame.species.short.toLowerCase()}: ${frame.joistSize} joists ${frame.spacingIn} in. on center on ${frame.beams.length === 1 ? `a ${beamSizes} beam` : `${beamSizes} beams`}${frame.beamStyle === "flush" ? " set flush with the joists" : ""}, metal hangers and ties at every connection${design.framing.doubleRim ? ", doubled rim and outside joists" : ""}${design.framing.joistTape ? ", protective tape on every joist top" : ""}.`);
+    out.push(`Frame in ${frame.group === "OC" ? "Owens Corning OC Lumber, a glass-fiber composite that does not rot or rust, screwed together with stainless screws" : speciesWords(frame.species)}: ${frame.joistSize} joists ${frame.spacingIn} in. on center on ${frame.beams.length === 1 ? `a ${beamSizes} beam` : `${beamSizes} beams`}${frame.beamStyle === "flush" ? " set flush with the joists" : ""}${frame.turned ? " — the joists run along the house and the beams out from it, so nothing hangs on the house" : ""}, metal hangers and ties at every connection${design.framing.doubleRim ? ", doubled rim and outside joists" : ""}${design.framing.joistTape ? ", protective tape on every joist top" : ""}.`);
     if (frame.ledgers.length) out.push(`Ledger fastened to the house with ${LEDGER_FASTENER_LABEL[design.ledger.fastener]}, flashed above and behind so water cannot reach the house framing, and tied to the house against sideways movement.`);
-    if (s.lower) out.push(`A lower level in front, ${design.lower.widthFt} × ${design.lower.depthFt} ft, ${ftIn(s.lower.dropIn)} down, framed the same way on its own posts.`);
-    out.push(`${frame.decking.label} decking${takeoff.surface.pattern === "diagonal" ? ", laid on the diagonal" : takeoff.surface.pattern === "herringbone" ? ", laid in a herringbone" : ""}${takeoff.surface.border ? ` with a ${takeoff.surface.border === 2 ? "double " : ""}picture-frame border` : ""}, fastened with ${takeoff.surface.fastening === "hidden" ? "hidden fasteners" : "coated deck screws"}${takeoff.surface.fascia.on ? "; fascia boards on the open edges" : ""}.`);
+    // (THE SECOND DECK'S OWN JOISTS, 2026-12-07 — design.lower.joistsRun: where they run the other way from the main
+    // deck's, or it stands on posts of its own, the words say what is really built.)
+    const lowerWay = s.lower ? (s.lower.frame.turned ? "along the house" : "out from the house") : "";
+    const otherWay = !!s.lower && !!s.lower.frame.turned !== !!frame.turned;
+    const lowerOwn = s.lower ? s.lower.frame.posts.filter((p) => !p.roof).length : 0;
+    if (s.lower?.place === "under" && (otherWay || (!s.lower.frame.seats.length && lowerOwn > 0))) out.push(`A double deck: a second deck under it${design.lower.shape ? ` shaped on its own — ${ftIn(design.lower.shape.widthFt * 12)} × ${ftIn(design.lower.shape.depthFt * 12)}, ${Math.round(s.lower.frame.areaSqFt)} sq ft —` : " of the same size,"} ${ftIn(design.lower.heightIn)} above the ground and ${ftIn(s.lower.dropIn)} below the upper one. Its joists run ${lowerWay}${otherWay ? ", the other way from the upper deck's" : ""}: it stands on beams and ${plural(lowerOwn, "post")} of its own${s.lower.frame.seats.length ? `, and is let into the upper deck's posts at ${plural(s.lower.frame.seats.length, "place")}` : ""}.`);
+    else if (s.lower?.place === "under" && design.lower.shape) out.push(`A double deck: a second deck under it shaped on its own — ${ftIn(design.lower.shape.widthFt * 12)} × ${ftIn(design.lower.shape.depthFt * 12)}, ${Math.round(s.lower.frame.areaSqFt)} sq ft — ${ftIn(design.lower.heightIn)} above the ground and ${ftIn(s.lower.dropIn)} below the upper one. Its beams are let into the upper deck's posts where they meet${s.lower.frame.posts.length ? ` and stand on ${s.lower.frame.posts.length} posts of its own elsewhere` : ""}; the shared posts and their footings are sized for both decks.`);
+    else if (s.lower?.place === "under") out.push(`A double deck: a second deck of the same size under it, ${ftIn(design.lower.heightIn)} above the ground and ${ftIn(s.lower.dropIn)} below the upper one, framed the same way. Its beams are let into the same posts, which with their footings are sized to carry both decks.`);
+    else if (s.lower) out.push(`A lower level in front, ${design.lower.widthFt} × ${design.lower.depthFt} ft, ${ftIn(s.lower.dropIn)} down, ${otherWay ? `its joists running ${lowerWay} — the other way from the main deck's —` : "framed the same way"} on its own posts.`);
+    out.push(`${frame.decking.label} decking${takeoff.surface.pattern === "diagonal" ? ", laid on the diagonal" : takeoff.surface.pattern === "herringbone" ? ", laid in a herringbone" : frame.turned ? ", the boards running out from the house" : ""}${takeoff.surface.border ? ` with a ${takeoff.surface.border === 2 ? "double " : ""}picture-frame border${takeoff.surface.product.border ? ` in ${takeoff.surface.product.border.name}` : ""}` : ""}, fastened with ${takeoff.surface.fastening === "hidden" ? "hidden fasteners" : "coated deck screws"}${takeoff.surface.fascia.on ? "; fascia boards on the open edges" : ""}.`);
   } else if (roof) {
-    out.push(`Build a ${structureWords(design)}${where ? ` at ${where}` : ""}, ${roof.floor === "slab" ? `on a new 4-in. concrete slab (${roof.slab?.sqFt ?? 0} sq ft)` : "on poured footings"}${roof.attach === "wall" ? ", against the house" : ""}.`);
+    out.push(`Build a ${structureWords(design)}${where ? ` at ${where}` : ""}, ${roof.floor === "slab" ? `on a new 4-in. concrete slab (${roof.slab?.sqFt ?? 0} sq ft)` : roof.floor === "existing" ? "on the existing concrete slab or patio (no concrete in this price; it must be sound and at least 4 in. thick)" : "on poured footings"}${roof.attach === "wall" ? ", against the house" : ""}.`);
   }
   if (roof) {
     const r = roof.roof;
@@ -459,15 +566,19 @@ export function deckScope(pkg: DeckPackage, where?: string | null): string[] {
       out.push(`${design.custom.roofing?.name ?? ROOFING_LABEL[r.roofing]} over ${roof.sheets > 0 ? "1/2-in. sheathing and synthetic underlayment" : "2x4 purlins"}, drip edge on every edge${roof.wallFt ? ", step and counter flashing where the roof meets the house" : ""}${r.fascia.eave || r.fascia.rake ? `; ${FASCIA_FINISH_LABEL[r.fascia.finish].toLowerCase()} fascia${r.fascia.rake && roof.rakeFt ? " and rake boards" : ""}` : ""}${roof.soffitSqFt ? "; vented soffit under the eaves" : ""}${roof.ceilingSqFt ? `; ${CEILING_LABEL[r.ceiling].toLowerCase()} ceiling` : ""}${r.cupola ? "; a cupola at the peak" : ""}.`);
       if (roof.gutters) out.push(`${design.custom.gutters?.name ?? `${GUTTER_LABEL[roof.gutters.kind]} gutters`} on the eaves (${Math.round(roof.gutters.lf)} ft) with ${plural(roof.gutters.downspouts, "downspout")} to splash blocks${roof.gutters.guardsLf ? ", with gutter guards" : ""}.`);
     }
-    if (roof.walls) out.push(`${design.custom.walls?.name ?? WALL_FILL_LABEL[roof.walls.fill]} on ${plural(roof.walls.segments.length, "side")}${roof.walls.doors ? ", with a screen door" : ""}.`);
+    if (roof.walls) out.push(`${design.custom.walls?.name ?? WALL_FILL_LABEL[roof.walls.fill]} on ${plural(roof.walls.segments.length, "side")}${roof.walls.doors ? `, with ${roof.walls.doors === 1 ? "a screen door" : `${roof.walls.doors} screen doors`}` : ""}.`);
+    // What the builder set by hand (2026-11-13): said in the scope the client signs.
+    if (roof.openings.length || roof.pins.length) out.push(`${roofByHandWords(roof).replace(/^a /, "A ")}; the headers sized for the spans they make.`);
   }
   if (pkg.railFt > 0) out.push(`${railWords(s.rails).replace(/^(\d)/, "$1")}.`);
-  for (const st of s.stairs) out.push(st.kind === "box" ? `Box steps wrapping ${st.design.wrapSides === 4 ? "all four sides" : st.design.wrapSides === 3 ? "three sides" : "the front"}, ${plural(st.risers, "riser")} of ${st.riserIn.toFixed(2)} in.` : `A ${st.widthIn / 12}-ft-wide stair down the ${st.design.side}: ${plural(st.risers, "riser")} of ${st.riserIn.toFixed(2)} in., treads ${st.runIn + 1} in. deep${st.lands === "lower-deck" ? ", onto the lower level" : st.design.landing === "pad" ? ", onto a new concrete pad" : st.design.landing === "patio" ? ", onto the existing patio" : ", onto pavers"}${st.rail.sides ? `, ${st.rail.sides === 2 ? "rails on both sides" : "a handrail"}` : ""}.`);
+  for (const st of s.stairs) out.push(st.kind === "box" ? `${st.wide ? "Wide steps on cut stringers" : "Box steps"} wrapping ${st.design.wrapSides === 4 ? "all four sides" : st.design.wrapSides === 3 ? "three sides" : "the front"}, ${plural(st.risers, "riser")} of ${st.riserIn.toFixed(2)} in.` : `A ${st.widthIn / 12}-ft-wide stair down the ${st.design.side}: ${plural(st.risers, "riser")} of ${st.riserIn.toFixed(2)} in., treads ${st.runIn + 1} in. deep${st.lands === "lower-deck" ? ", onto the lower level" : st.design.landing === "pad" ? ", onto a new concrete pad" : st.design.landing === "patio" ? ", onto the existing patio" : ", onto pavers"}${st.rail.sides ? `, ${st.rail.sides === 2 ? "rails on both sides" : "a handrail"}` : ""}.`);
   if (s.electrical.on) {
     const el = s.electrical;
     out.push(`Electrical: ${electricalWords(el).toLowerCase()} — ${[...new Set(el.fixtures.map((f) => FIXTURE_LABEL[f.kind].toLowerCase()))].join(", ")}, on ${plural(el.circuits.length, "new circuit")} from the panel, weatherproof boxes and GFCI protection, by a licensed electrician.`);
     if (el.byClient.length) out.push(`${el.byClient.length === 1 ? "One fixture" : `${el.byClient.length} fixtures`} (${[...new Set(el.byClient.map((f) => FIXTURE_LABEL[f.kind].toLowerCase()))].join(", ")}) to be chosen and bought by you; we wire the boxes and hang them.`);
   }
+  for (const b of s.builtIns) if (b.built) out.push(b.kind === "kitchen" ? `${builtInWords(b).replace(/^a /, "A ").replace(/^an /, "An ")}, framed and clad in the deck's own boards, the joists under it doubled for a stone top and a grill. The top, the grill, gas and power are not included.` : b.kind === "fire" ? `A place for ${builtInWords(b)} is shown on the drawing. The table, its pad and the gas line are not included.` : b.kind === "screen" ? `${builtInWords(b).replace(/^a /, "A ").replace(/^an /, "An ")}: the deck's own boards across ${b.postSize} posts, with a cap board; the posts bolted through the deck's frame.` : b.kind === "planter" ? `${builtInWords(b).replace(/^a /, "A ").replace(/^an /, "An ")}, in the deck's own boards with a cap round the rim, lined and drained. Soil and plants are not included.` : `${builtInWords(b).replace(/^a /, "A ").replace(/^an /, "An ")}, built in: the seat in the deck's own boards on treated legs, a fascia apron under its edge${b.kind === "bench-back" ? ", a capped back behind it" : ""}.`);
+  if (s.skirt) out.push(`Skirting under the deck on its open sides (${Math.round(s.skirt.lf)} ft): ${s.skirt.kind === "lattice" ? "lattice in a border" : "the deck's own boards laid level, with gaps for air"}, on a treated frame, stopped a hand above the ground, with one hinged panel to get under the deck.`);
   if (design.extras.underDeckDrain) out.push("An under-deck drainage system keeps the space below the deck dry.");
   if (design.extras.demoSqFt > 0) out.push(`Tear-out and haul-away of the existing deck, ${design.extras.demoSqFt} sq ft.`);
   out.push("Layout squared and checked before digging; site cleaned when the work is done.");
@@ -483,7 +594,7 @@ export function deckNotes(pkg: DeckPackage): string[] {
   // The code it is checked against — the state's own edition (lib/deck/stateCodes); the building office's edition and amendments govern.
   out.push(codeWords(s.code));
   if (frame) {
-    out.push(`Framing sized from the deck tables of the International Residential Code (Section R507)${frame.beams.some((b) => b.table === "DCA6") ? " and the American Wood Council's DCA 6 guide" : ""} for a ${design.loadPsf} psf load${design.site.groundSnowPsf > 40 ? ` (the ${design.site.groundSnowPsf} psf ground snow here)` : ""}. The building department has the final word; permit fees and engineered drawings are not included.`);
+    out.push(`${frame.group === "OC" ? "Framing sized from Owens Corning's OC Lumber span tables (September 2024) and DrJ Engineering's listing 2302-42 — OC Lumber is not in the code's deck tables, so the building department reviews it as an alternative material" : `Framing sized from the deck tables of the International Residential Code (Section R507)${frame.beams.some((b) => b.table === "DCA6") ? " and the American Wood Council's DCA 6 guide" : ""}`} for a ${design.loadPsf} psf load${design.site.groundSnowPsf > 40 ? ` (the ${design.site.groundSnowPsf} psf ground snow here)` : ""}. The building department has the final word; permit fees and engineered drawings are not included.`);
     out.push(`Footings assume soil that bears ${design.soilPsf.toLocaleString("en-US")} psf${design.placement === "attached" ? ` and a frost depth of ${design.frostIn} in.` : ""}; rock, fill or a deeper frost line changes them.${s.gradePct >= 2 ? ` The ground's fall (${s.gradePct}%) is as read or typed; the real grade is checked on site.` : ""}`);
     if (design.site.termite === "very-heavy" || design.site.termite === "moderate-heavy") out.push(`Termite hazard here is ${TERMITE_LABEL[design.site.termite]}: ground-contact lumber near the soil and clearance at the posts are in the plan.`);
   }

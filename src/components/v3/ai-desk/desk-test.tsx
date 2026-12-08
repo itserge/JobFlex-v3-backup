@@ -10,7 +10,8 @@ import { useRouter } from "next/navigation";
 
 import { deskTestTool, endDeskTest, startDeskTest } from "@/actions/aiDesk";
 import { clock } from "@/lib/aiDesk/shared";
-import { GREET_FIRST, readRealtimeEvent, toolOutputEvents } from "@/lib/aiDesk/testCall";
+import { noteMic } from "@/lib/micOwner";
+import { greetFirst, readRealtimeEvent, toolOutputEvents } from "@/lib/aiDesk/testCall";
 import { DESK_COPY as C, type DeskSettingsData } from "@/components/v3/settings-blueprint/settings-data";
 import s from "./ai-desk.module.css";
 
@@ -138,6 +139,7 @@ export function DeskTest({ desk }: { desk: DeskSettingsData }) {
       setPhase("idle");
       return;
     }
+    noteMic("The AI desk practice call", mic); // one microphone at a time (lib/micOwner): announced, nothing more
     setPhase("connecting");
     const pc = new RTCPeerConnection();
     const audio = new Audio();
@@ -164,7 +166,7 @@ export function DeskTest({ desk }: { desk: DeskSettingsData }) {
         setPhase("live");
         tick.current = window.setInterval(() => setSeconds(Math.round((Date.now() - c.startedAt) / 1000)), 1000);
         // The desk speaks first, as on a real call; a test is capped like a call.
-        send(c, GREET_FIRST);
+        send(c, greetFirst(r.greeting));
         c.timers.push(window.setTimeout(() => send(c, { type: "response.create", response: { instructions: "The test call is nearly over: wrap up, say goodbye, and call end_call." } }), Math.max(10, r.maxSeconds - 20) * 1000));
         c.timers.push(window.setTimeout(() => void hangUp(c, "time"), r.maxSeconds * 1000));
       };
@@ -199,7 +201,7 @@ export function DeskTest({ desk }: { desk: DeskSettingsData }) {
 
   const live = phase === "live";
   return (
-    <div className={`${s.sec} ${s.test}`} id="desk-test" data-desk-test data-phase={phase}>
+    <div className={`${s.sec} ${s.test}`} id="desk-test" data-desk-test data-phase={phase} data-tour="ai-desk:test">
       <div className={s.h}>{C.testTitle}</div>
       <p className={s.note}>{C.testSub}</p>
       <div className={s.testBar}>

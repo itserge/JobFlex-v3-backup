@@ -11,6 +11,8 @@ import { textJobScheduled } from "@/lib/sms/schedule";
 import { crewOfJobEvent, textAssignmentCreated, textCrewCancelled, textJobEventMoved } from "@/lib/sms/crew";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { recordJobProgress } from "@/lib/jobProgress";
+import { companyDayWindow } from "@/lib/companyClock";
+import { DEFAULT_TIMEZONE } from "@/lib/usTimezone";
 
 const when = (d: Date) =>
   d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -69,12 +71,19 @@ export async function createJob(raw: unknown) {
     proposalId: data.proposalId,
   });
 
+  // A proposal in a project makes its job there (2026-11-04: this path left it out, so the job's crew pay and receipts
+  // never reached the project's money).
+  const projectId = data.proposalId
+    ? ((await db.proposal.findUnique({ where: { id: data.proposalId }, select: { projectId: true } }))?.projectId ?? null)
+    : null;
+
   const job = await db.job.create({
     data: {
       organizationId,
       title: data.title,
       clientId: data.clientId ?? null,
       proposalId: data.proposalId ?? null,
+      projectId,
       status: data.status ?? JobStatus.SCHEDULED,
       scopeOfWork: data.scopeOfWork ?? null,
       notes: data.notes ?? null,
@@ -506,6 +515,8 @@ export async function createJobEvent(raw: unknown) {
           title: proposal.title,
           clientId: proposal.clientId,
           proposalId: proposal.id,
+          // A proposal in a project makes its job there.
+          projectId: proposal.projectId ?? null,
           status: JobStatus.SCHEDULED,
           scopeOfWork: proposal.scopeOfWork ?? null,
           startsAt,
@@ -686,11 +697,12 @@ export async function scheduleJobFromTray(jobId: string, dateISO: string) {
   if (!job || job.organizationId !== organizationId) throw new Error("Not found");
   await enforcePlanLimit(organizationId, "calendarEvents");
 
-  const day = new Date(dateISO);
-  const startsAt = new Date(day);
-  startsAt.setHours(9, 0, 0, 0);
-  const endsAt = new Date(day);
-  endsAt.setHours(14, 0, 0, 0);
+  // 9:00–14:00 on the COMPANY's clock (audit brief 05, CAL-001): `setHours` ran on the server's clock — UTC on the
+  // live site — so a job dropped on a day landed at 1:00–6:00 AM in California. A bare "YYYY-MM-DD" is that day.
+  const org = await db.organization.findUnique({ where: { id: organizationId }, select: { timezone: true } });
+  const slot = companyDayWindow(dateISO, org?.timezone?.trim() || DEFAULT_TIMEZONE);
+  if (!slot) throw new Error("Pick a day for the job");
+  const { startsAt, endsAt } = slot;
 
   // Update the job's primary schedule too
   await db.job.update({
@@ -716,7 +728,7 @@ export async function scheduleJobFromTray(jobId: string, dateISO: string) {
       proposalId: job.proposalId ?? null,
       clientId: job.clientId ?? null,
       kind: "SCHEDULED",
-      summary: `Scheduled "${job.title}" for ${day.toLocaleDateString()}`,
+      summary: `Scheduled "${job.title}" for ${slot.day}`,
     },
   });
   afterResponse(() => textJobScheduled(job.id, startsAt, endsAt, user.id));
@@ -724,7 +736,8 @@ export async function scheduleJobFromTray(jobId: string, dateISO: string) {
   revalidatePath("/dashboard/calendar");
   revalidatePath("/dashboard/jobs");
   revalidatePath(`/dashboard/jobs/${jobId}`);
-  return { id: event.id };
+  // The window as booked, so the calendar draws what was saved (not its own guess at 9:00–14:00).
+  return { id: event.id, startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString() };
 }
 
 // Assign all crew on the linked job to a target worker (or unassign if null).

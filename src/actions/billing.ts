@@ -7,11 +7,8 @@ import { getPlanBySlug, revalidatePlanSurfaces } from "@/lib/planCatalogServer";
 import {
   applyPlanChange,
   previewPlanChange as previewPlanChangeFor,
-  rebookScheduledSwitch,
-  readScheduledSwitch,
   releaseScheduledSwitch,
   type PlanChangeDone,
-  type ScheduledSwitch,
   type PlanChangePreview,
   type PlanChangeRefusal,
 } from "@/lib/planChange";
@@ -27,8 +24,9 @@ import {
 import { planSnapshot, reportPlanChange } from "@/lib/activation-events";
 import { logServerError } from "@/lib/server-events";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
-import { FREE_SWITCH_META, LIVE_STATUSES, freeSwitchBooked, onFreePlan } from "@/lib/freePlan";
-import { checkCancelFeedback } from "@/lib/cancelFeedback";
+import { LIVE_STATUSES, freeSwitchBooked, onFreePlan } from "@/lib/freePlan";
+import { bookFreeSwitch, heldSwitchKey, keepFreeSwitch, rebookHeldSwitch, sendFreeSwitchEmail } from "@/lib/freeSwitch";
+import { answersEventProps, checkCancelAnswers, flatReasons, mainOtherText, wantsFollowUp } from "@/lib/cancelTree";
 import { trackActivation } from "@/lib/activation-events";
 
 const billingSaved = (organizationId: string, actorId: string, summary: string, meta?: Record<string, unknown>) =>
@@ -219,7 +217,8 @@ export async function listSubscriptionInvoices(): Promise<{
    change), which is what the screens read to show "Your plan switches to
    Free on <date>" and offer "Keep <plan>".
 
-   Owner only (requireOwner — the link sits in Settings → Billing): a manager
+   Owner only (requireOwner — the button sits on the Subscription page, the
+   one place an owner cancels since 2026-11-09): a manager
    cannot book it. A complimentary plan (a grant, provider MANUAL) has no
    subscription to end. A booked YEAR → MONTH switch is let go of first (a
    scheduled subscription refuses cancel_at_period_end) and remembered, so
@@ -229,23 +228,29 @@ export async function listSubscriptionInvoices(): Promise<{
    Once the period has actually ended Stripe has ended the subscription and
    there is nothing to keep — a plan card checks out again, paid at once.
 
-   WHY (owner, 2026-10-20; lib/cancelFeedback): the confirmation asks for at
-   least one reason, and "Other" needs its own words. No reason, no cancel —
-   checked here before anything else. The cancel itself is unchanged; once it
-   is booked the answer is kept on CancellationFeedback (a failed write is
-   logged, never a failed cancel) and sent to PostHog as
-   subscription_cancel_reason — the keys only, never the words. */
+   WHY (owner, 2026-10-20; the question tree 2026-11-09 — lib/cancelTree):
+   the window asks the main reason and that branch's questions before the
+   confirmation, and sends the whole answer. An answer that is not whole (no
+   main reason, nothing picked where one is needed, Other without words) is
+   refused here before anything else — no answer, no cancel. The cancel
+   itself is unchanged; once it is booked the answer is kept on
+   CancellationFeedback — path, answersJson, the flat reasons, the main Other
+   words, and wantsFollowUp + the owner's email for "Yes — email me when it's
+   fixed" (a failed write is logged, never a failed cancel) — and sent to
+   PostHog as subscription_cancel_reason: the path and the keys, never the
+   words. */
 export type CancelSubscriptionResult =
   | { ok: true; endsAt: string | null }
   | { ok: false; error: string };
 
-/** The booked switch the move to Free let go of, for "Keep" (SyncState). */
-const heldSwitchKey = (orgId: string) => `freeHeldSwitch:${orgId}`;
+/* The Stripe side of the booking and of Keep lives in lib/freeSwitch — the
+   platform admin's cancel (lib/adminCancel) books it the same way. */
 
-export async function cancelSubscription(feedback?: unknown): Promise<CancelSubscriptionResult> {
+export async function cancelSubscription(answers?: unknown): Promise<CancelSubscriptionResult> {
   const { organizationId, user } = await requireOwner();
-  const why = checkCancelFeedback(feedback);
+  const why = checkCancelAnswers(answers);
   if (!why.ok) return { ok: false, error: why.error };
+  const tree = why.value;
   const sub = await db.subscription.findUnique({ where: { organizationId } });
   if (!sub || !(LIVE_STATUSES as readonly string[]).includes(sub.status)) return { ok: false, error: "There's no subscription to cancel." };
   if (sub.provider === "MANUAL") return { ok: false, error: "Your plan is complimentary — there's nothing to cancel." };
@@ -255,19 +260,7 @@ export async function cancelSubscription(feedback?: unknown): Promise<CancelSubs
   if (sub.externalSubId && isStripeEnabled()) {
     const { stripe } = await getStripeClient();
     try {
-      // A booked YEAR → MONTH switch holds the subscription on a schedule,
-      // which refuses cancel_at_period_end: the switch goes first, and is
-      // remembered for "Keep".
-      const held = await readScheduledSwitch(organizationId).catch(() => null);
-      if (held) {
-        const cursor = JSON.stringify(held);
-        await db.syncState.upsert({ where: { key: heldSwitchKey(organizationId) }, update: { cursor }, create: { key: heldSwitchKey(organizationId), cursor } });
-      }
-      await releaseScheduledSwitch(organizationId, stripe);
-      const updated = await stripe.subscriptions.update(sub.externalSubId, {
-        cancel_at_period_end: true,
-        metadata: { [FREE_SWITCH_META]: "1" },
-      });
+      const updated = await bookFreeSwitch(organizationId, sub.externalSubId, stripe);
       endsAt = subscriptionPeriodEndDate(updated) ?? endsAt;
     } catch (err) {
       console.warn("[billing] cancelSubscription failed:", err);
@@ -284,13 +277,29 @@ export async function cancelSubscription(feedback?: unknown): Promise<CancelSubs
   revalidatePath("/dashboard/settings");
   await billingSaved(organizationId, user.id, `Updated billing settings — subscription set to cancel${endsAt ? ` on ${endsAt.toLocaleDateString("en-US")}` : ""}, then the Free plan`, { canceled: true, endsAt: endsAt?.toISOString() });
   await sendFreeSwitchEmail(organizationId, sub.plan, endsAt).catch((err) => console.warn("[billing] free-switch email failed:", err));
+  const followUp = wantsFollowUp(tree);
+  const followUpEmail = followUp
+    ? ((await db.user.findUnique({ where: { id: user.id }, select: { email: true } }).catch(() => null))?.email ?? user.email ?? null)
+    : null;
   await db.cancellationFeedback
-    .create({ data: { organizationId, userId: user.id, plan: sub.plan, reasons: JSON.stringify(why.reasons), otherText: why.otherText, periodEnd: endsAt } })
+    .create({
+      data: {
+        organizationId,
+        userId: user.id,
+        plan: sub.plan,
+        reasons: JSON.stringify(flatReasons(tree)),
+        otherText: mainOtherText(tree),
+        path: tree.path,
+        answersJson: JSON.stringify(tree),
+        wantsFollowUp: followUp,
+        followUpEmail,
+        periodEnd: endsAt,
+      },
+    })
     .catch((err) => logServerError("billing.cancelFeedback", err, { kind: "action", organizationId }));
   trackActivation("subscription_cancel_reason", organizationId, {
-    reasons: why.reasons.join(","),
-    reason_count: why.reasons.length,
-    has_other: why.otherText !== null,
+    ...answersEventProps(tree),
+    reasons: flatReasons(tree).join(","),
     trialing: sub.status === "TRIALING",
   });
   return { ok: true, endsAt: endsAt ? endsAt.toISOString() : null };
@@ -308,32 +317,15 @@ export async function resumeSubscription(): Promise<CancelSubscriptionResult> {
   if (sub.externalSubId && isStripeEnabled()) {
     const { stripe, mode } = await getStripeClient();
     try {
-      const current = await stripe.subscriptions.retrieve(sub.externalSubId);
+      const updated = await keepFreeSwitch(sub.externalSubId, stripe);
       // Already over: Stripe ended it and the company is on Free.
-      if (current.status === "canceled" || current.status === "incomplete_expired") {
-        return { ok: false, error: "Your plan has already switched to Free. Choose a plan to start again." };
-      }
-      const updated = await stripe.subscriptions.update(sub.externalSubId, {
-        cancel_at_period_end: false,
-        metadata: { [FREE_SWITCH_META]: "" },
-      });
+      if (!updated) return { ok: false, error: "Your plan has already switched to Free. Choose a plan to start again." };
       endsAt = subscriptionPeriodEndDate(updated) ?? endsAt;
     } catch (err) {
       console.warn("[billing] resumeSubscription failed:", err);
       return { ok: false, error: "Couldn't keep the subscription. Try again." };
     }
-    // Everything as it was: a YEAR → MONTH switch the cancel let go of is booked again.
-    const row = await db.syncState.findUnique({ where: { key: heldSwitchKey(organizationId) } }).catch(() => null);
-    if (row) {
-      try {
-        const held = JSON.parse(row.cursor) as ScheduledSwitch;
-        if (held.subId === sub.externalSubId && !(await rebookScheduledSwitch(organizationId, held, { stripe, mode }))) {
-          console.warn(`[billing] ${sub.externalSubId}: the booked switch could not be put back after Keep`);
-        }
-      } catch (err) {
-        console.warn("[billing] resumeSubscription: the booked switch could not be put back:", err);
-      }
-    }
+    await rebookHeldSwitch(organizationId, sub.externalSubId, { stripe, mode });
   }
   await db.syncState.deleteMany({ where: { key: heldSwitchKey(organizationId) } }).catch(() => {});
 
@@ -346,31 +338,6 @@ export async function resumeSubscription(): Promise<CancelSubscriptionResult> {
   revalidatePath("/dashboard/settings");
   await billingSaved(organizationId, user.id, "Updated billing settings — subscription resumed", { canceled: false });
   return { ok: true, endsAt: endsAt ? endsAt.toISOString() : null };
-}
-
-/** "Your plan switches to Free on <date>" — to the owner, after the booking,
- *  with the way back ("Keep <plan>") one tap away in Settings → Billing. */
-async function sendFreeSwitchEmail(organizationId: string, plan: string, endsAt: Date | null): Promise<void> {
-  const owner = await db.membership.findFirst({
-    where: { organizationId, role: "OWNER", organization: { deletedAt: null } },
-    orderBy: { createdAt: "asc" },
-    select: { user: { select: { email: true, name: true } }, organization: { select: { billingEmail: true } } },
-  });
-  const email = owner?.organization.billingEmail || owner?.user.email;
-  if (!email) return;
-  const [{ appBaseUrl }, { renderEmail }, { sendEmail }, { buildFreeSwitchBooked }, { getPlanDisplayName }] = await Promise.all([
-    import("@/lib/appUrl"),
-    import("@/lib/email/renderEmail"),
-    import("@/lib/sdk/resend"),
-    import("@/lib/email/build/billing"),
-    import("@/lib/planCatalogServer"),
-  ]);
-  const base = (await appBaseUrl()).replace(/\/$/, "");
-  const planName = await getPlanDisplayName(plan).catch(() => plan);
-  const { subject, html } = renderEmail(
-    buildFreeSwitchBooked({ name: owner?.user.name ?? null, planName, switchAt: endsAt, href: `${base}/dashboard/settings?tab=billing` }),
-  );
-  await sendEmail({ to: email, subject, html });
 }
 
 /* ── CHANGE PLAN IN PLACE ────────────────────────────────────────────────

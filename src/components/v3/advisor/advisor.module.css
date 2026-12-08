@@ -1,0 +1,522 @@
+/* BUSINESS ADVISOR (2026-11-23, an internal test) — the Blueprint sheet (DESIGN.md): drafting paper, white cards in
+   ink frames, uppercase headings, mono annotations, near-square corners, no shadows. Every rule sits under
+   .root[data-nest] (CLAUDE.md: the shell's production reset; three deep so no sheet's own button or list reset can
+   take a frame off). One layout tree: at <=768px everything stacks and touch targets are 44px. */
+
+.root[data-nest] { display: grid; gap: 16px; min-width: 0; max-width: 980px; padding: 20px 24px 64px; color: var(--ink); font: 15px/1.5 var(--font-sans); }
+.root[data-nest] :is(h1, h2, h3, p, ul) { margin: 0; }
+.root[data-nest] ul { padding: 0; list-style: none; }
+
+.root[data-nest] .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 20px; }
+.root[data-nest] .kicker { display: block; color: var(--ink-muted); font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; }
+.root[data-nest] .title { font-size: 30px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.05; text-transform: uppercase; }
+.root[data-nest] .stamp { display: inline-flex; align-items: center; padding: 3px 8px; border: 1.5px solid currentColor; color: var(--rose); background: color-mix(in srgb, var(--rose) 6%, var(--paper-deep)); font: 800 10px/1.5 var(--font-sans); letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; }
+
+.root[data-nest] .hero, .root[data-nest] .card { display: grid; gap: 14px; min-width: 0; padding: 20px; border: 2px solid var(--ink); background: var(--paper-deep); }
+.root[data-nest] .heroTitle { font-size: 28px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.1; text-transform: uppercase; text-wrap: balance; }
+.root[data-nest] .lead { max-width: 60ch; color: var(--ink-soft); font-size: 17px; line-height: 1.45; }
+.root[data-nest] .benefits { display: grid; border: 2px solid var(--ink); }
+.root[data-nest] .benefits li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--ink-line); }
+.root[data-nest] .benefits li:last-child { border-bottom: 0; }
+.root[data-nest] .bIc { display: grid; place-items: center; width: 44px; height: 44px; border: 2px solid var(--ink); background: var(--accent-soft); color: var(--accent-ink); }
+.root[data-nest] .ic { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.root[data-nest] .benefits b { display: block; font-size: 15.5px; font-weight: 800; }
+.root[data-nest] .benefits span { color: var(--ink-muted); font-size: 13.5px; }
+.root[data-nest] .note { padding: 10px 12px; border: 1.5px solid var(--ink-line); background: var(--paper-deep); font-size: 13.5px; }
+.root[data-nest] .noteWarn { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, var(--paper-deep)); }
+
+.root[data-nest] .cardHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; }
+.root[data-nest] .card h2 { font-size: 17px; font-weight: 900; letter-spacing: 0.02em; text-transform: uppercase; line-height: 1.2; }
+.root[data-nest] .card h3 { color: var(--ink-muted); font: 700 11px/1.4 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; }
+.root[data-nest] .sub { color: var(--ink-muted); font-size: 13px; }
+.root[data-nest] .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; }
+.root[data-nest] .col { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.root[data-nest] .list { display: grid; gap: 6px; padding-left: 18px; font-size: 13.5px; line-height: 1.45; list-style: disc outside; }
+.root[data-nest] .list li { display: list-item; }
+.root[data-nest] .listNo { list-style-type: circle; color: var(--ink-soft); }
+.root[data-nest] .next { padding-top: 12px; border-top: 1px solid var(--ink-line); color: var(--ink-muted); font-size: 13.5px; }
+
+@media (max-width: 768px) {
+  .root[data-nest] { padding: 14px 12px 96px; }
+  .root[data-nest] .title { font-size: 24px; }
+  .root[data-nest] .heroTitle { font-size: 24px; }
+  .root[data-nest] .hero, .root[data-nest] .card { padding: 14px; }
+  .root[data-nest] .two { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ── buttons, tags ─────────────────────────────────────────────────────────────────────────────────────── */
+.root[data-nest] :is(button, a):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.root[data-nest] button { font: inherit; color: inherit; cursor: pointer; }
+.root[data-nest] button:disabled { cursor: not-allowed; }
+.root[data-nest] .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 10px 18px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); color: var(--ink); font: 800 13px/1.2 var(--font-sans); letter-spacing: 0.06em; text-transform: uppercase; }
+.root[data-nest] .btn:disabled { opacity: 0.5; }
+.root[data-nest] .primary { background: var(--accent); color: #ffffff; }
+.root[data-nest] .primary:hover:not(:disabled) { background: var(--accent-ink); }
+.root[data-nest] .wide { width: 100%; }
+.root[data-nest] .small { min-height: 40px; padding: 6px 14px; font-size: 11.5px; }
+.root[data-nest] .quiet { min-height: 44px; padding: 8px 2px; border: 0; background: transparent; color: var(--ink-soft); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; text-align: left; }
+.root[data-nest] .row { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.root[data-nest] .error { color: var(--rose); font-size: 13.5px; font-weight: 600; }
+.root[data-nest] .tag { display: inline-flex; align-items: center; padding: 1px 7px; border: 1.5px solid currentColor; font: 800 9.5px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
+.root[data-nest] .tFirst { color: var(--accent); background: var(--accent-soft); }
+.root[data-nest] .tAlso { color: var(--ink-muted); background: var(--paper-deep); }
+.root[data-nest] .tChip { flex: none; color: var(--accent-ink); background: #ffffff; border-color: #ffffff; }
+.root[data-nest] .lab { display: block; color: var(--ink-muted); font: 700 10.5px/1.5 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+
+/* ── what would you like help with first ───────────────────────────────────────────────────────────────── */
+.root[data-nest] .goals { display: grid; gap: 8px; }
+.root[data-nest] .goal { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; min-height: 68px; padding: 10px 12px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); text-align: left; }
+.root[data-nest] .goal .gIc { grid-row: 1 / span 2; grid-column: 1; display: grid; place-items: center; width: 44px; height: 44px; border: 2px solid var(--ink); background: var(--paper); }
+.root[data-nest] .goal b { grid-column: 2; font-size: 15.5px; font-weight: 800; }
+.root[data-nest] .goal small { grid-column: 2; color: var(--ink-muted); font-size: 13px; }
+.root[data-nest] .goal .tag { grid-row: 1 / span 2; grid-column: 3; }
+.root[data-nest] .goal[data-pick="first"] { background: var(--accent-soft); box-shadow: inset 5px 0 0 var(--accent); }
+.root[data-nest] .goal[data-pick="first"] .gIc { background: var(--accent); color: #ffffff; }
+.root[data-nest] .goal[data-pick="also"] { box-shadow: inset 5px 0 0 var(--ink-muted); }
+.root[data-nest] .goal:disabled:not([aria-pressed]) { border-style: dashed; color: var(--ink-muted); }
+.root[data-nest] .goal:disabled:not([aria-pressed]) .gIc { border-style: dashed; }
+
+/* ── My business: the head, the focus, three figures, the facts by group ───────────────────────────────── */
+.root[data-nest] .biz { display: grid; min-width: 0; border: 2px solid var(--ink); background: var(--paper-deep); }
+.root[data-nest] .bizTop { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 16px 20px; background: var(--ink); color: #ffffff; }
+.root[data-nest] .bizKick { display: block; color: #9cc1f0; font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; }
+.root[data-nest] .bizName { margin-top: 4px; font-size: 22px; font-weight: 900; line-height: 1.15; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.root[data-nest] .bizWhere { margin-top: 3px; color: #c9c9c9; font-size: 13.5px; }
+.root[data-nest] .bizFocus { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 20px; border-bottom: 2px solid var(--ink); background: var(--accent-soft); color: var(--accent-ink); }
+.root[data-nest] .bizFocus b { display: block; color: var(--ink); font-size: 16px; font-weight: 800; }
+.root[data-nest] .bizFocus small { display: block; color: var(--ink-muted); font-size: 13px; }
+.root[data-nest] .bizTiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 2px solid var(--ink); }
+.root[data-nest] .tile { display: grid; gap: 3px; align-content: start; min-width: 0; padding: 14px 10px 14px 20px; border-right: 1px solid var(--ink-line); }
+.root[data-nest] .tile:last-child { border-right: 0; }
+.root[data-nest] .tile b { font-size: 24px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.root[data-nest] .tile small { color: var(--ink-muted); font-size: 12px; line-height: 1.3; }
+.root[data-nest] .state { margin: 16px 20px 4px; padding: 10px 12px; border: 1.5px solid currentColor; font-size: 13.5px; line-height: 1.45; }
+.root[data-nest] .state b { font-weight: 800; }
+.root[data-nest] .stateOk { color: var(--emerald); background: color-mix(in srgb, var(--emerald) 7%, var(--paper-deep)); }
+.root[data-nest] .stateSome { color: var(--amber); background: color-mix(in srgb, var(--amber) 9%, var(--paper-deep)); }
+.root[data-nest] .stateNew { color: var(--accent-ink); background: var(--accent-soft); }
+.root[data-nest] .state { color: var(--ink); }
+.root[data-nest] .stateOk, .root[data-nest] .stateSome, .root[data-nest] .stateNew { border-color: currentColor; }
+.root[data-nest] .stateOk { border-color: var(--emerald); }
+.root[data-nest] .stateSome { border-color: var(--amber); }
+.root[data-nest] .stateNew { border-color: var(--accent); }
+.root[data-nest] .bizGroup { display: flex; align-items: center; gap: 8px; padding: 16px 20px 2px; color: var(--ink-muted); font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; }
+.root[data-nest] .bizGroup .ic { width: 16px; height: 16px; }
+.root[data-nest] .bizRows { display: grid; margin: 0; padding: 0 20px 4px; }
+.root[data-nest] .bizRow { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--ink-line); }
+.root[data-nest] .bizRow:last-child { border-bottom: 0; }
+.root[data-nest] .bizRow dt { color: var(--ink-soft); font-size: 13.5px; }
+.root[data-nest] .bizRow dt small { display: block; color: var(--ink-faint, #888); font: 500 11px/1.4 var(--font-mono); }
+.root[data-nest] .bizRow dd { margin: 0; font-size: 14.5px; font-weight: 700; overflow-wrap: anywhere; }
+.root[data-nest] .bizRow[data-recorded="no"] dd { color: var(--ink-muted); font-weight: 500; }
+.root[data-nest] .dot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
+.root[data-nest] .dotMissing { background: var(--amber); }
+.root[data-nest] .bizFoot { display: grid; gap: 8px; margin-top: 10px; padding: 14px 20px 16px; border-top: 2px solid var(--ink); background: var(--paper); }
+.root[data-nest] .asOf { font-size: 13.5px; font-weight: 700; }
+.root[data-nest] .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--ink-muted); font-size: 12.5px; }
+.root[data-nest] .fine { color: var(--ink-muted); font-size: 12.5px; }
+.root[data-nest] .asks { display: grid; gap: 8px; }
+.root[data-nest] .asks li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; font-size: 15px; }
+.root[data-nest] .asks li::before { content: "?"; color: var(--amber); font: 800 15px/1.5 var(--font-mono); }
+
+@media (max-width: 768px) {
+  .root[data-nest] .bizTop, .root[data-nest] .bizFocus { padding-left: 14px; padding-right: 14px; }
+  .root[data-nest] .bizGroup, .root[data-nest] .bizRows, .root[data-nest] .bizFoot { padding-left: 14px; padding-right: 14px; }
+  .root[data-nest] .state { margin-left: 14px; margin-right: 14px; }
+  .root[data-nest] .tile { padding: 12px 6px 12px 14px; }
+  .root[data-nest] .tile b { font-size: 20px; }
+  .root[data-nest] .small { min-height: 44px; }
+}
+
+/* ── Your numbers: one card per number, its label, where it comes from, what it leaves out ─────────────── */
+.root[data-nest] .seg { display: inline-flex; border: 2px solid var(--ink); background: var(--paper-deep); }
+.root[data-nest] .segBtn { display: inline-flex; align-items: center; min-height: 40px; padding: 6px 14px; border-right: 1px solid var(--ink-line); color: var(--ink); font: 800 11.5px/1.2 var(--font-sans); letter-spacing: 0.06em; text-transform: uppercase; text-decoration: none; white-space: nowrap; }
+.root[data-nest] .segBtn:last-child { border-right: 0; }
+.root[data-nest] .segBtn[aria-current="true"] { background: var(--ink); color: #ffffff; }
+.root[data-nest] .rule { padding: 10px 12px; border-left: 4px solid var(--ink); background: var(--paper); font-size: 14px; font-weight: 600; }
+.root[data-nest] .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.root[data-nest] .metric { display: grid; gap: 6px; align-content: start; min-width: 0; padding: 14px; border: 2px solid var(--ink); background: var(--paper-deep); }
+.root[data-nest] .metric[data-label="unknown"] { border-style: dashed; background: var(--paper); }
+.root[data-nest] .mTop { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.root[data-nest] .mTop h3 { color: var(--ink); font: 800 12.5px/1.3 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; }
+.root[data-nest] .tRec { color: var(--accent); background: var(--accent-soft); }
+.root[data-nest] .tCalc { color: var(--emerald); background: color-mix(in srgb, var(--emerald) 8%, var(--paper-deep)); }
+.root[data-nest] .tUnknown { color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, var(--paper-deep)); }
+.root[data-nest] .mValue { font-size: 32px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.root[data-nest] .mUnknown { color: var(--amber); font-size: 24px; }
+.root[data-nest] .mCount { margin-top: -2px; color: var(--ink-soft); font-size: 13.5px; font-weight: 700; }
+.root[data-nest] .mWhat { color: var(--ink-soft); font-size: 13.5px; }
+.root[data-nest] .mFrom { color: var(--ink-muted); font-size: 12.5px; }
+.root[data-nest] .mFrom span { font: 700 10px/1.5 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.root[data-nest] .mCaveats { display: grid; gap: 4px; padding-top: 8px; border-top: 1px solid var(--ink-line); color: var(--ink-muted); font-size: 12.5px; line-height: 1.45; }
+.root[data-nest] .mCaveats li { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 4px; }
+.root[data-nest] .mCaveats li::before { content: "·"; font-weight: 900; }
+.root[data-nest] .aging { display: grid; gap: 10px; padding: 14px; border: 2px solid var(--ink); background: var(--paper-deep); }
+.root[data-nest] .agingTotal { font-size: 15px; }
+.root[data-nest] .agingTotal b { font-size: 20px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.root[data-nest] .late { color: var(--rose); }
+.root[data-nest] .ageRows { display: grid; }
+.root[data-nest] .ageRow { display: grid; grid-template-columns: minmax(0, 150px) minmax(0, 1fr) 28px minmax(0, 90px); gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--ink-line); font-size: 13.5px; }
+.root[data-nest] .ageRow:last-child { border-bottom: 0; }
+.root[data-nest] .ageLabel { font-weight: 600; }
+.root[data-nest] .ageBar { display: block; height: 12px; border: 1.5px solid var(--ink); background: var(--paper); }
+.root[data-nest] .ageBar i { display: block; height: 100%; background: var(--ink-muted); }
+.root[data-nest] .ageRow[data-late="yes"] .ageBar i { background: var(--rose); }
+.root[data-nest] .ageN { color: var(--ink-muted); font: 700 12px/1 var(--font-mono); text-align: right; }
+.root[data-nest] .ageAmt { font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; }
+
+@media (max-width: 768px) {
+  .root[data-nest] .metrics { grid-template-columns: minmax(0, 1fr); }
+  .root[data-nest] .segBtn { min-height: 44px; padding: 6px 12px; }
+  .root[data-nest] .mValue { font-size: 28px; }
+  .root[data-nest] .ageRow { grid-template-columns: minmax(0, 1fr) 28px minmax(0, 84px); }
+  .root[data-nest] .ageBar { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* ── Tell me about your business → Here's what I understood ────────────────────────────────────────────── */
+.root[data-nest] .field { display: grid; gap: 4px; min-width: 0; }
+.root[data-nest] .field > span { font: 700 11px/1.35 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
+.root[data-nest] .textarea { width: 100%; min-width: 0; min-height: 110px; padding: 10px 12px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); color: var(--ink); font: 15px/1.5 var(--font-sans); resize: vertical; }
+.root[data-nest] .quote { padding: 10px 12px; border-left: 4px solid var(--ink); background: var(--paper); color: var(--ink-soft); font-size: 14.5px; }
+.root[data-nest] .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.root[data-nest] .noteOk { color: var(--emerald); font-size: 13.5px; font-weight: 600; }
+.root[data-nest] .dGroup { display: grid; }
+.root[data-nest] .dGroup h3 { padding-bottom: 5px; border-bottom: 2px solid var(--ink); }
+.root[data-nest] .dRow { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 4px 10px; padding: 11px 0; border-bottom: 1px solid var(--ink-line); }
+.root[data-nest] .dRow:last-child { border-bottom: 0; }
+.root[data-nest] .check { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); }
+.root[data-nest] .check[aria-checked="true"] { background: var(--ink); }
+.root[data-nest] .check[aria-checked="true"]::after { content: ""; width: 12px; height: 6px; border-left: 3px solid #ffffff; border-bottom: 3px solid #ffffff; transform: rotate(-45deg) translate(1px, -1px); }
+.root[data-nest] .dMain { display: grid; gap: 4px; min-width: 0; }
+.root[data-nest] .dLine { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.root[data-nest] .dLine .lab { display: inline; }
+.root[data-nest] .dVal { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+.root[data-nest] .dRow[data-on="no"] .dVal { color: var(--ink-muted); text-decoration: line-through; }
+.root[data-nest] .was { color: var(--ink-muted); font-weight: 600; text-decoration: line-through; }
+.root[data-nest] .arrow { padding: 0 6px; color: var(--emerald); font-weight: 900; }
+.root[data-nest] .ask { display: grid; gap: 8px; padding: 10px 12px; border: 1.5px solid var(--amber); background: color-mix(in srgb, var(--amber) 9%, var(--paper-deep)); font-size: 14px; }
+.root[data-nest] .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.root[data-nest] .chip { min-height: 40px; padding: 6px 12px; border: 1.5px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); font-size: 13.5px; font-weight: 600; }
+.root[data-nest] .dotTold { background: var(--emerald); }
+
+@media (max-width: 768px) {
+  .root[data-nest] .chip { min-height: 44px; }
+  /* A 44px place to tap, with the same small box drawn inside it. */
+  .root[data-nest] .check,
+  .root[data-nest] .check[aria-checked="true"] { width: 44px; height: 44px; border: 0; background: transparent; }
+  .root[data-nest] .check::before { content: ""; grid-area: 1 / 1; box-sizing: border-box; width: 30px; height: 30px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); }
+  .root[data-nest] .check[aria-checked="true"]::before { background: var(--ink); }
+  .root[data-nest] .check[aria-checked="true"]::after { grid-area: 1 / 1; }
+  .root[data-nest] .dRow { grid-template-columns: 44px minmax(0, 1fr); }
+}
+
+/* ── stage 6: the microphone ─────────────────────────────────────────────── */
+.root[data-nest] .mic { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 14px 16px; border: 2px solid var(--ink); background: var(--paper); }
+.root[data-nest] .mic[data-mic-state="recording"] { border-color: var(--rose); background: color-mix(in srgb, var(--rose) 7%, var(--paper-deep)); }
+.root[data-nest] .micBtn { display: grid; place-items: center; flex: none; width: 72px; height: 72px; padding: 0; border: 2px solid var(--ink); border-radius: 50%; background: var(--accent); color: #ffffff; box-shadow: 3px 3px 0 var(--ink); }
+.root[data-nest] .micBtn:hover:not(:disabled) { background: var(--accent-ink); }
+.root[data-nest] .micBtn:active:not(:disabled) { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
+.root[data-nest] .micBtn:disabled { opacity: 0.5; }
+.root[data-nest] .micBtn .ic { width: 32px; height: 32px; stroke-width: 2; }
+.root[data-nest] .micWait { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border: 2px dashed var(--ink); border-radius: 50%; }
+.root[data-nest] .micText { display: grid; gap: 2px; flex: 1 1 220px; min-width: 0; }
+.root[data-nest] .micText b { font-size: 16px; }
+.root[data-nest] .micText span { color: var(--ink-soft); font-size: 13.5px; }
+.root[data-nest] .mic[data-mic-state="recording"] .micText span { color: var(--ink); font: 700 15px/1.3 var(--font-mono); }
+.root[data-nest] .recDot { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--rose); animation: advisorRec 1.1s ease-in-out infinite; }
+.root[data-nest] .spin { flex: none; width: 26px; height: 26px; border: 3px solid var(--ink-line); border-top-color: var(--ink); border-radius: 50%; animation: advisorSpin 0.9s linear infinite; }
+@keyframes advisorRec { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+@keyframes advisorSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .root[data-nest] .recDot, .root[data-nest] .spin { animation: none; }
+}
+@media (max-width: 768px) {
+  .root[data-nest] .micBtn { width: 84px; height: 84px; }
+  .root[data-nest] .micBtn .ic { width: 36px; height: 36px; }
+}
+
+/* ── stage 7: the first advice — the route map and one card per piece of advice, in its area's colour ───────── */
+.root[data-nest] [data-tone="cash"] { --area: var(--emerald); --area-soft: color-mix(in srgb, var(--emerald) 10%, var(--paper-deep)); }
+.root[data-nest] [data-tone="costs"] { --area: var(--amber); --area-soft: color-mix(in srgb, var(--amber) 12%, var(--paper-deep)); }
+.root[data-nest] [data-tone="growth"] { --area: var(--accent); --area-soft: var(--accent-soft); }
+.root[data-nest] .lab { display: block; color: var(--ink-muted); font: 700 10.5px/1.5 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.root[data-nest] .aHero { padding: 16px 16px; border: 2px solid var(--ink); border-left: 10px solid var(--accent); background: var(--paper); font-size: 18px; font-weight: 700; line-height: 1.35; text-wrap: pretty; }
+.root[data-nest] .cover { font-size: 13.5px; color: var(--ink-soft); }
+.root[data-nest] .cover b { color: var(--ink); font: 800 14px/1 var(--font-mono); }
+.root[data-nest] .map { display: grid; gap: 12px; }
+.root[data-nest] .mapRow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; background: linear-gradient(var(--ink), var(--ink)) 0 17px / 100% 2px no-repeat; }
+.root[data-nest] .stop { display: grid; justify-items: center; align-content: start; gap: 6px; min-height: 66px; padding: 0 0 4px; color: var(--ink); font: 700 11.5px/1.25 var(--font-sans); text-align: center; text-decoration: none; }
+.root[data-nest] .pin { display: grid; place-items: center; width: 36px; height: 36px; border: 2px solid var(--ink); border-radius: 50%; background: var(--area); color: #ffffff; font: 800 15px/1 var(--font-mono); }
+.root[data-nest] .stopNone { color: var(--ink-muted); }
+.root[data-nest] .stopNone .pin { border-style: dashed; background: var(--paper-deep); color: var(--ink-muted); }
+.root[data-nest] .adv { min-width: 0; border: 2px solid var(--ink); background: var(--paper-deep); scroll-margin-top: 72px; }
+.root[data-nest] .advTop { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 12px; background: var(--area); color: #ffffff; }
+.root[data-nest] .advNo { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #ffffff; color: var(--ink); font: 800 14px/1 var(--font-mono); }
+.root[data-nest] .advArea { font: 800 13px/1.2 var(--font-sans); letter-spacing: 0.1em; text-transform: uppercase; }
+.root[data-nest] .advWhen { margin-left: auto; padding: 2px 8px; border: 1.5px solid #ffffff; font: 800 10px/1.5 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
+.root[data-nest] .advBody { display: grid; gap: 14px; padding: 14px 14px 10px; }
+.root[data-nest] .advTitle { font-size: 22px; font-weight: 800; line-height: 1.25; letter-spacing: 0; text-wrap: balance; }
+.root[data-nest] .advBody p { font-size: 15px; }
+.root[data-nest] .based { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.root[data-nest] .src { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; padding: 4px 8px; border: 1.5px solid var(--ink-line); background: var(--paper-deep); font-size: 13px; }
+.root[data-nest] .src b { font: 800 9.5px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.root[data-nest] .src[data-src="told"] b { color: var(--emerald); }
+.root[data-nest] .src[data-src="calculated"] b { color: var(--ink); }
+.root[data-nest] .src[data-src="unknown"] { border-style: dashed; }
+.root[data-nest] .src[data-src="unknown"] b { color: var(--amber); }
+/* A trade note is what to look at in this kind of work, not something about the company: dotted, and muted. */
+.root[data-nest] .src[data-src="trade"] { border-style: dotted; }
+.root[data-nest] .src[data-src="trade"] b { color: var(--ink-muted); }
+/* A past file's sum is the past, from another record than JobFlex: set apart by a thick left edge. */
+.root[data-nest] .src[data-src="file"], .root[data-nest] .hFact[data-src="file"], .root[data-nest] .gRow[data-src="file"] { border-left: 4px solid var(--ink-muted); }
+.root[data-nest] .src[data-src="file"] b, .root[data-nest] .hFact[data-src="file"] b, .root[data-nest] .gRow[data-src="file"] b { color: var(--ink-muted); }
+.root[data-nest] .todo { display: grid; gap: 7px; margin-top: 4px; }
+.root[data-nest] .todo li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 15px; }
+.root[data-nest] .todo li::before { content: ""; width: 16px; height: 16px; margin-top: 3px; border: 2px solid var(--ink); background: var(--paper-deep); }
+.root[data-nest] .where { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-top: 12px; border-top: 1px solid var(--ink-line); }
+.root[data-nest] .pill { display: inline-flex; align-items: center; min-height: 36px; padding: 4px 12px; border: 1.5px solid var(--ink); background: var(--paper); color: var(--ink); font-weight: 700; font-size: 13.5px; text-decoration: none; }
+.root[data-nest] .more { display: grid; gap: 10px; padding: 10px 12px; border: 1.5px dashed var(--ink-muted); background: var(--paper); }
+.root[data-nest] .more p { font-size: 14px; }
+.root[data-nest] .kind { justify-self: start; padding: 2px 8px; border: 1.5px dashed var(--ink-muted); color: var(--ink-soft); font: 800 10px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; }
+.root[data-nest] .kindSource { border-style: solid; border-color: var(--emerald); color: var(--emerald); background: color-mix(in srgb, var(--emerald) 8%, var(--paper-deep)); }
+.root[data-nest] .srcBox { display: grid; gap: 6px; margin-top: 6px; padding: 10px 12px; border: 1.5px solid var(--ink); background: var(--paper-deep); min-width: 0; }
+.root[data-nest] .srcBox[data-stale="yes"] { border-style: dashed; }
+.root[data-nest] .srcBox a { color: var(--ink); font-weight: 700; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.root[data-nest] .srcBox blockquote { margin: 0; padding: 8px 12px; border-left: 4px solid var(--emerald); background: var(--paper); font-size: 15px; line-height: 1.45; }
+.root[data-nest] .srcBox p { font-size: 13.5px; }
+.root[data-nest] .srcBox small { color: var(--ink-muted); font-size: 12.5px; }
+.root[data-nest] .thinking { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 2px solid var(--ink); background: var(--paper); font-weight: 700; }
+.root[data-nest] .ask b { font-size: 16px; }
+@media (max-width: 768px) {
+  .root[data-nest] .stop { font-size: 10.5px; }
+  .root[data-nest] .pill { min-height: 44px; }
+  .root[data-nest] .advTitle { font-size: 20px; }
+}
+
+/* ── stage 9: an answer to the owner's own question ──────────────────────── */
+.root[data-nest] .micSmall { width: 56px; height: 56px; }
+.root[data-nest] .micSmall .ic { width: 26px; height: 26px; }
+.root[data-nest] .decision { display: grid; gap: 16px; min-width: 0; padding-top: 16px; border-top: 2px solid var(--ink); }
+.root[data-nest] .asked { display: grid; gap: 6px; justify-items: start; }
+.root[data-nest] .asked p { font-size: 17px; font-weight: 700; }
+.root[data-nest] .aHero .lab { margin-bottom: 4px; }
+.root[data-nest] .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 6px; }
+.root[data-nest] .opt { display: grid; gap: 6px; align-content: start; min-width: 0; padding: 12px; border: 2px solid var(--ink); background: var(--paper-deep); }
+.root[data-nest] .opt[data-undo="yes"] { border-color: var(--emerald); }
+.root[data-nest] .optHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.root[data-nest] .optHead b { font-size: 16px; }
+.root[data-nest] .opt p { font-size: 14px; }
+.root[data-nest] .opt i { color: var(--ink-muted); font-style: normal; font-weight: 700; }
+.root[data-nest] .rules { display: grid; gap: 8px; margin-top: 6px; }
+.root[data-nest] .rules li { padding: 10px 12px; border-left: 4px solid var(--accent); background: var(--paper); font-size: 15px; }
+@media (max-width: 768px) {
+  .root[data-nest] .micSmall { width: 64px; height: 64px; }
+}
+
+
+/* ── stage 10: ready to grow? ─────────────────────────────────────────────── */
+.root[data-nest] .verdict { display: grid; gap: 4px; padding: 12px 14px; border: 2px solid var(--ink); border-left-width: 8px; background: var(--paper-deep); }
+.root[data-nest] .verdict b { font-size: 19px; font-weight: 900; line-height: 1.25; }
+.root[data-nest] .verdict span { font-size: 14.5px; line-height: 1.45; }
+.root[data-nest] .verdict[data-tone="ready"] { border-color: var(--emerald); background: color-mix(in srgb, var(--emerald) 8%, var(--paper-deep)); }
+.root[data-nest] .verdict[data-tone="readyIf"] { border-color: var(--accent); background: var(--accent-soft); }
+.root[data-nest] .verdict[data-tone="notYet"] { border-color: var(--rose); background: color-mix(in srgb, var(--rose) 8%, var(--paper-deep)); }
+.root[data-nest] .verdict[data-tone="cannotTell"] { border-color: var(--amber); border-style: dashed; background: color-mix(in srgb, var(--amber) 8%, var(--paper-deep)); }
+.root[data-nest] .readyRows { display: grid; gap: 0; border: 1.5px solid var(--ink-line); }
+.root[data-nest] .readyRows li { display: grid; grid-template-columns: minmax(0, 15em) auto minmax(0, 1fr); align-items: baseline; gap: 4px 12px; padding: 10px 12px; border-top: 1.5px solid var(--ink-line); }
+.root[data-nest] .readyRows li:first-child { border-top: 0; }
+.root[data-nest] .readyName { font-weight: 800; font-size: 14px; }
+.root[data-nest] .readyState { padding: 1px 7px; border: 1.5px solid currentColor; font: 800 9.5px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
+.root[data-nest] .readyWhy { min-width: 0; color: var(--ink-soft); font-size: 13.5px; line-height: 1.45; }
+.root[data-nest] .readyRows li[data-state="ok"] .readyState { color: var(--emerald); }
+.root[data-nest] .readyRows li[data-state="gap"] .readyState { color: var(--rose); }
+.root[data-nest] .readyRows li[data-state="unknown"] .readyState { color: var(--amber); border-style: dashed; }
+.root[data-nest] .readyFix { display: grid; gap: 8px; justify-items: start; padding: 12px 14px; border: 2px solid var(--ink); background: var(--paper); }
+.root[data-nest] .readyFix p, .root[data-nest] [data-ready-breaks] p { font-size: 15px; line-height: 1.45; }
+.root[data-nest] .readyPace { padding: 10px 12px; border: 1.5px solid var(--ink-line); background: var(--paper-deep); font-size: 13.5px; line-height: 1.45; }
+.root[data-nest] .readyPace b { margin-right: 6px; font: 800 9.5px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; }
+@media (max-width: 768px) {
+  .root[data-nest] .readyRows li { grid-template-columns: minmax(0, 1fr) auto; }
+  .root[data-nest] .readyWhy { grid-column: 1 / -1; }
+}
+
+/* ── stage 11: the tabs and Today ─────────────────────────────────────────── */
+/* A tab only hides the other parts; the parts' own display rules must not show them again. */
+.root[data-nest] [hidden] { display: none !important; }
+.root[data-nest] .tabPart { display: grid; gap: 16px; min-width: 0; }
+.root[data-nest] .tabs { display: flex; flex-wrap: wrap; gap: 0; border: 2px solid var(--ink); background: var(--paper); scroll-margin-top: 72px; }
+.root[data-nest] .tabs button { flex: 1 1 0; min-width: 0; min-height: 48px; padding: 8px 12px; border: 0; border-left: 2px solid var(--ink); background: transparent; color: var(--ink); font: 800 13px/1.2 var(--font-sans); letter-spacing: 0.04em; text-transform: uppercase; }
+.root[data-nest] .tabs button:first-child { border-left: 0; }
+.root[data-nest] .tabs button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.root[data-nest] .tabs button:hover:not([aria-pressed="true"]) { background: var(--paper-deep); }
+/* The Business Health Report's frame (stage 14): eight areas, each closed until opened. */
+.root[data-nest] .hAreas { display: grid; gap: 0; border: 2px solid var(--ink); background: var(--paper); }
+.root[data-nest] .hArea { border-top: 2px solid var(--ink); }
+.root[data-nest] .hArea:first-child { border-top: 0; }
+.root[data-nest] .hArea > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 48px; padding: 10px 12px; cursor: pointer; list-style: none; }
+.root[data-nest] .hArea > summary::-webkit-details-marker { display: none; }
+.root[data-nest] .hArea > summary::before { content: "+"; width: 16px; font: 900 16px/1 var(--font-mono); }
+.root[data-nest] .hArea[open] > summary::before { content: "−"; }
+.root[data-nest] .hArea[open] > summary { background: var(--paper-deep); border-bottom: 1.5px solid var(--ink-line); }
+.root[data-nest] .hArea > summary b { font-size: 15px; font-weight: 900; }
+.root[data-nest] .hArea > summary small { margin-left: auto; color: var(--ink-muted); font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
+.root[data-nest] .hBody { display: grid; gap: 12px; min-width: 0; padding: 12px; }
+.root[data-nest] .hFacts, .root[data-nest] .hAsks, .root[data-nest] .hTrends { display: grid; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
+.root[data-nest] .hFact { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 6px 8px; border: 1.5px solid var(--ink-line); background: var(--paper-deep); font-size: 13.5px; }
+.root[data-nest] .hFact b { font: 800 9.5px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.root[data-nest] .hFact[data-src="told"] b { color: var(--emerald); }
+.root[data-nest] .hFact[data-src="calculated"] b { color: var(--ink); }
+.root[data-nest] .hFact small { display: block; margin-top: 2px; color: var(--ink-muted); font-size: 12px; }
+.root[data-nest] .hAsks li { display: grid; gap: 6px; padding: 8px; border: 1.5px dashed var(--ink-line); background: var(--paper-deep); font-size: 13.5px; }
+.root[data-nest] .hTrends li { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: baseline; padding: 6px 8px; border: 1.5px solid var(--ink); background: var(--paper-deep); font-size: 13.5px; }
+.root[data-nest] .hTrends small { display: block; color: var(--ink-muted); font: 700 10px/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.root[data-nest] .hTrends i { font-style: normal; font-weight: 800; }
+.root[data-nest] .hUrgency { color: var(--rose); background: color-mix(in srgb, var(--rose) 8%, var(--paper-deep)); }
+.root[data-nest] .hUrgency[data-report-urgency="soon"] { color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, var(--paper-deep)); }
+.root[data-nest] .hUrgency[data-report-urgency="watch"] { color: var(--ink-muted); background: var(--paper-deep); }
+.root[data-nest] .hReading { display: grid; gap: 8px; padding: 10px; border: 2px solid var(--ink); background: var(--paper); }
+.root[data-nest] .hPoints { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.root[data-nest] .hPoints li { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 8px; align-items: baseline; font-size: 14px; }
+.root[data-nest] .hPoints b { font: 800 9.5px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--emerald); }
+.root[data-nest] .hPoints li[data-kind="weakness"] b { color: var(--rose); }
+.root[data-nest] .hNext { font-size: 14px; }
+.root[data-nest] .hTop { display: grid; gap: 8px; margin: 4px 0 0; padding: 0; list-style: none; }
+.root[data-nest] .hTop li { display: grid; gap: 6px; padding: 12px; border: 2px solid var(--ink); background: var(--paper); font-size: 14px; }
+.root[data-nest] .hTopHead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.root[data-nest] .hTopHead i { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: var(--paper); font: 900 13px/1 var(--font-sans); font-style: normal; }
+.root[data-nest] .hTopHead b { flex: 1 1 200px; font-size: 15.5px; font-weight: 900; line-height: 1.25; }
+.root[data-nest] .hPlan { display: grid; gap: 14px; }
+.root[data-nest] .hSince { display: grid; gap: 8px; margin: 10px 0 14px; padding: 12px; border: 1.5px dashed var(--ink); background: var(--paper); }
+.root[data-nest] .hChanges { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
+.root[data-nest] .hChanges li { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 2fr); gap: 8px; align-items: baseline; }
+.root[data-nest] .hChanges i { font-style: normal; font-weight: 800; }
+.root[data-nest] .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 600px) {
+  .root[data-nest] .hChanges li { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
+.root[data-nest] .hRules { border: 1.5px solid var(--ink-line); background: var(--paper-deep); font-size: 13.5px; }
+.root[data-nest] .hRules > summary { min-height: 44px; padding: 10px 12px; cursor: pointer; font-weight: 700; }
+.root[data-nest] .hActions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 600px) {
+  .root[data-nest] .hFact { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .root[data-nest] .hTrends li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .root[data-nest] .hTrends li b, .root[data-nest] .hTrends li i { grid-column: 1 / -1; }
+  .root[data-nest] .hArea > summary small { margin-left: 0; flex-basis: 100%; }
+  .root[data-nest] .hActions .btn { flex: 1 1 100%; }
+}
+/* The Growth tab (stage 15): the target, what it takes, three paces. */
+.root[data-nest] .chipOn { background: var(--ink); color: var(--paper); }
+.root[data-nest] .gForm { display: grid; gap: 10px; padding: 12px; border: 2px solid var(--ink); background: var(--paper); }
+.root[data-nest] .gAmount { display: grid; gap: 4px; }
+.root[data-nest] .gForm > button { justify-self: start; min-width: 220px; }
+.root[data-nest] .gMoney { display: flex; align-items: center; gap: 8px; max-width: 360px; }
+.root[data-nest] .gMoney b { font: 900 20px/1 var(--font-sans); }
+.root[data-nest] .gMoney input { flex: 1 1 auto; min-width: 0; min-height: 48px; padding: 8px 12px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); color: var(--ink); font: 800 18px/1.2 var(--font-sans); }
+.root[data-nest] .gMoney small { color: var(--ink-muted); font-size: 13px; }
+.root[data-nest] .gRow { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 8px 10px; border: 1.5px solid var(--ink-line); background: var(--paper); font-size: 14.5px; }
+.root[data-nest] .gRow b { font: 800 9.5px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.root[data-nest] .gRow[data-src="told"] b { color: var(--emerald); }
+.root[data-nest] .gRow small, .root[data-nest] .gNeeds small { display: block; color: var(--ink-muted); font-size: 12px; }
+.root[data-nest] .gNeeds { display: grid; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
+.root[data-nest] .gNeeds li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 8px; align-items: baseline; padding: 6px 8px; border: 1.5px solid var(--ink-line); background: var(--paper); font-size: 14px; }
+.root[data-nest] .gNeeds li > span { font-weight: 800; }
+.root[data-nest] .gNeeds li > span small { font-weight: 400; }
+.root[data-nest] .gPaces { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 4px; }
+.root[data-nest] .gPace { display: grid; gap: 8px; align-content: start; min-width: 0; padding: 12px; border: 2px solid var(--ink); background: var(--paper); }
+.root[data-nest] .gPace[data-advised="no"] { border-style: dashed; }
+.root[data-nest] .gPace .gNeeds li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.root[data-nest] .gPaceHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.root[data-nest] .gPaceHead b { font-size: 17px; font-weight: 900; }
+.root[data-nest] .gPaceHead small { color: var(--ink-muted); font: 700 11px/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.root[data-nest] .gPlan { display: grid; gap: 12px; padding: 12px; border: 2px solid var(--ink); background: var(--paper); }
+.root[data-nest] .gSteps { display: grid; gap: 8px; margin: 4px 0 0; padding: 0; list-style: none; }
+.root[data-nest] .gSteps > li { display: grid; gap: 6px; padding: 10px; border: 1.5px solid var(--ink-line); background: var(--paper-deep); }
+.root[data-nest] .gSteps > li[data-kind="check"] { border-style: dashed; }
+.root[data-nest] .gStepHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.root[data-nest] .gStepHead b { flex: 1 1 240px; font-size: 15px; font-weight: 800; line-height: 1.3; }
+.root[data-nest] .gStepHead small { color: var(--ink-muted); font: 700 11px/1.4 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
+.root[data-nest] .gStepFacts { display: grid; gap: 2px; margin: 0; font-size: 13.5px; }
+.root[data-nest] .gStepFacts > div { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 8px; }
+.root[data-nest] .gStepFacts dt { color: var(--ink-muted); font: 700 10.5px/1.6 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
+.root[data-nest] .gStepFacts dd { margin: 0; }
+@media (max-width: 760px) {
+  .root[data-nest] .gPaces { grid-template-columns: minmax(0, 1fr); }
+  .root[data-nest] .gStepFacts > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .root[data-nest] .gForm > button { justify-self: stretch; min-width: 0; }
+  .root[data-nest] .gRow, .root[data-nest] .gNeeds li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+/* Past records from a file (stage 16): the columns to set, and the months kept. */
+.root[data-nest] .hCols { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.root[data-nest] .hCols li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 220px); gap: 10px; align-items: center; padding: 8px 10px; border: 1.5px solid var(--ink-line); background: var(--paper-deep); }
+.root[data-nest] .hCols li[data-sure="no"] { border-color: var(--amber); }
+.root[data-nest] .hCols li b { display: block; font-size: 14.5px; font-weight: 800; overflow-wrap: anywhere; }
+.root[data-nest] .hCols li small { display: block; color: var(--ink-muted); font-size: 12px; overflow-wrap: anywhere; }
+.root[data-nest] .hCols li small.hAsk { color: var(--amber); font-weight: 700; }
+.root[data-nest] .hCols select, .root[data-nest] [data-history-sheet] { min-height: 44px; padding: 6px 10px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper); color: var(--ink); font: 600 14px/1.2 var(--font-sans); }
+.root[data-nest] .hTableWrap { overflow-x: auto; max-width: 100%; border: 1.5px solid var(--ink-line); }
+.root[data-nest] .hTable { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.root[data-nest] .hTable th, .root[data-nest] .hTable td { padding: 6px 10px; border-bottom: 1px solid var(--ink-line); text-align: right; white-space: nowrap; }
+.root[data-nest] .hTable th:first-child { text-align: left; }
+.root[data-nest] .hTable thead th { color: var(--ink-muted); font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
+.root[data-nest] [data-history-file] { min-height: 44px; font-size: 14px; }
+@media (max-width: 600px) {
+  .root[data-nest] .hCols li { grid-template-columns: minmax(0, 1fr); }
+}
+.root[data-nest] .todayFocus { font-size: 15px; }
+.root[data-nest] .sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border: 2px solid var(--ink); }
+.root[data-nest] .sum > div { display: grid; gap: 2px; padding: 10px 12px; border-left: 2px solid var(--ink); background: var(--paper-deep); }
+.root[data-nest] .sum > div:first-child { border-left: 0; }
+.root[data-nest] .sum b { font-size: 26px; font-weight: 900; line-height: 1.1; }
+.root[data-nest] .sum span { color: var(--ink-muted); font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.root[data-nest] .todayNext { display: grid; gap: 8px; justify-items: start; padding: 12px 14px; border: 2px solid var(--accent); border-left-width: 8px; background: var(--accent-soft); }
+.root[data-nest] .todayNext b { font-size: 16px; font-weight: 800; line-height: 1.35; }
+.root[data-nest] .todayNext span { font-size: 14px; }
+.root[data-nest] .todayList { display: grid; gap: 8px; }
+.root[data-nest] .todayItem { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px 14px; padding: 10px 12px; border: 2px solid var(--ink); border-left: 8px solid var(--area); background: var(--paper-deep); }
+.root[data-nest] .todayItem[data-done="yes"] { background: var(--paper); }
+.root[data-nest] .todayItem[data-done="yes"] p { color: var(--ink-muted); text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.root[data-nest] .todayNo { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--area); color: #ffffff; font-weight: 900; }
+.root[data-nest] .todayBody { display: grid; gap: 2px; justify-items: start; min-width: 0; }
+.root[data-nest] .todayBody p { font-size: 15.5px; font-weight: 800; line-height: 1.35; }
+.root[data-nest] .todayArea { color: var(--ink-muted); font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.root[data-nest] .todayWhere { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent-ink); font-size: 13.5px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.root[data-nest] .todayBtns { display: flex; flex-wrap: wrap; gap: 8px; }
+.root[data-nest] .talkBig { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; min-height: 64px; padding: 12px 18px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--accent); color: #ffffff; font: 900 18px/1.2 var(--font-sans); letter-spacing: 0.02em; text-transform: uppercase; box-shadow: 3px 3px 0 var(--ink); }
+.root[data-nest] .talkBig:hover { background: var(--accent-ink); }
+.root[data-nest] .talkBig .ic { width: 28px; height: 28px; stroke-width: 2; }
+.root[data-nest] .changed { display: grid; gap: 8px; padding: 12px 14px; border: 1.5px dashed var(--ink-line); background: var(--paper); }
+.root[data-nest] .changed ul { display: grid; gap: 6px; }
+.root[data-nest] .changed li { display: grid; gap: 2px; font-size: 14px; }
+.root[data-nest] .changed li b { font-weight: 800; }
+.root[data-nest] .changed li em { font-style: normal; font-weight: 800; }
+/* The weekly review (stage 17): sections, and each piece of advice with its mark and the records' check. */
+.root[data-nest] .wSection { display: grid; gap: 8px; min-width: 0; }
+.root[data-nest] .wList { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.root[data-nest] .wItem { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; border: 1.5px solid var(--ink-line); background: var(--paper-deep); }
+.root[data-nest] .wItem[data-state="done"], .root[data-nest] .wItem[data-state="no"] { background: var(--paper); }
+.root[data-nest] .wHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.root[data-nest] .wTitle { font-size: 15px; font-weight: 800; line-height: 1.35; }
+.root[data-nest] .wCheck { margin: 0; padding: 6px 8px; border-left: 3px solid var(--ink-line); color: var(--ink-muted); font-size: 13px; }
+.root[data-nest] .wVerified { border-left-color: var(--emerald); color: var(--ink); }
+.root[data-nest] .wBtns { display: flex; flex-wrap: wrap; gap: 6px; }
+.root[data-nest] .wKeep { display: grid; gap: 8px; justify-items: start; }
+/* Stage 18: handing a piece of advice to the AI Operator — the question it will ask, and the button. */
+.root[data-nest] .wHand { display: grid; gap: 4px; justify-items: start; padding: 8px 10px; border: 1.5px dashed var(--ink-line); background: var(--paper); font-size: 13.5px; }
+/* Stage 17 part 2: a roadmap step's mark and the records' check, under the step. */
+/* Stage 19: the consent on the price screen — read as plainly as the price itself. */
+.root[data-nest] .offerAgree { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1.5px solid var(--ink); background: var(--paper); color: var(--ink); font-size: 14.5px; font-weight: 600; line-height: 1.45; }
+.root[data-nest] .offerAgree input { flex: none; width: 20px; height: 20px; margin-top: 1px; accent-color: var(--accent); }
+/* Stage 20 part 2: "Was this useful?" — two buttons and one optional line. */
+.root[data-nest] .rate { display: grid; gap: 6px; justify-items: start; margin-top: 4px; padding: 10px 12px; border: 1.5px dashed var(--ink-line); background: var(--paper); }
+.root[data-nest] .rateNote { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+.root[data-nest] .rateInput { flex: 1 1 220px; min-width: 0; min-height: 40px; padding: 6px 10px; border: 1.5px solid var(--ink-line); background: var(--paper-deep); color: var(--ink); font: inherit; font-size: 14px; }
+.root[data-nest] .gTrack { display: grid; gap: 6px; justify-items: start; margin-top: 6px; padding-top: 8px; border-top: 1.5px dashed var(--ink-line); }
+.root[data-nest] .progress { font-size: 14.5px; }
+@media (max-width: 768px) {
+  .root[data-nest] .tabs button { flex: 1 1 50%; border-top: 2px solid var(--ink); }
+  .root[data-nest] .tabs button:nth-child(-n + 2) { border-top: 0; }
+  .root[data-nest] .tabs button:nth-child(odd) { border-left: 0; }
+  .root[data-nest] .todayItem { grid-template-columns: auto minmax(0, 1fr); }
+  .root[data-nest] .todayBtns { grid-column: 1 / -1; }
+  .root[data-nest] .sum b { font-size: 22px; }
+}

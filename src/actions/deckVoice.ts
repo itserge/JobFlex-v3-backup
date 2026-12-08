@@ -15,7 +15,7 @@ import { rateLimitShared, HOUR } from "@/lib/rateLimit";
 import { takeTrialCap } from "@/lib/trialMeter";
 import { getOpenAI, isOpenAIEnabled, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import type { DeckCommand } from "@/lib/deck/voice/commands";
-import { COMMAND_GUIDE, checkCommands } from "@/lib/deck/voice/schema";
+import { READER_SYSTEM, checkCommands } from "@/lib/deck/voice/schema";
 import { forgetPhrase, noteWish, readVoiceMemory, readWishes, rememberItem, rememberPhrase, type VoiceItem, type VoiceWish } from "@/lib/deck/voice/memoryStore";
 import { phraseKey } from "@/lib/deck/voice/words";
 import { db } from "@/lib/db";
@@ -106,14 +106,9 @@ export async function deckVoiceWishes(): Promise<{ ok: true; wishes: VoiceWish[]
   return { ok: true, wishes: (await readWishes(g.organizationId)).slice(0, 100) };
 }
 
-const SYSTEM = `You turn what a deck contractor or a homeowner says to a deck design studio into JSON commands.
-Reply with JSON only: {"cmds": [...], "say": "one short sentence back, plain words", "unsupported": "what was asked that no command can do, or empty"}.
-Use only the commands below, with only the values listed. Lengths are feet for sizes and inches for heights unless said otherwise.
-"Bigger"/"smaller" without a number is 2 ft; "a little" is 1 ft; "higher"/"lower" is 12 in. For colors of the deck boards use decking.set.color.
-If the person asks a question, use "ask" (or "show" to point at a part). If they ask for something the studio cannot draw (a fire pit, a pool, a bench, a grill),
-use {"do":"item","op":"add","name":..., "price": only if they said one} — or {"do":"wish"} when it is not a thing that can be priced.
-Never invent a product id. Never answer with prose outside the JSON.
-${COMMAND_GUIDE}`;
+// (The reader's instructions live with the command language — lib/deck/voice/schema READER_SYSTEM — since 2026-12-07:
+// the Operator reads a loosely said deck change with the very same text.)
+const SYSTEM = READER_SYSTEM;
 
 /**
  * A sentence the rules could not read, read by the AI into the studio's commands. The reading is kept as the shop's

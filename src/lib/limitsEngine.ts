@@ -44,8 +44,9 @@
 // PLATFORM ADMINS IN THEIR ORGANIZATION (owner, 2026-09-22; any seat since
 // 2026-10-17). When the current user carries isPlatformAdmin and holds a seat
 // in the organization being checked, the plan's caps do not apply: every key
-// resolves unlimited, enforcePlanLimit passes, and the sidebar and the plans
-// page say "Unlimited · platform admin" instead of counting. The rule is
+// resolves unlimited, enforcePlanLimit passes, and the plans page says
+// "Unlimited · platform admin" instead of counting (the menus' account plates
+// say "Owner · Platform admin", owner 2026-12-03). The rule is
 // lib/fullAccess hasFullAccess — the one every access check asks — and the
 // engine reads the session itself (no caller passes a user), so no action
 // needs a check of its own. Where there is no session — a cron, an inbound
@@ -59,6 +60,7 @@ import { db } from "@/lib/db";
 import { hasFullAccess } from "@/lib/fullAccess";
 import {
   parsePlanLimits,
+  withPaidCallDefaults,
   isUnlimited,
   DEFAULT_FREE_LIMITS,
   LIMIT_DEFS,
@@ -68,6 +70,12 @@ import {
   type PlanLimits,
 } from "@/lib/planLimits";
 import { CUSTOM_PLAN_LIMITS_SLUG, CUSTOM_PLAN_SLUG } from "@/lib/customPlan";
+import { isToolsSlug, parseToolsRecord, toolPlanBySlug } from "@/lib/toolPlans/shared";
+import { readCompRecord } from "@/lib/compPlan/server";
+import { COMP_LIMITS, compLive } from "@/lib/compPlan/shared";
+
+/** lib/eagleview PD_PACK.ROOF_AREA — spelled here so the engine does not load the EagleView client. */
+const ROOF_AREA_PACK = "property_data_id_001";
 
 export type LimitResource = LimitKey;
 
@@ -214,6 +222,27 @@ export interface LimitActor {
  */
 const isLapsed = planLapsed;
 
+/** The keys the new plans meter as ONE pool of people (toolsPeopleLimits). */
+const PEOPLE_KEYS: readonly LimitKey[] = ["teamSeats", "workers"];
+
+/**
+ * THE NEW PLANS' LIMITS (Base + Tools, part 3a — owner, 2026-11-10). People are one pool: the plan's people (the
+ * owner counted) plus the extra-people line's quantity, less the owner — Basic is the owner alone (0), Professional
+ * 4 more plus the extra people. Office seats and workers both draw on it (countPeoplePool counts each person once).
+ * A role costs no seat — the person does — so "managers" is open wherever the size sells roles (Professional and
+ * up) and shut on Basic. Nothing else is capped (no monthly proposal caps), but the paid lookups (roof measurements,
+ * Manual J, AI Operator commands) keep the top tier's ceilings: each costs JobFlex money.
+ */
+async function toolsPeopleLimits(organizationId: string, slug: string): Promise<PlanLimits> {
+  const size = toolPlanBySlug(slug);
+  const row = await db.syncState.findUnique({ where: { key: `orgTools:${organizationId}` }, select: { cursor: true } });
+  const record = parseToolsRecord(row?.cursor);
+  const plan = size ?? (record ? toolPlanBySlug(`tools-${record.plan}`) : null);
+  const pool = Math.max(0, (plan?.seats ?? 1) + Math.max(0, record?.seat?.quantity ?? 0) - 1);
+  const roles = !!plan?.features.includes("roles");
+  return withPaidCallDefaults({ teamSeats: pool, workers: pool, ...(roles ? {} : { managers: 0 }) }, "enterprise");
+}
+
 /**
  * Resolve the org's effective limits + the start of the current monthly window.
  * The window is anchored to the subscription's billing day but always contains
@@ -224,7 +253,7 @@ const isLapsed = planLapsed;
 async function resolvePlan(
   organizationId: string,
   actor?: LimitActor,
-): Promise<{ limits: PlanLimits; cycleStart: Date; resets: UsageResetMarks; exempt: boolean }> {
+): Promise<{ limits: PlanLimits; cycleStart: Date; resets: UsageResetMarks; exempt: boolean; pool?: true }> {
   const [sub, resets, exempt] = await Promise.all([
     readAccessSubscription(organizationId),
     readUsageResetMarks(organizationId),
@@ -252,9 +281,16 @@ async function resolvePlan(
   // A lapsed org with no "free" catalog row must not fail open to unlimited.
   // A platform admin in their organization: no caps, whatever the plan (lib/fullAccess).
   if (exempt) return { limits: {}, cycleStart, resets, exempt };
+  // THE COMPLIMENTARY PLAN (owner, 2026-11-19 — lib/compPlan): a company whose two years are running and that holds
+  // no live paid plan is metered by the plan's own ceilings (ten proposals a month, the owner alone, nothing that
+  // costs per use), not the Free plan's. An unreadable mark reads as none: the Free plan's tighter caps then hold.
+  if (lapsed && compLive(await readCompRecord(organizationId).catch(() => null), now)) return { limits: { ...COMP_LIMITS }, cycleStart, resets, exempt };
   if (lapsed && !plan) return { limits: { ...DEFAULT_FREE_LIMITS }, cycleStart, resets, exempt };
+  // A live shop on the new plans: one pool of people, no usage caps, the paid lookups' top ceilings.
+  if (!lapsed && isToolsSlug(sub?.plan)) return { limits: await toolsPeopleLimits(organizationId, sub?.plan ?? ""), cycleStart, resets, exempt, pool: true };
 
-  return { limits: parsePlanLimits(plan?.limitsJson ?? null), cycleStart, resets, exempt };
+  // The paid lookups never fall open on a row that predates them (planLimits PAID_CALL_DEFAULTS).
+  return { limits: withPaidCallDefaults(parsePlanLimits(plan?.limitsJson ?? null), planKey), cycleStart, resets, exempt };
 }
 
 type ResolvedPlan = Awaited<ReturnType<typeof resolvePlan>>;
@@ -314,6 +350,37 @@ async function countUsage(
       return strict
         ? db.hvacEstimate.count({ where: { organizationId, createdAt: since } })
         : db.hvacEstimate.count({ where: { organizationId, createdAt: since } }).catch(() => 0);
+    case "roofMeasurements":
+      // Paid EagleView measurements: an order that bought the roof-area pack
+      // (one per measurement — the detail packs of the same click are rows of
+      // their own) or a pre-2026-09-08 seven-pack order (packs null). A failed
+      // order delivered nothing and is not counted.
+      return db.instantOrder.count({
+        where: {
+          organizationId,
+          createdAt: since,
+          status: { not: "failed" },
+          OR: [{ packs: null }, { packs: { contains: ROOF_AREA_PACK } }],
+        },
+      });
+    case "manualJReports": {
+      // Cool Calc reports requested this cycle: the estimate's permitJson
+      // carries requestedAt (actions/hvacEstimator). updatedAt ≥ requestedAt,
+      // so it narrows the read; requestedAt decides.
+      const read = db.hvacEstimate.findMany({
+        where: { organizationId, permitJson: { not: null }, updatedAt: since },
+        select: { permitJson: true },
+      });
+      const rows = strict ? await read : await read.catch(() => []);
+      return rows.filter((r) => {
+        try {
+          const at = Date.parse(String((JSON.parse(r.permitJson as string) as { requestedAt?: string }).requestedAt ?? ""));
+          return Number.isFinite(at) && at >= cycleStart.getTime();
+        } catch {
+          return false;
+        }
+      }).length;
+    }
     case "conversationsStarted":
       // JOB-kind threads are auto-created from a job's crew (ensureJobConversation)
       // and must not burn quota; only user-started threads count.
@@ -389,12 +456,52 @@ async function countUsage(
       ]);
       return members + pending;
     }
+    case "assistantCommands":
+      // Requests the Assistant's model read this cycle (lib/assistant/engine). A YES,
+      // a NO or a reply digit is answered without the model and is not a command.
+      // A database without the table yet counts none instead of failing every check.
+      return strict
+        ? db.assistantMessage.count({ where: { organizationId, countsAsCommand: true, createdAt: since } })
+        : db.assistantMessage.count({ where: { organizationId, countsAsCommand: true, createdAt: since } }).catch(() => 0);
     default: {
       // Exhaustiveness guard: a new LimitKey without a counter is a bug.
       const _never: never = resource;
       throw new Error(`No usage counter for limit "${String(_never)}"`);
     }
   }
+}
+
+/**
+ * THE NEW PLANS' PEOPLE (toolsPeopleLimits): everyone but the owner, once — office members, the crew (a worker
+ * profile not declined) and the invites still in flight. A worker is also a member (the crew invite writes the
+ * membership), so people are counted by user, and an invite by its address unless that person is already counted.
+ */
+export async function countPeoplePool(organizationId: string): Promise<number> {
+  const now = new Date();
+  const [members, workers, invites] = await Promise.all([
+    db.membership.findMany({ where: { organizationId }, select: { userId: true, role: true, user: { select: { email: true } } } }),
+    db.workerProfile.findMany({ where: { organizationId, inviteStatus: { not: "DECLINED" } }, select: { userId: true, user: { select: { email: true } } } }),
+    db.invite.findMany({ where: { organizationId, acceptedAt: null, expiresAt: { gt: now } }, select: { email: true } }),
+  ]);
+  const owners = new Set(members.filter((m) => m.role === "OWNER").map((m) => m.userId));
+  const people = new Set<string>();
+  const emails = new Set<string>();
+  const add = (userId: string, email: string | null | undefined) => {
+    if (owners.has(userId)) return;
+    people.add(userId);
+    if (email) emails.add(email.trim().toLowerCase());
+  };
+  // An office seat: a member who isn't the owner nor crew (crew is counted by its worker profile, as Classic does).
+  for (const m of members) if (m.role !== "INSTALLER") add(m.userId, m.user?.email);
+  for (const w of workers) add(w.userId, w.user?.email);
+  let pending = 0;
+  for (const i of invites) {
+    const e = i.email.trim().toLowerCase();
+    if (emails.has(e)) continue;
+    emails.add(e);
+    pending++;
+  }
+  return people.size + pending;
 }
 
 // Cross-resource caps. A key here has its effective remaining bounded by the
@@ -428,11 +535,13 @@ async function rawStatusFor(
   }
 
   const limit = cap as number;
-  const used = await countUsage(
-    resource,
-    organizationId,
-    scope === "absolute" ? new Date(0) : (resetAt ?? cycleStart),
-  );
+  const used = plan.pool && PEOPLE_KEYS.includes(resource)
+    ? await countPeoplePool(organizationId)
+    : await countUsage(
+        resource,
+        organizationId,
+        scope === "absolute" ? new Date(0) : (resetAt ?? cycleStart),
+      );
 
   return {
     resource,
@@ -583,7 +692,7 @@ export async function getOrgLimitOverview(
       const resetAt = def.scope === "absolute" ? null : usageResetInForce(plan.resets[def.key], plan.cycleStart);
       const configured = LIMITS_DISABLED ? undefined : plan.limits[def.key];
       const limit = isUnlimited(configured) ? null : configured as number;
-      const used = await countUsage(def.key, organizationId, resetAt ?? plan.cycleStart, true).catch(() => null);
+      const used = await (plan.pool && PEOPLE_KEYS.includes(def.key) ? countPeoplePool(organizationId) : countUsage(def.key, organizationId, resetAt ?? plan.cycleStart, true)).catch(() => null);
       return {
         resource: def.key,
         limit,

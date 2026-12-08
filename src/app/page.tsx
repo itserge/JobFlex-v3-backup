@@ -16,12 +16,30 @@
 // trade on /auth/register. An unknown value is the default page too.
 
 import type { Metadata, Viewport } from "next";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { detectInAppBrowser } from "@/lib/inAppBrowser";
 import { LandingE } from "@/components/v3/landing-e/landing-e-page";
 import { readLandingVariant } from "@/components/v3/landing-e/landing-variant-server";
+import { SPOTLIGHT_COOKIE, SPOTLIGHT_VISIT_COOKIE } from "@/lib/planSpotlight";
+import { noteMemberAdVisit } from "@/lib/ads/acquisition";
+import { ldJson } from "@/lib/seo/schema";
+import { publicOrigin } from "@/lib/publicUrl";
+
+/* WHO WE ARE, FOR SEARCH ENGINES (2026-12-01): the company, its address and its mark — Google reads `logo` for the
+   knowledge panel and beside the results. The mark is the white JF on the black square, 512 px, at a permanent
+   address (scripts/brand-icons.mts writes it); the address is always the live site's own (lib/publicUrl). */
+function organizationLd() {
+  const origin = publicOrigin();
+  return {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: "JobFlex",
+    url: `${origin}/`,
+    logo: { "@type": "ImageObject", url: `${origin}/brand/jf-icon-512.png`, width: 512, height: 512 },
+  };
+}
 
 export const dynamic = "force-dynamic";
 
@@ -70,7 +88,12 @@ export default async function HomePage({
 }) {
   // Signed-in users have no use for the marketing landing — send them to work.
   const session = await auth();
-  if (session?.user?.id) redirect("/dashboard");
+  if (session?.user?.id) {
+    // A member who came in through an ad: kept as a later ad on their company (lib/ads/acquisition, 2026-11-17) —
+    // this redirect would otherwise drop the link before the browser's first-ad capture sees it. Never throws.
+    await noteMemberAdVisit(session.user.id, await searchParams);
+    redirect("/dashboard");
+  }
   const landing = readLandingVariant(await searchParams);
   /* Instagram / Facebook / LINE / TikTok webview, read from the request (the
      page is dynamic already): the hero's buttons are on screen from the first
@@ -78,5 +101,14 @@ export default async function HomePage({
      webview — has to be left out by the server, not taken away by the script
      seconds later (lib/inAppBrowser, as /auth/register does). */
   const inAppBrowser = detectInAppBrowser((await headers()).get("user-agent"));
-  return <LandingE {...landing} inAppBrowser={inAppBrowser} />;
+  /* The plan cards only (lib/planSpotlight, owner 2026-11-07): the tool an earlier ad visit marked keeps its pinned
+     row for 30 days, and the visit's session cookie keeps the other trades hidden until the browser closes. The hero
+     never reads a cookie — no parameter is always the default page. */
+  const jar = await cookies();
+  return (
+    <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ldJson(organizationLd()) }} />
+      <LandingE {...landing} inAppBrowser={inAppBrowser} rememberedTool={jar.get(SPOTLIGHT_COOKIE)?.value} visitTool={jar.get(SPOTLIGHT_VISIT_COOKIE)?.value} />
+    </>
+  );
 }

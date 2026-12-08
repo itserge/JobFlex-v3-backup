@@ -14,13 +14,20 @@
 // Returning a fragment keeps these blocks as DIRECT children of `.content`,
 // which the donor's reveal cascade (`.content > *`) depends on.
 
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, useState } from "react";
+import type { Route } from "next";
 import { useRouter } from "next/navigation";
 import { useBlueprintContent } from "@/components/v3/blueprint-shell/use-blueprint-content";
 import { initCrmContent } from "./crm-behavior";
 import type { CrmContentData } from "./crm-data";
 import type { CrmBrief } from "@/lib/crm/brief";
 import { OfficePanel, TodayPanel } from "./crm-brief";
+import { CompanyPulse } from "./company-pulse";
+import { AgentDesk } from "./crm-agent";
+import { WinBackPanel } from "./win-back";
+import { SmartCrmOffer } from "./smart-crm-offer";
+import { smartTabsShown } from "@/lib/crm/smartAccess";
+import { deskOpen, type CrmDesk } from "@/lib/crm/desk";
 
 /**
  * @param data the org's real CRM rows, read in the page's server component.
@@ -32,8 +39,22 @@ import { OfficePanel, TodayPanel } from "./crm-brief";
  *   drawn by React inside two `.ppanel` sections the behavior module switches
  *   like any other tab. Today is the sheet the CRM opens on.
  */
-export function CrmContent({ data, brief }: { data: CrmContentData; brief: CrmBrief }) {
+/**
+ * @param desk the follow-ups waiting for a yes and the promise tracker (lib/crm/deskServer) — the band at the top of
+ *   Today. Null when it could not be read: the page still opens, without the band.
+ */
+export function CrmContent({ data, brief, desk }: { data: CrmContentData; brief: CrmBrief; desk: CrmDesk | null }) {
   const router = useRouter();
+  // Smart CRM on this plan (lib/crm/smartAccess, owner 2026-11-16): the basic CRM is every plan's; the paid parts are
+  // drawn only where it is open.
+  const smart = data.smartCrm;
+  // What the band holds for the person today (waiting follow-ups + promises overdue or due today): it joins the Today
+  // tab's count and keeps the "nothing waiting on you" block away.
+  const [deskN, setDeskN] = useState(() => deskOpen(desk));
+  // A follow-up sent, skipped or done from the band also leaves the queue the behavior module draws.
+  const followUpClosed = useCallback((id: string) => {
+    window.dispatchEvent(new CustomEvent("crm:follow-up-closed", { detail: id }));
+  }, []);
 
   // The payload reaches `init` through refs, NOT through the callback's deps.
   // `useBlueprintContent` re-runs whenever `init` changes identity, and a re-run
@@ -75,34 +96,65 @@ export function CrmContent({ data, brief }: { data: CrmContentData; brief: CrmBr
         </div>
       </div>
 
-      {/* CRM TABS: Today · Office · Overview · Customer book · Workflows · Follow-up queue */}
+      {/* CRM TABS (Smart CRM part 1, 2026-11-08): the four screens first — Today · Inbox · Pipeline · Customers —
+          then the working panels (Office · Overview · Workflows · Follow-up queue) behind them. Inbox and Pipeline
+          go to their pages: the client Inbox (part 2) and the Pipeline (part 3).  The three landing views say what they are
+          for on hover (audit WORK-004: Today = what to do next, Office = the company, Overview = sales at a glance);
+          the chosen tab rides in the address (lib/crm/sheet) so Back from the Inbox or a client returns to it. */}
       <nav className="crm-tabs" id="crmTabs">
-        <button className="crm-tab active" type="button" data-tab="today" data-crm-tab="today">
+        <button className="crm-tab active" type="button" data-tab="today" data-crm-tab="today" title="What needs you today: money, sales, schedule, clients, team">
           <svg className="ic">
             <use href="#i-cal" />
           </svg>
           Today
-          {brief.today.score.open > 0 && <span className="crm-tab-n">{brief.today.score.open}</span>}
+          {brief.today.score.open + deskN > 0 && <span className="crm-tab-n">{brief.today.score.open + deskN}</span>}
+        </button>
+        {/* Smart CRM's two pages. A new-plan shop without it doesn't see them (no locks — its menu leaves them out
+            too); a Classic shop whose plan ended keeps them, leading to the plan-ended page as its menu rows do. */}
+        {smartTabsShown(smart) && (
+          <>
+            <button className="crm-tab" type="button" data-crm-nav="inbox" onClick={() => router.push("/dashboard/inbox" as Route)}>
+              <svg className="ic">
+                <use href="#i-msg" />
+              </svg>
+              Inbox
+            </button>
+            <button className="crm-tab" type="button" data-crm-nav="pipeline" onClick={() => router.push("/dashboard/pipeline" as Route)}>
+              <svg className="ic">
+                <use href="#i-target" />
+              </svg>
+              Pipeline
+            </button>
+          </>
+        )}
+        <button className="crm-tab" type="button" data-tab="customers" title="Everyone with at least one proposal">
+          <svg className="ic">
+            <use href="#i-users" />
+          </svg>
+          Customers
         </button>
         {brief.office && (
-          <button className="crm-tab" type="button" data-tab="office" data-crm-tab="office">
+          <button className="crm-tab" type="button" data-tab="office" data-crm-tab="office" title="How the company is doing: crews, visits, money, reply speed, lead sources">
             <svg className="ic">
               <use href="#i-chart" />
             </svg>
             Office
           </button>
         )}
-        <button className="crm-tab" type="button" data-tab="overview">
+        {/* Bring clients back (Smart CRM part 6): lists, one email, what came of it. The office's, like Office. */}
+        {brief.office && (
+          <button className="crm-tab" type="button" data-tab="winback" data-crm-tab="winback">
+            <svg className="ic">
+              <use href="#i-megaphone" />
+            </svg>
+            Win back
+          </button>
+        )}
+        <button className="crm-tab" type="button" data-tab="overview" title="Sales at a glance: fresh leads, what needs you, recent activity">
           <svg className="ic">
             <use href="#i-grid" />
           </svg>
           Overview
-        </button>
-        <button className="crm-tab" type="button" data-tab="customers">
-          <svg className="ic">
-            <use href="#i-users" />
-          </svg>
-          Customer book
         </button>
         <button className="crm-tab" type="button" data-tab="workflows">
           <svg className="ic">
@@ -123,13 +175,20 @@ export function CrmContent({ data, brief }: { data: CrmContentData; brief: CrmBr
 
       {/* ========== TODAY — what to check ========== */}
       <section className="ppanel" data-panel="today">
-        <TodayPanel key={brief.today.dayKey} today={brief.today} />
+        <TodayPanel key={brief.today.dayKey} today={brief.today} extraOpen={deskN} extra={desk ? <AgentDesk initial={desk} onFollowUpClosed={followUpClosed} onCount={setDeskN} /> : null} />
       </section>
 
       {/* ========== OFFICE — how the company is doing, right now ========== */}
       {brief.office && (
         <section className="ppanel is-hidden" data-panel="office">
-          <OfficePanel office={brief.office} company={data.org.name} />
+          <OfficePanel office={brief.office} company={data.org.name} extra={smart.open ? <CompanyPulse /> : <SmartCrmOffer access={smart} place="pulse" />} />
+        </section>
+      )}
+
+      {/* ========== WIN BACK — bring past clients back ========== */}
+      {brief.office && (
+        <section className="ppanel is-hidden" data-panel="winback">
+          {smart.open ? <WinBackPanel /> : <SmartCrmOffer access={smart} place="winback" />}
         </section>
       )}
 
@@ -167,6 +226,15 @@ export function CrmContent({ data, brief }: { data: CrmContentData; brief: CrmBr
       {/* ========== CUSTOMER BOOK ========== */}
       <section className="ppanel is-hidden" data-panel="customers">
         <div className="cb-tiles" id="cbTiles"></div>
+        {/* Who is on this list, said where the list is chosen (audit WORK-008): the book is people with a proposal;
+            a contact without one is on Clients — one press away, not a second search. The behavior module's
+            `[data-nav]` handler takes the button. */}
+        <p className="cb-note" data-crm-book-note>
+          Everyone with at least one proposal. A contact with no proposal yet is in
+          <button type="button" className="cb-note-link" data-nav="/dashboard/clients">
+            Clients
+          </button>
+        </p>
         <div className="cb-filters">
           <div className="cb-chips" id="cbChips"></div>
           <span className="cb-caption" id="cbCaption"></span>

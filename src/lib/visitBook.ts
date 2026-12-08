@@ -9,7 +9,7 @@ import { sendOrgEmail } from "@/lib/email/orgSend";
 import { renderEmail } from "@/lib/email/renderEmail";
 import type { EmailDoc } from "@/lib/email/doc";
 import { appBaseUrl } from "@/lib/appUrl";
-import { equipmentAdvice, equipmentLine, readingFieldsFor, readingFindings, reportSummary, sortFindings, visitKindFromTitle, type EquipmentKind, type Finding, type VisitKind } from "@/lib/equipment";
+import { equipmentAdvice, equipmentLine, otherTradeOfVisit, readingFieldsFor, readingFindings, reportSummary, sortFindings, visitKindFromTitle, type EquipmentKind, type Finding, type VisitKind } from "@/lib/equipment";
 
 const ORG_SELECT = { id: true, name: true, slug: true, timezone: true, logoUrl: true, gmailSettingsJson: true, gmailTokensJson: true, billingEmail: true, phone: true } as const;
 
@@ -42,12 +42,16 @@ export interface VisitView {
   report: { id: string; techName: string | null; kind: VisitKind; readings: Record<string, string>; findings: Finding[]; recommendations: string | null; summary: string | null; publicToken: string; sentAt: Date | null } | null;
   kind: VisitKind;
   timeZone: string;
+  /** The proposal the visit was booked from (its own link). */
+  proposal: { id: string; title: string } | null;
+  /** Another trade's visit (lib/equipment otherTradeOfVisit): the page shows its notes, not the HVAC readings. */
+  otherTrade: string | null;
 }
 
 export async function loadVisit(appointmentId: string, organizationId: string): Promise<VisitView | null> {
   const a = await db.appointment.findFirst({
     where: { id: appointmentId, organizationId },
-    include: { client: true, lead: { select: { name: true, email: true, phone: true, address: true, city: true, state: true } }, planVisit: { include: { plan: { select: { name: true } } } }, report: true, organization: { select: { timezone: true } } },
+    include: { client: true, lead: { select: { name: true, email: true, phone: true, address: true, city: true, state: true } }, planVisit: { include: { plan: { select: { name: true } } } }, report: true, proposal: { select: { id: true, title: true, trade: true } }, organization: { select: { timezone: true } } },
   });
   if (!a) return null;
   const equipment = a.clientId ? await db.clientEquipment.findMany({ where: { organizationId, clientId: a.clientId }, orderBy: { createdAt: "asc" } }) : [];
@@ -68,6 +72,8 @@ export async function loadVisit(appointmentId: string, organizationId: string): 
       : null,
     kind,
     timeZone: a.organization.timezone || "America/New_York",
+    proposal: a.proposal ? { id: a.proposal.id, title: a.proposal.title } : null,
+    otherTrade: otherTradeOfVisit({ title: a.title, proposalTrade: a.proposal?.trade ?? null, planVisit: !!a.planVisit, report: !!report }),
   };
 }
 
@@ -145,7 +151,7 @@ export async function sendVisitReport(appointmentId: string, organizationId: str
       const orgName = org.name ?? "Your contractor";
       const doc: EmailDoc = {
         subject: `Your visit report from ${orgName}`,
-        lockup: { kind: "org", name: orgName, logoUrl: org.logoUrl },
+        lockup: { kind: "org", name: orgName, logoUrl: org.logoUrl, orgId: organizationId },
         kicker: { text: "Visit report", tone: findings.some((f) => f.severity === "urgent") ? "bad" : findings.some((f) => f.severity === "fix") ? "warn" : "ok" },
         headline: a.title,
         prose: [`Hi ${name.split(" ")[0]}, here is what we found on ${a.startsAt.toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: org.timezone || "America/New_York" })}.`, a.report.summary ?? ""].filter(Boolean),
@@ -155,7 +161,7 @@ export async function sendVisitReport(appointmentId: string, organizationId: str
         footer: { name: orgName, contact: org.billingEmail ?? org.phone ?? undefined },
       };
       const { subject, html } = renderEmail(doc);
-      const r = await sendOrgEmail(org, { to, subject, html });
+      const r = await sendOrgEmail(org, { mailClass: "transactional", to, subject, html });
       emailed = !!r && (r as { ok?: boolean }).ok !== false;
     } catch (err) {
       console.warn(`[visitBook] report not emailed: ${err instanceof Error ? err.message : String(err)}`);

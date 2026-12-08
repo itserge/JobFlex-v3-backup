@@ -416,7 +416,7 @@ export function contractorLetter(input: {
   const link = draft.cta ? { label: draft.cta.label, href: `${base}${draft.cta.path}` } : null;
   const team = /jobflex/i.test(input.sender);
   const signName = input.sender;
-  const signLine = team ? "jobflex.app" : "JobFlex · jobflex.app";
+  const signLine = team ? "jobflex.app" : "JobFlex support · jobflex.app";
   const why = `You're getting this because ${p.business} has a JobFlex account.`;
   const P = 'style="margin:0 0 16px;font:15px/1.6 -apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;color:#1a1a1a;"';
   const html = [

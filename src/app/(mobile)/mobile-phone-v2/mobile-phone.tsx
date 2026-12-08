@@ -62,13 +62,15 @@
 // unconfigured and prints the real webhook URL.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import styles from "./mobile-phone.module.css";
 import { MobileNav } from "@/components/v3/mobile-shell/mobile-nav";
 import { useSheetDrag } from "@/components/v3/mobile-shell/use-sheet-drag";
 import { lockScroll } from "@/lib/scrollLock";
 import { DeskWorkspaceHeader } from "@/components/v3/ai-desk/desk-workspace-header";
-import { createLeadFromCall } from "@/actions/aiPhoneCalls";
+import { createLeadFromCall, markCallStepDone, markCallTest } from "@/actions/aiPhoneCalls";
+import { callTestWords } from "@/lib/aiDesk/callsReport";
+import { qualityWords } from "@/lib/aiDesk/callQuality";
 import type { PhoneProps } from "@/app/dashboard/phone/load-phone";
 import {
   ALL,
@@ -117,6 +119,7 @@ function PhoneSprite() {
         <symbol id="i-phone-in" viewBox="0 0 24 24"><path d="M17 7 7 17" /><path d="M17 17H7V7" /></symbol>
         <symbol id="i-phone-missed" viewBox="0 0 24 24"><path d="m22 2-6 6" /><path d="m16 2 6 6" /><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z" /></symbol>
         <symbol id="i-phone-play" viewBox="0 0 24 24"><path d="M6 3 20 12 6 21Z" /></symbol>
+        <symbol id="i-phone-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
         <symbol id="i-phone-pause" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1" /><rect x="6" y="4" width="4" height="16" rx="1" /></symbol>
         <symbol id="i-phone-del" viewBox="0 0 24 24"><path d="M20 5H9l-7 7 7 7h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Z" /><path d="m12 9 6 6" /><path d="m18 9-6 6" /></symbol>
       </defs>
@@ -529,6 +532,49 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
     }
   };
 
+  /** "Mark done" on the result card (2026-11-25, lib/aiDesk/callSteps): the team's step is done — the tag says so
+   *  once the write resolves, and the reminders stop. */
+  const [markingStep, setMarkingStep] = useState<string | null>(null);
+  const markStep = async (id: string) => {
+    if (markingStep) return;
+    setMarkingStep(id);
+    setLeadErr("");
+    try {
+      const res = await markCallStepDone(id);
+      setData((prev) => prev.map((x) => (x.id === id && x.desk?.result ? { ...x, desk: { ...x.desk, result: { ...x.desk.result, state: "done" as const, stateWords: res.words, canMark: false } } } : x)));
+    } catch (err) {
+      setLeadErr(actionError(err));
+    } finally {
+      setMarkingStep(null);
+    }
+  };
+
+  /** "Mark as a test call" / "Not a test call" (2026-11-26, lib/aiDesk/callsReport): the tag follows once the write
+   *  resolves. A mark by hand wins over the automatic one. */
+  const [markingTest, setMarkingTest] = useState<string | null>(null);
+  const toggleTest = async (id: string, on: boolean) => {
+    if (markingTest) return;
+    setMarkingTest(id);
+    setLeadErr("");
+    try {
+      const t = await markCallTest(id, on);
+      setData((prev) => prev.map((x) => (x.id === id && x.desk ? { ...x, desk: { ...x.desk, test: t } } : x)));
+    } catch (err) {
+      setLeadErr(actionError(err));
+    } finally {
+      setMarkingTest(null);
+    }
+  };
+
+  /* A reminder's link opens its call (`?call=<id>`): the card with the number, the lead and "Mark done". Adjusted
+     during render, as the log's own seed is above — once per address, so closing the call does not reopen it. */
+  const linkedCall = useSearchParams().get("call");
+  const [linkSeen, setLinkSeen] = useState<string | null>(null);
+  if (linkedCall && linkedCall !== linkSeen) {
+    setLinkSeen(linkedCall);
+    if (entries.some((c) => c.id === linkedCall)) setOpenId(linkedCall);
+  }
+
   const menuRows = useMemo<MenuRow[]>(() => {
     const c = actCall;
     if (!c) return [];
@@ -787,7 +833,7 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
                           style={{ animationDelay: `${i * 45}ms` }}
                           role="button"
                           tabIndex={0}
-                          aria-label={`${KIND_LABEL[kind]} call, ${other} — open detail`}
+                          aria-label={`${KIND_LABEL[kind]} call, ${c.name || other} — open detail`}
                           onClick={() => setOpenId(c.id)}
                           onKeyDown={(e) => {
                             if (e.key === "Enter" || e.key === " ") {
@@ -801,11 +847,11 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
                           >
                             <Icon id={KIND_ICON[kind]} />
                           </span>
-                          <div className={styles.cnum}>{other}</div>
+                          <div className={styles.cnum}>{c.name || other}</div>
                           <button
                             className={styles.copen}
                             type="button"
-                            aria-label={`Actions for the call with ${other}`}
+                            aria-label={`Actions for the call with ${c.name || other}`}
                             onClick={(e) => {
                               e.stopPropagation();
                               setActId(c.id);
@@ -814,6 +860,8 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
                             <Icon id="i-dots" />
                           </button>
                           <div className={styles.cto}>
+                            {/* the caller's name above (2026-11-11): their number moves down here */}
+                            {c.name ? `${other} · ` : ""}
                             {c.dir === "OUTBOUND" ? `from ${c.from}` : `to ${c.to}`}
                           </div>
                           <div className={styles.cfoot}>
@@ -822,10 +870,11 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
                                 {KIND_LABEL[kind]}
                               </span>
                               {c.lead ? (
-                                <span className={`${styles.badge} ${styles.isLead}`}>{c.lead}</span>
+                                <span className={`${styles.badge} ${styles.isLead}`}>Lead</span>
                               ) : (
                                 <span className={`${styles.badge} ${styles.isNoLead}`}>No lead</span>
                               )}
+                              {c.desk?.test?.on ? <span className={`${styles.badge} ${styles.isTest}`} data-test-flag>Test</span> : null}
                             </span>
                           </div>
                           {/* Last line of the card: the summary owns the text
@@ -881,7 +930,7 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
               ? `${KIND_LABEL[kindOf(detail)]} · ${detail.status.toLowerCase().replace("_", " ")} · ${detail.when}`
               : "Call · —"}
           </div>
-          <div className={styles.sheetTitle}>{detail ? counterparty(detail) : "Call"}</div>
+          <div className={styles.sheetTitle}>{detail ? detail.name || counterparty(detail) : "Call"}</div>
         </div>
         <div className={styles.sheetBody}>
           {detail ? (
@@ -892,11 +941,131 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
                 </span>
                 <span className={styles.badge}>{fmtDur(detail.dur)}</span>
                 {detail.lead ? (
-                  <span className={`${styles.badge} ${styles.isLead}`}>Lead {detail.lead}</span>
+                  <span className={`${styles.badge} ${styles.isLead}`}>Lead</span>
                 ) : (
                   <span className={`${styles.badge} ${styles.isNoLead}`}>No lead</span>
                 )}
+                {/* what the AI desk did, as the desktop sheet says it (2026-11-21) */}
+                {detail.desk ? <span className={`${styles.badge} ${styles.isDesk}`}>AI desk · {detail.desk.label}</span> : null}
+                {/* a test call (2026-11-26): tagged here and left out of Reports — nothing else about it changes */}
+                {detail.desk?.test?.on ? <span className={`${styles.badge} ${styles.isTest}`} data-test-badge>Test call</span> : null}
               </div>
+
+              {/* THE VISIT IT BOOKED — the first thing an owner wants to know about a call (2026-11-21): the day,
+                  the hour, who is going, and one tap onto the calendar. */}
+              {detail.desk?.appointment ? (
+                <div className={styles.dBooked} data-call-booked>
+                  <span className={styles.dBookedTick} aria-hidden="true"><Icon id="i-phone-check" /></span>
+                  <span className={styles.dBookedTxt}>
+                    <span className={styles.dBookedLbl}>Booked</span>
+                    <span className={styles.dBookedWhen}>{detail.desk.appointment.when}</span>
+                    {detail.desk.appointment.with ? <span className={styles.dBookedWith}>with {detail.desk.appointment.with}</span> : null}
+                  </span>
+                  <button
+                    className={styles.dBookedGo}
+                    type="button"
+                    onClick={() => {
+                      const a = detail.desk?.appointment;
+                      setOpenId(null);
+                      if (a) router.push(`/dashboard/calendar?date=${encodeURIComponent(a.date)}&ev=apt:${encodeURIComponent(a.id)}`);
+                    }}
+                  >
+                    Open visit
+                  </button>
+                </div>
+              ) : null}
+
+              {/* THE RESULT CARD (2026-11-25, lib/aiDesk/callResult): the result, why, the next step, who, by when —
+                  and whether that step is still open. A row with nothing to say is not drawn. */}
+              {detail.desk?.result ? (
+                <div className={styles.dSec} data-call-result={detail.desk.result.kind} data-result-state={detail.desk.result.state}>
+                  <div className={styles.dSecLbl}>The AI desk · result</div>
+                  <div className={styles.resHead}>
+                    <span className={styles.resTitle}>{detail.desk.result.title}</span>
+                    {detail.desk.result.stateWords ? (
+                      <span className={`${styles.badge} ${detail.desk.result.state === "late" ? styles.kMissed : detail.desk.result.state === "done" ? styles.kIn : styles.kLive} ${styles.resState}`}>{detail.desk.result.stateWords}</span>
+                    ) : null}
+                  </div>
+                  <dl className={styles.cap}>
+                    {(
+                      [
+                        ["why", "Why", detail.desk.result.why],
+                        ["next", "Next step", detail.desk.result.next],
+                        ["who", "Who", detail.desk.result.who],
+                        ["by", "By when", detail.desk.result.by],
+                      ] as const
+                    ).map(([key, label, value]) =>
+                      value ? (
+                        <div className={`${styles.capRow} ${styles.resRow}`} key={key} data-result-row={key}>
+                          <dt className={styles.capLbl}>{label}</dt>
+                          <dd className={`${styles.capVal} ${key === "next" ? styles.resNext : ""}`}>{value}</dd>
+                        </div>
+                      ) : null,
+                    )}
+                  </dl>
+                  {/* The team was reminded — and the one way to tell JobFlex about a call made from a phone of one's
+                      own: "Mark done". The reminders stop there. */}
+                  {detail.desk.result.reminded ? <div className={styles.resNote} data-result-reminded>{detail.desk.result.reminded}</div> : null}
+                  {detail.desk.result.canMark ? (
+                    <div className={styles.resAct}>
+                      <button className={styles.resDone} type="button" disabled={Boolean(markingStep)} onClick={() => void markStep(detail.id)} data-act="step-done">
+                        {markingStep === detail.id ? "Saving…" : "Mark done"}
+                      </button>
+                      <span className={styles.resHint}>Already called them? This stops the reminders.</span>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {/* THE QUALITY CHECK (2026-11-26): the checks that apply to this call — passed, or missed with what to do. */}
+              {detail.desk?.quality?.total ? (
+                <div className={styles.dSec} data-call-quality data-quality-missed={detail.desk.quality.total - detail.desk.quality.passed}>
+                  <div className={styles.dSecLbl}>Quality check · {qualityWords(detail.desk.quality)}</div>
+                  <dl className={styles.cap}>
+                    {detail.desk.quality.checks.map((k) => (
+                      <div className={`${styles.capRow} ${styles.qRow}`} key={k.key} data-quality={k.key} data-ok={k.ok ? "1" : "0"}>
+                        <dt className={`${styles.capLbl} ${k.ok ? "" : styles.qMissed}`}>{k.ok ? "Passed" : "Missed"}</dt>
+                        <dd className={styles.capVal}>
+                          {k.label}
+                          {k.words ? <span className={styles.qWords}>{k.words}</span> : null}
+                        </dd>
+                        <span className={`${styles.capTick} ${k.ok ? "" : styles.qCross}`} aria-hidden="true">
+                          <Icon id={k.ok ? "i-phone-check" : "i-x"} />
+                        </span>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              ) : null}
+
+              {/* TEST CALLS: the mark, why, and the one button that flips it. */}
+              {detail.desk?.test ? (
+                <div className={styles.dSec} data-call-test={detail.desk.test.on ? "1" : "0"}>
+                  <div className={styles.dSecLbl}>Test call</div>
+                  {callTestWords(detail.desk.test) ? <div className={styles.resHint} data-call-test-words>{callTestWords(detail.desk.test)}</div> : <div className={styles.resHint}>A test call is left out of Reports. Everything else about the call stays the same.</div>}
+                  <div className={styles.resAct}>
+                    <button className={styles.resDone} type="button" disabled={Boolean(markingTest)} onClick={() => void toggleTest(detail.id, !detail.desk?.test?.on)} data-act="test-toggle">
+                      {markingTest === detail.id ? "Saving…" : detail.desk.test.on ? "Not a test call" : "Mark as a test call"}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* WHAT THE DESK TOOK DOWN, a row each with its tick — not one summary line and a wall of transcript. */}
+              {detail.captured?.length ? (
+                <div className={styles.dSec} data-call-captured>
+                  <div className={styles.dSecLbl}>Details captured · {detail.captured.length}</div>
+                  <dl className={styles.cap}>
+                    {detail.captured.map((r) => (
+                      <div className={styles.capRow} key={r.key} data-captured={r.key}>
+                        <dt className={styles.capLbl}>{r.label}</dt>
+                        <dd className={styles.capVal}>{r.value}</dd>
+                        <span className={styles.capTick} aria-hidden="true"><Icon id="i-phone-check" /></span>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              ) : null}
 
               {detail.rec ? (
                 <div className={styles.dSec}>
@@ -944,9 +1113,10 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
                     {detail.script.map((l, i) => (
                       <div
                         key={`${detail.id}-${i}`}
-                        className={`${styles.scriptLine} ${l[0] === "agent" ? styles.scriptAgent : ""}`}
+                        className={`${styles.scriptLine} ${l[0] === "agent" || l[0] === "desk" ? styles.scriptAgent : ""}`}
                       >
-                        <span className={styles.scriptWho}>{l[0] === "agent" ? "Shop" : "Caller"}</span>
+                        {/* the AI desk's own lines say so, as on the desktop sheet (they read "Caller" here before 2026-11-11) */}
+                        <span className={styles.scriptWho}>{l[0] === "desk" ? "AI desk" : l[0] === "agent" ? "Shop" : "Caller"}</span>
                         <span className={styles.scriptTxt}>{l[1]}</span>
                       </div>
                     ))}
@@ -1021,7 +1191,7 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
               ? `${actCall.when} · ${fmtDur(actCall.dur)} · ${actCall.rec ? "recorded" : "no recording"}`
               : "Call · —"}
           </div>
-          <div className={styles.sheetTitle}>{actCall ? counterparty(actCall) : "Actions"}</div>
+          <div className={styles.sheetTitle}>{actCall ? actCall.name || counterparty(actCall) : "Actions"}</div>
         </div>
         <div className={styles.sheetBody}>
           {leadErr ? <div className={styles.actErr} role="alert">{leadErr}</div> : null}

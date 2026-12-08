@@ -1,0 +1,361 @@
+/* SUBCONTRACTORS — the section and the company pages (2026-11-08, the subcontractors plan, part 1), in the hub's
+   grammar: 2px ink frames on paper, mono caps labels, flat buttons, ruled rows. The cards inside the tabs come from
+   project-hub.module.css; this file holds only what the section adds — the head, the tab strip, the metric tiles,
+   the ruled tables and their filters, the pills. One stylesheet for the desk and the phone.
+
+   EVERY SELECTOR STARTS WITH ITS CLASS THREE TIMES (`.tab.tab.tab`). The project pages reset padding, borders and
+   backgrounds on everything under them with a two-class rule (`.bp .content :not(…)`), and a single class loses to
+   it: inside a project the tabs drew as one run of capitals and the tiles and rows had no padding at all (found
+   2026-11-18; the company's own pages, outside a project, were never affected). Write new rules the same way. */
+.page.page.page {
+  display: grid;
+  gap: 14px;
+  padding: 0 0 32px;
+}
+.head.head.head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 2px solid var(--ink, #111);
+}
+.kicker.kicker.kicker {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-muted, #666);
+}
+.kicker.kicker.kicker a {
+  color: inherit;
+}
+.title.title.title {
+  margin: 4px 0 0;
+  font-size: 24px;
+  line-height: 1.1;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+.sub.sub.sub {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--ink-muted, #666);
+}
+.acts.acts.acts {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.tabs.tabs.tabs {
+  display: flex;
+  gap: 0;
+  flex-wrap: wrap;
+  border-bottom: 1.5px solid var(--ink-line, #ddd);
+}
+.tab.tab.tab {
+  appearance: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  padding: 10px 9px;
+  margin-bottom: -1.5px;
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-muted, #666);
+  cursor: pointer;
+  text-decoration: none;
+}
+.tab.tab.tab:hover {
+  color: var(--ink, #111);
+}
+.tabOn.tabOn.tabOn {
+  color: var(--ink, #111);
+  border-bottom-color: var(--ink, #111);
+}
+.tab.tab.tab b {
+  margin-left: 6px;
+  font-weight: 700;
+  color: var(--accent, #1d4ed8);
+}
+.tiles.tiles.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.tile.tile.tile {
+  border: 1.5px solid var(--ink, #111);
+  background: #fff;
+  padding: 10px 12px;
+  min-width: 0;
+}
+.tileLbl.tileLbl.tileLbl {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-muted, #666);
+}
+.tileVal.tileVal.tileVal {
+  margin-top: 4px;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.tileSub.tileSub.tileSub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-muted, #666);
+}
+.tileWarn.tileWarn.tileWarn .tileVal {
+  color: var(--rose, #a83232);
+}
+.filters.filters.filters {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.filters input,
+.filters.filters.filters select {
+  min-height: 36px;
+  border: 1.5px solid var(--ink, #111);
+  background: #fff;
+  color: var(--ink, #111);
+  font: inherit;
+  font-size: 13px;
+  padding: 0 10px;
+}
+.filters input[type="text"],
+.filters.filters.filters input[type="search"] {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.table.table.table {
+  border: 1.5px solid var(--ink, #111);
+  background: #fff;
+}
+.row.row.row {
+  display: grid;
+  gap: 4px 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ink-line, #ddd);
+  align-items: baseline;
+  font-size: 14px;
+}
+.row.row.row:last-child {
+  border-bottom: 0;
+}
+.rowHead.rowHead.rowHead {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-muted, #666);
+  background: var(--paper, #f6f5f1);
+}
+.name.name.name {
+  font-weight: 700;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mono.mono.mono {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-muted, #666);
+  white-space: nowrap;
+}
+.amt.amt.amt {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  text-align: right;
+  white-space: nowrap;
+}
+.muted.muted.muted {
+  color: var(--ink-muted, #666);
+  font-size: 13px;
+}
+.pill.pill.pill {
+  display: inline-block;
+  padding: 1px 7px;
+  border: 1.5px solid var(--ink, #111);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  margin-right: 4px;
+}
+.pillIn.pillIn.pillIn {
+  border-color: var(--emerald, #1b7f4b);
+  color: var(--emerald, #1b7f4b);
+}
+.pillLate.pillLate.pillLate {
+  border-color: var(--rose, #a83232);
+  color: var(--rose, #a83232);
+}
+.pillWait.pillWait.pillWait {
+  border-color: var(--amber, #b7791f);
+  color: var(--amber, #b7791f);
+}
+.linkBtn.linkBtn.linkBtn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink, #111);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.empty.empty.empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--ink-muted, #666);
+}
+.hist.hist.hist {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+}
+.sheetGrid.sheetGrid.sheetGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+/* Part 4: the Contracts tab's rows — the number and sub, the total, the state, Open; the awarded quotes waiting for a
+   contract above them. Their mono lines (the title, "awarded Nov 8") wrap, unlike the directory's short ones. On a
+   phone: the name and the total side by side, the state and the button under them. */
+.contractRow.contractRow.contractRow {
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1.2fr) auto;
+}
+.waitRow.waitRow.waitRow {
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto;
+}
+/* The class three times, like the rules they answer (2026-11-20): written once, `.contractRow .mono` lost to
+   `.mono.mono.mono`'s nowrap and `.contractRow` (in the phone rule) to its own four columns — on a phone an invoice's
+   mono line ran off the screen and the name sat in a sliver. */
+.contractRow.contractRow.contractRow .linkBtn,
+.waitRow.waitRow.waitRow .linkBtn {
+  text-align: left;
+}
+.contractRow.contractRow.contractRow .mono,
+.waitRow.waitRow.waitRow .mono {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .contractRow.contractRow.contractRow,
+  .waitRow.waitRow.waitRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .contractRow.contractRow.contractRow > :nth-child(n + 3),
+  .waitRow.waitRow.waitRow > :nth-child(n + 3) {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+  .sheetGrid.sheetGrid.sheetGrid {
+    grid-template-columns: 1fr;
+  }
+  .hist.hist.hist {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* THE PROFILE'S FACTS (the directory's sheet, 2026-11-08): the hub scopes its .facts family to its card (`.w.w`),
+   and a BlueprintSheet is portalled to <body>, outside any card — so the same grid lives here, unscoped. */
+.facts.facts.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 14px; margin: 0; }
+.fact.fact.fact { display: grid; gap: 2px; min-width: 0; }
+.factLbl.factLbl.factLbl { font: 700 10px/1 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-muted); }
+.factVal.factVal.factVal { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; margin: 0; }
+
+/* COMPARE AND BUDGET (2026-11-08, the subcontractors plan, part 2): a real table for fields × subs, and the budget's
+   rows; the AI's two sentences in a quiet box. */
+.grid.grid.grid { width: 100%; border-collapse: collapse; font-size: 13px; background: #fff; }
+.grid.grid.grid th, .grid.grid.grid td { padding: 7px 9px; border-bottom: 1px solid var(--ink-line, #ddd); vertical-align: top; text-align: left; }
+.grid.grid.grid th { font: 700 10px/1.2 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-muted, #666); white-space: nowrap; }
+.grid.grid.grid td.n, .grid.grid.grid th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.grid.grid.grid td.k { font: 700 10px/1.3 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-muted, #666); white-space: nowrap; }
+.grid.grid.grid tr.total td { border-top: 2px solid var(--ink, #111); border-bottom: 0; font-weight: 800; }
+.gridWrap.gridWrap.gridWrap { overflow-x: auto; border: 2px solid var(--ink, #111); }
+.best.best.best { background: #e6f4ea; }
+.overCell.overCell.overCell { color: #7a1a14; font-weight: 700; }
+.words.words.words { margin: 0; padding: 10px 12px; border-left: 3px solid var(--ink, #111); background: #fff; font-size: 13.5px; line-height: 1.5; }
+.wordsBy.wordsBy.wordsBy { font: 600 10.5px/1 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-muted, #666); }
+.inbox.inbox.inbox { display: grid; gap: 8px; }
+.inboxRow.inboxRow.inboxRow { display: grid; gap: 4px; padding: 10px 12px; background: #fff; border: 1.5px solid var(--ink, #111); }
+.inboxActs.inboxActs.inboxActs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+.inboxActs.inboxActs.inboxActs select { min-height: 32px; border: 1.5px solid var(--ink, #111); background: #fff; font: inherit; font-size: 13px; padding: 0 8px; max-width: 100%; }
+
+
+/* FIND, MADE ONE PRESS (2026-11-18): the trades the project needs as chips — a press searches — and the results
+   ticked to be asked together. */
+.chipRow.chipRow.chipRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.chipLbl.chipLbl.chipLbl { font: 700 10px/1 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-muted, #666); margin-right: 4px; }
+.chip.chip.chip { min-height: 34px; padding: 0 12px; border: 1.5px solid var(--ink, #111); border-radius: var(--radius, 2px); background: #fff; color: var(--ink, #111); font: 700 11px/1 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer; }
+.chip.chip.chip:hover:not(:disabled) { background: var(--paper, #f2f0eb); }
+.chip.chip.chip:disabled { opacity: 0.55; cursor: default; }
+.chipOn.chipOn.chipOn, .chipOn.chipOn.chipOn:hover:not(:disabled) { background: var(--ink, #111); color: #fff; }
+.rowOn.rowOn.rowOn { background: rgba(24, 84, 160, 0.06); }
+.tick.tick.tick { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--accent, #1854a0); align-self: start; }
+
+/* THE FIND LIST IN A NARROW PLACE (2026-12-05). The project page opens Find in its right-side panel, about 600px of
+   room: the row's four columns (the tick, the sub, how to reach them, the buttons) left the sub's name some 90px —
+   one word a line, the license line a word a line, the phone under the buttons. With less than 760px of room the row
+   stacks: the sub, then how to reach them, then the buttons, each on its own line. The wide list (the company's own Subcontractors page) is
+   drawn as it was. */
+.findList.findList.findList { container-type: inline-size; }
+.findRow.findRow.findRow { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.2fr) auto; }
+.findRow.findRow.findRow.findTicks { grid-template-columns: 28px minmax(0, 1.6fr) minmax(0, 1.2fr) auto; }
+.findActs.findActs.findActs { justify-content: flex-end; flex-wrap: wrap; align-self: start; }
+.findReach.findReach.findReach { align-self: start; min-width: 0; overflow-wrap: anywhere; }
+@container (max-width: 760px) {
+  .findRow.findRow.findRow { grid-template-columns: minmax(0, 1fr); }
+  .findRow.findRow.findRow.findTicks { grid-template-columns: 28px minmax(0, 1fr); }
+  .findRow.findRow.findRow > .findReach { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; }
+  .findRow.findRow.findRow > .findReach .pill { white-space: normal; }
+  .findRow.findRow.findRow > .findActs { justify-content: flex-start; }
+  .findRow.findRow.findRow.findTicks > .findReach,
+  .findRow.findRow.findRow.findTicks > .findActs { grid-column: 2; }
+}
+
+/* THE TAB STRIP AS A PATH (2026-11-18): the steps of getting a sub are numbered, the lists beside them are not; a
+   tab with something in it carries its count. */
+.tabNo.tabNo.tabNo { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 6px; border: 1.5px solid currentColor; border-radius: 50%; font: 700 10px/1 var(--font-mono); }
+.tabCount.tabCount.tabCount { margin-left: 6px; padding: 1px 6px; border-radius: 9px; background: var(--ink, #111); color: #fff; font: 700 10px/1.4 var(--font-mono); }
+.tabGap.tabGap.tabGap { flex: 1 1 12px; }
+
+@media (max-width: 640px) {
+  .chip.chip.chip { min-height: 44px; }
+  .tick.tick.tick { width: 24px; height: 24px; }
+}
+
+/* HOW IT WORKS — the Overview's path (2026-11-18): five boxes, each a step said in a line with its one button. */
+.path.path.path { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.pathStep.pathStep.pathStep { display: grid; grid-template-rows: auto 1fr auto; gap: 8px; align-content: start; padding: 14px 14px 12px; border: 2px solid var(--ink, #111); background: #fff; min-width: 0; }
+.pathHead.pathHead.pathHead { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 900; letter-spacing: -0.01em; }
+.pathNo.pathNo.pathNo { flex: 0 0 auto; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--ink, #111); color: #fff; font: 800 12px/1 var(--font-mono); }
+.pathWords.pathWords.pathWords { font-size: 13.5px; line-height: 1.5; color: var(--ink-muted, #555); }
+.pathStep.pathStep.pathStep button { justify-self: start; }
+@media (max-width: 640px) {
+  .pathStep.pathStep.pathStep button { justify-self: stretch; }
+}
+
+/* "Ask for a quote" on the company's list: the projects as large rows to press (inside a sheet). */
+.projectPick.projectPick.projectPick { display: block; width: 100%; text-align: left; padding: 14px 14px; border: 0; border-bottom: 1px dashed var(--ink-line, #ddd); background: #fff; color: var(--ink, #111); font: inherit; font-size: 15px; cursor: pointer; }
+.projectPick.projectPick.projectPick:last-child { border-bottom: none; }
+.projectPick.projectPick.projectPick:hover { background: var(--paper, #f2f0eb); }

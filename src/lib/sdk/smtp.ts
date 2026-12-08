@@ -1,5 +1,6 @@
 import nodemailer, { type Transporter } from "nodemailer";
 import { withEmailRetry, recipientLabel } from "./emailRetry";
+import { jobflexFrom } from "@/lib/email/senders";
 
 // SMTP transport — the local/dev email path (e.g. a Gmail app password) that
 // stands in for Resend when no RESEND_API_KEY is present. Routed through the
@@ -48,15 +49,15 @@ const domainOf = (addr: string) => addr.split("@")[1] ?? "";
  * DIFFERENT domain.
  *
  * This is the fix for invites that "send successfully" and never arrive. The
- * shared EMAIL_FROM is a platform address (and in local dev it is often the
- * Resend test sender, `onboarding@resend.dev`), while the SMTP path
+ * sender is a platform address (and in local dev it can be the Resend test
+ * sender, `onboarding@resend.dev`), while the SMTP path
  * authenticates as SMTP_USER on someone else's relay — Gmail. The relay accepts
  * the message with a 250 and puts the alien From on the wire, so at the
  * RECEIVER the envelope domain has no SPF authorisation for that relay and the
  * DKIM signature is `d=<smtp user domain>` — nothing aligns, DMARC fails, and
  * the mail is quarantined or dropped. The sender never sees a failure.
  *
- * A same-domain From is left alone: `noreply@acme.com` sent as
+ * A same-domain From is left alone: `no-reply@acme.com` sent as
  * `app@acme.com` is a normal Workspace alias and stays aligned. Only a
  * cross-domain From is rewritten, and the display name ("JobFlex") is carried
  * over so nothing visible changes for the recipient.
@@ -70,7 +71,7 @@ function alignFrom(from: string): string {
   if (!mismatchWarned) {
     mismatchWarned = true;
     console.warn(
-      `[smtp] From <${addr}> is not on SMTP_USER's domain <${userAddr}> — sending as <${userAddr}> instead so SPF/DKIM align (set FROM_EMAIL=${user} to make this explicit).`,
+      `[smtp] From <${addr}> is not on SMTP_USER's domain <${userAddr}> — sending as <${userAddr}> instead so SPF/DKIM align (set NO_REPLY_EMAIL to an address on that domain).`,
     );
   }
   const name = displayNameOf(from);
@@ -101,13 +102,9 @@ export async function sendViaSmtp(opts: {
   text?: string;
   headers?: Record<string, string>;
 }) {
-  // Gmail rewrites From to the authenticated mailbox anyway, so default to it.
-  const from = alignFrom(
-    opts.from ??
-      process.env.FROM_EMAIL ??
-      process.env.SMTP_USER ??
-      "JobFlex <app@jobflex.app>",
-  );
+  // sendEmail always names one (lib/email/senders). Gmail keeps a From that is a confirmed "Send mail as" of the box
+  // it signs in as; any other address it replaces with the box's own.
+  const from = alignFrom(opts.from ?? jobflexFrom());
   // Retry transient SMTP failures (4xx greylist/timeout, socket drops) up to 3
   // attempts; a 5xx (bad mailbox) or auth error is re-thrown at once.
   return withEmailRetry(`smtp → ${recipientLabel(opts.to)}`, async () => {

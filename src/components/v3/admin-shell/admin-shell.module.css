@@ -6,14 +6,136 @@
    carries. This file holds ONLY what the admin variant adds on top, under the
    newer convention: HASHED classes scoped `:global(.jf-blueprint) .cls`, so
    nothing here is registered in PAGE_STYLES and nothing can leak onto a
-   dashboard page. Tokens only — every colour resolves from the `.bp` root.
+   dashboard page. Tokens only — every colour resolves from the `.bp` root,
+   or from the row colours declared on the admin root just below.
    ============================================================ */
 
 /* The root carries this beside the two .bp hashes; it exists so the handheld
    overrides below can address the donor's global classes from a selector the
-   dashboard shell never matches. */
+   dashboard shell never matches.
+
+   THE ROW COLOURS (owner, 2026-11-20: "hard to find button because all in one
+   color black and white"). One colour per KIND of page (admin-nav ADMIN_KINDS),
+   the same wherever the row sits. Six hues, black and white: measured apart
+   from each other (OKLab ΔE ≥ 18 in every pairing) and dark enough for the
+   white icon drawn on them (≥ 3.1 : 1). Black and blue are the house ink and
+   blueprint; the other five are these values and live nowhere else. */
 :global(.jf-blueprint).admin {
-  /* no declarations — the hook itself is the point */
+  --kind-overview: var(--ink);
+  --kind-traffic: var(--blueprint);
+  --kind-growth: #d9780f;
+  --kind-users: #8b55dd;
+  --kind-money: #246b35;
+  --kind-messages: #0e98a6;
+  --kind-lost: #b52a22;
+}
+:global(.jf-blueprint).admin [data-kind="overview"] { --kind: var(--kind-overview); }
+:global(.jf-blueprint).admin [data-kind="traffic"] { --kind: var(--kind-traffic); }
+:global(.jf-blueprint).admin [data-kind="growth"] { --kind: var(--kind-growth); }
+:global(.jf-blueprint).admin [data-kind="users"] { --kind: var(--kind-users); }
+:global(.jf-blueprint).admin [data-kind="money"] { --kind: var(--kind-money); }
+:global(.jf-blueprint).admin [data-kind="messages"] { --kind: var(--kind-messages); }
+:global(.jf-blueprint).admin [data-kind="lost"] { --kind: var(--kind-lost); }
+
+/* ── A row's icon square ───────────────────────────────────────────
+   The icon is drawn white on a square in the row's colour; a tools-and-setup
+   row keeps a white square in an ink frame. The square is 26px, so on the
+   desk a row gives up a pixel of padding above and below and stays the 39px
+   it was — open or folded to the rail — and the list is as long as it was
+   (the drawer's rows are sized for thumbs further down and are untouched).
+   The open row's square stands on the hard ink shadow the dashboard's open
+   tool wears.
+   The icon rule is (0,6,1) on purpose: the shell's own
+   `.sb .sb-link:not(:hover):not(.active) .ic` is (0,6,0) and would ink it. */
+:global(.jf-blueprint).admin :global(.sb-link) .tile {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+  background: var(--kind, var(--ink));
+  color: #fff;
+  transition: box-shadow 0.14s var(--ease-out);
+}
+:global(.jf-blueprint).admin :global(.sb-link)[data-kind="setup"] .tile {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+:global(.jf-blueprint).admin :global(.sb) :global(.sb-link) .tile :global(svg.ic) {
+  width: 15px;
+  height: 15px;
+  opacity: 1;
+  color: inherit;
+  stroke-width: 2.2;
+}
+:global(.jf-blueprint).admin :global(.sb-link.active) .tile {
+  box-shadow: 2px 2px 0 var(--ink);
+}
+:global(.jf-blueprint).admin :global(.sb-link.active)[data-kind="setup"] .tile {
+  box-shadow: inset 0 0 0 1.5px var(--ink), 2px 2px 0 var(--ink);
+}
+@media (min-width: 861px) {
+  :global(.jf-blueprint).admin :global(.sb) :global(.sb-link) { padding-top: 5px; padding-bottom: 5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :global(.jf-blueprint).admin :global(.sb-link) .tile { transition: none; }
+}
+
+/* ── The key: what each colour stands for ──────────────────────────
+   Under the last row, two columns of a swatch and its words. */
+:global(.jf-blueprint).admin :global(.sb-scroll) .key {
+  margin: 22px 12px 0;
+  padding: 14px 10px 0;
+  border-top: 1.5px solid var(--hair);
+}
+:global(.jf-blueprint).admin .key .keyHead {
+  margin: 0 0 10px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--ink);
+  user-select: none;
+}
+:global(.jf-blueprint).admin .key .keyList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  /* Each column as wide as its longest words ("New customers" was cut in an even split). */
+  grid-template-columns: max-content max-content;
+  justify-content: space-between;
+  gap: 7px 8px;
+}
+:global(.jf-blueprint).admin .key .keyList li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+:global(.jf-blueprint).admin .key .swatch {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border-radius: var(--radius);
+  background: var(--kind, var(--ink));
+}
+:global(.jf-blueprint).admin .key li[data-kind="setup"] .swatch {
+  background: #fff;
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+/* The folded rail is 72px of icon squares: no room for words. Desktop only —
+   the drawer below 860px ignores the fold and keeps the key. */
+@media (min-width: 861px) {
+  :global(.jf-blueprint[data-sb="fold"]).admin :global(.sb-scroll) .key { display: none; }
 }
 
 /* ── Topbar identity ───────────────────────────────────────────────

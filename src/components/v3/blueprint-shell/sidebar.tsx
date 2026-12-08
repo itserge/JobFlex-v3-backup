@@ -11,8 +11,8 @@
 // between blueprint pages — no teardown, no re-running the entry cascade.
 
 import { Fragment, useCallback, useRef, useState } from "react";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 import { flushSync } from "react-dom";
-import Image from "next/image";
 import Link from "next/link";
 import type { Route } from "next";
 import { usePathname } from "next/navigation";
@@ -26,6 +26,10 @@ import { DoorSwitch } from "./door-switch";
 import { SignOutButton } from "./sign-out";
 import { foldShortcutLabel } from "./sidebar-fold";
 import { TourChip } from "@/components/v3/onboarding-tour/tour-chip";
+import { SmartHelpRow } from "@/components/v3/smarthelp/smarthelp-row";
+import { AssistantRow } from "@/components/v3/assistant/assistant-row";
+import { UpgradePlanCard } from "./upgrade-plan-card";
+import { inventoryHref, inventoryTradeOf, TRADES } from "@/lib/inventory";
 
 export { NAV_SECTIONS };
 
@@ -124,7 +128,10 @@ export function Sidebar({
   const navHidden = useNavHidden();
   // The edition's view (lib/editions): the Deck Studio workspace keeps only its rows.
   const navView = useNavView();
-  const sections = navSectionsFor(navRole, navLocked, navHidden, navView);
+  // Rows the top bar draws as its own button (NavItem.topbar — Tutorials) are left out here; a section they empty goes.
+  const sections = navSectionsFor(navRole, navLocked, navHidden, navView)
+    .map((section) => ({ ...section, items: section.items.filter((item) => !item.topbar) }))
+    .filter((section) => section.items.length > 0);
   // Unread / pending counts by href, from the layout via the nav provider.
   // Empty outside it, so nothing is drawn — a stale zero beats a wrong number.
   const badges = useNavBadges();
@@ -143,10 +150,10 @@ export function Sidebar({
   const [folds, setFolds] = useState<Record<string, boolean>>({});
   const isOpen = (item: NavItem) => folds[item.href] ?? (active === item.href || !!item.children?.some((c) => c.href === active));
   // One row grammar for every item (owner, 2026-09-21): icon · label · a
-  // badge slot · a chevron slot. Both slots are reserved whether or not they
-  // hold anything, so the badges of different rows stand in one column and
-  // the chevrons in theirs; a child row (an inventory) is indented instead and
-  // has no chevron slot of its own.
+  // badge slot, so the badges of different rows stand in one column; a child
+  // row (an inventory) is indented instead. The reserved chevron slot after
+  // the badge is gone (owner, 2026-12-03): it held nothing and kept the count
+  // 28px in from the row's right edge — a row that folds has .sb-fold-btn.
   const renderRow = (item: NavItem, child = false) => {
     const quota = limits[item.href] ? quotaPill(limits[item.href]) : null;
     // THE PLATE STAYS ON THE ESTIMATOR (owner, 2026-10-10: the inventory row
@@ -162,14 +169,21 @@ export function Sidebar({
     // then the name, with "Soon" right after it on the same line.
     const tool = child ? undefined : item.tool;
     const soonMark = !!item.soon && !item.locked;
-    return item.href === "#" ? (
+    // THE STOCK BADGE IS ITS OWN DOOR (audit CON-003, 2026-11-30). An inventory row's count is the stock that is low
+    // (lib/inventoryBoard lowStockCounts: below its reorder level, or short for sold work), and it was a "3 new" pill
+    // inside the row that opens the price book — two more clicks to what needs ordering. The badge is now a link of
+    // its own to the trade's Stock list on Needs ordering (`?tab=stock&group=ORDER`), named for what it counts;
+    // the inventory's name still opens the price book. Opening it orders, counts and loads nothing.
+    const stockTrade = child && !item.locked && !soonMark && (badges[item.href] ?? 0) > 0 ? inventoryTradeOf(item.href) : null;
+    const stockN = stockTrade ? badges[item.href] : 0;
+    const stockWords = stockTrade ? `${stockN} ${TRADES.find((t) => t.id === stockTrade)?.noun ?? stockTrade} item${stockN === 1 ? "" : "s"} low on stock · open what to order` : "";
+    const row = item.href === "#" ? (
                 <a key={item.label} className="sb-link" href="#" {...tipProps(item.label)}>
                   <svg className="ic">
                     <use href={`#${item.icon}`} />
                   </svg>
                   <span className="sb-lbl">{item.label}</span>
                   <span className="sb-slot sb-slot-b" />
-                  {!child && <span className="sb-slot sb-slot-c" />}
                 </a>
               ) : (
                 <Link
@@ -181,7 +195,7 @@ export function Sidebar({
                   href={item.href as Route}
                   onClick={(e) => onRowClick(e, item.href)}
                   {...tipProps(
-                    (badges[item.href] ?? 0) > 0 ? `${item.label} · ${badges[item.href]} new` : item.locked ? `${item.label} · not in your plan` : item.soon ? `${item.label} · coming soon` : quota ? `${item.label} · ${quota.text}` : item.label,
+                    stockTrade ? `${item.label} · price book` : (badges[item.href] ?? 0) > 0 ? `${item.label} · ${badges[item.href]} new` : item.locked ? `${item.label} · not in your plan` : item.soon ? `${item.label} · coming soon` : quota ? `${item.label} · ${quota.text}` : item.label,
                   )}
                 >
                   {tool ? (
@@ -225,7 +239,7 @@ export function Sidebar({
                     </svg>
                   ) : (
                     <>
-                      {(badges[item.href] ?? 0) > 0 && (
+                      {!stockTrade && (badges[item.href] ?? 0) > 0 && (
                         <span className="sb-badge" aria-label={`${badges[item.href]} new`}>
                           {badges[item.href] > 99 ? "99+" : badges[item.href]}
                         </span>
@@ -246,9 +260,26 @@ export function Sidebar({
                     </>
                   )}
                   </span>
-                  {!child && <span className="sb-slot sb-slot-c" aria-hidden="true" />}
+                  {/* No empty chevron slot after it (owner, 2026-12-03): the count stands at the row's right edge,
+                      its 11px padding mirroring the icon's. A row that folds has its own button (.sb-fold-btn). */}
                 </Link>
               );
+    if (!stockTrade) return row;
+    return (
+      <div key={item.label} className="sb-subrow">
+        {row}
+        <Link
+          className="sb-badge sb-badge-link"
+          href={`${inventoryHref(stockTrade, "stock")}&group=ORDER` as Route}
+          aria-label={stockWords}
+          title={stockWords}
+          data-sb-stock={stockTrade}
+          onClick={(e) => onRowClick(e, item.href)}
+        >
+          {stockN > 99 ? "99+" : stockN}
+        </Link>
+      </div>
+    );
   };
 
   // A row, or an estimator with the rows folded under it.
@@ -257,8 +288,8 @@ export function Sidebar({
       <div key={item.label} className={`sb-tree${isOpen(item) ? " is-open" : ""}`}>
         <div className="sb-parent">
           {renderRow(item)}
-          {/* The fold (owner, 2026-09-20): a chevron in the row's
-              chevron slot. Open on its own when the estimator or its
+          {/* The fold (owner, 2026-09-20): a chevron laid over the row's
+              right padding. Open on its own when the estimator or its
               inventory is the page; the click remembers the choice. */}
           <button
             type="button"
@@ -282,23 +313,21 @@ export function Sidebar({
   return (
     <aside className="sb" ref={sbRef}>
       <div className="sb-head">
-        {/* The real product mark, not the drawn `i-logo` sketch J (owner's
-            call, 2026-07-30) — desktop now shows the same logo as the handheld
-            shell. The asset is mostly transparent margin, so it renders larger
-            than its box and the box clips it; see .sb-mark-img in
-            dashboard-blueprint/blueprint.module.css. The i-logo symbol stays in
-            the sprite: /v3/proposals-v2 and /v3/proposals-v3 still draw it. */}
-        <span className="sb-mark-box">
-          <Image className="sb-mark-img" src="/jobflex-mark.png" alt="" width={108} height={108} priority />
-        </span>
-        <div className="sb-head-txt">
-          <div className="sb-head-name">JOBFLEX</div>
-          <div className="sb-head-sub">Contractor OS</div>
-        </div>
+        {/* The JobFlex lockup (components/brand/BrandLockup): the mark sized from the two lines beside it. Folded,
+            the mark alone keeps its old box (.sb-mark-box in blueprint-global.css). */}
+        <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" markClassName="sb-mark-box" textClassName="sb-head-txt" nameClassName="sb-head-name" subClassName="sb-head-sub" />
       </div>
 
       <nav className="sb-scroll" onScroll={hideTip}>
         <div className="sb-indicator" id="sbIndicator"></div>
+        {/* SmartHelp (components/v3/smarthelp): the first row, above the sections. Its own button, not an
+            `.sb-link` — shell-behavior.ts treats those as nav links (indicator, drawer close, hover plate). */}
+        <SmartHelpRow variant="blueprint" />
+        {/* The first-estimate tour, paused or under way (components/v3/onboarding-tour) — right under
+            SmartHelp (owner, 2026-11-05), scrolling with the nav. Not an `.sb-link` either. */}
+        <TourChip variant="blueprint" />
+        {/* The Assistant (components/v3/assistant, 2026-11-04): under SmartHelp, white — SmartHelp stays the one filled row. */}
+        <AssistantRow variant="blueprint" />
         {/* Section labels and estimator trees share the scroll container.
             The indicator accounts for positioned wrappers inside each tree. */}
         {sections.map((section) => {
@@ -329,10 +358,10 @@ export function Sidebar({
             </Fragment>
           );
         })}
+        {/* THE NEW PLANS (owner, 2026-11-10): the menu holds only what the shop can open, and this card at its
+            foot leads the owner to everything it can add. Nothing on a Classic plan (nav-map showsUpgradePlan). */}
+        <UpgradePlanCard variant="blueprint" />
       </nav>
-
-      {/* The first-estimate tour, paused or under way (components/v3/onboarding-tour). */}
-      <TourChip />
 
       {/* The account block was a dead <button> showing the hardcoded literals
           "Ivan" / "Owner" — the donor's demo identity, displayed to every user
@@ -340,12 +369,15 @@ export function Sidebar({
           page, and the name, role and monogram come from the session. */}
       <div className="sb-foot">
         {canOpenAccount ? (
-          <Link className="sb-foot-acc" href={"/dashboard/settings/account" as Route} {...tipProps(`${name}${role ? ` · ${role}` : ""}`)}>
+          <Link className="sb-foot-acc" href={"/dashboard/settings/account" as Route} {...tipProps(`${name}${role ? ` · ${role}` : ""}${limitsExempt ? " · Platform admin" : ""}`)}>
             <span className="sb-foot-av">{monogram(name)}</span>
             <span className="sb-foot-txt">
               <span className="sb-foot-name">{name}</span>
               <span className="sb-foot-role">{role}</span>
-              {limitsExempt ? <span className="sb-foot-role sb-foot-unlim">Unlimited · platform admin</span> : null}
+              {/* A platform admin in their own organization: the phone drawer's "Owner · Platform admin" (owner,
+                  2026-12-03 — one label everywhere, never "Unlimited"). The desk's ~131px column cannot hold it on
+                  one line, so "Platform admin" stands under the role in the same caps. */}
+              {limitsExempt ? <span className="sb-foot-role">Platform admin</span> : null}
             </span>
           </Link>
         ) : (
@@ -358,7 +390,7 @@ export function Sidebar({
             <span className="sb-foot-txt">
               <span className="sb-foot-name">{name}</span>
               <span className="sb-foot-role">{role}</span>
-              {limitsExempt ? <span className="sb-foot-role sb-foot-unlim">Unlimited · platform admin</span> : null}
+              {limitsExempt ? <span className="sb-foot-role">Platform admin</span> : null}
             </span>
           </div>
         )}

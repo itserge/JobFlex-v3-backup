@@ -35,6 +35,10 @@ export type LandingVariant = {
    *  no line under it — "Stop Spending Hours on <Trade> Estimates.". The film
    *  follows it, then the button. A `?hook=` replaces it with the ad's lines. */
   title?: string;
+  /** A line under the title (decking, owner 2026-11-15). Absent: the H1 stands alone. */
+  titleLine?: string;
+  /** The hero's trial button in the Deck Studio ad's blue instead of white (decking, owner 2026-11-15). */
+  ctaBlue?: boolean;
   /** The description under the reviews (hero-proof.tsx): two short
    *  sentences on what the trade gets — never "AI analyzes". */
   pitch?: string;
@@ -68,7 +72,7 @@ export type LandingVariant = {
    *  one of the three estimator sequences. */
   visual: "dashboard" | "roof" | "fence" | "hvac" | "smart" | "deck";
   /** The estimator's demo film in the shot's place (demo-film.tsx, files in
-   *  demo-media.ts) — HVAC, roofing and fencing since 2026-10-19. The shot
+   *  demo-media.ts) — HVAC, roofing and fencing since 2026-10-19, kitchen-bath (the remodel landing) since 2026-11-17. The shot
    *  above stays the showcase's. */
   film?: DemoFilmKey;
   /** For visual "smart": which job the sequence prices. */
@@ -331,6 +335,9 @@ export const LANDING_VARIANTS: Record<LandingVariantKey, LandingVariant | null> 
     primaryCta: "Start free — write an estimate",
     showcaseSlide: "smart",
     visual: "smart",
+    // The Remodeler's demo film in the hero's place since 2026-11-17 (demo-media.ts) — the remodel landing
+    // (?industry=remodel lands here); the Smart Proposal shot stays the showcase's.
+    film: "remodel",
     scenario: "kitchen",
   },
   painting: {
@@ -353,7 +360,9 @@ export const LANDING_VARIANTS: Record<LandingVariantKey, LandingVariant | null> 
   // No plan is the Deck Studio's: the trial holds it, then the $79/mo add-on (lib/editions).
   decking: {
     h1: ["Deck Studio: the deck in 3D,", "to your state's code, priced."],
-    title: "Stop Spending Hours on Deck Estimates.",
+    title: "From Deck Design to Signed Deal. All in Minutes.",
+    titleLine: "Design stunning decks in minutes with pricing that updates as you design. Generate construction drawings and permit-ready packages, send proposals to clients, get approvals, and collect payments.",
+    ctaBlue: true,
     pitch: "Start with the house. Design the deck in 3D, frame it from the span tables, price it, and create a customer-ready proposal.",
     points: ["Deck design in 3D, framed to code", "Boards, framing & pricing", "Proposals & permit set"],
     proof: DECK_PROOF,
@@ -915,6 +924,12 @@ const LOOKUP: Record<string, LandingVariantKey> = (() => {
   Object.assign(t, VARIANT_ALIASES);
   return t;
 })();
+
+/** Every word the landing reads as a trade (keys, names, slugs, aliases) → its key. The Pixel map (lib/ads/pixelMap,
+ *  2026-11-18) sends each of them to the Pixel of the landing it opens. */
+export function landingWordTable(): Readonly<Record<string, LandingVariantKey>> {
+  return LOOKUP;
+}
 
 /** `?industry=Fencing`, `?trade=fence`, `?industry=Kitchen%20%26%20Bath`, `?industry=gc`
  *  → the key; anything else → undefined (the default page). Case and

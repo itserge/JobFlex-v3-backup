@@ -65,15 +65,16 @@ async function main() {
   const { slugify, uniqueOrgSlug } = await import("../../src/lib/orgSlug");
   const { renderEmail } = await import("../../src/lib/email/renderEmail");
   const { buildAccountReady } = await import("../../src/lib/email/build/platform");
-  const { sendEmail, isResendEnabled, EMAIL_FROM } = await import("../../src/lib/sdk/resend");
+  const { sendEmail, isResendEnabled } = await import("../../src/lib/sdk/resend");
+  const { jobflexFrom } = await import("../../src/lib/email/senders");
   const { isSmtpEnabled } = await import("../../src/lib/sdk/smtp");
   const stripe = getStripe();
 
   // The sender. .env.local may carry a development sender (Resend's shared
   // onboarding@resend.dev delivers only to the Resend account's own inbox).
-  // Production mail takes --from, else FROM_EMAIL, and refuses resend.dev.
+  // Production mail takes --from, else the app's own sender (lib/email/senders), and refuses resend.dev.
   const testSender = (f: string) => /@resend\.dev>?$/i.test(f);
-  const FROM = opt("--from") ?? (PROD && testSender(EMAIL_FROM) && process.env.FROM_EMAIL ? `JobFlex <${process.env.FROM_EMAIL}>` : EMAIL_FROM);
+  const FROM = opt("--from") ?? jobflexFrom();
   if (PROD && FIX && testSender(FROM)) throw new Error(`the sender is ${FROM} — Resend's test address delivers to nobody else; pass --from "JobFlex <app@jobflex.app>"`);
   // What sendEmail will pick, in its order: the outbox, Resend, SMTP.
   const sendsBy = (outbox: boolean) =>

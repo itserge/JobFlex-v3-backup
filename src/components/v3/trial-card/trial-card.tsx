@@ -145,19 +145,22 @@ export function TrialRibbon({ view, isOwner, orgId, only }: { view: TrialView; i
   const tone = ended ? s.isEnded : toFree || view.hasCard ? s.isCard : early ? s.isEarly : s.isSoon;
   const stamp = ended ? "On Free" : toFree ? "Switching to Free" : view.hasCard ? "Card on file" : early ? freeText(view.daysLeft) : daysText(view.daysLeft);
   const switchDay = DATE.format(new Date(view.endsAt));
+  // An admin trial (lib/adminTrial) has no card step of its own: a plan from the plans page, billed from that day.
+  const admin = view.source === "admin";
+  const cardHref = (admin ? "/dashboard/upgrade" : "/dashboard/trial") as Route;
   const action =
     toFree ? (
       isOwner ? (
-        <Link className={s.early} href={"/dashboard/settings?tab=billing" as Route}>
+        <Link className={s.early} href={"/dashboard/subscription" as Route}>
           {`Keep ${view.planName}`}
         </Link>
       ) : null
     ) : view.hasCard && !ended ? null : !isOwner ? null : early ? (
-      <Link className={s.early} href={"/dashboard/trial" as Route}>
-        Add a card early
+      <Link className={s.early} href={cardHref}>
+        {admin ? "Choose a plan" : "Add a card early"}
       </Link>
     ) : (
-      <Link className={s.button} href={"/dashboard/trial" as Route}>
+      <Link className={s.button} href={cardHref}>
         {ended ? "Pick a plan" : "Add card"}
       </Link>
     );
@@ -211,7 +214,11 @@ export function TrialRibbon({ view, isOwner, orgId, only }: { view: TrialView; i
           </>
         ) : early ? (
           <>
-            <b>No card needed.</b> <span>Free until {DATE.format(new Date(view.endsAt))}.</span>
+            <b>No card needed.</b> <span>{admin ? `${view.planName} free until` : "Free until"} {DATE.format(new Date(view.endsAt))}.</span>
+          </>
+        ) : admin ? (
+          <>
+            <b>Add a card to keep access.</b> <span>{view.planName} is free until {DATE.format(new Date(view.endsAt))}; then the Free plan unless you subscribe.</span>
           </>
         ) : (
           <>
@@ -254,14 +261,20 @@ export function TrialSheet({
 }) {
   const { go, busy, error } = useAddCard();
   const ended = view.kind === "ended";
+  // An admin trial (lib/adminTrial): no card step here — the plans page, billed from the day the plan is bought.
+  const admin = view.source === "admin";
   const tone = ended ? s.isEnded : view.hasCard ? s.isCard : view.daysLeft <= TRIAL_NOTICE_DAYS ? s.isSoon : "";
   const when = DATE.format(new Date(view.endsAt));
   // A ceiling was reached: the sheet leads with it (owner, 2026-10-02).
   const hit = !ended && !view.hasCard && caps ? capHit : null;
   const toFree = !ended && view.toFree;
   const title = ended ? "Your trial ended — you're on Free" : toFree ? "Your plan switches to Free" : view.hasCard ? "Your card is on file" : hit ? TRIAL_CAP_TITLE : "Add a card to keep access";
-  const lede = toFree
-    ? `You cancelled during the trial. On ${when} your account moves to the Free plan and nothing is charged — your work stays. Changed your mind? Keep ${view.planName} from Settings → Billing.`
+  const lede = admin
+    ? ended
+      ? `Your trial ended on ${when} and your account moved to the Free plan: everything you made is still here, and you keep working within the Free plan's limits. Pick a plan and add a card to get ${view.planName} back today.`
+      : `JobFlex opened ${view.planName} for you free until ${when}, with no card. To keep it, pick a plan and add a card — billing starts the day you subscribe. Without one, on ${when} your account moves to the Free plan; everything you made stays.`
+    : toFree
+    ? `You cancelled during the trial. On ${when} your account moves to the Free plan and nothing is charged — your work stays. Changed your mind? Keep ${view.planName} on the Subscription page.`
     : ended
     ? `Your trial ended on ${when} and your account moved to the Free plan: everything you made is still here, and you keep working within the Free plan's limits. Add a card and ${view.planName} is back today — no new trial — or pick another plan.`
     : view.hasCard
@@ -278,7 +291,7 @@ export function TrialSheet({
       ) : null}
       <section className={`${s.sheet} ${tone}`} aria-labelledby="trial-title">
         <header className={s.sheetHead}>
-          <span className={s.kicker}>Free trial · no card</span>
+          <span className={s.kicker}>{admin ? "Free trial from JobFlex · no card" : "Free trial · no card"}</span>
           <span className={s.stamp}>
             {ended ? "Ended" : view.hasCard ? "Card on file" : daysText(view.daysLeft)}
           </span>
@@ -295,11 +308,15 @@ export function TrialSheet({
               <i>/{view.price.endsWith("/yr") ? "yr" : "mo"}</i>
             </span>
             <span className={s.planNote}>
-              {view.toFree && !ended
+              {admin
+                ? ended
+                  ? "Charged from the day you subscribe. Cancel any time from the Subscription page."
+                  : `Free until ${when}. Subscribing starts billing that day.`
+                : view.toFree && !ended
                 ? `Switches to Free on ${when} — nothing is charged.`
                 : ended
-                  ? "Charged today, then monthly. Cancel any time from Settings → Billing."
-                  : `First charge ${when}, then monthly. Cancel any time from Settings → Billing.`}
+                  ? "Charged today, then monthly. Cancel any time from the Subscription page."
+                  : `First charge ${when}, then monthly. Cancel any time from the Subscription page.`}
             </span>
           </div>
           {caps && !ended && !view.hasCard ? (
@@ -337,6 +354,15 @@ export function TrialSheet({
               ) : null}
               <Link className={s.quiet} href={"/dashboard" as Route}>
                 Back to the dashboard
+              </Link>
+            </div>
+          ) : isOwner && admin ? (
+            <div className={s.actions}>
+              <Link className={s.button} href={"/dashboard/upgrade" as Route}>
+                {ended ? `Get ${view.planName} back` : "Choose a plan"}
+              </Link>
+              <Link className={s.quiet} href={"/dashboard" as Route}>
+                {ended ? "Stay on Free" : "Later"}
               </Link>
             </div>
           ) : isOwner ? (

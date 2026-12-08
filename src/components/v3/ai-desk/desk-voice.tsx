@@ -5,9 +5,9 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { askDesk, previewDeskVoice, setDeskVoice } from "@/actions/aiDesk";
+import { askDesk, previewDeskVoice, setDeskListen, setDeskVoice } from "@/actions/aiDesk";
 import type { DeskFaq } from "@/lib/aiDesk/profile";
-import { minutesLeftWords, minutesOf, VOICE_WORDS, VOICES, type DeskVoice } from "@/lib/aiDesk/shared";
+import { DESK_LISTEN, LISTEN_WORDS, minutesLeftWords, minutesOf, VOICE_WORDS, VOICES, type DeskListen, type DeskVoice } from "@/lib/aiDesk/shared";
 import { DESK_COPY as C, type DeskSettingsData } from "@/components/v3/settings-blueprint/settings-data";
 import { DeskTest } from "./desk-test";
 import s from "./ai-desk.module.css";
@@ -17,7 +17,8 @@ export function DeskVoiceAndTest({ desk, samples }: { desk: DeskSettingsData; sa
   const [voice, setVoice] = useState<DeskVoice>(desk.voice);
   const [hear, setHear] = useState<"idle" | "loading" | "playing">("idle");
   const player = useRef<HTMLAudioElement | null>(null);
-  const [busy, setBusy] = useState<null | "voice" | "ask">(null);
+  const [listen, setListen] = useState<DeskListen>(desk.listen);
+  const [busy, setBusy] = useState<null | "voice" | "ask" | "listen">(null);
   const [err, setErr] = useState("");
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
@@ -38,6 +39,26 @@ export function DeskVoiceAndTest({ desk, samples }: { desk: DeskSettingsData; sa
       }
     } catch {
       setVoice(prev);
+      setErr("Couldn't save. Try again.");
+    } finally {
+      setBusy(null);
+    }
+  };
+  const pickListen = async (next: DeskListen) => {
+    if (next === listen || busy) return;
+    const prev = listen;
+    setListen(next);
+    setBusy("listen");
+    setErr("");
+    try {
+      const r = await setDeskListen(next);
+      if (r.ok) router.refresh();
+      else {
+        setListen(prev);
+        setErr(r.error);
+      }
+    } catch {
+      setListen(prev);
       setErr("Couldn't save. Try again.");
     } finally {
       setBusy(null);
@@ -102,6 +123,21 @@ export function DeskVoiceAndTest({ desk, samples }: { desk: DeskSettingsData; sa
         <p className={s.note} data-desk-minutes>
           {desk.use.calls || desk.use.tests ? C.minutes(minutesOf(used), desk.use.calls, desk.use.tests) : C.minutesNone} · {minutesLeftWords(desk.minutes.balance)}
         </p>
+      </div>
+
+      {/* how it listens (2026-11-21): how long it waits on a caller's unfinished thought */}
+      <div className={s.voiceRow} data-desk-listen>
+        <label className={s.h} htmlFor="desk-listen">
+          {C.listenTitle}
+        </label>
+        <p className={s.note}>{C.listenSub}</p>
+        <select id="desk-listen" className={s.sel} value={listen} disabled={busy !== null || !desk.canManage} onChange={(e) => void pickListen(e.target.value as DeskListen)}>
+          {DESK_LISTEN.map((k) => (
+            <option key={k} value={k}>
+              {LISTEN_WORDS[k].label} — {LISTEN_WORDS[k].words}
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* try it, by text */}

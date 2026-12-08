@@ -26,7 +26,9 @@
 import { fromArrayBuffer } from "geotiff";
 import { ExternalCallError, externalFetch } from "@/lib/externalCall";
 
-const SOLAR_BASE = "https://solar.googleapis.com/v1";
+// Outside production a stand may point this at a fake (SOLAR_BASE), as the static map does — the website estimator's
+// walk and the home portal's price walk measure a roof without Google (2026-10-27).
+const SOLAR_BASE = process.env.NODE_ENV !== "production" && process.env.SOLAR_BASE ? process.env.SOLAR_BASE.replace(/\/+$/, "") : "https://solar.googleapis.com/v1";
 
 export function isSolarEnabled(): boolean {
   return Boolean(process.env.GOOGLE_MAPS_API_KEY);
@@ -254,12 +256,15 @@ export function parseBuildingInsights(raw: unknown): BuildingInsights {
 export async function getBuildingInsights(
   lat: number,
   lng: number,
+  /** The lowest imagery quality to accept. HIGH everywhere a contractor measures; the homeowner's rough range asks
+   *  MEDIUM when HIGH has none (2026-10-28). */
+  requiredQuality: "HIGH" | "MEDIUM" = "HIGH",
 ): Promise<BuildingInsights> {
   if (!isSolarEnabled()) throw new Error("Google Maps key is not configured");
   const url =
     `${SOLAR_BASE}/buildingInsights:findClosest` +
     `?location.latitude=${lat}&location.longitude=${lng}` +
-    `&requiredQuality=HIGH&key=${process.env.GOOGLE_MAPS_API_KEY}`;
+    `&requiredQuality=${requiredQuality}&key=${process.env.GOOGLE_MAPS_API_KEY}`;
   const res = await solarFetch(url, "buildingInsights");
   return parseBuildingInsights(await res.json());
 }
@@ -315,12 +320,18 @@ export async function getDataLayers(
   lat: number,
   lng: number,
   radiusMeters: number = SOLAR_DEFAULT_RADIUS_M,
+  /**
+   * The least detail to take. HIGH (the default: Google's low flights, 10 cm a pixel) is what a height map must be
+   * to read facets off; MEDIUM (25 cm) and LOW (50 cm) are asked for only for the aerial photograph of a place that
+   * has no HIGH (lib/roofFacets/server, a roof diagram drawn on the photo alone).
+   */
+  requiredQuality: "HIGH" | "MEDIUM" | "LOW" = "HIGH",
 ): Promise<DataLayerUrls> {
   if (!isSolarEnabled()) throw new Error("Google Maps key is not configured");
   const url =
     `${SOLAR_BASE}/dataLayers:get` +
     `?location.latitude=${lat}&location.longitude=${lng}` +
-    `&radiusMeters=${radiusMeters}&view=FULL_LAYERS&requiredQuality=HIGH` +
+    `&radiusMeters=${radiusMeters}&view=FULL_LAYERS&requiredQuality=${requiredQuality}` +
     `&pixelSizeMeters=0.1&key=${process.env.GOOGLE_MAPS_API_KEY}`;
   const res = await solarFetch(url, "dataLayers");
   const d = obj(await res.json());
@@ -374,5 +385,45 @@ export async function fetchRaster(url: string): Promise<Raster> {
     originY,
     epsg: geoKeys.ProjectedCSTypeGeoKey ?? null,
   };
+}
+
+/** The aerial photograph of a tile (the dataLayers `rgbUrl`): three bytes a pixel, on the same grid as the DSM. */
+export interface RgbRaster {
+  width: number;
+  height: number;
+  /** red, green, blue per pixel, row-major */
+  data: Uint8Array;
+  pixelSizeM: number;
+  originX: number;
+  originY: number;
+  epsg: number | null;
+}
+
+/**
+ * The tile's aerial photograph (2026-11-11, the roof facet lab). Same fetch as fetchRaster — the bare layer URL plus
+ * the key — but all three colour bands are kept. The photograph and the DSM of one dataLayers answer share a flight
+ * and a grid, which is what lets lines read off the height map be drawn on the picture without lining anything up.
+ */
+export async function fetchRgbRaster(url: string): Promise<RgbRaster> {
+  if (!isSolarEnabled()) throw new Error("Google Maps key is not configured");
+  const sep = url.includes("?") ? "&" : "?";
+  const res = await solarFetch(`${url}${sep}key=${process.env.GOOGLE_MAPS_API_KEY}`, "rgb");
+  const tiff = await fromArrayBuffer(await res.arrayBuffer());
+  const img = await tiff.getImage();
+  const [resX] = img.getResolution();
+  const [originX, originY] = img.getOrigin();
+  const bands = await img.readRasters();
+  const list = (Array.isArray(bands) ? bands : [bands]) as ArrayLike<number>[];
+  const width = img.getWidth(), height = img.getHeight();
+  const data = new Uint8Array(width * height * 3);
+  // a one-band answer (it has happened with masks) is shown grey rather than refused
+  const r = list[0], g = list[1] ?? list[0], b = list[2] ?? list[0];
+  for (let i = 0; i < width * height; i++) {
+    data[i * 3] = r[i];
+    data[i * 3 + 1] = g[i];
+    data[i * 3 + 2] = b[i];
+  }
+  const geoKeys = (img.getGeoKeys?.() ?? {}) as Record<string, number>;
+  return { width, height, data, pixelSizeM: Math.abs(resX), originX, originY, epsg: geoKeys.ProjectedCSTypeGeoKey ?? null };
 }
 

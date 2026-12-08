@@ -84,6 +84,20 @@ export function fromMinor(minor: number): number {
   return Math.round(minor) / 100;
 }
 
+/**
+ * A percent stage's share as the owner can invoice it (audit brief 08, FIN-EST-001, 2026-11-30). A schedule set to
+ * 30%, 30%, 70% on a $100 contract bills $30, $30, $40 — the resolver caps the last stage at what is left — but the card
+ * and the Payments drawer still printed "70% of total". `amount` is the stage's resolved dollars, `contract` the
+ * contract total: when the stage is worth less than its configured share, it says "40% of contract · capped from 70%".
+ */
+export function billedShare(configuredPct: number, amount: number, contract: number): { pct: number; capped: boolean; words: string } {
+  if (!(contract > 0) || !Number.isFinite(amount)) return { pct: configuredPct, capped: false, words: `${configuredPct}% of total` };
+  const pct = Math.round((amount / contract) * 1000) / 10;
+  const capped = pct + 0.05 < configuredPct;
+  const n = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: 1 });
+  return { pct, capped, words: capped ? `${n(pct)}% of contract · capped from ${n(configuredPct)}%` : `${n(configuredPct)}% of total` };
+}
+
 /* ============================================================
    THE %/$ UNIT TOGGLE — builder-side, but a money rule
    ============================================================
@@ -304,14 +318,15 @@ export function scheduleCoverage(
     else openIdx.push(i);
   });
 
-  const pctIdx = openIdx.filter((i) => stages[i].isPercent);
-  if (pctIdx.length) {
+  // Split over every percent stage but the waived, so an open stage keeps the cents it showed (as resolveSchedule).
+  const pctIdx = stages.map((s, i) => i).filter((i) => stages[i].isPercent && normStatus(stages[i].status) !== "WAIVED");
+  if (pctIdx.some((i) => openIdx.includes(i))) {
     const alloc = allocatePercentMinor(
       pctIdx.map((i) => (Number.isFinite(stages[i].amount) ? stages[i].amount : 0)),
       pctBaseMinor,
     );
     pctIdx.forEach((i, n) => {
-      minors[i] = alloc[n];
+      if (openIdx.includes(i)) minors[i] = alloc[n];
     });
   }
   for (const i of openIdx) {
@@ -410,11 +425,15 @@ export function resolveSchedule(input: {
 
   // ── unpaid percent stages: largest-remainder over the current total ───
   const unpaid = stages.filter((s) => s.status === "UNPAID" || s.status === "PENDING");
-  const pctStages = unpaid.filter((s) => s.isPercent);
-  if (pctStages.length) {
-    const alloc = allocatePercentMinor(pctStages.map((s) => s.pct ?? 0), pctBaseMinor);
-    pctStages.forEach((s, i) => {
-      s.amountMinor = alloc[i];
+  // Split over every percent stage, the paid ones too, so each keeps the cents it showed when the schedule was made
+  // (2026-11-06: 30/40/30 of $36,242.25 read $10,872.68 / $14,496.90 / $10,872.67; once the deposit was paid the last
+  // two were re-split alone, completion became $10,872.68 and the cent came off a $1,250 change order: $1,249.99).
+  // Only the unpaid ones take their share; a paid stage stays frozen at what it collected.
+  const pctAll = stages.filter((s) => s.isPercent && s.status !== "WAIVED");
+  if (pctAll.some((s) => s.status === "UNPAID" || s.status === "PENDING")) {
+    const alloc = allocatePercentMinor(pctAll.map((s) => s.pct ?? 0), pctBaseMinor);
+    pctAll.forEach((s, i) => {
+      if (s.status === "UNPAID" || s.status === "PENDING") s.amountMinor = alloc[i];
     });
   }
   for (const s of unpaid) {

@@ -158,7 +158,7 @@ export async function callOutreachOne(id: string): Promise<{ ok: true } | Fail> 
 export async function emailOutreach(n = 20): Promise<{ ok: true; sent: number; skipped: number; error: string | null } | Fail> {
   const a = await admin();
   if (!a.ok) return a;
-  return { ok: true, ...(await emailProspects(n, await base(), { name: a.name, email: a.email })) };
+  return { ok: true, ...(await emailProspects(n, await base())) };
 }
 
 export async function setOutreachDnc(id: string, on: boolean): Promise<{ ok: true } | Fail> {

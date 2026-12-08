@@ -7,9 +7,19 @@
 //
 // 2026-10-20 (owner: "don't open the link till we approve it"): with approvals on, the door sends a request — the
 // reader then waits on InvestorWaiting, which asks every little while and opens the page itself when an admin says
-// yes. An email already let in, typed in a new browser, gets an open link by email instead of the figures.
+// yes. An email already let in, typed in a new browser, opens the figures there (owner, 2026-11-03: "once it's
+// approved by us, he can open it from the phone, from email, as long as it's the same link").
+//
+// 2026-11-02 (owner: "when they click send for approval it just clicks and does nothing … transfer this button to
+// showing reviewing"): once the door has the request, the button says so — "Request sent — under review" — and stays
+// pressed until the waiting page is up (the page is fetched again behind it, which can take a few seconds). A
+// signed-in admin is still let in without approval (owner, 2026-11-02: keep skipping for admins), and the button and
+// the note say so plainly, with the way to try the reader's door: a private window.
+//
+// 2026-11-03 (owner: "when they open the link, above the form, there should be a text blurb about JobFlex"): what
+// JobFlex is comes first, so an investor knows what they are asking to see — in the owner's own words (2026-11-04).
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { introduceInvestorAction, investorRequestStatusAction, sendInvestorOfferAction } from "@/actions/investorGate";
 import { INVESTOR_KINDS, OFFER_AMOUNTS, OFFER_INSTRUMENTS, OFFER_TIMELINES, OFFER_TYPES, type InvestorVisitorView } from "@/lib/investorGate";
@@ -45,21 +55,48 @@ function Chips({ name, options, value, onPick, problem }: { name: string; option
   );
 }
 
-/** Before the figures: who is reading. An admin goes through it too (2026-10-14), to see the page as a reader does. */
 /** "j•••@acme.vc": enough for the reader to know which inbox to look in. */
 const maskEmail = (e: string) => {
   const [user, domain] = e.split("@");
   return domain ? `${user.slice(0, 1)}•••@${domain}` : e;
 };
 
-export function InvestorGate({ token, admin = false, approval = true, notice }: { token: string; admin?: boolean; approval?: boolean; notice?: "expired" | "closed" }) {
+/** What JobFlex is, before the door — the owner's own blurb, word for word (2026-11-04). */
+function AboutJobFlex() {
+  return (
+    <section className={s.blurb} aria-label="About JobFlex" data-investor-blurb>
+      <h1 className={s.blurbTitle}>JobFlex — AI-Powered Estimating &amp; Business Management for Contractors</h1>
+      <p className={s.lede}>JobFlex is an all-in-one AI-powered platform designed for contractors across all construction and home improvement trades.</p>
+      <p className={s.blurbText}>From roofing, HVAC, fencing, decking, and gutters to remodeling and general contracting, JobFlex simplifies estimating, project management, and business operations with intelligent automation.</p>
+      <p className={s.blurbText}>The platform combines AI-powered estimates, property measurements, material takeoffs, professional proposals, CRM, scheduling, payments, and customer financing solutions in one streamlined workspace.</p>
+      <p className={s.blurbText}>JobFlex also features a dedicated Homeowner Portal, allowing homeowners to submit projects and connect with contractors, creating new opportunities for business growth.</p>
+      <p className={s.blurbClose}>Built for contractors of every specialty, JobFlex helps businesses save time, win more projects, and scale efficiently.</p>
+      <a className={s.blurbSite} href="https://jobflex.app" target="_blank" rel="noopener noreferrer">jobflex.app</a>
+    </section>
+  );
+}
+
+/** Before the figures: who is reading. An admin goes through it too (2026-10-14), to see the page as a reader does. */
+export function InvestorGate({ token, admin = false, approval = true, notice }: { token: string; admin?: boolean; approval?: boolean; notice?: "bad" | "closed" }) {
   const router = useRouter();
   const [f, setF] = useState({ name: "", company: "", kind: "", email: "", phone: "" });
   const [problems, setProblems] = useState<Problems>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  /** The address an open link was sent to — this email was let in before, from another browser. */
-  const [mailed, setMailed] = useState<string | null>(null);
+  /** The door has it: under review (a request), or opening (let in). Held while the page is fetched again. */
+  const [sent, setSent] = useState<"review" | "open" | null>(null);
+  const [refreshing, startRefresh] = useTransition();
+  const wasRefreshing = useRef(false);
+  // The page came back and this is still the door (the pass did not take): let them try again.
+  useEffect(() => {
+    if (wasRefreshing.current && !refreshing && sent) {
+      setSent(null);
+      setError("That did not open. Try again in a moment.");
+    }
+    wasRefreshing.current = refreshing;
+  }, [refreshing, sent]);
+  /** Approval applies to this reader: approvals are on and they are not a signed-in admin. */
+  const review = approval && !admin;
   const set = (k: keyof typeof f, v: string) => {
     setF((x) => ({ ...x, [k]: v }));
     setProblems((p) => ({ ...p, [k]: "" }));
@@ -76,11 +113,8 @@ export function InvestorGate({ token, admin = false, approval = true, notice }: 
         setProblems("problems" in r ? (r.problems ?? {}) : {});
         return;
       }
-      if ("outcome" in r && r.outcome === "check-email") {
-        setMailed(r.email);
-        return;
-      }
-      router.refresh();
+      setSent("outcome" in r && r.outcome === "pending" ? "review" : "open");
+      startRefresh(() => router.refresh());
     } catch {
       setError("That did not go through. Check the connection and try again.");
     } finally {
@@ -90,23 +124,23 @@ export function InvestorGate({ token, admin = false, approval = true, notice }: 
   return (
     <div className={s.gate} data-investor-gate>
       <div className={s.kicker}>JobFlex · Investors</div>
-      <h1 className={s.h1}>Before the figures — who&apos;s reading?</h1>
+      <AboutJobFlex />
+      <h2 className={`${s.h2} ${s.doorTitle}`}>Before the figures — who&apos;s reading?</h2>
       <p className={s.sub}>
         {approval
-          ? "The live numbers — what the ads cost, how many contractors start a trial, and how soon the ads pay for themselves — are shared one reader at a time. Tell us who you are; we look at each request and open the page for you. You'll hear by email, and this page opens on its own."
+          ? "The live numbers — what the ads cost, how many contractors start a trial, and how soon the ads pay for themselves — are shared one reader at a time. Tell us who you are; we look at each request and open the page for you. You'll hear by email, and this page opens on its own. Already let in? Type the same email and it opens on this device too."
           : "The live numbers are one step away: what the ads cost, how many contractors start a trial, and how soon the ads pay for themselves. Tell us who you are and the page opens — this browser remembers you."}
       </p>
       {notice ? (
         <p className={s.note} data-open-notice={notice}>
-          {notice === "expired" ? "That open link has expired or belongs to an earlier link. Ask again below — it only takes a moment." : "That request has not been approved yet. Ask again below, or wait for our email."}
+          {notice === "bad" ? "That open link did not work — it may have been cut short when it was copied. Type the email you were let in with below and the figures open." : "That request has not been approved yet. Ask again below, or wait for our email."}
         </p>
       ) : null}
-      {mailed ? (
-        <p className={s.note} role="status" data-open-mailed>
-          We know this email — it was let in before. For your security the figures don&apos;t open on an address alone: we&apos;ve sent a link to <b>{maskEmail(mailed)}</b>. Open it on this device and the page opens.
+      {admin ? (
+        <p className={s.note} data-admin-note>
+          You are signed in as an admin, so this opens <b>without approval</b>: your entry is marked as yours, kept out of the reader list on Admin → Investors, and nobody is emailed about it.{approval ? " To try what an investor sees — the request, “under review”, and your approval — open this link in a private window where you are not signed in." : ""}
         </p>
       ) : null}
-      {admin ? <p className={s.note} data-admin-note>You are signed in as an admin. Every reader goes through this door before the figures — go through it yourself to see the page as they do. Your entry is marked as yours and kept out of the reader list, and nobody is emailed about it.</p> : null}
       <form className={s.form} onSubmit={submit} noValidate>
         <div className={s.pair}>
           <Field id="inv-name" label="Your name" problem={problems.name}>
@@ -133,8 +167,8 @@ export function InvestorGate({ token, admin = false, approval = true, notice }: 
             {error}
           </p>
         ) : null}
-        <button type="submit" className={s.primary} disabled={busy} data-investor-open>
-          {busy ? (approval ? "Sending…" : "Opening…") : approval ? "Ask to see the figures" : "See the figures"}
+        <button type="submit" className={s.primary} disabled={busy || sent !== null} aria-live="polite" data-investor-open data-sent={sent ?? undefined}>
+          {sent === "review" ? "Request sent — under review" : sent === "open" ? "Opening the figures…" : busy ? (review ? "Sending your request…" : "Opening…") : admin ? "See the figures — admin, no approval" : approval ? "Ask to see the figures" : "See the figures"}
         </button>
         <p className={s.fine}>Used only to know who is reading and to answer you. Never shared.</p>
       </form>
@@ -189,9 +223,9 @@ export function InvestorWaiting({ token, visitor, status }: { token: string; vis
       <p className={s.sub}>
         We look at each request before the figures open. The moment we do, you&apos;ll get an email at <b>{maskEmail(visitor.email)}</b> with your link — and this page opens on its own, so you can leave it open.
       </p>
-      <p className={s.wait} role="status">
+      <p className={s.wait} role="status" data-under-review>
         <span className={s.waitDot} aria-hidden="true" />
-        Waiting for approval · {visitor.company}
+        Under review — waiting for our approval · {visitor.company}
       </p>
       <div className={s.waitOffer}>
         <span>While you wait — we accept VC offers.</span>

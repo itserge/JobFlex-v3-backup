@@ -15,7 +15,7 @@ const PLATFORM_LOCKUP: Lockup = { kind: "platform" };
 const PLATFORM_FOOTER = { name: "JobFlex" };
 
 function orgLockup(org: OrgBrand): Lockup {
-  return { kind: "org", name: org.name, logoUrl: org.logoUrl ?? null };
+  return { kind: "org", name: org.name, logoUrl: org.logoUrl ?? null, orgId: org.id ?? null };
 }
 
 function orgFooter(org: OrgBrand) {
@@ -102,13 +102,16 @@ export interface WelcomeFirstEstimateInput {
   /** A card-less trial: the box and the closing line say there is no card,
    *  and when to add one to keep the workspace. */
   cardless?: boolean;
+  /** `name` is the company's (owner, 2026-11-18: step 1 asks for the company, the app for the person — lib/ownerName):
+   *  greeted whole ("Hi Reyes & Sons Roofing"), never its first word. */
+  nameIsCompany?: boolean;
 }
 
 /** landing-e pass A (2026-09-11): the welcome for the test variant. One
  *  button — the trade's first estimate — and the trial's terms in the box:
- *  the assigned trial length, the date of the first charge, cancel from Settings → Billing. */
+ *  the assigned trial length, the date of the first charge, cancel from the Subscription page. */
 export function buildWelcomeFirstEstimate(i: WelcomeFirstEstimateInput): EmailDoc {
-  const first = i.name.trim().split(/\s+/)[0] || "there";
+  const first = (i.nameIsCompany ? i.name.trim() : i.name.trim().split(/\s+/)[0]) || "there";
   const job =
     i.trade === "roofing"
       ? "Type an address, and the roof is measured from the aerial: squares, pitch, waste, a priced proposal — two minutes, no ladder."
@@ -126,7 +129,7 @@ export function buildWelcomeFirstEstimate(i: WelcomeFirstEstimateInput): EmailDo
     : [
         { type: "field", label: "Trial", value: `${i.trialDays ?? 7} days free` },
         { type: "field", label: "First charge", value: i.firstChargeDate },
-        { type: "cond", label: "Cancel", chip: "Anytime, from Settings → Billing", tone: "ok" },
+        { type: "cond", label: "Cancel", chip: "Anytime, from the Subscription page", tone: "ok" },
       ];
   return {
     subject: "Your first estimate in 2 minutes",
@@ -139,7 +142,7 @@ export function buildWelcomeFirstEstimate(i: WelcomeFirstEstimateInput): EmailDo
     after: [
       i.cardless
         ? `No card needed. If you decide to stay after ${i.firstChargeDate}, you can add one any time from Subscription.`
-        : `Your card won't be charged until ${i.firstChargeDate}. Cancel before then from Settings → Billing and you pay nothing.`,
+        : `Your card won't be charged until ${i.firstChargeDate}. Cancel before then from the Subscription page and you pay nothing.`,
     ],
     footer: PLATFORM_FOOTER,
   };
@@ -363,6 +366,42 @@ export function buildHomePlanReminder(i: HomePlanReminderInput): EmailDoc {
     prose: [lead, ...(i.notes ? [`Your note: “${truncate(i.notes, 240)}”`] : [])],
     cta: { label: "Submit it now", href: i.submitUrl },
     after: [`${i.followUp ? "Move it or remove it" : "Not yet? It stays"} on your home dashboard: ${i.homeUrl}`],
+    footer: PLATFORM_FOOTER,
+  };
+}
+
+export interface PriceRangeEmailInput {
+  name: string | null;
+  address: string;
+  /** "$14,200–$19,800" */
+  range: string;
+  materialLabel: string;
+  /** "about 2,100 sq ft of roof · 6/12 pitch · read from aerial data" */
+  basis: string;
+  included: string[];
+  /** The flow, picked up at "Get quotes" — or the request page when they already asked. */
+  quotesUrl: string;
+  quotesLabel: string;
+  homeUrl: string;
+  /** The fine print, by where the number came from (lib/publicEstimate/roof disclaimerFor). */
+  fine: string;
+}
+
+/** "Your roof range" (2026-10-27): the number they saw, what's in it, and the one next step. */
+export function buildPriceRangeEmail(i: PriceRangeEmailInput): EmailDoc {
+  const first = i.name ? i.name.split(" ")[0] : null;
+  return {
+    subject: `Your roof range: ${i.range}`,
+    lockup: PLATFORM_LOCKUP,
+    kicker: { text: "Your roof range" },
+    headline: i.range,
+    prose: [
+      `${first ? `Hi ${first} — here` : "Here"} is the range you priced for ${i.address}: ${i.materialLabel.toLowerCase()}, ${i.basis}.`,
+      ...(i.included.length ? [`What's in it: ${i.included.slice(0, 5).join(" ")}`] : []),
+    ],
+    cta: { label: i.quotesLabel, href: i.quotesUrl },
+    after: [`It stays on your home dashboard: ${i.homeUrl}`],
+    fine: i.fine,
     footer: PLATFORM_FOOTER,
   };
 }

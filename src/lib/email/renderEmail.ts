@@ -4,6 +4,19 @@
 // properties; keep them in sync with globals.css by hand.
 import { type BoxRow, type EmailDoc, type Lockup, TONE_COLOR } from "./doc";
 import { fitAnchor, fitHeadline, fitOrgName } from "./fit";
+import { emailLogoSrc } from "@/lib/orgLogo";
+import { SITE_URL } from "@/lib/siteUrl";
+import { PUBLIC_ORIGIN } from "@/lib/publicUrl";
+import { HELP_SLOT } from "./senders";
+
+/** The JobFlex mark in the header of JobFlex's own letters (public/brand, scripts/brand-icons.mts): always the live
+    site's absolute address — a letter is read long after it leaves, from any inbox. */
+export const MARK_EMAIL_SRC = `${PUBLIC_ORIGIN}/brand/jf-mark-email.png`;
+
+/** The email mark's square (owner, 2026-11-26): in a letter the mark stands as a square of its own, the same size as
+    a company's logo or initial beside it — 38px, 46px at ≥600px, 11px from the name. The text-height rule of the
+    lockups (components/brand/BrandLockup) does not apply here. */
+const MARK_EMAIL_PX = { m: 38, d: 46, gm: 11, gd: 11 } as const;
 
 const C = {
   canvas: "#ebe8e1",
@@ -58,7 +71,7 @@ function esc(s: string): string {
 }
 
 /**
- * Only http(s), mailto and tel schemes render as live links; everything else
+ * Only http(s), mailto, tel and sms schemes render as live links; everything else
  * — javascript:, data:, vbscript:, and scheme spoofs hidden behind leading
  * whitespace, control characters, or mixed case — collapses to a dead "#".
  * Relative URLs (no scheme at all, e.g. /portal/q/abc) pass through
@@ -80,7 +93,8 @@ function safeHref(url: string): string {
   const clean = stripped.trim();
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(clean)?.[1]?.toLowerCase();
   if (!scheme) return url; // no scheme → relative URL, leave as authored
-  return scheme === "http" || scheme === "https" || scheme === "mailto" || scheme === "tel"
+  // sms: — a new lead's "Text them" (2026-11-05); it opens the phone's own messages app and nothing else.
+  return scheme === "http" || scheme === "https" || scheme === "mailto" || scheme === "tel" || scheme === "sms"
     ? url
     : "#";
 }
@@ -129,12 +143,22 @@ function rowHtml(row: BoxRow): string {
         `<div class="item" style="font-size:15.5px;font-weight:700;font-variant-numeric:tabular-nums;color:${C.ink};font-family:${SANS};">${esc(row.amount)}</div>`,
         14,
       );
-    case "field":
+    case "field": {
+      const value = row.href
+        ? `<a href="${esc(safeHref(row.href))}" style="color:${C.ink};text-decoration:underline;text-underline-offset:3px;">${esc(row.value)}</a>`
+        : esc(row.value);
       return twoCol(
         `<div style="font-family:${MONO};font-size:11px;letter-spacing:.10em;text-transform:uppercase;color:${C.inkMuted};font-weight:700;padding-top:2px;">${esc(row.label)}</div>`,
-        `<div class="item" style="font-size:15.5px;font-weight:700;color:${C.ink};font-family:${SANS};">${esc(row.value)}</div>`,
+        `<div class="item" style="font-size:15.5px;font-weight:700;color:${C.ink};font-family:${SANS};">${value}</div>`,
         13,
       );
+    }
+    case "answer":
+      // Stacked, not two columns: a question is a sentence and its answer can be one too.
+      return `<tr><td class="rowpad" style="padding:13px ${PAD_M}px;">
+  <div style="font-family:${SANS};font-size:14px;line-height:1.45;color:${C.inkMuted};">${esc(row.question)}</div>
+  <div class="item" style="margin-top:3px;font-family:${SANS};font-size:15.5px;line-height:1.4;font-weight:700;color:${C.ink};">${esc(row.answer).replace(/\n/g, "<br>")}</div>
+</td></tr>`;
     case "rate":
       // The rate sits at LABEL size, not annotation size — "Tax 5%" is one
       // label in two faces, not a label with a footnote (principle 08).
@@ -151,6 +175,15 @@ function rowHtml(row: BoxRow): string {
     <td align="right" valign="middle" style="width:1%;white-space:nowrap;padding-left:16px;"><div class="anchorval" style="font-family:${SANS};font-size:${s.m}px;line-height:.88;font-weight:900;letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:${C.ink};">${esc(row.value)}</div></td>
   </tr></table>
 </td></tr>`;
+    }
+    case "choice": {
+      const href = esc(safeHref(row.href));
+      return twoCol(
+        `<a href="${href}" class="item" style="font-size:15.5px;font-weight:800;line-height:1.4;color:${C.ink};font-family:${SANS};text-decoration:none;">${esc(row.label)}</a>`,
+        `<a href="${href}" style="font-size:14px;font-weight:800;color:${C.accent};font-family:${SANS};text-decoration:underline;text-underline-offset:3px;">${esc(row.action)} &rarr;</a>`,
+        14,
+        "middle",
+      );
     }
     case "cond":
       // The condition is the row the 2px rule points at, so its label reads at
@@ -181,16 +214,22 @@ function boxHtml(rows: BoxRow[]): string {
 function lockupHtml(lockup: Lockup): string {
   const name = lockup.kind === "org" ? lockup.name : "JobFlex";
   const s = fitOrgName(name);
-  const logo = lockup.kind === "org" ? lockup.logoUrl : null;
-  const markBg = lockup.kind === "platform" ? C.accent : C.ink;
-  const mark = logo
+  // Linked, never the stored data URL (doc.ts Lockup): that one mail-sized picture is what made Gmail clip the mail.
+  const logo = lockup.kind === "org" ? emailLogoSrc(lockup.logoUrl, lockup.orgId, SITE_URL) : null;
+  // JobFlex's own letters: the JobFlex mark (owner, 2026-11-26) — the white JF on its black square, a picture at the
+  // live site's address (mail clients take no SVG and no inline vector), the same square in a light or a dark inbox.
+  // A square of its own (MARK_EMAIL_PX), not sized from the name. A company without a logo keeps its own initial on ink.
+  const platform = lockup.kind === "platform";
+  const mark = platform
+    ? `<img class="jfmark" src="${MARK_EMAIL_SRC}" width="${MARK_EMAIL_PX.m}" height="${MARK_EMAIL_PX.m}" alt="JobFlex" style="display:block;width:${MARK_EMAIL_PX.m}px;height:${MARK_EMAIL_PX.m}px;border:0;border-radius:2px;background:${C.ink};color:#ffffff;font-family:${SANS};font-size:9px;font-weight:800;line-height:${MARK_EMAIL_PX.m}px;text-align:center;">`
+    : logo
     ? `<img src="${esc(logo)}" width="38" height="38" alt="" style="display:block;width:38px;height:38px;border-radius:2px;object-fit:cover;">`
-    : `<div class="mark" style="width:38px;height:38px;border-radius:2px;background:${markBg};color:${C.paper};font-family:${SANS};font-size:19px;font-weight:800;text-align:center;line-height:38px;">${esc(
+    : `<div class="mark" style="width:38px;height:38px;border-radius:2px;background:${C.ink};color:${C.paper};font-family:${SANS};font-size:19px;font-weight:800;text-align:center;line-height:38px;">${esc(
         (name.trim()[0] ?? "J").toUpperCase(),
       )}</div>`;
   return `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-  <td valign="middle" style="width:1%;">${mark}</td>
-  <td valign="middle" class="orgname" style="padding-left:11px;font-family:${SANS};font-size:${s.m}px;font-weight:800;letter-spacing:-.015em;color:${C.ink};line-height:1.2;">${esc(name)}</td>
+  <td valign="middle" class="${platform ? "jfmarkcell" : ""}" style="width:1%;${platform ? "height:38px;" : ""}">${mark}</td>
+  <td valign="middle" class="orgname${platform ? " jfname" : ""}" style="padding-left:${platform ? MARK_EMAIL_PX.gm : 11}px;font-family:${SANS};font-size:${s.m}px;font-weight:800;letter-spacing:-.015em;color:${C.ink};line-height:1.2;">${esc(name)}</td>
 </tr></table>`;
 }
 
@@ -250,13 +289,15 @@ function plainText(doc: EmailDoc): string {
     else if (r.type === "field") lines.push(`${r.label}: ${r.value}`);
     else if (r.type === "rate") lines.push(`${r.label} ${r.rate}  ${r.amount}`);
     else if (r.type === "anchor") lines.push(`${r.label.toUpperCase()}  ${r.value}`);
+    else if (r.type === "choice") lines.push(`${r.label} — ${r.action}: ${r.href}`);
+    else if (r.type === "answer") lines.push(r.question, `  ${r.answer}`);
     else lines.push(`${r.label}: ${r.chip}`);
   }
   if (doc.box?.length) lines.push("");
   if (doc.cta) lines.push(`${doc.cta.label}: ${doc.cta.href}`, "");
   if (doc.link) lines.push(`${doc.link.label}: ${doc.link.href}`, "");
   for (const p of doc.after ?? []) lines.push(p, "");
-  if (doc.fine) lines.push(doc.fine, "");
+  if (doc.fine) lines.push(doc.fine, ...(doc.fineLink ? [`${doc.fineLink.label}: ${doc.fineLink.href}`] : []), "");
   lines.push(`— ${doc.footer.name}`);
   if (doc.footer.contact) lines.push(doc.footer.contact);
   return lines.join("\n");
@@ -294,6 +335,9 @@ export function renderEmail(doc: EmailDoc): { subject: string; html: string; tex
   .rowpad { padding-left:${PAD_D}px !important; padding-right:${PAD_D}px !important; }
   .pad { padding-left:${PAD_D}px !important; padding-right:${PAD_D}px !important; }
   .mark { width:46px !important; height:46px !important; line-height:46px !important; font-size:23px !important; }
+  .jfmarkcell { height:46px !important; }
+  img.jfmark { width:${MARK_EMAIL_PX.d}px !important; height:${MARK_EMAIL_PX.d}px !important; line-height:${MARK_EMAIL_PX.d}px !important; font-size:11px !important; }
+  .jfname { padding-left:${MARK_EMAIL_PX.gd}px !important; }
 }
 </style>
 </head>
@@ -305,7 +349,7 @@ export function renderEmail(doc: EmailDoc): { subject: string; html: string; tex
 <tr><td align="center" style="padding:28px 12px;">
 
 <!--[if mso]><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${C.ink}" style="padding:0 4px 4px 0;"><![endif]-->
-<table role="presentation" width="${CARD_W}" cellpadding="0" cellspacing="0" border="0" style="width:${CARD_W}px;max-width:${CARD_W}px;background:${C.card};border:2px solid ${C.ink};border-radius:2px;box-shadow:4px 4px 0 rgba(10,10,10,.18);">
+<table role="presentation" width="${CARD_W}" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:${CARD_W}px;background:${C.card};border:2px solid ${C.ink};border-radius:2px;box-shadow:4px 4px 0 rgba(10,10,10,.18);">
 
   <!-- header band: 26px graph-paper grid, flat paper fallback in Outlook -->
   <tr><td class="pad" style="padding:18px ${PAD_M}px;background-color:${C.paper};background-image:linear-gradient(rgba(10,10,10,.12) 1px,transparent 1px),linear-gradient(90deg,rgba(10,10,10,.12) 1px,transparent 1px);background-size:26px 26px;border-bottom:2px solid ${C.ink};">
@@ -343,7 +387,11 @@ export function renderEmail(doc: EmailDoc): { subject: string; html: string; tex
     doc.fine
       ? `<tr><td class="pad" style="padding:18px ${PAD_M}px 0;"><div style="height:1px;background:${C.hair};"></div><div style="margin-top:11px;font-family:${MONO};font-size:11px;line-height:1.6;letter-spacing:.06em;color:${C.inkFaint};">${esc(
           doc.fine,
-        )}</div></td></tr>`
+        )}${
+          doc.fineLink
+            ? ` <a href="${esc(safeHref(doc.fineLink.href))}" style="color:${C.inkMuted};text-decoration:underline;text-underline-offset:2px;">${esc(doc.fineLink.label)}</a>`
+            : ""
+        }</div></td></tr>`
       : ""
   }
 
@@ -360,6 +408,7 @@ export function renderEmail(doc: EmailDoc): { subject: string; html: string; tex
         : ""
     }
     <div style="margin-top:9px;font-family:${MONO};font-size:11px;letter-spacing:.10em;text-transform:uppercase;color:${C.inkFaint};">Sent with JobFlex</div>
+    ${HELP_SLOT}
   </td></tr>
 
 </table>

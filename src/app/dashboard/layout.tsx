@@ -41,12 +41,11 @@ import { db } from "@/lib/db";
 import { SETUP_PATH, needsCompanySetup } from "@/lib/orgSetup";
 import { ROLE_ROUTE_GATES, isPathAllowed } from "@/lib/roleRoutes";
 import { getBlockedCustomPages } from "@/lib/customPageAccess";
-import { workspaceOf } from "@/lib/editionAccess";
-import { unlockedByEdition } from "@/lib/editions";
-import { canUseDesignStudio } from "@/lib/design/access";
+import { navViewFor } from "@/lib/navView";
 import type { NavView } from "@/components/v3/blueprint-shell/nav-role";
 import { UpgradeGate } from "@/components/v3/upgrade-gate/upgrade-gate";
 import { isCustomBlockedPath } from "@/lib/customPlan";
+import { COMP_MARK } from "@/lib/compPlan/shared";
 import { getBadgeCounts } from "@/lib/badgeCounts";
 import { getNavLimitState, type NavLimitInfo } from "@/lib/navLimits";
 import { ResponsiveDashboardShell } from "@/components/v3/responsive-shell/responsive-dashboard-shell";
@@ -59,6 +58,11 @@ import { metaStartTrialEvent, type MetaStartTrialEvent } from "@/lib/metaStartTr
 import { MetaStartTrial } from "@/components/dashboard/MetaStartTrial";
 import { metaCompleteRegistrationEvent, type MetaCompleteRegistrationEvent } from "@/lib/metaCompleteRegistration";
 import { MetaPixelOnce } from "@/components/dashboard/MetaPixelOnce";
+import { after } from "next/server";
+import { capiVisitor, sendCapiEvent } from "@/lib/ads/capi";
+import { pixelLive } from "@/lib/ads/pixelPick";
+import { metaSentBefore, orgPixel } from "@/lib/ads/visitorPixel";
+import { MetaPixelHint } from "@/components/meta-pixel-hint";
 import { TrafficContext } from "@/components/providers/traffic-context";
 import { TrialWatchMount } from "@/components/v3/trial-watch/trial-watch-mount";
 import { trialView, type TrialView } from "@/lib/cardlessTrial";
@@ -67,6 +71,13 @@ import { TrialRibbon } from "@/components/v3/trial-card/trial-card";
 import { PaymentRibbon } from "@/components/v3/payment-ribbon/payment-ribbon";
 import { tourView, type TourView } from "@/lib/onboarding/progress";
 import { OnboardingTour } from "@/components/v3/onboarding-tour/onboarding-tour";
+import { AdvisorLauncher } from "@/components/v3/advisor/advisor-launcher";
+import { phoneSetupView, type PhoneSetupView } from "@/lib/phoneSetup";
+import { PhoneSetupSheet } from "@/components/company-setup/phone-setup-sheet";
+import { compWelcomeSeen } from "@/lib/compPlan/welcome";
+import { CompWelcome } from "@/components/v3/comp-welcome/comp-welcome";
+import { emailFixView, type EmailFixView } from "@/lib/emailFix";
+import { EmailConfirmWindow, EmailRibbon } from "@/components/v3/email-ribbon/email-ribbon";
 
 /** Membership.role is a raw enum-ish string ("OWNER", "INSTALLER"). The
  *  sidebar shows it to a human, so title-case it. */
@@ -125,9 +136,6 @@ export default async function DashboardBlueprintLayout({
   // up server-side when an admin asks).
   let userId: string | null = null;
   let plan: string | null = null;
-  // For the trial watch (components/v3/trial-watch): the beacon while the
-  // company is new, the watermark while it has not paid.
-  let email: string | null = null;
   // The card-less trial's ribbon (lib/cardlessTrial): days left and the card
   // button, or "Trial ended" while the workspace is read-only. Null on every
   // other subscription; a failed read costs the ribbon, never the page.
@@ -137,18 +145,31 @@ export default async function DashboardBlueprintLayout({
   let paymentFailed = false;
   // Came in by the short sign-up (lib/signupAutoPlan): "you're on Professional — change it any time", for the owner.
   let autoWelcome: AutoPlanWelcomeView | null = null;
-  // Meta's StartTrial, due on the live site in the first hour of a Stripe trial (lib/metaStartTrial).
+  // Meta's StartTrial, due on the live site in the hour after a trial's card went in (lib/metaStartTrial).
   let startTrial: MetaStartTrialEvent | null = null;
   // Meta's CompleteRegistration, due on the live site in the first hour of a company (lib/metaCompleteRegistration).
   let registered: MetaCompleteRegistrationEvent | null = null;
+  // The company's Pixel (lib/ads/visitorPixel, 2026-11-18): every page of the company initialises it, and its events
+  // go to it alone. Null: none kept (a company from before) — the browser's own rule.
+  let pixel: string | null = null;
   // The first-estimate tour (lib/onboarding/progress): its path, step and whether it offers itself.
   let tour: TourView | null = null;
+  // A sign-up by text owes "Finish setting up your company" (lib/phoneSetup) — the owner's, until it is saved.
+  let phoneSetup: PhoneSetupView | null = null;
+  // The Business Advisor's floating button (stage 12): for the same people its menu row is drawn for, less a limited
+  // seat (the Advisor is the owner's and the managers'). The button's own action asks the lock again on the server.
+  let advisorButton = false;
+  // The Complimentary plan's welcome film (components/v3/comp-welcome): mounted for a company on the plan (the top bars'
+  // "What's included in my plan" opens it); `auto` = it opens by itself — never yet for this person (lib/compPlan/welcome).
+  let compWelcome: { auto: boolean } | null = null;
+  // "We can't deliver email to your address" (lib/emailFix, 2026-12-02): the person's address came back as not existing,
+  // or was never confirmed. A failed read costs the ribbon, never the page.
+  let emailFix: EmailFixView | null = null;
   try {
     const ctx = await requireOrg();
     role = ctx.role;
     organizationId = ctx.organizationId;
     userId = ctx.user.id;
-    email = ctx.user.email ?? null;
     name = ctx.user.name || ctx.user.email || "Account";
     hidden = hiddenPagesFor(ctx.user.email);
     // A Google signup lands here with a placeholder org. The owner finishes
@@ -163,8 +184,13 @@ export default async function DashboardBlueprintLayout({
       // Registered = the company step done; a Google sign-up still on its placeholder company is not yet.
       if (org && !needsSetup) registered = metaCompleteRegistrationEvent(org);
       autoWelcome = await autoPlanWelcomeView(ctx.organizationId);
+      phoneSetup = await phoneSetupView(ctx.organizationId, ctx.user.id);
     }
     user = { name, role: humanRole(ctx.role) };
+    // CONFIRM YOUR EMAIL (owner, 2026-12-02): an unconfirmed address gets the window that cannot be closed — it asks the
+    // owner's name too, so it stands in for the short "Your name" form; a sign-up by text keeps its own screen.
+    emailFix = await emailFixView(ctx.user.id, { setupOwed: phoneSetup?.mode === "phone", owner: ctx.role === "OWNER", organizationId: ctx.organizationId }).catch(() => null);
+    if (emailFix?.mandatory) phoneSetup = null;
     // SEPARATE awaits, each with its own failure story. Bundled in one
     // Promise.all, a transient badge-count failure (SQLite "database is
     // locked" under the dashboard's burst of parallel reads) rejected the
@@ -178,16 +204,15 @@ export default async function DashboardBlueprintLayout({
     lockedPages = await getBlockedCustomPages(ctx.organizationId).catch(() =>
       getBlockedCustomPages(ctx.organizationId),
     );
-    // The Home Design Studio (lib/design/access): its sidebar row is drawn only for the accounts it opens to.
-    const [ws, designPreview] = await Promise.all([
-      workspaceOf(ctx.organizationId).catch(() => null),
-      isLimitedRole(ctx.role) ? Promise.resolve(false) : canUseDesignStudio({ id: ctx.user.id, email: ctx.user.email }).catch(() => false),
-    ]);
-    // The studio opens to its preview too (owner, 2026-10-19): the row and the New estimate card open for every
-    // account; the studio itself says what the add-on opens. A platform admin holds it (lib/editions, hasFullAccess).
-    if (ws) navView = { workspace: ws.workspace, unlocked: ws.deckLevel !== "none" ? [...unlockedByEdition("deck")] : [], switchable: ws.switchable };
-    // The lawn estimator (lib/lawn/access) opens to the same accounts as the studio.
-    if (designPreview) navView = { ...navView, tools: ["/dashboard/design-studio", "/dashboard/lawn-estimator"] };
+    // The menu's rows beyond the role's map — the edition's view and the preview tools (Home Design Studio, Wood
+    // Studio, Yard and Lawn Works, the Advisor) — read in one place (lib/navView), which the classic tree's handheld
+    // bar asks too, so the drawer on every page draws the same menu (2026-12-03).
+    const nav = await navViewFor(ctx, lockedPages);
+    navView = nav.view;
+    const advisorOpen = nav.advisorOpen;
+    // One thing at a time: the company screen first, then the film (the first-estimate tour waits for both, below).
+    if ((lockedPages ?? []).includes(COMP_MARK)) compWelcome = { auto: !phoneSetup && !emailFix?.mandatory && !(await compWelcomeSeen(ctx.organizationId, ctx.user.id)) };
+    advisorButton = advisorOpen && !isLimitedRole(ctx.role);
     announcements = await db.announcement
       .findMany({
         where: {
@@ -209,7 +234,33 @@ export default async function DashboardBlueprintLayout({
     plan = planRow === undefined ? null : (planRow?.plan ?? "FREE");
     paymentFailed = ["PAST_DUE", "UNPAID"].includes(planRow?.status ?? "");
     if (planRow?.status === "TRIALING") startTrial = await metaStartTrialEvent(ctx.organizationId);
-    tour = await tourView({ user: ctx.user, organizationId: ctx.organizationId, role: ctx.role }).catch(() => null);
+    if (pixelLive()) {
+      pixel = await orgPixel(ctx.organizationId);
+      // Once per company, whichever browser sent it (lib/ads/visitorPixel metaSentBefore).
+      if (startTrial && (await metaSentBefore("StartTrial", ctx.organizationId))) startTrial = null;
+      if (registered && (await metaSentBefore("CompleteRegistration", ctx.organizationId))) registered = null;
+    }
+    // The server's own copies (Conversions API, lib/ads/capi — 2026-11-17): the same events with the same ids as the
+    // browser's (`cr-<org>`, `st-<org>`), at the same moment, to the same Pixel — the company's (2026-11-18); sent after
+    // the response, once per company, only where that Pixel's account has server events on.
+    if (registered || startTrial) {
+      const visitor = await capiVisitor("/dashboard");
+      const capiOrg = ctx.organizationId;
+      const capiEmail = ctx.user.email;
+      const reg = registered;
+      const st = startTrial;
+      after(async () => {
+        if (reg) await sendCapiEvent({ event: "CompleteRegistration", eventId: reg.eventId, organizationId: capiOrg, email: capiEmail, visitor });
+        if (st) {
+          await sendCapiEvent({
+            event: "StartTrial", eventId: st.eventId, organizationId: capiOrg, email: capiEmail, visitor,
+            custom: st.value === null ? { content_name: st.contentName } : { value: st.value, currency: st.currency, predicted_ltv: st.predictedLtv, content_name: st.contentName },
+          });
+        }
+      });
+    }
+    // The tour waits for the company screen and for the welcome film: one thing at a time.
+    tour = phoneSetup || emailFix?.mandatory || compWelcome?.auto ? null : await tourView({ user: ctx.user, organizationId: ctx.organizationId, role: ctx.role }).catch(() => null);
   } catch {
     // Signed out, or no membership yet. The page decides what happens next.
   }
@@ -266,10 +317,17 @@ export default async function DashboardBlueprintLayout({
   return (
     <>
       {/* Outside the shell: on a phone the mapped handheld pages replace `children`, and this must mount on both. */}
-      {startTrial ? <MetaStartTrial event={startTrial} /> : null}
-      {registered ? <MetaPixelOnce name="CompleteRegistration" organizationId={registered.organizationId} /> : null}
+      <MetaPixelHint pixel={pixel} />
+      {startTrial ? <MetaStartTrial event={startTrial} pixelId={pixel} /> : null}
+      {registered ? <MetaPixelOnce name="CompleteRegistration" organizationId={registered.organizationId} eventId={registered.eventId} pixelId={pixel} /> : null}
       {/* Outside the shell for the same reason: the desk and the handheld trees both carry the tour. */}
       {tour ? <OnboardingTour view={tour} /> : null}
+      {phoneSetup ? <PhoneSetupSheet view={phoneSetup} /> : null}
+      {emailFix?.mandatory ? <EmailConfirmWindow view={emailFix} /> : null}
+      {/* Outside the shell too: both trees' top bars open it. Keyed by company, so a switch starts it afresh. */}
+      {compWelcome && organizationId ? <CompWelcome key={organizationId} auto={compWelcome.auto} /> : null}
+      {/* Outside the shell too: the Advisor's button is on the handheld pages as well. Keyed by person and company, so a switch clears it. */}
+      {advisorButton && organizationId && userId ? <AdvisorLauncher key={`${organizationId}:${userId}`} scope={`${organizationId}:${userId}`} /> : null}
       <ResponsiveDashboardShell
         sidebarFolded={sidebarFolded}
         user={user}
@@ -279,7 +337,9 @@ export default async function DashboardBlueprintLayout({
         limits={navLimits}
         limitsExempt={navLimitsExempt}
         handheldBanner={
-          trial && !onTrialPage ? (
+          emailFix && !emailFix.mandatory ? (
+            <EmailRibbon view={emailFix} only="dock" />
+          ) : trial && !onTrialPage ? (
             trialDismissed ? null : <TrialRibbon view={trial} isOwner={role === "OWNER"} orgId={organizationId ?? ""} only="dock" />
           ) : paymentFailed ? (
             <PaymentRibbon isOwner={role === "OWNER"} only="dock" />
@@ -295,9 +355,10 @@ export default async function DashboardBlueprintLayout({
         }
       >
         <TrafficContext role={role} plan={plan} organizationId={organizationId} userId={userId} />
-        {organizationId && <TrialWatchMount organizationId={organizationId} email={email} />}
+        {organizationId && <TrialWatchMount />}
         {trial && !onTrialPage && !trialDismissed && <TrialRibbon view={trial} isOwner={role === "OWNER"} orgId={organizationId ?? ""} />}
         {paymentFailed && !trial && <PaymentRibbon isOwner={role === "OWNER"} />}
+        {emailFix && !emailFix.mandatory ? <EmailRibbon view={emailFix} /> : null}
         {autoWelcome && <AutoPlanWelcome view={autoWelcome} />}
         {announcements.length > 0 && <DashboardAnnouncementDismiss announcements={announcements} />}
         {customGate ?? children}

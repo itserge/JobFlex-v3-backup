@@ -99,8 +99,8 @@ export function LandingBuilder({ org }: { org: OrgLanding }) {
           <Toggle
             checked={enabled}
             onChange={setEnabled}
-            label="Publish to homeowner network"
-            description="When on, your customizations below appear on the public form. When off, the form falls back to JobFlex defaults."
+            label="Use these on the public profile when it launches"
+            description="Coming soon — turning this on publishes nothing yet. Your public lead form keeps the JobFlex defaults until the public profile launches."
           />
         </Card>
 

@@ -54,6 +54,7 @@ import { setProposalProject } from "@/actions/projectLinks";
 import Link from "next/link";
 import type { Route } from "next";
 import { money } from "@/lib/format";
+import { KIND_TAG, kindOf } from "@/lib/projectKind";
 import { lockScroll } from "@/lib/scrollLock";
 import { MobileNav } from "@/components/v3/mobile-shell/mobile-nav";
 import { useSheetDrag } from "@/components/v3/mobile-shell/use-sheet-drag";
@@ -67,22 +68,55 @@ import {
   type PdAvailProposal,
   type PdBudget,
   type PdJob,
+  type PdOpens,
+  type PdPayments,
+  type PdBuying, PdSubs, PdSelections, PdPhases, PdLot, PdMoneyPlan, PdDraws,
+  type PdField,
+  type PdFinish,
+  type PdShare,
+  type PdTimeline,
   type PdProject,
+  type PdStages,
+  type PdWorker,
   type PdProposal,
   attachableFirst,
   badgeMod,
   bucketOf,
+  changeOrderDoor,
+  jobLabel,
   labelOf,
   monthKey,
   proposalLabel,
   proposalMeta,
   proposalTone,
   shortDate,
+  withLocalDays,
 } from "@/components/v3/project-detail-blueprint/project-detail-data";
 import "./mobile-project-detail.css";
 import { LooseProposalsStrip } from "@/components/v3/project-links/loose-proposals-strip";
 import { ChangeOrderSheet } from "@/components/changeOrders/ChangeOrderSheet";
 import { ProjectBudgetCard } from "@/components/v3/project-links/project-budget-card";
+import { ProjectPaymentsCard } from "@/components/v3/project-links/project-payments-card";
+import { ProjectCombine } from "@/components/v3/project-links/project-combine";
+import { ProjectCrewSheet } from "@/components/v3/project-links/project-crew-sheet";
+import { ProjectStagesCard } from "@/components/v3/project-links/project-stages-card";
+import { ProjectBuyingCard } from "@/components/v3/project-links/project-buying-card";
+import { ProjectSubsCard } from "@/components/v3/project-links/project-subs-card";
+import { ProjectSelectionsCard } from "@/components/v3/project-links/project-selections-card";
+import { ProjectPhasesStrip } from "@/components/v3/project-links/project-phases-strip";
+import { ProjectLotCard } from "@/components/v3/project-links/project-lot-card";
+import { ProjectMoneyCard } from "@/components/v3/project-links/project-money-card";
+import type { BuildAnswers } from "@/lib/projectPhases/shared";
+import { ProjectFieldCard } from "@/components/v3/project-links/project-field-card";
+import { ProjectTimelineCard } from "@/components/v3/project-links/project-timeline-card";
+import { ProjectFinishCard } from "@/components/v3/project-links/project-finish-card";
+import { ProjectClientCard } from "@/components/v3/project-links/project-client-card";
+import { ProjectPlansCard } from "@/components/v3/project-links/project-plans-card";
+import type { PlanRow } from "@/lib/projectPlans/server";
+import { ProjectOverviewCard } from "@/components/v3/project-links/project-overview-card";
+import type { Overview, Snoozes } from "@/lib/projectOverview/shared";
+import { SPACES, spaceHref, type SpaceId } from "@/lib/projectSpaces";
+import { BillingRecovery } from "@/components/v3/payment-ribbon/billing-recovery";
 
 const DAY_MS = 86400000;
 
@@ -93,7 +127,7 @@ function proposalsSummary(list: PdProposal[]): string {
   if (!list.length) return "None yet";
   const sold = list.filter((p) => proposalTone(p.status) === "done").reduce((n, p) => n + p.contract, 0);
   const open = list.filter((p) => proposalTone(p.status) === "prog" || proposalTone(p.status) === "sch").reduce((n, p) => n + p.total, 0);
-  return [String(list.length), sold ? `${wholeDollars(sold)} sold` : null, open ? `${wholeDollars(open)} open` : null].filter(Boolean).join(" · ");
+  return [String(list.length), sold ? `${wholeDollars(sold)} sold with tax` : null, open ? `${wholeDollars(open)} open` : null].filter(Boolean).join(" · ");
 }
 
 const prefersReducedMotion = () =>
@@ -277,20 +311,88 @@ function windowOf(project: PdProject, jobs: PdJob[]): { w0: number; w1: number }
 }
 
 export function MobileProjectDetail({
-  project,
+  project: projectIn,
   jobs,
   proposals = [],
   availableProposals,
   looseProposals = [],
   budget,
+  canManage = false,
+  opens = { client: true, jobs: true },
+  payments = [],
+  roster = [],
+  stages = { stages: [], done: null, draftedByAi: false },
+  buying,
+  subs,
+  selections,
+  phases,
+  lot,
+  lotAddress = null,
+  build = null,
+  buildWords = null,
+  moneyPlan,
+  draws = null,
+  field,
+  timeline,
+  finish,
+  share,
+  plans,
+  siteAddress = null,
+  overview,
+  space = "remodel",
+  snoozes = {},
+  toolsLocked = false,
+  isOwner = false,
 }: {
+  /** On the Free plan (owner, 2026-11-09): the project tools are not drawn — the plan's card stands in their place. */
+  toolsLocked?: boolean;
+  isOwner?: boolean;
   project: PdProject;
   jobs: PdJob[];
   proposals?: PdProposal[];
   availableProposals: PdAvailProposal[];
   looseProposals?: Array<{ id: string; title: string; total: number }>;
   budget?: PdBudget;
+  canManage?: boolean;
+  opens?: PdOpens;
+  payments?: PdPayments;
+  roster?: PdWorker[];
+  /** The order of the work (2026-11-05). */
+  stages?: PdStages;
+  /** The to-buy list and the orders (2026-11-05). */
+  buying?: PdBuying;
+  subs?: PdSubs;
+  /** What the client has to choose (2026-11-07). */
+  selections?: PdSelections;
+  /** A new build (part 4): the phases, the lot, the client's address, the start questions and their words. */
+  phases?: PdPhases;
+  lot?: PdLot;
+  lotAddress?: string | null;
+  build?: BuildAnswers | null;
+  buildWords?: string | null;
+  /** Who it is for and the money (part 5). */
+  moneyPlan?: PdMoneyPlan;
+  /** A lender's draws (part 6). */
+  draws?: PdDraws | null;
+  /** On site: problems, hours, the subs' bills (2026-11-05). */
+  field?: PdField;
+  /** The stages across the weeks (2026-11-06). */
+  timeline?: PdTimeline;
+  /** The punch list and the finish line (2026-11-06). */
+  finish?: PdFinish;
+  /** The client's page and the files (2026-11-06). */
+  share?: PdShare;
+  /** The building plans (2026-11-18). */
+  plans?: PlanRow[];
+  /** Where the job is, for the Subcontractors card's finder (2026-11-18). */
+  siteAddress?: string | null;
+  /** The Overview (2026-11-09), the workspace, the rows hidden with "Not now". */
+  overview?: Overview;
+  space?: SpaceId;
+  snoozes?: Snoozes;
 }) {
+  // The project's dates are days, not moments (withLocalDays).
+  const project = useMemo(() => withLocalDays(projectIn), [projectIn]);
   const router = useRouter();
   const search = useSearchParams();
   const [, startTransition] = useTransition();
@@ -309,6 +411,8 @@ export function MobileProjectDetail({
   const [attachOpen, setAttachOpen] = useState(false);
   // The proposal whose change orders are open (2026-09-18).
   const [coFor, setCoFor] = useState<string | null>(null);
+  // The job whose Schedule & crew sheet is open (2026-11-04).
+  const [crewFor, setCrewFor] = useState<PdJob | null>(null);
 
   // The authoritative lists are the server's, so the optimistic move is a set
   // of ids laid OVER them: once router.refresh() lands, the job is already in
@@ -494,7 +598,8 @@ export function MobileProjectDetail({
 
   /* ---------- KPI --------------------------------------------------------- */
   const kJobs = shownJobs.length;
-  const kSch = shownJobs.filter((j) => j.status === "SCHEDULED").length;
+  // Scheduled = on the calendar; an accepted job with no dates yet is not (2026-11-04).
+  const kSch = shownJobs.filter((j) => j.status === "SCHEDULED" && !!j.startsAt).length;
   const kProg = shownJobs.filter((j) => j.status === "IN_PROGRESS").length;
 
   const hasWindow = Boolean(project.startsAt && project.endsAt);
@@ -520,12 +625,21 @@ export function MobileProjectDetail({
                 call, 2026-08-12): the drawer already carries the way back, and
                 on a phone the project name should own the top of the page. */}
             {project.client ? (
-              <Link className="mpd-client" href={`/dashboard/client-detail?client=${project.client.id}` as Route}>
-                {project.client.name}
-              </Link>
+              opens.client ? (
+                <Link className="mpd-client" href={`/dashboard/client-detail?client=${project.client.id}` as Route}>
+                  {project.client.name}
+                </Link>
+              ) : (
+                <span className="mpd-client">{project.client.name}</span>
+              )
             ) : null}
             <h1 className="mpd-title">{project.name}</h1>
             <div className="mpd-dateline">
+              {project.number ? <span data-project-number>{`#${project.number} · `}</span> : null}
+              <Link href={spaceHref(space) as Route} style={{ color: SPACES[space].color, fontWeight: 800 }} data-project-space={space}>
+                {SPACES[space].name}
+              </Link>
+              <span data-project-kind={kindOf(project.kind)}>{` · ${KIND_TAG[kindOf(project.kind)]} · `}</span>
               {hasWindow ? (
                 <>
                   Project window ·{" "}
@@ -540,11 +654,23 @@ export function MobileProjectDetail({
             </div>
           </div>
 
+          {/* ============ THE OVERVIEW (2026-11-09): how it stands and what to do, first ============ */}
+          {toolsLocked ? (
+            <div className="mpd-budget" data-project-tools-locked="">
+              <BillingRecovery isOwner={isOwner} pageLabel="Project stages & buying" blocked />
+            </div>
+          ) : null}
+          {overview && !toolsLocked ? (
+            <div className="mpd-budget">
+              <ProjectOverviewCard projectId={project.id} projectName={project.name} overview={overview} space={space} snoozes={snoozes} canManage={canManage} clientId={project.client?.id ?? null} subsHref={`/dashboard/projects/${project.id}/subs`} />
+            </div>
+          ) : null}
+
           {/* ============ MASTHEAD — budget + the three counts ============ */}
           <div className="mpd-mast">
             <div className="mpd-mast-top">
               <div className="mpd-mast-lbl">
-                Budget
+                Cost budget
                 <span className="mpd-mast-rule" />
               </div>
               <CountUp className="mpd-mast-val" text={money(project.budget)} />
@@ -565,6 +691,50 @@ export function MobileProjectDetail({
             </div>
           </div>
 
+          {/* ============ A NEW BUILD: THE PHASES AND THE LOT (2026-11-07, part 4) ============ */}
+          {phases && phases.phases.length ? (
+            <div className="mpd-budget">
+              <ProjectPhasesStrip phases={phases} answers={buildWords} />
+            </div>
+          ) : null}
+          {kindOf(project.kind) === "NEW_BUILD" && lot && timeline ? (
+            <div className="mpd-budget">
+              <ProjectLotCard projectId={project.id} lot={lot} answers={build} clientAddress={lotAddress} today={timeline.today} canManage={canManage} />
+            </div>
+          ) : null}
+
+          {/* ============ STAGES (2026-11-05) ============ */}
+          {!toolsLocked ? (
+            <div className="mpd-budget">
+              <ProjectStagesCard projectId={project.id} stages={stages} canManage={canManage} kind={kindOf(project.kind)} budget={budget ? { lines: budget.summary.rows.map((r) => ({ name: r.label, amount: r.budget, spent: r.spent })), total: budget.summary.budget } : null} />
+            </div>
+          ) : null}
+          {/* ============ THE BUILDING PLANS (2026-11-18) ============ */}
+          {plans && !toolsLocked ? (
+            <div className="mpd-budget">
+              <ProjectPlansCard projectId={project.id} plans={plans} stages={stages.stages} canManage={canManage} send={subs ? "ok" : "none"} />
+            </div>
+          ) : null}
+          {timeline ? (
+            <div className="mpd-budget">
+              <ProjectTimelineCard projectId={project.id} timeline={timeline} canManage={canManage} />
+            </div>
+          ) : null}
+          {share ? (
+            <div className="mpd-budget">
+              <ProjectClientCard projectId={project.id} share={share} canManage={canManage} />
+            </div>
+          ) : null}
+          {field ? (
+            <div className="mpd-budget">
+              <ProjectFieldCard projectId={project.id} field={field} canManage={canManage} />
+            </div>
+          ) : null}
+          {finish ? (
+            <div className="mpd-budget">
+              <ProjectFinishCard projectId={project.id} finish={finish} jobs={jobs.map((j) => ({ id: j.id, title: j.title }))} payments={payments} canManage={canManage} />
+            </div>
+          ) : null}
           <div className="mpd-loose">
             <LooseProposalsStrip projectId={project.id} client={project.client} loose={looseProposals} />
           </div>
@@ -590,10 +760,12 @@ export function MobileProjectDetail({
                   </span>
                 </Link>
                 <span className={`mpd-b mpd-b--${proposalTone(p.status) === "bad" ? "sch" : proposalTone(p.status)}`}>{proposalLabel(p.status)}</span>
-                <button className="mpd-prop-co" type="button" aria-label={`Change orders for ${p.title}`} onClick={() => setCoFor(p.id)}>
-                  <Icon id="i-plus" />
-                  CO
-                </button>
+                {changeOrderDoor(p, canManage) ? (
+                  <button className="mpd-prop-co" type="button" aria-label={`Change orders for ${p.title}`} onClick={() => setCoFor(p.id)}>
+                    <Icon id="i-plus" />
+                    CO
+                  </button>
+                ) : null}
               </div>
             ))}
             <button
@@ -618,12 +790,53 @@ export function MobileProjectDetail({
             </button>
           </section>
 
+          {/* ============ ONE PROPOSAL FOR ALL OF IT (2026-11-04) ============ */}
+          {!toolsLocked ? (
+            <div className="mpd-budget">
+              <ProjectCombine projectId={project.id} projectName={project.name} proposals={proposals} />
+            </div>
+          ) : null}
+
+          {/* ============ SELECTIONS (2026-11-07) ============ */}
+          {selections ? (
+            <div className="mpd-budget">
+              <ProjectSelectionsCard projectId={project.id} selections={selections} stages={stages.stages} canManage={canManage} />
+            </div>
+          ) : null}
+
+          {/* ============ BUYING AND DELIVERIES (2026-11-05) ============ */}
+          {buying ? (
+            <div className="mpd-budget">
+              <ProjectBuyingCard projectId={project.id} buying={buying} stages={stages.stages} canManage={canManage} />
+            </div>
+          ) : null}
+          {/* The Subcontractors section opens at its dashboard address (2026-12-03), which a phone gets in the black
+              bar's frame — not the bare /mobile-project-subs-v1 review twin, which has no bar and no way back. */}
+          {subs ? (
+            <div className="mpd-budget">
+              <ProjectSubsCard flow projectId={project.id} projectName={project.name} siteAddress={siteAddress} askSub={search.get("askSub")} subs={subs} stages={stages.stages} canManage={canManage} sectionHref={`/dashboard/projects/${project.id}/subs`} />
+            </div>
+          ) : null}
+
+          {/* ============ THE MONEY (2026-11-07, part 5) ============ */}
+          {moneyPlan ? (
+            <div className="mpd-budget">
+              <ProjectMoneyCard projectId={project.id} money={moneyPlan} canManage={canManage} />
+            </div>
+          ) : null}
+
           {/* ============ BUDGET (2026-09-18) ============ */}
           {budget ? (
             <div className="mpd-budget">
-              <ProjectBudgetCard projectId={project.id} budget={budget} />
+              <ProjectBudgetCard projectId={project.id} budget={budget} toolsLocked={toolsLocked} stageNames={toolsLocked ? undefined : stages.stages.map((st) => st.name)} />
             </div>
           ) : null}
+
+          {/* ============ PAYMENTS (2026-11-04) ============ */}
+          <div className="mpd-budget">
+            <ProjectPaymentsCard payments={payments} canManage={canManage} draws={draws} projectId={project.id} />
+          </div>
+          <ProjectCrewSheet key={crewFor?.id ?? "none"} job={crewFor} roster={roster} onClose={() => setCrewFor(null)} />
 
           {/* ============ VIEW BAR ============ */}
           <div className="mpd-views">
@@ -664,7 +877,7 @@ export function MobileProjectDetail({
 
           {/* ============ VIEW BODY ============ */}
           {view === "list" ? (
-            <ListView jobs={shownJobs} listF={listF} onFilter={setListF} />
+            <ListView jobs={shownJobs} listF={listF} onFilter={setListF} openJobs={opens.jobs} onCrew={canManage ? setCrewFor : null} />
           ) : view === "calendar" ? (
             <CalView project={project} jobs={shownJobs} calF={calF} onFilter={setCalF} />
           ) : (
@@ -737,14 +950,31 @@ export function MobileProjectDetail({
 
 /* ================================ LIST ================================= */
 
+/** A job row: a link to the job, or a plain row for a role that cannot open it. */
+function RowLink({ className, href, children }: { className: string; href: string | null; children: React.ReactNode }) {
+  return href ? (
+    <Link className={className} href={href as Route} data-pd-job>
+      {children}
+    </Link>
+  ) : (
+    <div className={className}>{children}</div>
+  );
+}
+
 function ListView({
   jobs,
   listF,
   onFilter,
+  openJobs,
+  onCrew,
 }: {
   jobs: PdJob[];
   listF: ListFilter;
   onFilter: (f: ListFilter) => void;
+  /** False for a role with no job page: the rows stay plain. */
+  openJobs: boolean;
+  /** Opens Schedule & crew for a job — owners and managers; null hides the button. */
+  onCrew: ((j: PdJob) => void) | null;
 }) {
   const counts: Record<ListFilter, number> = {
     all: jobs.length,
@@ -778,17 +1008,25 @@ function ListView({
       </div>
       {vis.length ? (
         vis.map((j) => (
-          <div className="mpd-row mpd-row-in" key={j.id}>
-            <div className="mpd-row-txt">
-              <div className="mpd-row-n">{j.title}</div>
-              <div className="mpd-row-m">
-                {j.clientName ?? "Unassigned"}
-                {j.startsAt
-                  ? ` · ${shortDate(j.startsAt)}${j.endsAt ? ` → ${shortDate(j.endsAt)}` : ""}`
-                  : " · unscheduled"}
+          <div className="mpd-jobrow mpd-row-in" key={j.id}>
+            <RowLink className={`mpd-row${openJobs ? " mpd-row--link" : ""}`} href={openJobs ? `/dashboard/jobs/${j.id}` : null}>
+              <div className="mpd-row-txt">
+                <div className="mpd-row-n">{j.title}</div>
+                <div className="mpd-row-m">
+                  {j.clientName ?? "Unassigned"}
+                  {j.startsAt
+                    ? ` · ${shortDate(j.startsAt)}${j.endsAt ? ` → ${shortDate(j.endsAt)}` : ""}`
+                    : " · no dates yet"}
+                </div>
+                {j.crew?.length ? <div className="mpd-row-crew">Crew · {j.crew.map((c) => c.name).join(", ")}</div> : null}
               </div>
-            </div>
-            <span className={`mpd-b mpd-b--${badgeMod(j.status)}`}>{labelOf(j.status)}</span>
+              <span className={`mpd-b mpd-b--${badgeMod(j.status)}`}>{jobLabel(j)}</span>
+            </RowLink>
+            {onCrew ? (
+              <button className="mpd-btn mpd-crew-btn" type="button" onClick={() => onCrew(j)} data-pd-crew={j.title}>
+                {j.startsAt || j.crew?.length ? "Schedule & crew" : "Schedule"}
+              </button>
+            ) : null}
           </div>
         ))
       ) : (

@@ -6,10 +6,18 @@ import { trafficReady } from "@/lib/traffic-client";
 import { effectiveConsent, onConsent, readConsent } from "@/lib/consent";
 import { TRAFFIC_EXPERIMENTS_ACTIVE } from "@/lib/traffic-experiments";
 import { isQaVisitor } from "@/lib/qaEmail";
+import { isKeyPage, withoutKey } from "@/lib/keyPages";
 
 const KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
-const HOST = process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com";
-const internal = (path: string) => path === "/admin" || path.startsWith("/admin/");
+// INGEST THROUGH OUR OWN DOMAIN (2026-11-02). Every PostHog request goes to
+// /ingest/… on this site and next.config.ts rewrites it to PostHog US
+// (us.i.posthog.com, static assets from us-assets.i.posthog.com), so ad and
+// tracking blockers that drop *.posthog.com let it through. No env override:
+// the proxy is the one route. ui_host keeps the toolbar's links on PostHog.
+const HOST = "/ingest";
+const UI_HOST = "https://us.posthog.com";
+// Sends nothing: the admin console, and a page whose address is its key (lib/keyPages — a roof report buyer's page).
+const internal = (path: string) => path === "/admin" || path.startsWith("/admin/") || isKeyPage(path);
 
 // THE LIBRARY LOADS AFTER THE PAGE, NOT WITH IT (landing-e pass C,
 // 2026-09-11). posthog-js is 259 KB raw and used to sit in the first-screen
@@ -35,7 +43,7 @@ function loadPostHog(): Promise<PostHog | null> {
     const posthog = m.default;
     if (!posthog.__loaded) {
       posthog.init(KEY, {
-        api_host: HOST, capture_pageview: false, person_profiles: "identified_only",
+        api_host: HOST, ui_host: UI_HOST, capture_pageview: false, person_profiles: "identified_only",
         capture_pageleave: true, autocapture: false,
         advanced_disable_feature_flags: !TRAFFIC_EXPERIMENTS_ACTIVE,
         // Off at init; the route effect below starts it on public paths only.
@@ -63,7 +71,7 @@ function loadPostHog(): Promise<PostHog | null> {
 // an authenticated one. The gate is the PATH rather than the session: the auth
 // cookie is httpOnly and invisible to this script, and the public surfaces are
 // public whoever is looking at them. Every input is masked in the recording.
-const PRIVATE_PREFIXES = ["/dashboard", "/admin", "/w/", "/mobile-", "/v3", "/studio", "/dev", "/influencer", "/api"];
+const PRIVATE_PREFIXES = ["/dashboard", "/admin", "/w/", "/mobile-", "/v3", "/studio", "/dev", "/influencer", "/api", "/roof-report/my/"];
 const recordable = (path: string) =>
   !PRIVATE_PREFIXES.some((p) => path === p.replace(/\/$/, "") || path.startsWith(p));
 
@@ -95,16 +103,22 @@ function disarmRecording() {
 
 // Preserve attribution, never signup tickets, OAuth handles or Stripe return tokens.
 // The landing's trade (`?industry=roofing`, alias `?trade=`) is kept too: it is
-// which ad they came from, and the admin's live view names the trade by it.
+// which ad they came from, and the admin's live view names the trade by it. So are
+// the tool an ad sold (`?tool=hvac`) and Meta's own campaign / ad set / ad ids
+// (`jf_c`, `jf_as`, `jf_ad`, 2026-11-17 — the product Traffic pages and the live
+// view tell each product's visitors apart by them; numbers and a word, nothing
+// about the person).
 function safeUrl(value: string): string {
   if (!value || value === "$direct") return value;
   try {
     const url = new URL(value, window.location.origin);
     if (!["http:", "https:"].includes(url.protocol)) return "";
     for (const key of Array.from(url.searchParams.keys())) {
-      if (!/^(utm_(source|medium|campaign|content|term)|industry|trade)$/.test(key)) url.searchParams.delete(key);
+      if (!/^(utm_(source|medium|campaign|content|term)|industry|trade|tool|jf_c|jf_as|jf_ad)$/.test(key)) url.searchParams.delete(key);
     }
     url.hash = "";
+    // A page whose address is its key (lib/keyPages): a later page's "where the visit began" never carries the key.
+    url.pathname = withoutKey(url.pathname);
     return url.toString();
   } catch { return ""; }
 }

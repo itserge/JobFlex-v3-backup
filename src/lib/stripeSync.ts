@@ -29,6 +29,7 @@ import { mirrorSubAtKey, recordMirrorReference } from "@/lib/subscriptionRecord"
 import { patchCardlessRecord, readCardlessRecord } from "@/lib/trialState";
 import { mailChargeback, mailCommissionHeld } from "@/lib/influencerMail";
 import { planLine } from "@/lib/deckAddon";
+import { planIdOfKind } from "@/lib/toolPlans/shared";
 import {
   chargeIsInvoiceBacked,
   invoiceChargeId,
@@ -64,6 +65,9 @@ async function planSlugForPrice(price: Stripe.Price | null | undefined): Promise
      does on live (2026-10-12). Only a slug the catalog knows is taken. */
   const kind = price?.metadata?.jfKind ?? "";
   if (kind === "custom" || kind === "custom-base") return "CUSTOM";
+  // The new plans (lib/toolPlans, 2026-11-10) are priced by the app itself and are not catalog rows: the plan's line
+  // names it ("tools-professional"). Tool and extra-people lines are add-ons and never reach here (planLine).
+  if (planIdOfKind(kind)) return kind.toUpperCase();
   if (kind && (await db.pricingPlan.findUnique({ where: { slug: kind }, select: { slug: true } }))) return kind.toUpperCase();
   return null;
 }
@@ -356,9 +360,15 @@ export async function syncSubscriptionFromStripe(
   const discount = discounts[0] ?? null;
   const currentPeriodEnd = mirrorPeriodEnd(sub);
   const status = mirrorStatusFor(sub);
-  // The trial's end, while it is one — Stripe moves it (an operator, a test
-  // clock), and the card-less trial's banner and lock read it from the row.
-  const trialEndsAt = sub.status === "trialing" && sub.trial_end ? new Date(sub.trial_end * 1000) : undefined;
+  // The trial's end — Stripe moves it (an operator, a test clock), and the
+  // card-less trial's banner and lock read it from the row. Written after the
+  // trial too (2026-11-29): Stripe keeps trial_end on the subscription, and the
+  // Trials board, the investor link and the payment-failure record date a
+  // converted trial by it. A row whose date was erased (lib/subscriptionAccess,
+  // before that day) gets it back here — on the next event, or on the
+  // six-hourly reconcile (lib/reconcile), which passes every subscription.
+  // A subscription with no trial leaves the row's date as it is.
+  const trialEndsAt = sub.trial_end ? new Date(sub.trial_end * 1000) : undefined;
 
   const subCreatedMs = (sub.created ?? Math.floor(Date.now() / 1000)) * 1000;
   if (await mirrorAccepts(organizationId, externalSubId, status, subCreatedMs)) {
@@ -405,6 +415,11 @@ export async function syncSubscriptionFromStripe(
     await import("@/lib/deckAddonBilling")
       .then((m) => m.mirrorDeckAddon(sub, false, organizationId))
       .catch((err) => console.warn("[stripe-sync] deck add-on mirror:", err));
+    // The new plans' lines (lib/toolPlans/billing), placed here for the same reason — a sign-up's subscription names
+    // no organization in its metadata. A Classic subscription is left alone.
+    await import("@/lib/toolPlans/billing")
+      .then((m) => m.mirrorToolLines(sub, false, organizationId))
+      .catch((err) => console.warn("[stripe-sync] tool lines mirror:", err));
 
     // The team's alert texts (lib/adminAlerts), best effort, never the sync's problem:
     //  · a trial that now pays — the mirror moved TRIALING → ACTIVE;

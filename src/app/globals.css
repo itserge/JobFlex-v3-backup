@@ -2,6 +2,15 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Graph-paper parallax offset, written on a scroller every scroll frame. Registered as NON-inheriting so a
+   write restyles only the scroller and the pseudo-element that asks for it with `--grid-y: inherit`; an
+   ordinary custom property inherits, and writing one restyled the whole page each frame (2026-10-30). */
+@property --grid-y {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 :root {
   /* ─── palette (blueprint drafting-paper) ────────── */
   --paper: #f2f0eb;
@@ -12,19 +21,26 @@
   --ink-muted: #555555;
   --ink-faint: #888888;
   --ink-line: rgba(10, 10, 10, 0.12);
+  /* The JobFlex mark's two colours (owner, 2026-11-26; components/brand/BrandMark):
+     ink on a light surface, pure white on a dark one, as the old mark's filters drew it. */
+  --mark-ink: var(--ink);
+  --mark-paper: #ffffff;
   --accent: #1854a0;
   --accent-soft: rgba(24, 84, 160, 0.08);
   --accent-ink: #0e3d7a;
+  --accent-bright: #2d6ed7; /* deck landing trial button (owner, 2026-11-15) */
+  --accent-bright-hover: #255fbd;
   --emerald: #3a7d44;
   --rose: #a83232;
   --amber: #b88420;
 
-  /* ─── estimating tools (sidebar only) ─────────────
+  /* ─── estimating tools ─────────────
      One colour per tool for the sidebar's Estimating tools rows, desk and
      drawer: the offset shadow under each icon square and its fill when the
      tool is open. Values are the tile colours the bay has worn since
-     2026-10-12. The one other reader (owner, 2026-10-18): the cancel
-     window "Before you go" (billing/free-switch.css). */
+     2026-10-12. Two other readers: the cancel window "Before you go"
+     (owner, 2026-10-18; billing/free-switch.css) and the New estimate
+     picker's cards (owner, 2026-12-03; estimators-global.css). */
   --tool-smart: #6a4bd1;
   --tool-plan: #2f4a7a;
   --tool-roof: #1854a0;
@@ -33,6 +49,31 @@
   --tool-hvac: #0d7a8a;
   --tool-deck: #a0582a;
   --tool-design: #66702a;
+  --tool-wood: #6b4430;
+  /* Yard and Lawn Works (owner, 2026-12-03) — it wore Fence's spruce. The lawn page's green (#187a34) nudged toward
+     grass so it stands apart from --tool-fence beside it (ΔE 30, was 23); a white glyph on it reads 5:1. */
+  --tool-lawn: #24802a;
+  /* The Remodeling bay's Projects hub (2026-11-04) — a colour no tool wears. Unread since owner, 2026-12-03:
+     Projects is an ordinary nav row again; kept, not deleted. */
+  --tool-project: #c9961a;
+  /* The three Projects workspaces (lib/projectSpaces SPACES[id].color / .wash read these by var()): the chooser
+     cards on /dashboard/projects — chip frames, the Open button, the offset plate — and each workspace's head.
+     Deck Studio's numbered stage cards wear them in turn (owner, 2026-11-14): 1 build, 2 remodel, 3 jobs, 4 build… */
+  --space-build: #0e6b67;
+  --space-build-wash: rgba(14, 107, 103, 0.08);
+  --space-remodel: #5a3fa8;
+  --space-remodel-wash: rgba(90, 63, 168, 0.08);
+  --space-jobs: #1854a0;
+  --space-jobs-wash: rgba(24, 84, 160, 0.08);
+  /* A project's colour on the calendar (2026-11-04): six of the categorical palette's hues, red and green left out
+     (they read as canceled / done). Slots 0–2 tell apart in every pairing; past them the project's name is always on
+     the chip. Text never wears these — a swatch beside the name does. */
+  --proj-0: #2a78d6;
+  --proj-1: #eb6834;
+  --proj-2: #1baf7a;
+  --proj-3: #eda100;
+  --proj-4: #e87ba4;
+  --proj-5: #6250d6;
 
   /* ─── typography ──────────────────────────────── */
   --font-display: var(--font-inter);
@@ -77,6 +118,11 @@
 /* Deck estimator clarity scale. Scoped so other Blueprint pages keep their sizing. */
 .content:has(> .jf-deck-v1) {
   --deck-shell-inset: 16px;
+  /* The desk's two columns are the shell's .content (deck-variant-1.css, THE DESK), so their widths live here. */
+  /* (2026-11-20: 500 → 580, 440 → 500 — the room the page's side gutters gave back, deck-variant-1.css.) */
+  --deck-form-width: 580px;
+  --deck-form-width-compact: 500px;
+  --deck-column-gap: 12px;
 }
 .jf-deck-v1 {
   --deck-space-xs: 8px;
@@ -96,12 +142,9 @@
   --deck-preview-height: clamp(320px, calc(100vh - 420px), 520px);
   --deck-view-control: 32px;
   --deck-tool-control: 36px;
-  --deck-preview-min: 140px;
+  --deck-preview-min: 320px; /* the desk viewer's picture never gets shorter (deck-variant-1.css, THE DESK) */
   --deck-address-width: 520px;
   --deck-card-number: 28px;
-  --deck-form-width: 500px;
-  --deck-form-width-compact: 440px;
-  --deck-column-gap: 12px;
   --deck-footer-gap: 4px;
 }
 .jf-deck-v1 .v1-q {
@@ -247,6 +290,10 @@ body {
   --msheet-z: 81;
   --msheet-scrim-z: 80;
   --msheet-scrim: rgba(10, 10, 10, 0.35);
+  /* The bell panel's phone scrim, and only it, also blurs the page behind
+     (owner, 2026-12-03; blueprint-shell/notification-bell.css). The one
+     blurred backdrop in the Blueprint — no other scrim reads this. */
+  --msheet-scrim-blur: 4px;
   --msheet-safe-b: env(safe-area-inset-bottom, 0px);
   --msheet-pad-x: clamp(12px, 3.8vw, 22px);
   --msheet-grab-w: 44px;
@@ -300,5 +347,37 @@ body {
 @media (max-width: 768px) {
   [data-desk-fallback] > * {
     visibility: hidden;
+  }
+}
+
+/* SmartHelp's desk panel (components/v3/smarthelp, 2026-10-30) stands on the
+   right, 380px wide, beside the page — not over it: the person is following
+   steps on that page. The page moves over while the panel is drawn. Below
+   1024px the panel is over the page (and a sheet on a phone), so nothing
+   moves. */
+@media (min-width: 1024px) {
+  html[data-smarthelp-open] body,
+  html[data-assistant-open] body {
+    padding-right: 380px;
+  }
+}
+/* The Help corner (components/v3/support-widget: its plate, then the composer
+   it opens) stands left of SmartHelp's panel while the panel is up, so it never
+   sits on the panel's ask box. The Assistant's desk panel (components/v3/
+   assistant, 2026-11-04) takes the same edge and the same rule. */
+@media (min-width: 769px) {
+  html[data-smarthelp-open] .jfsup,
+  html[data-smarthelp-open] .jfsup-fab.jfsup-fab,
+  html[data-assistant-open] .jfsup,
+  html[data-assistant-open] .jfsup-fab.jfsup-fab {
+    right: calc(380px + 22px);
+  }
+}
+/* On a phone the panel is a sheet across the whole width, its ask box where the
+   plate stands: the plate steps out while the sheet is up (the sheet has its
+   own Ask a person) and is back with the "Back to SmartHelp" bar. */
+@media (max-width: 768px) {
+  html[data-smarthelp-open] .jfsup-fab.jfsup-fab {
+    display: none;
   }
 }

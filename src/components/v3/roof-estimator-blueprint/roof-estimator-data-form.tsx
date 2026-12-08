@@ -37,10 +37,11 @@ import {
   saveIncludedStructures,
   setMainStructure,
 } from "@/actions/roofMeasurement";
-import { estimateRoof, convertRoofEstimateToProposal, loadRoofFromProposal, updateRoofProposal } from "@/actions/roofEstimator";
+import { estimateRoof, convertRoofEstimateToProposal, loadRoofFromProposal, openRoofLeadEstimate, updateRoofProposal } from "@/actions/roofEstimator";
 import { DECK_LOCK_WORDS, PROPOSAL_STATUS_WORDS, type LinkedDeckProposal } from "@/lib/deck/proposalEdit";
 // The card's own key for "this roof" (it counts the existing material and storeys too).
 import { factsKey } from "./roof-package-builder";
+import type { WebRoofSeed } from "@/lib/webHandoff";
 import {
   reportPlanLimit,
   reportPlanLimitResult,
@@ -60,6 +61,7 @@ import { familyOfMaterial, WASTE_OPTIONS } from "@/lib/roofPackage/catalog";
 import { isFlatRoof } from "@/lib/roofPackage/flatRule";
 import { joinClauses, readBuilding } from "@/lib/roofPackage/commercial";
 import { InventoryLinkChoice } from "@/components/v3/inventory-link/inventory-link-choice";
+import { RoofReportCard } from "./roof-report-card";
 
 /** How the contractor said each measured building is used, by measurement id.
  *  Browser-local on purpose: it is a pricing choice for this contractor, it
@@ -276,7 +278,7 @@ interface LiveMapMarker {
 }
 type GMapsLib = { Map: new (el: HTMLElement, opts: Record<string, unknown>) => LiveGoogleMap };
 type MarkerCtor = new (opts: Record<string, unknown>) => LiveMapMarker;
-/** What the building outlines need of the SDK: a shape that can be taken off the map, bounds to frame it. */
+/** What the building markers need of the SDK: a marker that can be taken off the map, bounds to frame a building. */
 interface MapOverlay {
   setMap(map: unknown): void;
   setAnimation?(a: unknown): void;
@@ -289,7 +291,6 @@ interface MapBounds {
 type OverlayCtor = new (opts: Record<string, unknown>) => MapOverlay;
 type OutlineSdk = {
   Marker?: OverlayCtor;
-  Polygon?: OverlayCtor;
   LatLngBounds?: new () => MapBounds;
   Point?: PointCtor;
   Animation?: { BOUNCE: unknown };
@@ -371,7 +372,6 @@ function StructureRow(p: {
   noLocationNote: boolean;
   measureThis: boolean;
   busy: boolean;
-  onHover: React.Dispatch<React.SetStateAction<number | null>>;
   onTick: (i: number, on: boolean) => void;
   onMakeMain: (i: number) => void;
   onShowOnMap: (i: number) => void;
@@ -385,10 +385,6 @@ function StructureRow(p: {
       className={"rf-details-row" + (o.offLot ? " is-offlot" : "") + (p.focus ? " is-focus" : "")}
       data-structure={i}
       data-building={n ?? undefined}
-      onMouseEnter={() => p.onHover(i)}
-      onMouseLeave={() => p.onHover((h) => (h === i ? null : h))}
-      onFocus={() => p.onHover(i)}
-      onBlur={() => p.onHover((h) => (h === i ? null : h))}
     >
       <dt>
         <label className={"rf-attach" + (p.ticked ? "" : " is-off")}>
@@ -440,7 +436,7 @@ function StructureRow(p: {
   );
 }
 
-export function RoofEstimatorDataForm({ aiEnabled = true, evEnabled = true, measurementEnabled = false, initialAddress, proposalId, homeState = null }: { aiEnabled?: boolean; evEnabled?: boolean; measurementEnabled?: boolean; initialAddress?: string; proposalId?: string; homeState?: string | null } = {}) {
+export function RoofEstimatorDataForm({ aiEnabled = true, evEnabled = true, measurementEnabled = false, initialAddress, leadEstimateId, webRoof, proposalId, homeState = null }: { aiEnabled?: boolean; evEnabled?: boolean; measurementEnabled?: boolean; initialAddress?: string; leadEstimateId?: string; webRoof?: WebRoofSeed; proposalId?: string; homeState?: string | null } = {}) {
   const router = useRouter();
 
   // ── Screen ──
@@ -501,12 +497,9 @@ export function RoofEstimatorDataForm({ aiEnabled = true, evEnabled = true, meas
   const mapHostRef = React.useRef<HTMLDivElement | null>(null);
   const liveMapRef = React.useRef<{ host: HTMLDivElement; map: LiveGoogleMap; marker: LiveMapMarker | null } | null>(null);
   const [mapDown, setMapDown] = React.useState(false);
-  // Which measurement the live map is centred on — the outlines below draw
-  // only once the map exists for it.
+  // Which measurement the live map is centred on — the building markers below
+  // draw only once the map exists for it.
   const [mapReadyFor, setMapReadyFor] = React.useState<string | null>(null);
-  // The other-building row under the pointer or focus: its pin shows faintly
-  // on the map so the contractor sees which one it is before ticking it.
-  const [hoverBuilding, setHoverBuilding] = React.useState<number | null>(null);
   // "Show on map": the building asked for — its pin shown and framed with the house, ticked or not (a phone has no hover).
   const [focusBuilding, setFocusBuilding] = React.useState<number | null>(null);
   const [allBuildings, setAllBuildings] = React.useState(false);
@@ -1382,6 +1375,69 @@ export function RoofEstimatorDataForm({ aiEnabled = true, evEnabled = true, meas
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [proposalId]);
 
+  // A LEAD CENTER LEAD THE HOMEOWNER PRICED (2026-10-27): the whole hidden estimate opens here the way a proposal
+  // reopens — a hand takeoff (the squares and the pitch), the package's choices, every line, the scope — once, on
+  // arrival from the lead page. Its pin becomes the search's point, so a Measure click reads that building. The
+  // spec is seeded once the takeoff's facts exist (the card keys a seed to the facts it was built on).
+  const openedLeadRef = React.useRef<string | null>(null);
+  const leadSpecRef = React.useRef<RoofPackageSpec | null>(null);
+  React.useEffect(() => {
+    if (!leadEstimateId || openedLeadRef.current === leadEstimateId) return;
+    openedLeadRef.current = leadEstimateId;
+    void (async () => {
+      const r = await openRoofLeadEstimate(leadEstimateId).catch((err: unknown) => ({ ok: false as const, error: errMsg(err) }));
+      if (!r.ok) {
+        if (!("none" in r && r.none)) toast.error("Couldn't open the lead's estimate", r.error);
+        return;
+      }
+      runManual({ squares: r.manual.squares, pitchLabel: r.manual.pitchLabel, address: r.manual.address });
+      if (r.pin && r.manual.address) setPicked({ address: r.manual.address, city: "", state: "", zip: "", lat: r.pin.lat, lng: r.pin.lng, formatted: r.manual.address });
+      const toLine = (l: { name: string; quantity: number; unitPrice: number; unit: string }): EditableLine => ({ id: nanoid(6), name: l.name, quantity: l.quantity, unitPrice: l.unitPrice, unit: l.unit });
+      setMaterials(r.materials.map(toLine));
+      setLabor(r.labor.map(toLine));
+      setTitle(r.title);
+      setScopeText(r.scope);
+      setAssumptions(r.assumptions);
+      setTablesEdited(false);
+      setSampleEstimate(false);
+      lastSpecRef.current = r.spec;
+      leadSpecRef.current = r.spec;
+      toast.success("The homeowner's estimate is open", r.basis === "solar" ? "Priced on JobFlex from an aerial read — measure before you sign." : "Priced on JobFlex from the home's square footage — measure before you sign.");
+    })();
+    // runManual is this render's handler; the lead opens once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leadEstimateId]);
+
+  // A WEBSITE ESTIMATOR'S ROOF LEAD (2026-11-01): the aerial measurement the website read opens (stored — nothing is
+  // ordered), the package the website priced is seeded into the build card once the facts exist (leadSpecRef, above),
+  // and its lines are the estimate — the contractor sees the number the homeowner saw.
+  const openedWebRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!webRoof || openedWebRef.current) return;
+    openedWebRef.current = true;
+    void (async () => {
+      leadSpecRef.current = webRoof.spec;
+      if (!(await openRecent(webRoof.measurementId))) {
+        leadSpecRef.current = null;
+        return;
+      }
+      const toLine = (l: { name: string; quantity: number; unitPrice: number; unit: string }): EditableLine => ({ id: nanoid(6), name: l.name, quantity: l.quantity, unitPrice: l.unitPrice, unit: l.unit });
+      lastSpecRef.current = webRoof.spec;
+      setMaterials(webRoof.materials.map(toLine));
+      setLabor(webRoof.labor.map(toLine));
+      setTitle(`${webRoof.spec.systemName?.trim() || "Roof"} · ${webRoof.address || "site"}`);
+      setScopeText(webRoof.scope);
+      const shown = webRoof.shown.low === webRoof.shown.high ? `$${webRoof.shown.low.toLocaleString("en-US")}` : `$${webRoof.shown.low.toLocaleString("en-US")} – $${webRoof.shown.high.toLocaleString("en-US")}`;
+      setAssumptions([`From your website estimator: the homeowner chose ${webRoof.choice} and saw ${shown} before tax. Priced from an aerial read — measure before you sign.`, ...webRoof.assumptions]);
+      setTablesEdited(false);
+      setSampleEstimate(false);
+      toast.success("The homeowner's estimate is open", `${webRoof.choice} — the lines below are the price they saw.`);
+      revealTables();
+    })();
+    // openRecent / revealTables are this render's handlers; the lead opens once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [webRoof]);
+
   async function generate() {
     const t = totals;
     if (t?.squares == null) return;
@@ -1774,11 +1830,11 @@ export function RoofEstimatorDataForm({ aiEnabled = true, evEnabled = true, meas
     return n < 0 ? null : n + 1;
   };
 
-  // The buildings on the map (owner, 2026-10-10: "when I tick a box, show on the map which one that is"; outlines
-  // since 2026-10-26, owner: "contours with the same numbers as the list"). Every building of the answer is drawn:
-  // the main one in blueprint, a ticked one in its colour with its number on it, the rest as a thin white line.
-  // A building is chosen on the map by a click — its row is brought into view. What was just ticked, or asked
-  // for with "Show on map", is framed with the main building once.
+  // The buildings on the map (owner, 2026-10-10: "when I tick a box, show on the map which one that is"). Outlines
+  // REMOVED 2026-11-03 (owner: no building outlines on the aerial map): only the buildings in the estimate show, as
+  // a numbered circle at the middle of their outline (main in blueprint, a ticked one in its colour). A building is
+  // chosen on the map by a click on its marker — its row is brought into view. What was just ticked, or asked for
+  // with "Show on map", is framed with the main building once (the outline still gives the bounds).
   const overlaysRef = React.useRef<MapOverlay[]>([]);
   const framedRef = React.useRef<{ on: string | null; ticked: ReadonlySet<number>; focus: number | null }>({ on: null, ticked: new Set(), focus: null });
   const outlineKey = (inst?.structures ?? []).map((s, i) => `${i}:${s.outline?.length ?? 0}`).join(",");
@@ -1792,7 +1848,7 @@ export function RoofEstimatorDataForm({ aiEnabled = true, evEnabled = true, meas
       overlaysRef.current = [];
     };
     clear();
-    if (!live || !inst || !sdk?.Polygon || !mapReadyFor || view !== "satellite" || panel !== "report") return clear;
+    if (!live || !inst || !sdk || !mapReadyFor || view !== "satellite" || panel !== "report") return clear;
     const map = live.map as LiveGoogleMap & {
       fitBounds?: (b: MapBounds, pad?: number) => void;
       getZoom?: () => number;
@@ -1802,35 +1858,21 @@ export function RoofEstimatorDataForm({ aiEnabled = true, evEnabled = true, meas
       const ring = s.outline ?? [];
       if (ring.length < 3) return;
       const n = numberOf(i);
+      if (n == null || !sdk.Marker) return;
       const isMain = i === mainPick.index;
-      const lit = i === focusBuilding || i === hoverBuilding;
-      const colour = isMain ? MAIN_COLOR : n != null ? buildingColor(n - 2) : "#ffffff";
-      const shape = new sdk.Polygon!({
+      const colour = isMain ? MAIN_COLOR : buildingColor(n - 2);
+      const tag = new sdk.Marker({
         map,
-        paths: ring,
-        strokeColor: lit && n == null ? "#ffd84a" : colour,
-        strokeOpacity: n != null || lit ? 1 : 0.85,
-        strokeWeight: isMain ? 3.5 : n != null ? 3 : lit ? 2.5 : 1.5,
-        fillColor: colour,
-        fillOpacity: isMain ? 0.22 : n != null ? 0.18 : lit ? 0.12 : 0.05,
+        position: ringCenter(ring),
         clickable: true,
-        zIndex: isMain ? 4 : n != null ? 3 : lit ? 2 : 1,
+        zIndex: 7,
+        title: `Building ${n} of ${includedOrder.length}`,
+        label: { text: String(n), color: isMain ? "#ffffff" : "#0a0a0a", fontSize: "12px", fontWeight: "800" },
+        // Beside the building's middle, not on it: the person's pin often stands there.
+        icon: { path: 0, scale: 11, fillColor: colour, fillOpacity: 1, strokeColor: "#0a0a0a", strokeWeight: 1.5, ...(sdk.Point ? { anchor: new sdk.Point(-1.7, 0) } : {}) },
       });
-      shape.addListener?.("click", () => pickRef.current(i));
-      overlaysRef.current.push(shape);
-      if (n != null && sdk.Marker) {
-        const tag = new sdk.Marker({
-          map,
-          position: ringCenter(ring),
-          clickable: false,
-          zIndex: 7,
-          title: `Building ${n} of ${includedOrder.length}`,
-          label: { text: String(n), color: isMain ? "#ffffff" : "#0a0a0a", fontSize: "12px", fontWeight: "800" },
-          // Beside the outline's middle, not on it: the person's pin often stands there.
-          icon: { path: 0, scale: 11, fillColor: colour, fillOpacity: 1, strokeColor: "#0a0a0a", strokeWeight: 1.5, ...(sdk.Point ? { anchor: new sdk.Point(-1.7, 0) } : {}) },
-        });
-        overlaysRef.current.push(tag);
-      }
+      tag.addListener?.("click", () => pickRef.current(i));
+      overlaysRef.current.push(tag);
     });
     const ticked = otherStructures.filter(({ i }) => extra.has(i)).map(({ i }) => i);
     // A measurement opened with buildings already ticked (kept on the row) opens on its main building: only a tick
@@ -1855,7 +1897,7 @@ export function RoofEstimatorDataForm({ aiEnabled = true, evEnabled = true, meas
     return clear;
     // outlineKey / includedKey stand for the outlines and the numbering; the arrays are rebuilt every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapReadyFor, view, panel, extra, hoverBuilding, focusBuilding, outlineKey, includedKey, mapLat, mapLng]);
+  }, [mapReadyFor, view, panel, extra, focusBuilding, outlineKey, includedKey, mapLat, mapLng]);
   /** "Show on map": the satellite view, the map in sight on a phone, and the building framed with the house. */
   const showOnMap = (i: number) => {
     if (view !== "satellite") setView("satellite");
@@ -2094,6 +2136,13 @@ export function RoofEstimatorDataForm({ aiEnabled = true, evEnabled = true, meas
           buildingUse: manual ? null : buildingUse,
         }
       : null;
+  // The lead's spec (above) is seeded once the hand takeoff's facts exist — the card keys a seed to its facts.
+  const leadFactsKey = roofFacts ? factsKey(roofFacts) : null;
+  React.useEffect(() => {
+    if (!leadSpecRef.current || !leadFactsKey) return;
+    setSeedSpec({ spec: leadSpecRef.current, key: leadFactsKey });
+    leadSpecRef.current = null;
+  }, [leadFactsKey]);
   // Does this roof read commercial? A weighted read of the roof, never a claim
   // about the building — the aerial data has no occupancy field — and the
   // contractor's answer is what prices anything (commercial.ts).
@@ -2805,7 +2854,6 @@ export function RoofEstimatorDataForm({ aiEnabled = true, evEnabled = true, meas
                         noLocationNote={extra.has(o.i) && liveMap && view === "satellite" && (o.s.outline?.length ?? 0) < 3}
                         measureThis={SHOW_MEASURE_THIS && !o.offLot && evEnabled && (o.s.outline?.length ?? 0) >= 3}
                         busy={busy}
-                        onHover={setHoverBuilding}
                         onTick={onTickBuilding}
                         onMakeMain={onMakeMain}
                         onShowOnMap={showOnMap}
@@ -2884,6 +2932,12 @@ export function RoofEstimatorDataForm({ aiEnabled = true, evEnabled = true, meas
               </div>
             </div>
             )}
+
+            {/* The measured roof as the report PDF (owner, 2026-11-19: "forget about roof diagram … professional roof
+                report without diagram", then "make roof report live for everybody"). The "Roof diagram" card that
+                stood here (2026-11-12) is gone, and with it the drawing it started on its own. For every contractor
+                with a saved measurement — it was a platform admin's test card until the report was approved. */}
+            {measurement && savedId ? <RoofReportCard key={savedId} measurementId={savedId} /> : null}
 
             <BuildEstimateCardSwitch
               isRecon={isRecon}
