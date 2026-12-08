@@ -45,6 +45,7 @@ import {
   Mic,
   RotateCw,
   Send,
+  Sparkles,
   Store,
   Undo2,
   Users,
@@ -57,7 +58,7 @@ import { setOperatorSay } from "@/actions/assistant";
 import { VOICES, VOICE_WORDS, type DeskVoice } from "@/lib/aiDesk/shared";
 import { CLASSIC_HREF } from "@/components/v3/assistant/events";
 import { APPROVAL_TTL_MS, BUILD_STEPS, PIN_TOOLS, SPEECH_LANGS, TOOL_LABEL, isBuild, type FeedAction } from "@/lib/assistant/shared";
-import { TRY_SAYING, buildingNow, cardText, firstLine, isAnswerLine, tookWords, type BoardKind, type BoardTask } from "@/lib/assistant/board";
+import { TRY_SAYING, buildingNow, cardText, firstLine, isAnswerLine, spokenResult, tookWords, type BoardKind, type BoardMade, type BoardTask } from "@/lib/assistant/board";
 import { useOperatorMany } from "./use-operator-many";
 import { useBoardVoice } from "./use-board-voice";
 import { BuildShow } from "./build-show";
@@ -113,11 +114,42 @@ function doingWords(t: BoardTask): string {
   if (t.state === "needs") return "On it";
   if (t.progress) return t.progress.label;
   const now = t.steps.find((s) => !s.done) ?? t.steps[t.steps.length - 1];
-  if (!now) return t.chip === "Going out soon" ? "Going out in a moment" : "Working on it";
+  if (!now) return t.chip === "Going out soon" ? "Going out in a moment" : t.text ? "Writing the answer" : "Thinking";
   const label = /^[A-Z][a-z']/.test(now.label) ? now.label.charAt(0).toLowerCase() + now.label.slice(1) : now.label;
   if (label.toLowerCase() === "find") return now.done ? "Found it" : "Finding it";
   return `${now.done ? "Checked" : "Checking"} ${label}`;
 }
+
+/** WHAT IT IS DOING, STEP BY STEP (2026-12-07, the owner: "it doesn't show what it's doing … when you're thinking it
+ *  just makes something agentic"): a running card's trail — a build's own steps with the one it is on (real steps: the
+ *  Deck Studio, the rate book, priced, saved), else the look-ups and changes of this request as they start and end. */
+function trailOf(t: BoardTask): { key: string; label: string; st: "done" | "now" | "todo" }[] {
+  const p = t.progress;
+  const names = p?.names ?? [];
+  // (what it looked up on the way to the build stays in the trail, done, before the build's own steps)
+  const before = t.steps.map((s) => ({ label: s.label, st: s.done || p ? ("done" as const) : ("now" as const) }));
+  // (a build that has only begun is on its first step)
+  const on = p ? Math.max(0, p.at - 1) : 0;
+  const all = !p || !names.length ? before : [...before, ...names.map((label, i) => ({ label, st: i < on ? ("done" as const) : i === on ? ("now" as const) : ("todo" as const) }))];
+  // Each step keeps ONE chip from "to come" to "done" — by its name, and which of that name it is — so a chip rises
+  // once and then only changes its look; keyed by its place it would rise again at every step.
+  const nth = new Map<string, number>();
+  return all.map((x) => {
+    const n = (nth.get(x.label) ?? 0) + 1;
+    nth.set(x.label, n);
+    return { ...x, key: `${x.label}#${n}` };
+  });
+}
+
+/** The few steps a card has room for: up to the one it is on, and the one after. */
+function trailWindow<T extends { st: "done" | "now" | "todo" }>(all: T[]): T[] {
+  const at = all.findIndex((x) => x.st !== "done");
+  const end = at < 0 ? all.length : Math.min(all.length, at + 2);
+  return all.slice(Math.max(0, end - 4), end);
+}
+
+/** A sum of money as a number ("$9,840.50" → 9840.5); NaN when it is not one. */
+const moneyNum = (s: string | null | undefined) => (s ? Number(s.replace(/[^0-9.]/g, "")) : NaN);
 
 /** The board's own order: what needs him first, then what didn't go, what is running, what waits its turn, what is
  *  complete — the newest first within each. */
@@ -168,6 +200,11 @@ export function OperatorBoard() {
   const [page, setPage] = useState<Page>("tasks");
   const [sheet, setSheet] = useState<Sheet>(null);
   const [toast, setToast] = useState<{ uid: string | null; text: string; bad: boolean; undo?: string[] } | null>(null);
+  // SHOWN BY ITSELF (2026-12-07, the owner: "I would command with voice and everything pops up instantly"): what was
+  // just built, changed or asked to be opened stands first on the Tasks page, large — its drawing drawn on, its price
+  // counted up, what was done, what to do next — until the next request goes out. Not a sheet over the page: the
+  // microphone stays where it is, so the next thing can be said at once.
+  const [spot, setSpot] = useState<string | null>(null);
   // Cards put away on this device (read once the page is awake in the browser; the server's page has none).
   const [away, setAway] = useState<ReadonlyMap<string, number>>(() => new Map());
   useEffect(() => {
@@ -185,6 +222,8 @@ export function OperatorBoard() {
   const afterChange = Boolean(board.tasks[0]?.action);
   const send = (text: string, opts?: Parameters<typeof request>[1]) => {
     buzz(8);
+    // (the card that was shown large steps back: the one now being worked on is the news)
+    setSpot(null);
     const reply = request(text, opts);
     if (isAnswerLine(text, afterChange)) {
       void reply.then((r) => {
@@ -258,8 +297,11 @@ export function OperatorBoard() {
       return true;
     });
     // (a stable sort: the newest first within each group, as the board gives them)
-    return live.map((t, i) => ({ t, i })).sort((a, b) => ORDER[toneOf(a.t)] - ORDER[toneOf(b.t)] || a.i - b.i).map((x) => x.t);
-  }, [board.tasks, today, away]);
+    const sorted = live.map((t, i) => ({ t, i })).sort((a, b) => ORDER[toneOf(a.t)] - ORDER[toneOf(b.t)] || a.i - b.i).map((x) => x.t);
+    // (what just landed and is shown large stands first, whatever its group)
+    const at = spot ? sorted.findIndex((t) => t.uid === spot) : -1;
+    return at > 0 ? [sorted[at], ...sorted.slice(0, at), ...sorted.slice(at + 1)] : sorted;
+  }, [board.tasks, today, away, spot]);
   const finished = cards.filter((t) => t.state === "done" || t.state === "failed");
   /** Put cards away (a slide, or "Clear finished"): one in line leaves the line, as its own button does; one that
    *  is over leaves the page — and can be brought back from the toast. */
@@ -333,6 +375,13 @@ export function OperatorBoard() {
       if (t.state !== "done" && t.state !== "needs" && t.state !== "failed") continue;
       buzz(t.state === "failed" ? 30 : 14);
       const open = sheetRef.current;
+      // Something built, changed or opened: shown large, by itself, on the Tasks page (nothing is opened over a sheet
+      // they are reading — the toast tells them, as before).
+      if (t.pop && open === null) {
+        setSpot(t.uid);
+        setPage("tasks");
+        continue;
+      }
       const hidden = pageRef.current !== "tasks" || (open !== null && !("uid" in open && open.uid === t.uid));
       if (hidden) setToast({ uid: t.uid, text: `${t.state === "needs" ? "Needs you" : t.state === "failed" ? "Didn't go" : "Complete"} · ${t.title}`, bad: t.state === "failed" });
     }
@@ -342,6 +391,24 @@ export function OperatorBoard() {
     const id = setTimeout(() => setToast(null), 5200);
     return () => clearTimeout(id);
   }, [toast]);
+  // The card shown large is brought to the top of the page it stands on — by where it STANDS in the page (its place
+  // in the layout), not where it is drawn at that instant: it lands with a rise and a little growth, and a scroll
+  // aimed at the card in mid-landing stops short of its title.
+  useEffect(() => {
+    if (!spot) return;
+    const id = requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(`[data-opb-task="${CSS.escape(spot)}"]`);
+      const pane = el?.closest<HTMLElement>(".opb-page");
+      if (!el || !pane) return;
+      const down = (n: HTMLElement | null) => {
+        let y = 0;
+        for (let x = n; x; x = x.offsetParent as HTMLElement | null) y += x.offsetTop;
+        return y;
+      };
+      pane.scrollTo({ top: Math.max(0, down(el) - down(pane) - 8), behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [spot]);
 
   // A build that landed is said aloud, in its turn (the voice stays quiet while they talk, and when it is off).
   const { landed } = many;
@@ -350,7 +417,8 @@ export function OperatorBoard() {
     tellRef.current = voice.tell;
   });
   useEffect(() => {
-    if (landed) tellRef.current(firstLine(landed.text, 220));
+    // (a build's result is said as its price and what was done — board spokenResult — never the whole answer)
+    if (landed) tellRef.current(firstLine(spokenResult(landed.text), 260));
   }, [landed]);
 
   // The Activity page: the changes of the last week, read when it is opened and again as the conversation moves.
@@ -539,7 +607,7 @@ export function OperatorBoard() {
               <div className="opb-cards" role="list" aria-busy={running > 0} data-sweep={sweep ? "" : undefined} data-opb-cards>
                 {cards.map((t) => (
                   <Slide key={t.uid} can={canPutAway(t)} word={t.state === "next" ? "Take out" : "Clear"} stay={t.state === "needs" ? "Needs your OK" : "Still working"} onAway={() => putAway([t])}>
-                    <Card t={t} onOpen={() => open(t)} onDrop={() => drop(t.id)} onRetry={() => {
+                    <Card t={t} spot={t.uid === spot} onOpen={() => open(t)} onDrop={() => drop(t.id)} onAway={() => putAway([t])} onSay={say} onRetry={() => {
                       if (!t.asked) return;
                       drop(t.id);
                       void ask(t.asked);
@@ -547,12 +615,19 @@ export function OperatorBoard() {
                   </Slide>
                 ))}
               </div>
-              {finished.length >= 2 ? (
+              {finished.length >= 1 ? (
                 // The board tidies itself on one touch: everything that is over slides off, one after the other.
+                // (From the first finished card, 2026-12-07 — the owner: "the old cards, I cannot delete it": the
+                // button used to wait for two, and the slide had nothing on the screen that said it was there.)
                 <button type="button" className="opb-tidy" onClick={() => setSweep(true)} disabled={sweep} data-opb-tidy>
                   <CheckCheck aria-hidden />
-                  Clear {finished.length} finished
+                  {finished.length >= 2 ? <>Clear {finished.length} finished</> : "Clear the finished card"}
                 </button>
+              ) : null}
+              {finished.length >= 1 && !away.size ? (
+                <p className="opb-hint" data-opb-hint>
+                  Tip: tap the <X aria-hidden /> on a card, or slide the card sideways, to clear it. It stays on Results.
+                </p>
               ) : null}
               {feed && !cards.length ? (
                 <div className="opb-empty" data-opb-empty>
@@ -897,15 +972,18 @@ function Slide({ can, word, stay, onAway, children }: { can: boolean; word: stri
 
 // ── one request, as a card ───────────────────────────────────────────────────
 
-function Card({ t, onOpen, onDrop, onRetry }: { t: BoardTask; onOpen: () => void; onDrop: () => void; onRetry: () => void }) {
+function Card({ t, spot = false, onOpen, onDrop, onRetry, onAway, onSay }: { t: BoardTask; spot?: boolean; onOpen: () => void; onDrop: () => void; onRetry: () => void; onAway?: () => void; onSay?: (text: string) => void }) {
   const tone = toneOf(t);
   const pct = percentOf(t);
   const first = t.opens[0] ?? null;
   // A yes or a no is on its way: the card runs until the answer is back.
   const going = t.state === "needs" && !t.waiting;
   const run = going || tone === "run";
+  const trail = run && !going ? trailOf(t) : [];
+  // Shown large (it just landed): the drawing at its full size, the price, what was done, what to do next.
+  const large = spot && !run && (t.show !== null || t.made !== null);
   return (
-    <article className="opb-card" data-tone={going ? "run" : tone} data-kind={t.kind} data-state={t.state} data-show={t.show ? "" : undefined} data-opb-task={t.uid}>
+    <article className="opb-card" data-tone={going ? "run" : tone} data-kind={t.kind} data-state={t.state} data-show={t.show ? "" : undefined} data-spot={large ? "" : undefined} data-opb-task={t.uid}>
       {/* (a new element when the state changes: the sweep of light plays once) */}
       <i className="opb-flash" key={t.state} aria-hidden />
       <button type="button" className="opb-card-m" onClick={onOpen} data-opb-card-open>
@@ -922,6 +1000,23 @@ function Card({ t, onOpen, onDrop, onRetry }: { t: BoardTask; onOpen: () => void
             <span className={`opb-bar${pct === null ? " free" : ""}`} role="progressbar" aria-label="Progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}>
               <i style={pct !== null ? { width: `${pct}%` } : undefined} />
             </span>
+            {trail.length ? (
+              // What it has done and what it is on, as it happens (the last few steps; the whole list is in its sheet).
+              <span className="opb-trail" data-opb-trail>
+                {trailWindow(trail).map((x) => (
+                  <span key={x.key} data-st={x.st}>
+                    {x.st === "done" ? <Check aria-hidden /> : <i aria-hidden />}
+                    {x.label}
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <span className="opb-think" aria-hidden data-opb-think>
+                <i />
+                <i />
+                <i />
+              </span>
+            )}
           </span>
         ) : tone === "next" ? (
           <span className="opb-card-f">Goes right after the one before it</span>
@@ -938,10 +1033,35 @@ function Card({ t, onOpen, onDrop, onRetry }: { t: BoardTask; onOpen: () => void
         <button type="button" className="opb-dots" aria-label="Take it out of the line" onClick={onDrop} data-opb-drop>
           <X aria-hidden />
         </button>
+      ) : onAway && (tone === "done" || tone === "bad") ? (
+        // A way off the board that can be SEEN (2026-12-07; the slide alone was found by nobody). Off the Tasks page
+        // only: the answer stays on Results, and the toast brings the card back.
+        <button type="button" className="opb-card-x" aria-label="Clear from the board" onClick={onAway} data-opb-clear>
+          <X aria-hidden />
+        </button>
       ) : null}
       {/* What it built or found, shown: the drawing, the roof from the air. A touch opens the whole of it. (Its own
           button, under the card's — never inside it; nothing at all when there is no picture.) */}
-      {t.show ? <BuildShow show={t.show} size="card" onOpen={onOpen} /> : null}
+      {t.show ? (
+        large ? (
+          // (large: the drawing at its full size — a touch plays it again, or brings the roof nearer)
+          <div className="opb-spot-show">
+            <BuildShow show={t.show} size="sheet" />
+          </div>
+        ) : (
+          <BuildShow show={t.show} size="card" onOpen={onOpen} />
+        )
+      ) : null}
+      {large && t.made ? <Made m={t.made} /> : null}
+      {large && onSay && t.next.length ? (
+        <div className="opb-chips opb-card-next">
+          {t.next.map((n) => (
+            <button key={n.label} type="button" className="opb-chip" onClick={() => onSay(n.say)} data-opb-next>
+              {n.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {run ? null : (
         // The foot of the card: its state at the left, what it offers at the right — and under the state, never over
         // it, where the two do not fit side by side.
@@ -974,6 +1094,59 @@ function Card({ t, onOpen, onDrop, onRetry }: { t: BoardTask; onOpen: () => void
         </div>
       )}
     </article>
+  );
+}
+
+// ── what a build made: its price counted up, the price before, what was done ──
+
+/** A sum that counts up to where it stands — from the price before (a change) or from nothing (a new estimate). At
+ *  once where motion is turned down, or when there is nothing to count. */
+function Money({ to, from }: { to: string; from: string | null }) {
+  const end = moneyNum(to);
+  const start = from ? moneyNum(from) : 0;
+  const cents = /\.\d{2}$/.test(to) ? 2 : 0;
+  const moves = Number.isFinite(end) && Number.isFinite(start) && start !== end;
+  const [v, setV] = useState(() => (moves && typeof window !== "undefined" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? start : end));
+  useEffect(() => {
+    if (!moves || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let raf = 0;
+    const t0 = performance.now();
+    const tick = (now: number) => {
+      const k = Math.min(1, (now - t0) / 900);
+      setV(start + (end - start) * (1 - Math.pow(1 - k, 3)));
+      if (k < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [moves, start, end]);
+  if (!Number.isFinite(end)) return <>{to}</>;
+  return <>{`$${v.toLocaleString("en-US", { minimumFractionDigits: cents, maximumFractionDigits: cents })}`}</>;
+}
+
+function Made({ m }: { m: BoardMade }) {
+  const now = moneyNum(m.price);
+  const before = moneyNum(m.was);
+  const diff = Number.isFinite(now) && Number.isFinite(before) ? Math.round(now - before) : 0;
+  return (
+    <div className="opb-made" data-opb-made>
+      <p className="opb-price" data-opb-price>
+        <span aria-label={m.price}>
+          <Money to={m.price} from={m.was} />
+        </span>
+        {m.was ? (
+          <em data-dir={diff > 0 ? "up" : diff < 0 ? "down" : undefined}>
+            {diff ? `${diff > 0 ? "+" : "−"}$${Math.abs(diff).toLocaleString("en-US")}` : "same price"} · was {m.was}
+          </em>
+        ) : null}
+        <small>Draft · nothing has gone to the client</small>
+      </p>
+      {m.detail ? (
+        <p className="opb-made-d" data-opb-made-detail>
+          <Sparkles aria-hidden />
+          <span>{m.detail}</span>
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -1122,7 +1295,7 @@ function TaskSheet({ t, onClose, onSay, onReview, onDrop, onAway }: { t: BoardTa
   const took = tookWords(t.ms);
   const building = Boolean(t.action && isBuild(t.action.tool) && t.state === "working");
   // What was built, at a glance: its price large (the answer's own figure), and what it was asked to be.
-  const price = t.show && t.action && t.state === "done" ? (/\$\d[\d,]*(?:\.\d{2})?/.exec(t.text ?? "")?.[0] ?? null) : null;
+  const price = t.made ? null : t.show && t.action && t.state === "done" ? (/\$\d[\d,]*(?:\.\d{2})?/.exec(t.text ?? "")?.[0] ?? null) : null;
   const facts = t.show && t.action ? t.action.facts : [];
   return (
     <SheetFrame
@@ -1138,6 +1311,7 @@ function TaskSheet({ t, onClose, onSay, onReview, onDrop, onAway }: { t: BoardTa
     >
       {t.asked && t.asked !== t.title ? <p className="opb-quote">“{t.asked}”</p> : null}
       {t.show ? <BuildShow show={t.show} size="sheet" /> : null}
+      {t.made ? <Made m={t.made} /> : null}
       {price ? (
         <p className="opb-price" data-opb-price>
           {price}

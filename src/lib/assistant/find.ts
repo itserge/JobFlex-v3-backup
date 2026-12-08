@@ -169,3 +169,37 @@ export async function crewOf(organizationId: string) {
     take: 200,
   });
 }
+
+/** How a trade is said in a proposal's title when no estimator of its own marked it (a roof priced by Smart Proposal
+ *  is "Roof replacement", a fence by lengths "Cedar fence"). */
+const TRADE_TITLE: Record<string, readonly string[]> = {
+  roof: ["roof", "shingle", "reroof"],
+  deck: ["deck", "gazebo", "pergola", "porch"],
+  fence: ["fence", "fencing"],
+  hvac: ["hvac", "furnace", "heat pump", "air condition"],
+  lawn: ["lawn", "yard", "mow"],
+};
+
+/** THE NEWEST PROPOSALS (2026-12-07, "open me the last roof proposal"): of a trade — its estimator's own mark, or the
+ *  trade's word in the title — and/or where every word hits the title, the address or the client's name. Newest
+ *  first, archived ones left out. With neither a trade nor words: simply the newest. */
+export async function newestProposals(organizationId: string, scope: { ownerId?: string }, opts: { trade?: string | null; q?: string | null; take?: number } = {}) {
+  const words = opts.q ? searchWords(opts.q) : [];
+  const trade = opts.trade && TRADE_TITLE[opts.trade] ? opts.trade : null;
+  return tolerant((has) =>
+    db.proposal.findMany({
+      where: {
+        organizationId,
+        ...scope,
+        status: { not: "ARCHIVED" },
+        AND: [
+          ...(trade ? [{ OR: [{ trade }, ...TRADE_TITLE[trade].map((w) => ({ title: has(w) }))] }] : []),
+          ...words.map((w) => ({ OR: [{ title: has(w) }, { address: has(w) }, { client: { name: has(w) } }] })),
+        ],
+      },
+      select: { id: true, title: true, trade: true, status: true, total: true, currency: true, address: true, sentAt: true, viewedAt: true, viewCount: true, createdAt: true, client: { select: { name: true, email: true } } },
+      orderBy: { createdAt: "desc" },
+      take: opts.take ?? 3,
+    }),
+  );
+}

@@ -10,14 +10,14 @@
 import "../_lib/_server-only";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ELSE_EVERY_MS, ELSE_LINES, FOLLOW_IDLE_MS, afterSaid, boardFrom, buildingNow, cardText, countLine, expectsAnswer, firstLine, isAnswerLine, isTapLine, kindOf, nextFor, opensFor, showFor, titleOf, tookWords, TRY_SAYING } from "../../../src/lib/assistant/board";
+import { ELSE_EVERY_MS, ELSE_LINES, FOLLOW_IDLE_MS, afterSaid, boardFrom, buildingNow, cardText, countLine, expectsAnswer, firstLine, isAnswerLine, isTapLine, kindOf, madeFrom, nextFor, opensFor, showFor, spokenResult, titleOf, tookWords, TRY_SAYING } from "../../../src/lib/assistant/board";
 import { parsePrefs } from "../../../src/lib/assistant/prefs";
-import { DEFAULT_HEAR_MODEL, HEAR_SAMPLE_RATE, hearConfig, hearKeywords, hearSession } from "../../../src/lib/assistant/liveEars";
+import { DEFAULT_HEAR_MODEL, FALLBACK_HEAR_MODEL, HEAR_SAMPLE_RATE, hearConfig, hearKeywords, hearSession } from "../../../src/lib/assistant/liveEars";
 import { MADE_UP, OTHER_SCRIPT, cleanHeard } from "../../../src/lib/assistant/heard";
 import { cleanClientTimes } from "../../../src/lib/assistant/traceShape";
 import { speechParts } from "../../../src/components/v3/deck-voice/use-deck-speech";
 import { metaOf, packMeta, type AssistantFeed, type FeedAction, type FeedMessage, type WorkItem } from "../../../src/lib/assistant/shared";
-import { EMPTY_TURN, takeEvent } from "../../../src/lib/assistant/stream";
+import { EMPTY_TURN, takeEvent, type LiveTurn } from "../../../src/lib/assistant/stream";
 import { APP_HREF, CLASSIC_HREF, MOBILE_HREF, operatorHref } from "../../../src/components/v3/assistant/events";
 
 let bad = 0;
@@ -383,6 +383,13 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   check("the key is made for a session that can ONLY transcribe: 24 kHz PCM, the language, the words — and the page ends the turn (no turn detection asked)", full.type === "transcription" && full.audio.input.format?.rate === HEAR_SAMPLE_RATE && HEAR_SAMPLE_RATE === 24000 && full.audio.input.format.type === "audio/pcm" && full.audio.input.transcription.languages?.join() === "en" && full.audio.input.transcription.keywords?.join() === "Smith" && !("turn_detection" in full.audio.input), full);
   const plain = hearSession({ model: DEFAULT_HEAR_MODEL }, "en", ["Smith"], true) as typeof full;
   check("…asked the plainest way when that is not taken: the model alone", plain.type === "transcription" && JSON.stringify(plain.audio.input) === JSON.stringify({ transcription: { model: DEFAULT_HEAR_MODEL } }) && !("keywords" in (hearSession({ model: "m" }, "en", [], false) as typeof full).audio.input.transcription), plain);
+  // (2026-12-07: the service answered the owner's phone "model_not_found" — the page may ask for the second model)
+  const second = hearConfig({ OPENAI_API_KEY: "sk-test" }, 1);
+  check("the live ears have a second model to ask for: the write-down's own, on the same connection", second?.model === FALLBACK_HEAR_MODEL && second.rung === 1 && second.socket === on?.socket && on?.rung === 0, second);
+  check("…which can be named, or turned off — and is never the first one again", hearConfig({ OPENAI_API_KEY: "k", ASSISTANT_HEAR_FALLBACK_MODEL: "other" }, 1)?.model === "other" && hearConfig({ OPENAI_API_KEY: "k", ASSISTANT_HEAR_FALLBACK_MODEL: "off" }, 1) === null && hearConfig({ OPENAI_API_KEY: "k", ASSISTANT_HEAR_MODEL: "m", ASSISTANT_HEAR_FALLBACK_MODEL: "m" }, 1) === null && hearConfig({ OPENAI_API_KEY: "k", ASSISTANT_HEAR: "off" }, 1) === null);
+  const old = hearSession({ model: FALLBACK_HEAR_MODEL, rung: 1 }, "es", ["Smith", "Oak Street"], false) as { type: string; audio: { input: { format?: { type: string; rate: number }; turn_detection?: unknown; transcription: Record<string, unknown> } } };
+  check("…its session in its own words: one language, the company's words as a line, the turn left to the page", old.type === "transcription" && old.audio.input.format?.rate === HEAR_SAMPLE_RATE && old.audio.input.turn_detection === null && JSON.stringify(old.audio.input.transcription) === JSON.stringify({ model: FALLBACK_HEAR_MODEL, language: "es", prompt: "Smith, Oak Street" }), old);
+  check("…and the plainest way is the model alone, as for the first", JSON.stringify((hearSession({ model: FALLBACK_HEAR_MODEL, rung: 1 }, "en", ["Smith"], true) as typeof old).audio.input) === JSON.stringify({ transcription: { model: FALLBACK_HEAR_MODEL } }));
   const lib = src("src/lib/assistant/liveEars.ts");
   check("…the company's key never reaches the page: the key handed over is made for it, short-lived", /realtime\/client_secrets/.test(lib) && /expires_after: \{ anchor: "created_at", seconds: HEAR_KEY_SECONDS \}/.test(lib) && /Authorization: `Bearer \$\{cfg\.key\}`/.test(lib) && /import "server-only";/.test(lib));
 
@@ -412,7 +419,8 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   // (what the played service proves of all this, message by message: assistant-live-ears.check)
   check("…an error ends the listening only as a run of them: one is about one message", /if \(\+\+strays >= STRAY_MAX\) giveUp\(4\);/.test(ears) && (ears.match(/giveUp\(4\)/g) ?? []).length === 1 && /export const STRAY_MAX = 6;/.test(ears));
   check("…the key goes with the connection itself, never in its address", /new WebSocket\(p\.url, \["realtime", `openai-insecure-api-key\.\$\{p\.key\}`\]\)/.test(ears) && !/[?&]key=|client_secret=/.test(ears));
-  check("three microphone openings in a row they could not be used on and they are left alone for the visit; a route that says they're off is not asked again", /const LIVE_STRIKES = 3;/.test(hook) && /if \(\+\+liveStrikes\.current >= LIVE_STRIKES\) liveOff\.current = true;/.test(hook) && /if \(res\.status === 404\) liveOff\.current = true;/.test(hook) && /if \(b\.ears\.worked\(\)\) \{\s+liveStrikes\.current = 0;/.test(hook));
+  check("three microphone openings in a row they could not be used on and they are left alone for the visit; a route that says they're off is not asked again", /const LIVE_STRIKES = 3;/.test(hook) && /if \(\+\+liveStrikes\.current >= LIVE_STRIKES\) liveOff\.current = true;/.test(hook) && /if \(res\.status === 404 \|\| res\.status === 409\) liveOff\.current = true;/.test(hook) && /if \(b\.ears\.worked\(\)\) \{\s+liveStrikes\.current = 0;/.test(hook));
+  check("…the service having no such model is no strike either: the next model is asked for, and the phone remembers for a day", /if \(rung \+ 1 < LIVE_RUNGS && modelRefused\(b\.ears\.report\(\)\)\) \{\s+liveRung\.current = rung \+ 1;\s+keepLiveRung\(rung \+ 1\);\s+livePass\.current = null;/.test(hook) && /const LIVE_RUNG_MS = 24 \* 60 \* 60_000;/.test(hook) && /\.\.\.\(rung \? \{ rung \} : \{\}\)/.test(hook));
   check("…a kept key that is not taken is no strike: a new key for every opening from then on", /if \(b\.reused && \(mark === 1 \|\| mark === 2\)\) \{\s+liveKeep\.current = false;\s+livePass\.current = null;/.test(hook) && /if \(kept && liveKeep\.current && Date\.now\(\) - kept\.at < LIVE_PASS_MS\)/.test(hook));
   check("words that come while they are said show on the screen, and the second recorder that wrote them down for the eye is let go", /if \(early && m\.captions\) \{\s+m\.captions\(\);\s+m\.captions = undefined;/.test(hook) && /ev\.onPartial\(text, !waiting\.length\)/.test(ears));
 
@@ -423,6 +431,63 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   check("…from the ears through the board to the request's own times", /liveMs: lastLiveMs\.current, liveFail: lastLiveFail\.current, liveSaid: lastLiveSaid\.current \}\);\s+lastLiveMs\.current = null;\s+lastLiveFail\.current = null;\s+lastLiveSaid\.current = null;/.test(hook) && /liveMs: t\.liveMs \?\? null, liveFail: t\.liveFail \?\? null, liveErr: t\.liveSaid\?\.err \?\? null, liveCfg: t\.liveSaid\?\.cfg \?\? null,/.test(glue) && /liveFail: ears\?\.liveFail \?\? null, liveErr: ears\?\.liveErr \?\? null, liveCfg: ears\?\.liveCfg \?\? null, liveSeen: ears\?\.liveSeen \?\? null, liveAuto: ears\?\.liveAuto \?\? null \}\),/.test(glue));
   check("…what the service said about itself goes with them as its own codes, and its sentence only to the server's log — where nothing they said is written", /lastLiveSaid\.current = said;/.test(hook) && /body: JSON\.stringify\(\{ said \}\)/.test(hook) && /console\.warn\(`\[assistant\] live ears on a page: /.test(route) && /rateLimitShared\(`assistant-live-ears-said:\$\{organizationId\}`, 30, HOUR\)/.test(route) && order("operatorAppFor(userId)", "live ears on a page"));
   check("the live voice line stays off this screen, and so do the other vendor's ears: this only writes down what is said", !/useOperatorCall\(|streamEarsUrl/.test(glue));
+}
+
+// ── it SHOWS what it did, by itself (2026-12-07) ──
+// Owner, after a day of speaking to the board: "it doesn't show what it's doing … the old cards, I cannot delete it …
+// I would command with voice and everything pops up instantly."
+{
+  const link = "https://www.jobflex.app/dashboard/proposals/prop_gaz001";
+  const changedWords = `Changed "20 ft × 20 ft gazebo": $25,741.29 — was $24,180.00. Box steps around 4 sides. They take the place of the 2 stairs that were there. 20 ft × 20 ft gazebo · 400 sq ft · 3 ft high. The earlier draft is archived. Open it: ${link}`;
+  const m1 = madeFrom(changedWords);
+  check("a change's own words are read back into what it made: the price, the price before, what was done", m1?.price === "$25,741.29" && m1.was === "$24,180.00" && m1.changed && m1.detail === "Box steps around 4 sides. They take the place of the 2 stairs that were there." && !/archived|Open it|http|sq ft/.test(m1.detail ?? ""), m1);
+  const mRoof = madeFrom('Changed "Roof — Architectural shingle, 30-yr, 14 squares" for Dana Lee: $11,327.41 ($10,636.07 + $691.34 tax) — was $10,412.00. With 15% waste, ice & water on the whole roof, 4 sheets of plywood. 14 squares sized from a 2,400 sq ft, 2-story house at a 6/12 pitch · Architectural shingle · 30-yr · tear-off 1 layer. The earlier draft is archived. Open it: https://x.test/dashboard/proposals/p2')!;
+  check("…a roof changed by what was said reads the same way: the price before, and what it now carries — not the whole roof again", mRoof.changed && mRoof.price === "$11,327.41" && mRoof.was === "$10,412.00" && mRoof.detail === "With 15% waste, ice & water on the whole roof, 4 sheets of plywood.", mRoof);
+  const builtWords = `Built "Roof — Architectural shingles, 32 squares" for Dana Lee: $18,400.00 ($17,000.00 + $1,400.00 tax). 32 squares read from the air · Architectural shingles · tear-off 1 layer · 15% waste. Open it: ${link} Tell me Dana's email and I'll send it.`;
+  const m2 = madeFrom(builtWords);
+  check("…a new estimate has no price before, and its tax is not taken for the price", m2?.price === "$18,400.00" && m2.was === null && !m2.changed && /15% waste/.test(m2.detail ?? "") && !/Tell me/.test(m2.detail ?? ""), m2);
+  check("…an answer that is not a build's makes nothing", madeFrom("You have 2 open proposals worth $40,000.") === null && madeFrom(null) === null && madeFrom('Here it is: "Roof" for Dana — $18,400, a draft.') === null);
+  const spoken = spokenResult(changedWords);
+  check("said aloud, a build is its price and what was done — never its facts, its link or the archive", /^Changed "20 ft × 20 ft gazebo": \$25,741\.29 — was \$24,180\.00\. Box steps around 4 sides\.$/.test(spoken) && spokenResult("Tomorrow: two visits.") === "Tomorrow: two visits.", spoken);
+
+  // A deck changed inside its own request: the card that lands knows what was made, shows the drawing, and pops.
+  const done = action("change_deck", "DONE", { id: "a-gaz", link, result: changedWords, facts: [{ k: "Deck Studio", v: "Box steps around 4 sides." }] });
+  const feed = feedOf([msg("IN", "add steps around all four sides of the gazebo", 2), msg("OUT", changedWords, 2, { action: done, records: [rec("proposal", "prop_gaz001", "20 ft × 20 ft gazebo")], tools: ["change_deck"], ms: 1300 })]);
+  const t1 = boardFrom({ feed, lives: [], now: NOW }).tasks[0];
+  check("a change that landed is a card that knows what it made, shows its drawing, and is shown by itself", t1?.state === "done" && t1.made?.price === "$25,741.29" && t1.made.was === "$24,180.00" && t1.pop && t1.show?.proposalId === "prop_gaz001", t1 && { state: t1.state, made: t1.made, pop: t1.pop, show: t1.show });
+  // "Open my last roof proposal": the record asked for is shown by itself too; a plain look-up is not.
+  const opened = feedOf([msg("IN", "open me a roof proposal", 2), msg("OUT", 'Here it is: "Roof — Architectural shingles, 32 squares" for Dana Lee — $18,400, a draft.', 2, { records: [rec("proposal", "prop_roof01", "Roof — Architectural shingles, 32 squares")], tools: ["open_record"], ms: 240 })]);
+  const t2 = boardFrom({ feed: opened, lives: [], now: NOW }).tasks[0];
+  const looked = feedOf([msg("IN", "how much is the lee roof", 2), msg("OUT", "The Lee roof is $18,400, a draft.", 2, { records: [rec("proposal", "prop_roof01", "Roof — Architectural shingles, 32 squares")], tools: ["find"], ms: 900 })]);
+  const t3 = boardFrom({ feed: looked, lives: [], now: NOW }).tasks[0];
+  check("a record asked to be OPENED is shown by itself, with its own picture; one only looked up is not", t2?.pop === true && t2.made === null && t2.show?.proposalId === "prop_roof01" && t3?.pop === false, { opened: t2 && { pop: t2.pop, show: t2.show }, looked: t3?.pop });
+
+  // While it works: the look-ups it made, then the build's own steps as the request tells them.
+  const turn: LiveTurn = {
+    words: "",
+    cards: [],
+    steps: [
+      { id: "s1", label: "Find", kind: "read", done: true, tool: "find" },
+      { id: "s2.0", label: "Deck Studio", kind: "build", done: true, tool: "change_deck" },
+      { id: "s2.1", label: "Rate book", kind: "build", done: false, tool: "change_deck" },
+    ],
+  };
+  const live = boardFrom({ feed: feedOf([]), lives: [{ key: "q:1", text: "make the gazebo 2 feet wider", turn, inId: null, state: "out" }], now: NOW }).tasks[0];
+  check("a build run inside its request counts and names its steps like one run behind the page", live?.state === "working" && live.progress?.label === "Rate book" && live.progress.at === 2 && live.progress.of === 5 && live.progress.names?.join() === "Deck Studio,Rate book,Priced,Saved" && live.steps.length === 1 && live.steps[0].label === "Find", live && { progress: live.progress, steps: live.steps });
+
+  const screen = src("src/components/v3/operator-app/operator-board.tsx");
+  const css = src("src/components/v3/operator-app/operator-board.css");
+  // (the tool's own step comes first, before the studio says anything: the build has begun, and its steps are named ahead)
+  const begun = boardFrom({ feed: feedOf([]), lives: [{ key: "q:2", text: "make the gazebo 2 feet wider", turn: { words: "", cards: [], steps: [{ id: "s2", label: "Deck change", kind: "build", done: false, tool: "change_deck" }] }, inId: null, state: "out" }], now: NOW }).tasks[0];
+  check("…from its first moment: begun, none of its steps done yet, all four named", begun?.progress?.label === "Starting" && begun.progress.at === 0 && begun.progress.of === 5 && begun.progress.names?.length === 4, begun?.progress);
+  check("the screen: a card that pops stands first and large on Tasks — never over a sheet being read — until the next request", /if \(t\.pop && open === null\) \{\s+setSpot\(t\.uid\);\s+setPage\("tasks"\);/.test(screen) && /setSpot\(null\);\s+const reply = request\(text, opts\);/.test(screen) && /data-spot=\{large \? "" : undefined\}/.test(screen) && /\.opb-card\[data-spot\]/.test(css));
+  check("…with its price counted up from the price before, what was done, and what to do next", /<Money to=\{m\.price\} from=\{m\.was\} \/>/.test(screen) && /data-opb-made-detail/.test(screen) && /large && onSay && t\.next\.length/.test(screen) && /prefers-reduced-motion: reduce/.test(screen));
+  check("a running card names its steps as they happen, and thinks before the first", /data-opb-trail/.test(screen) && /data-opb-think/.test(screen) && /\.opb-trail > span\[data-st="now"\]/.test(css) && /@keyframes opb-think/.test(css));
+  check("a finished card has a control that can be SEEN to clear it, the board tidies from the first one, and says how", /data-opb-clear/.test(screen) && /aria-label="Clear from the board" onClick=\{onAway\}/.test(screen) && /finished\.length >= 1 \?/.test(screen) && /data-opb-hint/.test(screen) && /\.opb-card-x \{/.test(css));
+  const voice = src("src/components/v3/operator-app/use-board-voice.ts");
+  const many = src("src/components/v3/operator-app/use-operator-many.ts");
+  check("a build's result is said short, in its own request and when it lands behind the page", /tell\(spokenResult\(words\)\);/.test(voice) && /tellRef\.current\(firstLine\(spokenResult\(landed\.text\), 260\)\)/.test(screen));
+  check("a build behind the page is read the moment its run is over, and looked for more often", /\.then\(\(\) => \(alive\.current \? loadAssistantFeed\(\)\.then\(take\) : undefined\)\)/.test(many) && /const POLL_MS = 1500;/.test(many));
 }
 
 console.log(bad ? `\n${bad} FAILED` : "\nall passed");

@@ -484,7 +484,7 @@ export function designSummary(d: DeckDesign): string {
     `structure: ${d.structure}${d.structure !== "deck" ? ` (roof ${d.roof.kind}, pitch ${d.roof.pitch}/12, roofing ${d.roof.roofing}, ceiling ${d.roof.ceiling}, walls ${d.roof.walls.fill})` : ""}, floor: ${d.floor}`,
     `size: ${d.shape.widthFt} ft along the house × ${d.shape.depthFt} ft out (${d.shape.kind}), height ${d.heightIn} in., placement ${d.placement}, wall ${d.wall}`,
     `decking: ${d.decking.product}, pattern ${d.decking.pattern}, border ${d.decking.border}; rail: ${d.rail.type} ${d.rail.heightIn} in.`,
-    `stairs: ${d.stairs.length ? d.stairs.map((s) => `${s.side} ${s.widthFt} ft${s.wrap ? " wrap" : ""}`).join(", ") : "none"}; lower level: ${d.lower.on ? `${d.lower.widthFt}×${d.lower.depthFt}` : "no"}; hot tub: ${d.spa.on ? "yes" : "no"}`,
+    `stairs: ${d.stairs.length ? d.stairs.map((s) => (s.wrap ? `box steps (wrap) round ${s.wrapSides} side${s.wrapSides === 1 ? " — the front" : "s"}` : `${s.side} ${s.widthFt} ft${s.level === "lower" ? " (lower level)" : ""}`)).join(", ") : "none"}; lower level: ${d.lower.on ? `${d.lower.widthFt}×${d.lower.depthFt}` : "no"}; hot tub: ${d.spa.on ? "yes" : "no"}`,
     `fixtures: ${d.electrical.fixtures.map((f) => `${f.qty} ${f.kind}`).join(", ") || "none"}; house: ${d.house.storeys} story, ${d.house.siding} siding`,
   ];
   return lines.join("\n");

@@ -50,7 +50,9 @@ type Entry = {
 const TURN_URL = "/api/assistant/turn";
 const FAILED = "That didn't go through. Check your connection and try again.";
 const LIVE_EVENTS = new Set(["step", "stepDone", "stepGone", "words", "clear", "card"]);
-const POLL_MS = 2500;
+// (1.5 s since 2026-12-07 — it was 2.5: a build that lands is on the screen a second sooner; one small read, and only
+//  while something is being worked on behind the page)
+const POLL_MS = 1500;
 /** The page's own times for a request go to its trace this long after the answer (its voice has started by then). */
 const TIMES_WAIT_MS = 4000;
 
@@ -215,7 +217,12 @@ export function useOperatorMany(state: AssistantState): ManyBoard {
         );
       }
       // A build left to run behind its reply: started now, with room for it; the reading below sees it move and land.
-      if (end.running) void fetch("/api/assistant/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: end.running, many: true }) }).catch(() => undefined);
+      // (…and the moment that call is back the build is over: the conversation is read AT ONCE, not at the next look —
+      //  2026-12-07, up to two and a half seconds of a finished estimate nobody could see)
+      if (end.running)
+        void fetch("/api/assistant/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: end.running, many: true }) })
+          .then(() => (alive.current ? loadAssistantFeed().then(take) : undefined))
+          .catch(() => undefined);
       over(end.reply);
     },
     [show, take],

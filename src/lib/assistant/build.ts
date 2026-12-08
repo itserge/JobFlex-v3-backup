@@ -16,7 +16,7 @@ import { db } from "@/lib/db";
 import { appBaseUrl } from "@/lib/appUrl";
 import { checkPlanLimit } from "@/lib/limitsEngine";
 import { isPageLocked } from "@/lib/customPageAccess";
-import { isOpenAIEnabled } from "@/lib/sdk/openai";
+import { getOpenAI, isOpenAIEnabled, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import { enforceRateLimit, HOUR } from "@/lib/rateLimit";
 import { noteRequestOrg, takeTrialCap } from "@/lib/trialMeter";
 import { filingFromIds, type FilingContext } from "@/lib/filingContext";
@@ -31,7 +31,10 @@ import { deckScene } from "@/lib/deck/scene";
 import { siteFromAddress } from "@/lib/deck/site";
 import { readDeckRateBook } from "@/lib/deck/rateBookStore";
 import { resolveMarket } from "@/lib/fence/market";
-import { freshVoiceState, hear, type VoiceState } from "@/lib/deck/voice/assistant";
+import { designSummary, freshVoiceState, hear, type BrainEnv, type VoiceState } from "@/lib/deck/voice/assistant";
+import { COMMAND_GUIDE, READER_SYSTEM, checkCommands } from "@/lib/deck/voice/schema";
+import { readVoiceMemory } from "@/lib/deck/voice/memoryStore";
+import { replayDeck, understandDeck, type DeckReader } from "@/lib/assistant/deckChange";
 import { DECK_PLAN_EVENT, deckConvertSchema } from "@/lib/deck/convertSchema";
 import { ownDeckPhoto, ownReferencePhoto, writeDeckProposal } from "@/lib/deck/proposalWrite";
 import { runSmartEstimate } from "@/lib/estimate/smartRun";
@@ -83,7 +86,7 @@ async function proposalCap(actor: AssistantActor): Promise<string | null> {
 }
 
 /** The saved draft, said back: the price as filed, then how to send it. */
-async function builtWords(actor: AssistantActor, proposalId: string, opts: { facts: string | null; notes: string[]; was?: number | null; archived?: boolean }): Promise<{ say: string; offer?: Offer }> {
+async function builtWords(actor: AssistantActor, proposalId: string, opts: { facts: string | null; notes: string[]; was?: number | null; archived?: boolean; did?: string | null }): Promise<{ say: string; offer?: Offer }> {
   const p = await db.proposal.findFirst({
     where: { id: proposalId, organizationId: actor.organizationId },
     select: { id: true, title: true, subtotal: true, taxTotal: true, discountTotal: true, total: true, currency: true, client: { select: { name: true, email: true, deletedAt: true } } },
@@ -93,11 +96,13 @@ async function builtWords(actor: AssistantActor, proposalId: string, opts: { fac
   const tax = p.taxTotal > 0.005 ? ` (${money(p.subtotal - (p.discountTotal ?? 0), p.currency)} + ${money(p.taxTotal, p.currency)} tax)` : "";
   const was = opts.was != null ? ` — was ${money(opts.was, p.currency)}` : "";
   const head = `${opts.was != null ? "Changed" : "Built"} "${p.title}"${client ? ` for ${client.name}` : ""}: ${money(p.total, p.currency)}${tax}${was}.`;
+  // What was changed, in the studio's own words, straight after the price (2026-12-07: "it doesn't show what it's doing").
+  const did = opts.did?.trim() ? ` ${opts.did.trim().replace(/([^.!?…])$/, "$1.")}` : "";
   const facts = opts.facts ? ` ${opts.facts}.` : "";
   const notes = opts.notes.length ? ` ${opts.notes.join(" ")}` : "";
   const archived = opts.archived ? " The earlier draft is archived." : "";
   const link = ` Open it: ${await officeLink(p.id)}`;
-  const say = `${head}${facts}${notes}${archived}${link}`;
+  const say = `${head}${did}${facts}${notes}${archived}${link}`;
   if (client?.email) return { say, offer: { tool: "send_proposal", args: { proposalId: p.id, email: null, clientName: null } } };
   const first = client?.name.split(/\s+/)[0];
   return { say: `${say} ${first ? `Tell me ${first}'s email and I'll send it.` : "Who's it for? Tell me their name and email and I'll send it."}` };
@@ -185,6 +190,7 @@ type DeckArgs = {
   rail: string | null;
   stairs: boolean | null;
   more: string | null;
+  commands: string | null;
 };
 
 const deckArgs = z.object({
@@ -198,7 +204,8 @@ const deckArgs = z.object({
   boards: z.string().max(60).nullable().describe("decking if said: composite, cedar, pressure-treated, Trex, PVC, ipe…"),
   rail: z.string().max(60).nullable().describe("railing if said: aluminum, cable, composite, glass, wood, or none"),
   stairs: z.boolean().nullable().describe("true when they asked for stairs"),
-  more: z.string().max(400).nullable().describe("anything else they said about the deck, in their words: 'stairs on the left', 'a ceiling fan', 'lights', 'a hot tub'"),
+  more: z.string().max(400).nullable().describe("anything else they said about the deck, in their words: 'stairs on the left', 'steps all the way around', 'a ceiling fan', 'lights', 'a hot tub'"),
+  commands: z.string().max(4000).nullable().describe("what `more` MEANS as Deck Studio commands — a JSON array — only when DECK STUDIO COMMANDS is in your instructions and you can tell; else null"),
 }) as unknown as z.ZodType<DeckArgs>;
 
 const num = (x: number) => String(Math.round(x * 2) / 2);
@@ -213,17 +220,61 @@ function deckPhrases(a: DeckArgs): string[] {
   if (a.boards?.trim()) out.push(`${a.boards.trim()} boards`);
   if (a.rail?.trim()) out.push(/^(none|no)\b/i.test(a.rail.trim()) ? "no railing" : `${a.rail.trim()} railing`);
   if (a.stairs) out.push("add stairs");
-  if (a.more?.trim()) out.push(a.more.trim());
   return out;
 }
 
-interface DeckEnv {
+interface DeckEnv extends BrainEnv {
   rates: Awaited<ReturnType<typeof readDeckRateBook>>;
   market: ReturnType<typeof resolveMarket>;
 }
 
+/** What the studio's ears are given: the shop's rate book and market — and (2026-12-07) its own taught phrases and the
+ *  things it priced before, so a sentence the shop taught the studio is understood here too. */
 async function deckEnv(organizationId: string, address: string | null, state: string | null): Promise<DeckEnv> {
-  return { rates: await readDeckRateBook(organizationId), market: resolveMarket({ address, state }) };
+  const [rates, memory] = await Promise.all([readDeckRateBook(organizationId), readVoiceMemory(organizationId).catch(() => null)]);
+  const learned = memory ? Object.fromEntries(Object.entries(memory.phrases).map(([k, v]) => [k, v.cmds])) : undefined;
+  const items = memory ? Object.fromEntries(Object.entries(memory.items).map(([k, v]) => [k, { name: v.name, unit: v.unit, price: v.price }])) : undefined;
+  return { rates, market: resolveMarket({ address, state }), learned, items };
+}
+
+/** The studio's AI reader (lib/deck/voice/schema READER_SYSTEM), for what neither the Operator's model nor the rules
+ *  read: one sentence and the deck as it stands in, the studio's commands out — checked before anything runs. At most
+ *  three readings a change; never throws (a reading that fails is a sentence not caught). */
+function deckReader(actor: AssistantActor): DeckReader {
+  let used = 0;
+  return async (text, summary) => {
+    if (!isOpenAIEnabled() || used >= 3) return null;
+    used++;
+    const trial = await takeTrialCap(actor.organizationId, "aiCalls");
+    if (!trial.ok) return null;
+    try {
+      const model = await resolveOpenAIModel();
+      const completion = await getOpenAI().chat.completions.create(
+        {
+          model,
+          ...(await samplingOptions(0.1)),
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: READER_SYSTEM },
+            { role: "user", content: `The design now:\n${summary.slice(0, 1500)}\n\nThey said: "${text.trim().slice(0, 400)}"` },
+          ],
+        },
+        { timeout: 15_000 },
+      );
+      let parsed: { cmds?: unknown; unsupported?: unknown } = {};
+      try {
+        parsed = JSON.parse(completion.choices[0]?.message?.content ?? "{}") as typeof parsed;
+      } catch {
+        parsed = {};
+      }
+      const unsupported = typeof parsed.unsupported === "string" && parsed.unsupported.trim() ? parsed.unsupported.trim().slice(0, 200) : null;
+      return { cmds: checkCommands(parsed.cmds).cmds, unsupported };
+    } catch (err) {
+      if (typeof (err as { status?: unknown })?.status === "number") await trial.refund();
+      console.warn(`[assistant] the deck reader failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`);
+      return null;
+    }
+  };
 }
 
 /** The clauses run through the studio's ears; what it could not do is said back, never guessed past. */
@@ -300,7 +351,7 @@ const buildDeck: WriteTool<DeckArgs, DeckArgs> = {
     ],
     "effect": "draft",
     "group": "estimates",
-    "version": 1,
+    "version": 2,
     "since": "2026-11-04",
     "steps": [
       "Deck Studio",
@@ -322,7 +373,8 @@ const buildDeck: WriteTool<DeckArgs, DeckArgs> = {
           "boards": null,
           "rail": null,
           "stairs": null,
-          "more": null
+          "more": null,
+          "commands": null
         }
       }
     ]
@@ -350,10 +402,21 @@ const buildDeck: WriteTool<DeckArgs, DeckArgs> = {
     const base = defaultDeckDesign({ state });
     const onSite = applyDeckPatch(base, { loadPsf: site.deckLoad, frostIn: site.frostIn, site: { ...base.site, groundSnowPsf: site.groundSnowPsf, termite: site.termite } } as Parameters<typeof applyDeckPatch>[1]);
     const heard = listen(onSite, deckPhrases(a), env);
-    const design = a.rail?.trim() ? heard.design : withGuard(heard.design, env);
+    // Everything else they said — "steps all the way around", "a fan", "a hot tub" — understood the way a change is
+    // (lib/assistant/deckChange): the model's commands, the studio's rules, the studio's AI reader.
+    const notes = [...heard.notes];
+    let drawn = heard.design;
+    if (a.more?.trim() || a.commands?.trim()) {
+      const extra = await understandDeck(drawn, a.more ?? "", a.commands, env, deckReader(actor));
+      if (extra.ok) {
+        drawn = extra.design;
+        notes.push(...extra.notes);
+      } else notes.push(extra.say);
+    }
+    const design = a.rail?.trim() ? drawn : withGuard(drawn, env);
     const filing = await filingFromIds(actor.organizationId, { clientId: a.clientId, leadId: a.leadId });
     const made = await fileDeck(actor, design, address, env, filing, report);
-    const out = await builtWords(actor, made.id, { facts: made.facts, notes: heard.notes });
+    const out = await builtWords(actor, made.id, { facts: made.facts, notes });
     return { ...out, result: { proposalId: made.id, trade: "deck" } };
   },
 };
@@ -384,22 +447,61 @@ async function deckOf(actor: AssistantActor, proposalId: string) {
   return { p, design: ownReferencePhoto(design, actor.organizationId), address: p.address ?? (typeof raw.address === "string" ? raw.address : null) };
 }
 
-const changeDeck: WriteTool<ChangeArgs, ChangeArgs> = {
+/** THE DECK A CHANGE IS ABOUT (2026-12-07). The one named — and, when the name is wrong (an id the model made up), is a
+ *  draft a later change already replaced, or is not given at all ("add steps to the gazebo"), the newest deck estimate
+ *  this person may see: "the deck" is the one they were just working on. The read-back names it, so a wrong pick shows. */
+async function deckFor(actor: AssistantActor, proposalId: string | null) {
+  if (proposalId) {
+    const d = await deckOf(actor, proposalId);
+    if (d && d.p.status !== "ARCHIVED") return d;
+  }
+  const rows = await db.proposal.findMany({
+    where: { organizationId: actor.organizationId, trade: "deck", status: { not: "ARCHIVED" }, createdAt: { gte: new Date(Date.now() - 30 * 24 * 3_600_000) }, ...proposalScope(actor) },
+    orderBy: { createdAt: "desc" },
+    take: 4,
+    select: { id: true },
+  });
+  for (const r of rows) {
+    const d = await deckOf(actor, r.id);
+    if (d?.design) return d;
+  }
+  return null;
+}
+
+type DeckChangeArgs = { proposalId: string | null; change: string; commands: string | null };
+const deckChangeArgs = z.object({
+  proposalId: ID.nullable().describe("the deck estimate to change (from the 'built lately' list, or find); null = the newest deck"),
+  change: z.string().min(2).max(600).describe("the whole change in the person's own words: 'steps around all four sides', 'make it 14 wide and cedar', 'no stairs'"),
+  commands: z.string().max(4000).nullable().describe("what they MEAN as Deck Studio commands — a JSON array like [{\"do\":\"stairs\",\"op\":\"add\",\"wrap\":true,\"wrapSides\":4}] — when DECK STUDIO COMMANDS is in your instructions and you can tell; else null"),
+}) as unknown as z.ZodType<DeckChangeArgs>;
+
+/** A change as it was understood when it was planned: the studio's commands, run again when it is carried out. */
+type DeckChangePlan = { proposalId: string; change: string; cmds: unknown[]; did: string; by: string; notes: string[] };
+const deckChangePlan = z.object({
+  proposalId: z.string(),
+  change: z.string(),
+  cmds: z.array(z.unknown()).max(40),
+  did: z.string(),
+  by: z.string(),
+  notes: z.array(z.string()).max(12),
+}) as unknown as z.ZodType<DeckChangePlan>;
+
+const changeDeck: WriteTool<DeckChangeArgs, DeckChangePlan> = {
   kind: "write",
   instant: "now",
   name: "change_deck",
   need: "estimates.build",
   card: {
     "label": "Deck estimate",
-    "purpose": "Change a deck estimate — the size, height, boards, railing, stairs, a roof — as a new DRAFT.",
-    "when": "'Make it 14 wide', 'use cedar', 'add a fan' on a deck built lately: change_deck with its proposalId and the change in their words.",
+    "purpose": "Change a deck estimate — anything the Deck Studio can change: the size, shape, height, boards, railing, stairs and box steps, a roof, lights, a hot tub — as a new DRAFT.",
+    "when": "'Make it 14 wide', 'use cedar', 'add a fan', 'steps all the way around it' on a deck built lately: change_deck with the change in their words — and as commands when DECK STUDIO COMMANDS is shown. proposalId null = the newest deck.",
     "objects": [
       "estimate",
       "proposal"
     ],
     "effect": "draft",
     "group": "estimates",
-    "version": 1,
+    "version": 2,
     "since": "2026-11-04",
     "steps": [
       "Deck Studio",
@@ -412,37 +514,72 @@ const changeDeck: WriteTool<ChangeArgs, ChangeArgs> = {
         "say": "make it 14 wide",
         "args": {
           "proposalId": "p_1",
-          "change": "make it 14 wide"
+          "change": "make it 14 wide",
+          "commands": null
+        }
+      },
+      {
+        "say": "put steps all the way around the gazebo",
+        "args": {
+          "proposalId": null,
+          "change": "steps all the way around the gazebo",
+          "commands": "[{\"do\":\"stairs\",\"op\":\"add\",\"wrap\":true,\"wrapSides\":4}]"
         }
       }
     ]
   },
   description:
-    "Change a deck estimate (one made with build_deck or the Deck Studio): the size, the height, the boards, the railing, stairs, a roof, a fan… Saves the changed deck as a new DRAFT with the new price and link.",
-  params: changeArgs,
-  payload: changeArgs,
+    "Change a deck estimate (one made with build_deck or the Deck Studio) — anything the Deck Studio itself can change: the size and shape, the height, the boards, the railing, stairs and box steps, a roof, a pergola, lights and fans, a hot tub, benches, skirting… Saves the changed deck as a new DRAFT with the new price and link. It is understood before anything is saved: when the studio cannot do it, you are told why — say that to the person.",
+  params: deckChangeArgs,
+  payload: deckChangePlan,
   async plan({ actor }, a) {
     const closed = (await deckGate(actor)) ?? (await proposalCap(actor));
     if (closed) return { ok: false, say: closed };
-    const d = await deckOf(actor, a.proposalId);
-    if (!d) return { ok: false, say: "I couldn't find that estimate." };
+    const d = await deckFor(actor, a.proposalId);
+    if (!d) return { ok: false, say: a.proposalId ? "I couldn't find that estimate." : "I don't see a deck estimate to change. Build one first, or tell me whose deck it is." };
     if (!d.design) return { ok: false, say: `"${d.p.title}" wasn't made in the Deck Studio, so I can't change it as a deck. Say "change the estimate" instead.` };
-    return { ok: true, payload: a, readback: `On it — changing "${d.p.title}": ${a.change.trim()}.` };
+    const env = await deckEnv(actor.organizationId, d.address ?? null, stateFromAddress(d.address ?? null));
+    // Understood HERE, before anything is queued: the read-back says what will change, and what the studio cannot do
+    // goes back to the model in the studio's words (it may put it another way, or tell the person).
+    const u = await understandDeck(d.design, a.change, a.commands, env, deckReader(actor));
+    if (!u.ok) return { ok: false, say: u.say };
+    return { ok: true, payload: { proposalId: d.p.id, change: a.change.trim(), cmds: u.cmds, did: u.did, by: u.by, notes: u.notes }, readback: `On it — changing "${d.p.title}". ${u.did}` };
   },
   async execute({ actor, report }, a) {
     const d = await deckOf(actor, a.proposalId);
     if (!d?.design) throw new Error("Not found");
     const state = stateFromAddress(d.address ?? null);
     const env = await deckEnv(actor.organizationId, d.address ?? null, state);
-    const heard = listen(d.design, [a.change], env);
-    if (!heard.changed) return { say: heard.notes.join(" ") || heard.last || "I couldn't make that change. Say it another way, or open it in the Deck Studio." };
+    const again = replayDeck(d.design, checkCommands(a.cmds).cmds, env, a.change);
+    if (!again) return { say: `"${d.p.title}" already has that — nothing changed.` };
     const filing = await filingFromIds(actor.organizationId, { clientId: d.p.clientId, projectId: d.p.projectId });
-    const made = await fileDeck(actor, heard.design, d.address ?? null, env, filing, report);
+    const made = await fileDeck(actor, again.design, d.address ?? null, env, filing, report);
     const archived = await archiveReplaced(actor, d.p.id);
-    const out = await builtWords(actor, made.id, { facts: made.facts, notes: heard.notes, was: d.p.total, archived });
-    return { ...out, result: { proposalId: made.id, trade: "deck", replaces: d.p.id } };
+    const out = await builtWords(actor, made.id, { facts: made.facts, notes: a.notes, was: d.p.total, archived, did: again.did });
+    return { ...out, result: { proposalId: made.id, trade: "deck", replaces: d.p.id, by: a.by } };
   },
 };
+
+/** THE DECK STUDIO'S COMMANDS, FOR THE MODEL (2026-12-07): shown only in a conversation about a deck (the engine
+ *  decides). With them the model hands change_deck what the person MEANT, not only what they said. */
+export function deckCommandsPrompt(deck: { title: string; proposalId: string; summary: string } | null): string {
+  return [
+    "DECK STUDIO COMMANDS",
+    "change_deck takes the change twice: `change` = the person's own words, and `commands` = what they MEAN, as a JSON array of the Deck Studio's own commands (below). build_deck takes the same for its `more`. Work out what they mean from the conversation and the deck as it stands — people rarely name a thing the way the studio does, and speech-to-text bends words. One request may need several commands, in order.",
+    'Examples: "put steps all the way around it", "steps on all four sides of the gazebo" → [{"do":"stairs","op":"add","wrap":true,"wrapSides":4}] (box steps; against a house use wrapSides 3) · "take the stairs off" → [{"do":"stairs","op":"remove","which":"all"}] · "two feet wider and cable rail" → [{"do":"size","width":{"by":2}},{"do":"rail","set":{"type":"cable"}}] · "put a fan in it" → [{"do":"fixture","op":"add","kind":"fan"}] · "make it a gazebo with a hip roof" → [{"do":"structure","to":"gazebo"},{"do":"roof","set":{"kind":"hip"}}].',
+    "Use only these commands and only the values listed. Not sure of one? Leave it out of `commands` — the studio reads the words in `change` itself. Never use view, show, go, open, undo or redo. When the tool answers notDone, that is the studio's reason: tell the person in one sentence and offer the nearest thing it can do.",
+    deck ? `THE NEWEST DECK — "${deck.title}" (proposalId=${deck.proposalId}) — AS IT STANDS:\n${deck.summary}` : "",
+    COMMAND_GUIDE,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** The newest deck this person built or changed lately, as the studio describes it — for the prompt above. */
+export async function recentDeck(actor: AssistantActor, proposalId: string): Promise<{ title: string; proposalId: string; summary: string } | null> {
+  const d = await deckOf(actor, proposalId).catch(() => null);
+  return d?.design ? { title: d.p.title, proposalId: d.p.id, summary: designSummary(d.design) } : null;
+}
 
 // ── any other job: Smart Proposal ────────────────────────────────────────────
 

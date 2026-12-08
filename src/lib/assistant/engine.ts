@@ -27,7 +27,7 @@ import { actorFor, refusal, type AssistantActor } from "@/lib/assistant/actor";
 import { operatorAppFor } from "@/lib/assistant/open";
 import { historyFor, sameThing, whichOneWords } from "@/lib/assistant/many";
 import { TOOLS, toolNamed, type AnyTool, type Offer, type ToolContext } from "@/lib/assistant/tools";
-import { recentBuilds } from "@/lib/assistant/build";
+import { deckCommandsPrompt, recentBuilds, recentDeck } from "@/lib/assistant/build";
 import { capabilityPrompt, modelTools, toolOff } from "@/lib/assistant/registry";
 import { chainOf, clearChain, noteWorkset, recallWorkset, setChain } from "@/lib/assistant/workset";
 import { checkPin } from "@/lib/assistant/pin";
@@ -89,6 +89,11 @@ export const COMPANION_RULES = [
   "- OTHER SUBJECTS: they may ask or say anything — the trade, materials, tools, a building-code question in general terms, a calculation, running a business, the day, small talk. That is not 'something none of your tools does': answer it yourself at once from what you know, the way a sharp, friendly colleague would, and never call a tool or ask for more tools for it. Spoken, such an answer may take three short sentences. Their own business — names, money, dates, counts, the schedule — still comes only from the tools. You have no live news, weather or store prices: say so in a few words and give what general guidance you can. On law, tax, safety or health give the general picture and say when a licensed professional should check it.",
   "- RECOMMEND: asked what you think, which is better, or what to do next, give ONE clear pick and the reason in a sentence — from their own numbers when a look-up can settle it (look it up first), from trade sense otherwise. Never answer 'it depends' alone.",
   "- KEEP IT A CONVERSATION: when there is an obvious next step, end with one short question that offers it ('Want me to price it in metal too?'). Otherwise just answer. Never ask 'anything else?' — the screen asks that itself — and never list what you can do.",
+  // (2026-12-07, the owner after his first spoken tries: "following my questions and trying to understand what I mean,
+  //  because sometimes I cannot say exactly how it read it in the code" · "it doesn't show what it's doing")
+  "- WHAT THEY MEAN, NOT HOW THEY SAID IT: they talk fast, out loud, and the note-taker bends words. Work out what they most likely want from this conversation and the records in it, and DO it with the tool that fits — then say in a few words what you took it to mean, so a wrong guess is caught at once. 'It', 'the deck', 'the gazebo', 'the roof', 'that one' = the newest estimate of that kind (ESTIMATES BUILT LATELY), else the record talked about last. A change to something just built is a change to THAT estimate (change_deck for a deck, the same build tool with `replaces` for a roof, a fence, HVAC or a lawn) — never a new one, never a question about which. Ask only when two readings would do different things and neither is likelier.",
+  "- OPEN, SHOW, PULL UP, LET ME SEE — about one record: call open_record at once (the id from this conversation when it has one; else what it is: 'the last roof proposal' = a proposal, trade roof). It appears on their screen by itself. Never answer with a list, a link, or 'which one?' when 'the last' or 'the newest' already says which.",
+  "- EVERY RESULT IS SHOWN: what you build, change or open appears on their screen as a card with its drawing and price the moment it exists. So say the outcome in one short sentence — what changed and the new price — and never describe the drawing, read out line items, or tell them where to tap.",
 ].join("\n");
 
 /** The prompt for a turn: the rules, then what the tools shown this turn can do (lib/assistant/registry), then the moment. */
@@ -424,7 +429,7 @@ export interface RunOutcome {
  * YES is refused), the stored payload re-validated, then the tool's execute.
  * Returns what to say, or null when another caller already has it.
  */
-export async function runAction(actionId: string, now = new Date(), opts: { early?: boolean; many?: boolean } = {}): Promise<RunOutcome | null> {
+export async function runAction(actionId: string, now = new Date(), opts: { early?: boolean; many?: boolean; onStep?: (step: string) => void } = {}): Promise<RunOutcome | null> {
   // `early`: the build's own turn or panel, ahead of the minute job's grace (a change's undo window is never skipped).
   const claimed = await db.assistantAction.updateMany({
     where: { id: actionId, status: "QUEUED", ...(opts.early ? { approvedAt: { not: null }, tool: { in: instantTools() } } : { OR: [{ executeAfter: null }, { executeAfter: { lte: now } }] }) },
@@ -452,9 +457,13 @@ export async function runAction(actionId: string, now = new Date(), opts: { earl
   }
   try {
     // A build says where it is as it goes (the sheet's trace): its first step now, the rest from inside the tool.
+    // (run by its own turn — `onStep` — the steps are told to the page as they happen, and nothing is written for a
+    //  page that would read them later: four fewer trips to the database inside a build that takes a second)
+    const tell = opts.onStep;
+    const report = tell ? async (step: string) => tell(step) : (step: string) => reportProgress(a.id, step);
     const first = BUILD_STEPS[a.tool]?.[0];
-    if (first) await reportProgress(a.id, first);
-    const out = await tool.execute({ actor, now, actionId: a.id, report: (step) => reportProgress(a.id, step) }, payload);
+    if (first) await report(first);
+    const out = await tool.execute({ actor, now, actionId: a.id, report }, payload);
     await db.assistantAction.update({ where: { id: a.id }, data: { status: "DONE", resultJson: JSON.stringify({ say: out.say, result: out.result ?? null, v: tool.card.version }).slice(0, 20000) } });
     void noteWorkset(actor, workItemsFrom(out.result, now.toISOString()));
     const proposed = out.offer ? await offer(actor, out.offer, now, opts.many === true).catch(() => null) : null;
@@ -798,7 +807,17 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   const boardNote = beside.length
     ? `ALSO WAITING ON THEIR SCREEN, each a card with its own Do it / Cancel: ${beside.map((a, i) => `${i + 1}) ${a.readback}`).join(" ")} Do not remind them of these and do not plan them again; if they ask to change one, plan that change again with its tool.`
     : "";
-  const sys = () => systemPrompt(actor, now, toldWaiting, built, shown, records, input.spoken === true, fast ? { words: prefs?.words ?? [], short: route === "short", more: shownGroups ? moreToolsPrompt(shownGroups) : "" } : null, boardNote, many);
+  // THE DECK STUDIO'S COMMANDS (2026-12-07, lib/assistant/build deckCommandsPrompt): in a conversation about a deck —
+  // one was built or changed lately, or the words name one — the model is shown the studio's own command language and
+  // the newest deck as it stands, so it hands change_deck what the person MEANT. After everything that never changes,
+  // so the prompt's opening OpenAI keeps ready is the same; only while the deck tools are shown.
+  const deckLine = built.find((b) => b.includes("change_deck")) ?? null;
+  const deckId = deckLine ? (/^proposalId=(\S+)/.exec(deckLine)?.[1] ?? null) : null;
+  const deckSaid = /\b(?:decks?|gazebos?|pergolas?|pavilions?|porch(?:es)?|deck studio)\b/i.test(`${ask} ${heard ?? ""} ${thread ?? ""}`);
+  const deckNow = deckId ? await span("context:deck", recentDeck(actor, deckId)) : null;
+  const deckNote = deckNow || deckSaid ? deckCommandsPrompt(deckNow) : "";
+  const tail = () => (deckNote && shown.some((t) => t.name === "change_deck") ? [records, deckNote].filter(Boolean).join("\n") : records);
+  const sys = () => systemPrompt(actor, now, toldWaiting, built, shown, tail(), input.spoken === true, fast ? { words: prefs?.words ?? [], short: route === "short", more: shownGroups ? moreToolsPrompt(shownGroups) : "" } : null, boardNote, many);
   const show = (groups: Group[]) => {
     shownGroups = groups;
     shown = live.filter((t) => groups.includes(t.card.group as Group) || t === aheadKept);
@@ -1055,8 +1074,24 @@ async function turn(input: TurnInput): Promise<TurnResult> {
         // A build: a minute's estimate runs after the reply; a deck is drawn and priced now by text. In the app every
         // build runs after the reply, in the panel's own call with room for it (/api/assistant/run).
         // "On it…" carries the build's own card (2026-11-05): the sheet shows what was understood and the trace while it runs.
-        if (result.queued.mode === "background" || actor.channel === "app") return { ...(await say(result.queued.readback, null, result.queued.id)), running: result.queued.id };
-        const ran = await span("tool:run", runAction(result.queued.id, now, { early: true }));
+        // ON THE BOARD (2026-12-07, the owner: "it doesn't show what it's doing … everything pops up instantly"): a
+        // build that takes a moment (a deck drawn and priced — `now`) runs HERE, in its own turn. It used to answer
+        // "On it…", wait for the page to call /api/assistant/run, and be seen at the page's next look two and a half
+        // seconds later — for a change that takes a tenth of a second. Its steps are told as they happen, and the
+        // answer is the result itself. A minute's build (a roof measured, an AI estimate) still runs after the reply.
+        const inTurn = result.queued.mode === "now" && (actor.channel !== "app" || many);
+        if (!inTurn) return { ...(await say(result.queued.readback, null, result.queued.id)), running: result.queued.id };
+        const sid = stepId(round, idOf(i));
+        let n = 0;
+        let prev: string | null = null;
+        const onStep = (label: string) => {
+          if (!emit) return;
+          if (prev) emit({ t: "stepDone", id: prev });
+          prev = `${sid}.${n++}`;
+          emit({ t: "step", id: prev, tool: call.function.name, label, kind: "build" });
+        };
+        const ran = await span("tool:run", runAction(result.queued.id, now, { early: true, many, onStep }));
+        if (prev) emit?.({ t: "stepDone", id: prev });
         if (!ran) return say("It's already being done.");
         return say(ran.say, ran.proposed, result.queued.id);
       }
@@ -1081,6 +1116,23 @@ async function turn(input: TurnInput): Promise<TurnResult> {
     if (chain.length && !modelMustRead && !mayAskMore(ask)) return finishChain(chain);
   }
   if (chain.length) return finishChain(chain);
+  // OUT OF STEPS (2026-12-07 — "open me the last roof proposal" ended on "That took too many steps": four rounds of
+  // look-ups and nothing said). The model is asked once more with what it has gathered and NO tools: it answers from
+  // that, or says plainly what it could not find. Only when that fails too is the old line said.
+  try {
+    const m0 = Date.now();
+    const last = await client.chat.completions.create({
+      model,
+      ...(fast ? brainOptions(model) : classicOptions),
+      messages: [...messages, { role: "system", content: "You are out of steps for this request. Answer NOW from what the tool results above already show — in one or two short sentences, in the person's language. If they do not show it, say plainly what you could not find and ask the one thing you need. Do not call a tool." }],
+    });
+    modelMs += Date.now() - m0;
+    rounds++;
+    const words = (last.choices[0]?.message?.content ?? "").trim();
+    if (words) return say(words);
+  } catch (err) {
+    console.warn(`[assistant] the last worded round failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`);
+  }
   return say("That took too many steps. Try asking for one thing at a time.");
 }
 

@@ -47,7 +47,7 @@ import type { FieldFocus } from "../fieldParts";
 import { HOUSE_ROOF_LABEL, QUICK_WALL_LABEL, ROOF_COLOURS, SIDINGS, deckPast, houseForShape, pastWords, quickWall, resizeDeckLeft, setDeckPast, shiftHouseThings, slideDeck } from "../house";
 import type { DeckPriceOptions } from "../pricing";
 import { railMountLine } from "../rails";
-import { railMountFor, type RailSectionKey } from "../design";
+import { railMountFor, stepsAllRound, type RailSectionKey } from "../design";
 import { DECK_SAMPLES } from "../samples";
 import { autoFixDesign, settleDesign } from "../settle";
 import { deckLoadForSnow } from "../site";
@@ -1306,6 +1306,14 @@ function runStairs(d: DeckDesign, cmd: Extract<DeckCommand, { do: "stairs" }>, s
     const sides: StairSide[] = cmd.count === 2 && !cmd.side ? ["left", "right"] : Array.from({ length: Math.max(1, Math.min(cmd.count ?? 1, STAIR_LIMITS.count - list.length)) }, () => cmd.side ?? (cmd.wrap ? "front" : "front"));
     let stairs = [...list];
     const added: StairDesign[] = [];
+    // BOX STEPS (2026-12-07): all four sides only round a deck that stands free — against a house the wall takes the
+    // fourth, so "all four sides" there is the three it has (said, not silently cut to the front). And the plain
+    // flights box steps cover come off with them: steps round the deck with a flight standing in them is two stairs
+    // in one place (asked for by voice on a deck with four flights, it left all four).
+    const allRound = stepsAllRound(d);
+    const wrapSides: 1 | 3 | 4 = cmd.wrap ? (cmd.wrapSides === 4 && !allRound ? 3 : (cmd.wrapSides ?? 1)) : 1;
+    const covered = (x: StairDesign) => !x.wrap && x.level === (cmd.level ?? "upper") && (x.side === "front" || wrapSides > 1);
+    let swallowed = 0;
     sides.forEach((side, i) => {
       const id = nextStairId(stairs);
       const level = cmd.level ?? "upper";
@@ -1316,8 +1324,11 @@ function runStairs(d: DeckDesign, cmd: Extract<DeckCommand, { do: "stairs" }>, s
       let atFt = side === "front" ? L / 2 : Math.max(width / 2, L - width / 2 - 1);
       if (sides.length > 1 && side === "front") atFt = (L * (i + 1)) / (sides.length + 1);
       if (cmd.at) atFt = stairAt(d, { ...st0, atFt }, cmd.at);
-      const st: StairDesign = { ...st0, atFt, wrap: !!cmd.wrap && side === "front", wrapSides: cmd.wrapSides ?? 1, landing: cmd.landing ?? "pad", handrail: cmd.handrail ?? "auto" };
-      if (st.wrap) stairs = stairs.filter((x) => !x.wrap);
+      const st: StairDesign = { ...st0, atFt, wrap: !!cmd.wrap && side === "front", wrapSides, landing: cmd.landing ?? "pad", handrail: cmd.handrail ?? "auto" };
+      if (st.wrap) {
+        swallowed += stairs.filter(covered).length;
+        stairs = stairs.filter((x) => !x.wrap && !covered(x));
+      }
       stairs.push(st);
       added.push(st);
     });
@@ -1327,10 +1338,14 @@ function runStairs(d: DeckDesign, cmd: Extract<DeckCommand, { do: "stairs" }>, s
     const first = next.stairs.find((x) => x.id === kept[0].id)!;
     const words = first.wrap ? `Box steps ${first.wrapSides === 1 ? "along the whole front" : `around ${first.wrapSides} sides`}` : `${kept.length > 1 ? `${kept.length} stairs` : `A ${ftWords(first.widthFt)}-wide stair`} ${kept.length > 1 ? kept.map((k) => SIDE_SAY[k.side]).join(" and ") : SIDE_SAY[first.side]}${first.level === "lower" ? " from the lower level" : ""}`;
     const detail = stairWords(next, first.id);
-    return out(next, [`${words}${detail ? ` — ${detail}` : ""}.`], { fly: stairPoint(next, first.id), flash: [{ label: "Down the", section: "stairs" }], view: { tab: "3d" } });
+    const notes: string[] = [];
+    if (first.wrap && cmd.wrapSides === 4 && first.wrapSides !== 4) notes.push("The house takes the fourth side.");
+    if (first.wrap && swallowed) notes.push(`${swallowed === 1 ? "They take the place of the stair that was there" : `They take the place of the ${swallowed} stairs that were there`}.`);
+    return out(next, [`${words}${detail ? ` — ${detail}` : ""}.`, ...notes], { fly: stairPoint(next, first.id), flash: [{ label: "Down the", section: "stairs" }], view: { tab: "3d" } });
   }
   const targets = pick(cmd.which);
   if (!targets.length) return no(list.length ? "I don't see those stairs." : "There are no stairs yet — say \"add stairs\".");
+  if (cmd.op === "change" && cmd.wrap && d.heightIn > 52) return no(`Steps that wrap the deck go seven risers at most — about 4 ft. At ${inWords(d.heightIn)} the stairs stay a regular flight.`);
   if ((cmd.at === "house" || cmd.at === "out") && !cmd.side && targets.every((t) => t.side === "front")) return no("Stairs down the front come straight off the front edge. To bring them near the house, put them on a side — say \"move them to the left side\".", { pending: { ask: "Move them to the left side?", yes: [{ do: "stairs", op: "change", which: cmd.which, side: "left", at: cmd.at }] } });
   if (cmd.op === "remove") {
     const ids = new Set(targets.map((t) => t.id));
@@ -1356,8 +1371,10 @@ function runStairs(d: DeckDesign, cmd: Extract<DeckCommand, { do: "stairs" }>, s
     }
     if (cmd.at) s2.atFt = stairAt(d, s2, cmd.at);
     if (cmd.wrap !== undefined) {
+      // (Box steps come off the front: asked of a stair on a side, it moves there — it used to stay a plain flight.)
+      if (cmd.wrap && s2.side !== "front" && !cmd.side) s2 = { ...s2, side: "front", atFt: sideLength(d, "front", s2.level) / 2 };
       s2.wrap = cmd.wrap && s2.side === "front";
-      if (cmd.wrapSides) s2.wrapSides = cmd.wrapSides;
+      if (cmd.wrapSides) s2.wrapSides = cmd.wrapSides === 4 && !stepsAllRound(d) ? 3 : cmd.wrapSides;
     }
     if (cmd.landing) s2.landing = cmd.landing;
     if (cmd.handrail) s2.handrail = cmd.handrail;
@@ -1365,8 +1382,18 @@ function runStairs(d: DeckDesign, cmd: Extract<DeckCommand, { do: "stairs" }>, s
     if (cmd.turn) s2 = stairTurned(d, s2, cmd.turn, cmd.turnAtIn);
     return s2;
   });
-  const next = patchDesign(d, { stairs }, settle);
-  const t = next.stairs.find((x) => x.id === targets[0].id);
+  // One stair turned into box steps: the plain flights they cover come off (as when box steps are added).
+  let gone = 0;
+  const box = cmd.wrap ? stairs.find((x) => ids.has(x.id) && x.wrap) : undefined;
+  const keptStairs = box
+    ? stairs.filter((x) => {
+        const drop = x.id !== box.id && x.level === box.level && (x.wrap || x.side === "front" || box.wrapSides > 1);
+        if (drop) gone++;
+        return !drop;
+      })
+    : stairs;
+  const next = patchDesign(d, { stairs: keptStairs }, settle);
+  const t = next.stairs.find((x) => x.id === (box?.id ?? targets[0].id));
   if (!t) return no("Those stairs don't fit there.");
   const said: string[] = [];
   if (cmd.side || cmd.flip) said.push(`Moved the stairs ${t.side === "front" ? "to the front" : `to the ${t.side} side`}.`);
@@ -1376,7 +1403,8 @@ function runStairs(d: DeckDesign, cmd: Extract<DeckCommand, { do: "stairs" }>, s
     said.push(cmd.at === "center" ? `Centered the stairs on the ${t.side === "front" ? "front" : `${t.side} side`}.` : gap < 0.5 ? `The stairs sit right at the ${from} now.` : `The stairs sit ${ftWords(gap)} from the ${from} now.`);
   }
   if (cmd.width) said.push(`Stairs ${ftWords(t.widthFt)} wide.`);
-  if (cmd.wrap !== undefined) said.push(t.wrap ? "Box steps along the front." : "A regular flight.");
+  if (cmd.wrap !== undefined) said.push(t.wrap ? `Box steps ${t.wrapSides === 1 ? "along the whole front" : `around ${t.wrapSides} sides`}.${cmd.wrapSides === 4 && t.wrapSides !== 4 ? " The house takes the fourth side." : ""}` : "A regular flight.");
+  if (gone) said.push(`They take the place of the ${gone === 1 ? "other stair" : `other ${gone} stairs`}.`);
   if (cmd.landing) said.push(cmd.landing === "pad" ? "Onto a new concrete pad." : cmd.landing === "patio" ? "Onto the existing patio." : "Onto pavers.");
   if (cmd.turn) {
     const built = buildStructure(next).stairs.find((x) => x.design.id === t.id);

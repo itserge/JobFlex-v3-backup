@@ -6,7 +6,7 @@
 // is kept as identifiers, never words.
 //
 //   npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/assistant-live-ears.check.ts
-import { LIVE_SEEN, LIVE_TAKE_MAX_MS, STRAY_MAX, liveIdent, openLiveEars, type LiveEars, type LivePass } from "../../../src/components/v3/deck-voice/live-ears";
+import { LIVE_RUNGS, LIVE_SEEN, LIVE_TAKE_MAX_MS, STRAY_MAX, liveIdent, modelRefused, openLiveEars, type LiveEars, type LivePass } from "../../../src/components/v3/deck-voice/live-ears";
 import { cleanClientTimes } from "../../../src/lib/assistant/traceShape";
 
 let bad = 0;
@@ -294,6 +294,37 @@ async function main() {
   check("the request's trace keeps the service's codes, what was seen and the turns it ended itself", kept?.liveErr === "commit:input_audio_buffer_commit_empty" && kept.liveCfg === "unknown_parameter@session.audio.input.transcription.languages|plain:invalid_value" && kept.liveSeen === 91 && kept.liveAuto === 2, kept);
   const words = cleanClientTimes({ sentMs: 1, liveErr: "send the proposal to John", liveCfg: "Invalid keyword", liveSeen: "x", liveAuto: -1 });
   check("…and never a sentence: anything with a space in it is dropped", words !== null && !("liveErr" in words) && !("liveCfg" in words) && !("liveSeen" in words) && !("liveAuto" in words), words);
+
+  // ── the service has no such model (2026-12-07: what the owner's phone was answered, every time) ──
+  check("'model_not_found' is read off what the service said — of the connection, of the session, with a field named", modelRefused({ err: "none:model_not_found", cfg: null }) && modelRefused({ err: null, cfg: "model_not_found@session.audio.input.transcription.model" }) && modelRefused({ err: "other:model_not_found", cfg: "invalid_value|plain:model_not_found" }));
+  check("…and nothing else is: a turn's own error, a refused field, no report at all", !modelRefused({ err: "commit:input_audio_buffer_commit_empty", cfg: null }) && !modelRefused({ err: "none:invalid_value@session.model_not_found_x", cfg: null }) && !modelRefused({ err: null, cfg: null }) && !modelRefused(null));
+  check("there is a second model to ask for, and no third", LIVE_RUNGS === 2);
+  {
+    // The connection answers with that one error and closes, as it did: the opening never worked, and says why.
+    const { ears, ws, speak } = await connected();
+    ws.open();
+    ws.say(error("model_not_found"));
+    speak(1);
+    ws.onclose?.();
+    const words = await ears.take();
+    check("refused the model: the piece is written down the way before, and the report says it was the model", words === null && !ears.worked() && modelRefused(ears.report()) && (ears.report().seen & LIVE_SEEN.second) === 0, ears.report());
+    ears.close();
+  }
+  {
+    // The opening after: the key made for the second model. Which model listened is told with what was seen.
+    const { ears, ws, speak } = await connected({ ...PASS, rung: 1 });
+    ws.open();
+    ws.say({ type: "session.created" });
+    speak(2);
+    const got = ears.take();
+    ws.say({ type: "input_audio_buffer.committed", item_id: "i1" });
+    ws.say({ type: "conversation.item.input_audio_transcription.completed", item_id: "i1", transcript: "add steps all the way around" });
+    const words = await got;
+    check("on the second model the words come back the same way — and the trace says which model listened", words?.text === "add steps all the way around" && ears.worked() && (ears.report().seen & LIVE_SEEN.second) > 0 && !modelRefused(ears.report()), ears.report());
+    ears.close();
+  }
+  const marked = cleanClientTimes({ sentMs: 900, liveMs: 120, liveFail: 11, liveSeen: LIVE_SEEN.second | LIVE_SEEN.created | LIVE_SEEN.committed | LIVE_SEEN.completed });
+  check("the request's trace keeps the change of model: its mark, and which one listened", marked?.liveFail === 11 && marked.liveSeen === 281 && marked.liveMs === 120, marked);
 
   console.log(bad ? `\n${bad} FAILED` : "\nall passed");
   process.exit(bad ? 1 : 0);

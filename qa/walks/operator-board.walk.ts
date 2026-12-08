@@ -380,17 +380,79 @@ async function main() {
   await deckShow.waitFor({ timeout: 30_000 }).catch(() => {});
   check("the deck that was built draws itself on its card, under the words", (await deckShow.locator("path").count()) > 20 && /Deck Studio/.test(await deckShow.innerText().catch(() => "")), await deckShow.locator("path").count());
   check("…with its size standing on the drawing", /12 × 16 ft/.test(await deckShow.locator(".opb-show-tags").innerText().catch(() => "")), await deckShow.innerText().catch(() => ""));
+  // (2026-12-07: what was just built is shown BY ITSELF — first on the page, the drawing at its full size, its price)
+  check("…and, just built, it is shown by itself: first and large on Tasks with its price — nothing had to be opened", (await build.getAttribute("data-spot")) !== null && (await build.locator("[data-opb-show='deck'][data-size='sheet']").count()) === 1 && /^\$\d/.test(((await build.locator("[data-opb-made] [data-opb-price] > span").first().getAttribute("aria-label").catch(() => "")) ?? "").trim()) && (await build.locator("[data-opb-next]").count()) >= 1, await build.getAttribute("data-spot"));
   await page.waitForTimeout(3300);
   await shot(page, "09b-deck-shown", 0);
-  await build.locator("[data-opb-show-open]").click();
+  await build.locator("[data-opb-card-open]").click();
   await taskSheet.waitFor({ timeout: 10_000 });
   await page.waitForTimeout(3300);
   const nextLabels = await taskSheet.locator("[data-opb-next]").allInnerTexts();
-  check("a touch on the picture opens the whole of it: the drawing large, the price, what was asked", (await taskSheet.locator("[data-opb-show='deck'][data-size='sheet'] path").count()) > 20 && /^\$\d/.test((await taskSheet.locator("[data-opb-price]").innerText().catch(() => "")).trim()) && /12 × 16 ft/.test(await taskSheet.locator("[data-opb-built-facts]").innerText().catch(() => "")), await taskSheet.innerText().catch(() => ""));
+  check("a touch on the card opens the whole of it: the drawing large, the price, what was asked", (await taskSheet.locator("[data-opb-show='deck'][data-size='sheet'] path").count()) > 20 && /^\$\d/.test((await taskSheet.locator("[data-opb-price]").innerText().catch(() => "")).trim()) && /12 × 16 ft/.test(await taskSheet.locator("[data-opb-built-facts]").innerText().catch(() => "")), await taskSheet.innerText().catch(() => ""));
   check("…and what to do next, one touch each: what is not on the deck yet, then sending it", nextLabels.includes("Add stairs") && nextLabels.includes("Send it"), nextLabels);
   check("…touching the drawing draws it again", (await taskSheet.locator("[data-opb-show-again]").count()) === 1);
   await shot(page, "09c-deck-sheet", 0);
   await closeSheet(page);
+
+  // ── a deck changed in a person's own words: understood, done at once, SHOWN by itself (2026-12-07; owner: "he
+  //    can't understand 'add steps around all 4 sides around the gazebo' … it doesn't show what it's doing … I would
+  //    command with voice and everything pops up instantly") ──
+  let ranBehind = 0;
+  const countRuns = (r: Request) => {
+    if (r.url().endsWith("/api/assistant/run")) ranBehind += 1;
+  };
+  page.on("request", countRuns);
+  // (what a running card showed on its way is kept: it is over in a second)
+  await page.evaluate(() => {
+    const w = window as unknown as { __opbSeen?: { trail: string[]; think: boolean }; __opbWatch?: MutationObserver };
+    w.__opbSeen = { trail: [], think: false };
+    w.__opbWatch?.disconnect();
+    w.__opbWatch = new MutationObserver(() => {
+      const seen = w.__opbSeen!;
+      if (document.querySelector(".jf-opb [data-opb-think]")) seen.think = true;
+      for (const el of document.querySelectorAll(".jf-opb [data-opb-trail] > span")) {
+        const t = `${el.getAttribute("data-st")}:${(el.textContent ?? "").trim()}`;
+        if (!seen.trail.includes(t)) seen.trail.push(t);
+      }
+    });
+    w.__opbWatch.observe(document.querySelector(".jf-opb")!, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  await fake({ reset: true, pieceMs: 120 });
+  const STEPS = "Add steps around all four sides of the deck";
+  const stepsAt = Date.now();
+  await type(page, STEPS);
+  const stepsCard = await settled(page, STEPS, 60_000).catch(() => card(page, STEPS));
+  const stepsMs = Date.now() - stepsAt;
+  const seenOnWay = await page.evaluate(() => (window as unknown as { __opbSeen?: { trail: string[]; think: boolean } }).__opbSeen ?? { trail: [], think: false });
+  await page.evaluate(() => (window as unknown as { __opbWatch?: MutationObserver }).__opbWatch?.disconnect());
+  page.off("request", countRuns);
+  const made = stepsCard.locator("[data-opb-made]");
+  await made.waitFor({ timeout: 15_000 }).catch(() => {});
+  const stepsText = (await stepsCard.innerText().catch(() => "")).replace(/\s+/g, " ");
+  check("'add steps around all four sides' is understood and DONE inside its own request — no 'On it', no second call, no waiting for the page's next look", (await stepsCard.getAttribute("data-state")) === "done" && ranBehind === 0 && /Box steps/i.test(stepsText), `${await stepsCard.getAttribute("data-state")} · runs ${ranBehind} · ${stepsMs} ms · ${stepsText.slice(0, 300)}`);
+  check("…against a house the studio makes it three sides and says why (its own rule, never guessed past)", /around 3 sides/.test(stepsText) && /house takes the fourth side/i.test(stepsText), stepsText.slice(0, 400));
+  check("…while it worked the card named the studio's own steps as they happened", seenOnWay.trail.some((t) => /Deck Studio|Rate book|Priced|Saved/.test(t)), seenOnWay);
+  const topCard = page.locator(`${ROOT} [data-opb-cards] [data-opb-task]`).first();
+  check("what was just made stands FIRST and large on Tasks, by itself: the drawing at full size on the card", (await stepsCard.getAttribute("data-spot")) !== null && (await topCard.locator(".opb-card-t").innerText().catch(() => "")).includes("Add steps around") && (await pageNow(page)) === "tasks" && (await stepsCard.locator("[data-opb-show='deck'][data-size='sheet'] path").count()) > 20 && (await page.locator(`${ROOT} [data-opb-sheet]`).count()) === 0, `${await stepsCard.getAttribute("data-spot")} · ${await pageNow(page)}`);
+  await page.waitForTimeout(1100);
+  const paneTop = (await page.locator(`${ROOT} [data-opb-pane='tasks']`).boundingBox())?.y ?? 0;
+  const cardTop = (await stepsCard.boundingBox())?.y ?? -999;
+  check("…brought to the top of the page whole: its title is not cut by the bar above", cardTop >= paneTop && cardTop < paneTop + 40, `card ${Math.round(cardTop)} · page ${Math.round(paneTop)}`);
+  await page.waitForTimeout(300);
+  const priceNow = (await made.locator("[data-opb-price] > span").first().getAttribute("aria-label").catch(() => "")) ?? "";
+  const priceShown = (await made.locator("[data-opb-price] > span").first().innerText().catch(() => "")).trim();
+  const wasWords = (await made.locator("[data-opb-price] em").innerText().catch(() => "")).trim();
+  check("…its new price counted up to where it stands, with the price before and the difference beside it", /^\$\d/.test(priceNow) && priceShown === priceNow && /^[+−]\$[\d,]+ · was \$\d/.test(wasWords), `${priceShown} / ${priceNow} · ${wasWords}`);
+  check("…what was done in the studio's words, and what to do next one touch away", /Box steps/i.test(await made.locator("[data-opb-made-detail]").innerText().catch(() => "")) && (await stepsCard.locator("[data-opb-next]").count()) >= 1, await stepsCard.locator("[data-opb-next]").allInnerTexts());
+  await page.waitForTimeout(2400);
+  await shot(page, "09c2-change-shown", 0);
+  // The next request: the card steps back to its place among the finished ones.
+  await fake({ reset: true, pieceMs: 30 });
+  await type(page, "Put a ceiling fan in it");
+  const fanCard = await settled(page, "Put a ceiling fan in it", 60_000).catch(() => card(page, "Put a ceiling fan in it"));
+  const fanText = (await fanCard.innerText().catch(() => "")).replace(/\s+/g, " ");
+  check("what the studio cannot do is said in the studio's own words — a fan with no roof over the deck — and nothing is changed", ["done", "failed"].includes((await fanCard.getAttribute("data-state")) ?? "") && /roof|cover|pergola|gazebo/i.test(fanText) && (await fanCard.locator("[data-opb-made]").count()) === 0, fanText.slice(0, 300));
+  check("…and the card shown large before has stepped back: one thing is the news at a time", (await stepsCard.getAttribute("data-spot")) === null);
 
   // A roof: the house from the air while it is measured, then the roof with the pin on it. (The stand has no map
   // key: a drawn stand-in answers for the two pictures; the build's start is held a moment so the measuring is seen.)
@@ -429,7 +491,8 @@ async function main() {
   await roofShown.waitFor({ timeout: 30_000 }).catch(() => {});
   check("once it is priced the card shows the roof from the air with the pin on it, the squares and the pitch", (await roofShown.count()) === 1 && (await roofShown.locator(".opb-show-pin").count()) === 1 && /\d+ squares/.test(await roofShown.innerText().catch(() => "")) && (await roof.locator(".opb-scan").count()) === 0, await roof.innerText().catch(() => ""));
   await shot(page, "09e-roof-shown", 0);
-  await roof.locator("[data-opb-show-open]").click();
+  // (just landed, it is shown large by itself: its sheet opens from the card's own words)
+  await roof.locator("[data-opb-card-open]").click();
   await taskSheet.waitFor({ timeout: 10_000 });
   const near = taskSheet.locator("[data-opb-show-near]");
   await near.click();
@@ -439,6 +502,37 @@ async function main() {
   await shot(page, "09f-roof-sheet", 0);
   await near.click();
   await closeSheet(page);
+
+  // ── what a hand sets on the roof page, said (2026-12-07; owner: "follows everything that you can manually modify
+  //    … in a roofing studio") ──
+  await fake({ reset: true, pieceMs: 30 });
+  const OPTS = "Add ice and water on the whole roof, 15 percent waste and 4 sheets of plywood";
+  await type(page, OPTS);
+  const optsCard = card(page, "Add ice and water on the whole roof");
+  await optsCard.waitFor({ timeout: 60_000 });
+  await page.waitForFunction(() => [...document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task]")].some((e) => (e.querySelector(".opb-card-t")?.textContent ?? "").includes("Add ice and water") && ["done", "failed", "needs"].includes(e.getAttribute("data-state") ?? "")), undefined, { timeout: 240_000 }).catch(() => {});
+  const optsMade = optsCard.locator("[data-opb-made]");
+  await optsMade.waitFor({ timeout: 15_000 }).catch(() => {});
+  const optsText = (await optsCard.innerText().catch(() => "")).replace(/\s+/g, " ");
+  check("a roof built before is changed by what a hand would set on the roof page: waste, ice and water, plywood — priced again, shown by itself", (await optsCard.getAttribute("data-state")) === "done" && (await optsCard.getAttribute("data-spot")) !== null && /15% waste/.test(optsText) && /ice & water on the whole roof/.test(optsText) && /4 sheets of plywood/.test(optsText) && /^\$\d/.test(((await optsMade.locator("[data-opb-price] > span").first().getAttribute("aria-label").catch(() => "")) ?? "").trim()), optsText.slice(0, 500));
+  await page.waitForTimeout(1500);
+  check("…said as a CHANGE: the price before beside the new one, and what it now carries — not the whole roof again", /^[+−]\$[\d,]+ · was \$\d/.test((await optsMade.locator("[data-opb-price] em").innerText().catch(() => "")).trim()) && /^With 15% waste/.test((await optsMade.locator("[data-opb-made-detail]").innerText().catch(() => "")).trim()), `${await optsMade.locator("[data-opb-price] em").innerText().catch(() => "")} · ${await optsMade.locator("[data-opb-made-detail]").innerText().catch(() => "")}`);
+  await shot(page, "09f2-roof-options", 0);
+
+  // ── "open me a roof proposal": the newest one, at once, shown by itself (2026-12-07; owner: "I'm asking open me a
+  //    roof proposal and it couldn't open me the last roof proposal") ──
+  const openChatsBefore = ((await fake()) as { chats?: unknown[] }).chats?.length ?? -1;
+  const openAt = Date.now();
+  await type(page, "Open me a roof proposal");
+  const openCard = await settled(page, "Open me a roof proposal", 30_000).catch(() => card(page, "Open me a roof proposal"));
+  const openMs = Date.now() - openAt;
+  const openChatsAfter = ((await fake()) as { chats?: unknown[] }).chats?.length ?? -2;
+  const openText = (await openCard.innerText().catch(() => "")).replace(/\s+/g, " ");
+  const openHref = (await openCard.locator("a[data-opb-open-record='proposal']").first().getAttribute("href").catch(() => "")) ?? "";
+  check("'open me a roof proposal' opens the NEWEST roof proposal — the one just changed — with no model asked and no question back", (await openCard.getAttribute("data-state")) === "done" && /Here it is: "Roof/.test(openText) && /^\/dashboard\/proposals\/[a-z0-9]+/.test(openHref) && openChatsAfter === openChatsBefore, `${openMs} ms · chats ${openChatsBefore}→${openChatsAfter} · ${openHref} · ${openText.slice(0, 240)}`);
+  check("…and it is shown by itself: first on Tasks, large, with the roof from the air", (await openCard.getAttribute("data-spot")) !== null && (await optsCard.getAttribute("data-spot")) === null && (await openCard.locator("[data-opb-show][data-size='sheet']").count()) === 1, await openCard.getAttribute("data-spot"));
+  await page.waitForTimeout(900);
+  await shot(page, "09f3-open-roof", 0);
   await page.unroute("**/api/assistant/aerial/**");
   await page.unroute("**/api/assistant/photo/**");
   await page.unroute("**/api/assistant/run");
@@ -465,6 +559,18 @@ async function main() {
       await page.waitForTimeout(650);
     };
   };
+  // A way off the board that can be SEEN (2026-12-07; owner: "the old cards, I cannot delete it"): the × on a
+  // finished card does what the slide does, and a line under the cards says both ways.
+  const fanLeft = card(page, "Put a ceiling fan in it");
+  const hadWithFan = await onBoard();
+  check("every finished card carries a control to clear it that can be seen, and the board says how", (await page.locator(`${ROOT} [data-opb-cards] [data-opb-task][data-state='done'] [data-opb-clear]`).count()) === (await count(page, "done")) && (await page.locator(`${ROOT} [data-opb-cards] [data-opb-task][data-state='working'] [data-opb-clear]`).count()) === 0 && /slide the card sideways/.test(await page.locator(`${ROOT} [data-opb-hint]`).innerText().catch(() => "")), await page.locator(`${ROOT} [data-opb-hint]`).innerText().catch(() => ""));
+  await fanLeft.locator("[data-opb-clear]").scrollIntoViewIfNeeded().catch(() => {});
+  await shot(page, "09g0-clear-x", 150);
+  await fanLeft.locator("[data-opb-clear]").click();
+  await page.waitForTimeout(650);
+  check("a touch on it and the card is off the page — still on Results, with Undo", (await onBoard()) === hadWithFan - 1 && (await fanLeft.count()) === 0 && /still on Results/.test(await page.locator(`${ROOT} [data-opb-toast][data-opb-undo]`).innerText().catch(() => "")), `${await onBoard()} of ${hadWithFan}`);
+  // (its toast, with Undo on it, is let go before a finger slides a card under it)
+  await page.locator(`${ROOT} [data-opb-toast]`).waitFor({ state: "detached", timeout: 9_000 }).catch(() => {});
   const ROOF = "Roof estimate at 14 Oak St";
   const had = await onBoard();
   // A short slide means nothing: the card comes back, the page under it has not turned, and nothing was opened.
@@ -486,7 +592,8 @@ async function main() {
   // To the right as well; and what was put away stays on Results.
   await (await slide(ROOF, 230))();
   check("a slide to the right puts it away as well", (await slideOf(ROOF).count()) === 0 && (await onBoard()) === had - 1, await onBoard());
-  check("what is put away is remembered on this device, by the request's own id — nothing is deleted", await page.evaluate(() => { try { const v = JSON.parse(window.localStorage.getItem("jf-opb-away") ?? "[]") as unknown[]; return Array.isArray(v) && v.length === 1; } catch { return false; } }));
+  // (two by now: the one cleared by its × above, and this one)
+  check("what is put away is remembered on this device, by the request's own id — nothing is deleted", await page.evaluate(() => { try { const v = JSON.parse(window.localStorage.getItem("jf-opb-away") ?? "[]") as unknown[]; return Array.isArray(v) && v.length === 2 && v.every((x) => Array.isArray(x) && typeof x[0] === "string" && x[0].length > 0); } catch { return false; } }), await page.evaluate(() => window.localStorage.getItem("jf-opb-away")));
   // A card that is still working gives a little and comes back: a request is never lost to a gesture.
   await fake({ reset: true, pieceMs: 700 });
   await type(page, "What needs my attention this week?");
@@ -534,7 +641,7 @@ async function main() {
   await swipe(320, 60);
   check("a swipe to the left turns to the next page", (await pageNow(page)) === "results", await pageNow(page));
   const results = page.locator(`${ROOT} [data-opb-pane='results']`);
-  check("Results keeps every answer, under its day, each a tap from the whole of it", /today/i.test(await results.innerText()) && (await results.locator("[data-opb-result]").count()) >= 6 && /What needs my attention today/.test(await results.innerText()), (await results.innerText()).slice(0, 300));
+  check("Results keeps every answer, under its day, each a tap from the whole of it", /today/i.test(await results.innerText()) && (await results.locator("[data-opb-result]").count()) >= 6 && /Open me a roof proposal/.test(await results.innerText()), (await results.innerText()).replace(/\s+/g, " ").slice(0, 300));
   await shot(page, "10-results");
   await swipe(320, 60);
   check("…and again to Activity", (await pageNow(page)) === "activity", await pageNow(page));

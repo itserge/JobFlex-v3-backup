@@ -19,24 +19,43 @@ import "server-only";
 // ASSISTANT_HEAR_MODEL names another model; ASSISTANT_HEAR_URL another place to connect (it follows OPENAI_BASE_URL
 // by itself, as the key does).
 
+//
+// THE SECOND MODEL (2026-12-07, the owner's tries after the first fix: every one came back `model_not_found` — the
+// connection answered with that one error and no session, so each request was written down the way before and the
+// second after his last word was never won). OpenAI's pages name no cause; the account may simply not have the live
+// model yet. So the page may ask for the key again with `rung` 1: the model the write-down itself uses every day
+// (api/assistant/transcribe — this account has it), in the same kind of session. It takes `language` (one), a
+// `prompt` in place of the keyword list, and would end turns by itself unless told not to (`turn_detection: null` —
+// the page ends them; should that not be taken, the plain session lets the service end them, which the page's ears
+// already live with). ASSISTANT_HEAR_FALLBACK_MODEL names another; "off" leaves the ladder at one rung. The older
+// transcription models are announced to shut down on 2027-02-26: by then the live model must be the one that works.
+
 /** What the page sends: 16-bit PCM, little-endian, mono, 24 kHz — the only rate the Realtime API takes. */
 export const HEAR_SAMPLE_RATE = 24000;
 export const DEFAULT_HEAR_MODEL = "gpt-live-transcribe";
+/** The model asked for when the service has no live model for this account (the write-down's own). */
+export const FALLBACK_HEAR_MODEL = "gpt-4o-mini-transcribe";
 /** A key the page can open sessions with for ten minutes (one tap after another reuses it). */
 export const HEAR_KEY_SECONDS = 600;
 const KEYWORDS_MAX = 100;
 const KEYWORD_CHARS = 50;
 
-export type HearConfig = { key: string; model: string; base: string; socket: string };
+/** `rung`: 0 the live model, 1 the second one (asked for by a page the service refused the first on). */
+export type HearConfig = { key: string; model: string; base: string; socket: string; rung: 0 | 1 };
 
-/** On wherever the AI is set up, unless ASSISTANT_HEAR=off; null otherwise (the page listens the way it did). */
-export function hearConfig(env: Record<string, string | undefined> = process.env): HearConfig | null {
+/** On wherever the AI is set up, unless ASSISTANT_HEAR=off; null otherwise (the page listens the way it did) — and
+ *  null for the second rung where there is none (ASSISTANT_HEAR_FALLBACK_MODEL=off, or it names the first again). */
+export function hearConfig(env: Record<string, string | undefined> = process.env, rung: 0 | 1 = 0): HearConfig | null {
   const key = env.OPENAI_API_KEY?.trim();
   if (env.ASSISTANT_HEAR?.trim() === "off" || !key) return null;
   const base = (env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/+$/, "");
+  const first = env.ASSISTANT_HEAR_MODEL?.trim() || DEFAULT_HEAR_MODEL;
+  const second = env.ASSISTANT_HEAR_FALLBACK_MODEL?.trim() || FALLBACK_HEAR_MODEL;
+  if (rung === 1 && (second === "off" || second === first)) return null;
   return {
     key,
-    model: env.ASSISTANT_HEAR_MODEL?.trim() || DEFAULT_HEAR_MODEL,
+    model: rung === 1 ? second : first,
+    rung,
     base,
     // (where the key was made is where the page connects — wss://api.openai.com/v1/realtime?intent=transcription —
     //  so a local stand's pretend service is never left for the real one)
@@ -61,8 +80,23 @@ export function hearKeywords(words: readonly string[]): string[] {
 
 /** The session the key is good for: transcription only, the turn ended by the page. `plain` is the least OpenAI can
  *  be asked for — the model alone — for when it will not take the rest. */
-export function hearSession(cfg: Pick<HearConfig, "model">, language: string, keywords: readonly string[], plain: boolean): Record<string, unknown> {
+export function hearSession(cfg: Pick<HearConfig, "model"> & Partial<Pick<HearConfig, "rung">>, language: string, keywords: readonly string[], plain: boolean): Record<string, unknown> {
   if (plain) return { type: "transcription", audio: { input: { transcription: { model: cfg.model } } } };
+  // The second model's own words for the same things: one language, the company's words as a line of text, and the
+  // turn left to the page.
+  if (cfg.rung === 1) {
+    const prompt = keywords.join(", ").slice(0, 600);
+    return {
+      type: "transcription",
+      audio: {
+        input: {
+          format: { type: "audio/pcm", rate: HEAR_SAMPLE_RATE },
+          transcription: { model: cfg.model, language, ...(prompt ? { prompt } : {}) },
+          turn_detection: null,
+        },
+      },
+    };
+  }
   return {
     type: "transcription",
     audio: {

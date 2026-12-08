@@ -114,8 +114,10 @@ export async function rememberedSite<T>(actor: AssistantActor, kind: "fence" | "
 // ── what a build lands with ────────────────────────────────────────────────────
 
 /** The price as the proposal has it, the facts, the link — and the offer to send it when the client has an email,
- *  else the ask for one. */
-export async function landed(actor: AssistantActor, proposalId: string, opts: { facts: string; archived?: boolean; notes?: string[] }): Promise<{ say: string; result: { proposalId: string }; offer?: Offer }> {
+ *  else the ask for one. A build that took an earlier draft's place (`replaced`, archived) is said as a CHANGE: the
+ *  price before beside the new one, and `did` — what was changed — before the facts, the way a deck change is said
+ *  (the board reads both back: the price counts up from the one before, and the card says what was done). */
+export async function landed(actor: AssistantActor, proposalId: string, opts: { facts: string; archived?: boolean; notes?: string[]; replaced?: string | null; did?: string | null }): Promise<{ say: string; result: { proposalId: string }; offer?: Offer }> {
   const p = await db.proposal.findFirst({
     where: { id: proposalId, organizationId: actor.organizationId },
     select: { title: true, subtotal: true, taxTotal: true, discountTotal: true, total: true, currency: true, client: { select: { name: true, email: true, deletedAt: true } } },
@@ -123,9 +125,12 @@ export async function landed(actor: AssistantActor, proposalId: string, opts: { 
   if (!p) throw new Error("Not found");
   const client = p.client && !p.client.deletedAt ? p.client : null;
   const tax = p.taxTotal > 0.005 ? ` (${money(p.subtotal - (p.discountTotal ?? 0), p.currency)} + ${money(p.taxTotal, p.currency)} tax)` : "";
-  const head = `Built "${p.title}"${client ? ` for ${client.name}` : ""}: ${money(p.total, p.currency)}${tax}.`;
+  const before = opts.archived && opts.replaced ? await db.proposal.findFirst({ where: { id: opts.replaced, organizationId: actor.organizationId }, select: { total: true } }).catch(() => null) : null;
+  const was = before ? ` — was ${money(before.total, p.currency)}` : "";
+  const head = `${before ? "Changed" : "Built"} "${p.title}"${client ? ` for ${client.name}` : ""}: ${money(p.total, p.currency)}${tax}${was}.`;
+  const did = before && opts.did?.trim() ? ` ${opts.did.trim().replace(/([^.!?…])$/, "$1.")}` : "";
   const notes = opts.notes?.length ? ` ${opts.notes.join(" ")}` : "";
-  const say = `${head} ${opts.facts}.${notes}${opts.archived ? " The earlier draft is archived." : ""} Open it: ${await appBaseUrl()}/dashboard/proposals/${proposalId}`;
+  const say = `${head}${did} ${opts.facts}.${notes}${opts.archived ? " The earlier draft is archived." : ""} Open it: ${await appBaseUrl()}/dashboard/proposals/${proposalId}`;
   if (client?.email) return { say, result: { proposalId }, offer: { tool: "send_proposal", args: { proposalId, email: null, clientName: null } } };
   const first = client?.name?.split(/\s+/)[0];
   return { say: `${say} ${first ? `Tell me ${first}'s email and I'll send it.` : "Who's it for? Tell me their name and email and I'll send it."}`, result: { proposalId } };

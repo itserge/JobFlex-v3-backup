@@ -1877,7 +1877,226 @@
   -webkit-text-fill-color: var(--opb-muted);
 }
 
+/* ── what it is doing, as it happens (2026-12-07) ────────────────────────────
+   A running card names its steps: the ones done with a tick, the one it is on with a light that beats, the next one
+   faint. Before the first step there is nothing to name yet: three lights that think. */
+.jf-opb .opb-trail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 6px;
+  margin-top: 2px;
+}
+.jf-opb .opb-trail > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  max-width: 100%;
+  padding: 0 9px 0 7px;
+  border: 1px solid var(--opb-hair);
+  border-radius: 999px;
+  background: var(--opb-glass);
+  font: 600 12px/1 var(--opb-sans);
+  color: var(--opb-soft);
+  white-space: nowrap;
+  animation: opb-pop 0.32s var(--opb-spring) both;
+}
+.jf-opb .opb-trail > span svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--opb-ok);
+}
+.jf-opb .opb-trail > span i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.jf-opb .opb-trail > span[data-st="now"] {
+  border-color: color-mix(in srgb, var(--opb-cyan) 60%, transparent);
+  background: color-mix(in srgb, var(--opb-cyan) 13%, transparent);
+  color: var(--opb-ink);
+}
+.jf-opb .opb-trail > span[data-st="now"] i {
+  background: var(--opb-cyan);
+  box-shadow: 0 0 10px var(--opb-cyan);
+  animation: opb-blink 0.9s ease-in-out infinite;
+}
+.jf-opb .opb-trail > span[data-st="todo"] {
+  color: var(--opb-muted);
+  background: none;
+}
+.jf-opb .opb-trail > span[data-st="todo"] i {
+  border: 1.5px solid var(--opb-muted);
+}
+.jf-opb .opb-think {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 14px;
+  margin-top: 1px;
+}
+.jf-opb .opb-think i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--opb-cyan);
+  animation: opb-think 1.1s ease-in-out infinite;
+}
+.jf-opb .opb-think i:nth-child(2) {
+  background: var(--opb-violet);
+  animation-delay: 0.16s;
+}
+.jf-opb .opb-think i:nth-child(3) {
+  background: var(--opb-magenta);
+  animation-delay: 0.32s;
+}
+
+/* ── a card off the board, by a control that can be seen (2026-12-07) ─────── */
+.jf-opb .opb-card-x {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--opb-soft);
+}
+.jf-opb .opb-card-x svg {
+  box-sizing: content-box;
+  width: 16px;
+  height: 16px;
+  padding: 5px;
+  border: 1px solid var(--opb-hair);
+  border-radius: 50%;
+  background: var(--opb-glass-2);
+  transition: transform 0.15s;
+}
+.jf-opb .opb-card-x:active svg {
+  transform: scale(0.88);
+}
+.jf-opb .opb-card:has(.opb-card-x) .opb-card-m {
+  padding-right: 50px;
+}
+.jf-opb .opb-hint {
+  margin: 10px 2px 0;
+  font: 500 13px/1.45 var(--opb-sans);
+  color: var(--opb-muted);
+}
+.jf-opb .opb-hint svg {
+  display: inline-block;
+  box-sizing: content-box;
+  width: 12px;
+  height: 12px;
+  margin: 0 1px;
+  padding: 3px;
+  border: 1px solid var(--opb-hair);
+  border-radius: 50%;
+  background: var(--opb-glass-2);
+  vertical-align: -5px;
+  color: var(--opb-soft);
+}
+
+/* ── what just landed, shown large (2026-12-07) ──────────────────────────────
+   The card of what was just built, changed or opened stands first, with its drawing at full size, its price counted
+   up, what was done and what to do next — by itself, with the microphone still under the thumb. */
+.jf-opb .opb-card[data-spot] {
+  border-color: color-mix(in srgb, var(--opb-cyan) 62%, transparent);
+  box-shadow: inset 3px 0 0 var(--c), inset 0 1px 0 var(--opb-shine), 0 0 0 1px color-mix(in srgb, var(--opb-cyan) 22%, transparent), 0 22px 54px -22px var(--opb-cyan);
+  animation: opb-land 0.62s var(--opb-spring) both;
+}
+.jf-opb .opb-card[data-spot] .opb-tile {
+  top: 12px;
+  margin-top: 0;
+}
+.jf-opb .opb-spot-show {
+  padding: 6px 10px 2px;
+}
+.jf-opb .opb-made {
+  display: grid;
+  gap: 10px;
+}
+.jf-opb .opb-card .opb-made {
+  padding: 12px 14px 4px;
+}
+.jf-opb .opb-price > span {
+  display: inline-block;
+}
+.jf-opb .opb-price em {
+  display: block;
+  margin-top: 7px;
+  font: 650 13.5px/1.2 var(--opb-sans);
+  font-style: normal;
+  letter-spacing: 0;
+  color: var(--opb-soft);
+  -webkit-text-fill-color: var(--opb-soft);
+}
+.jf-opb .opb-price em[data-dir="up"] {
+  color: var(--opb-amber);
+  -webkit-text-fill-color: var(--opb-amber);
+}
+.jf-opb .opb-price em[data-dir="down"] {
+  color: var(--opb-ok);
+  -webkit-text-fill-color: var(--opb-ok);
+}
+.jf-opb .opb-made-d {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 11px 12px;
+  border: 1px solid var(--opb-hair);
+  border-radius: 14px;
+  background: var(--opb-glass);
+  font: 500 14.5px/1.42 var(--opb-sans);
+  color: var(--opb-ink);
+  animation: opb-in 0.5s var(--opb-spring) 0.18s both;
+}
+.jf-opb .opb-made-d svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: var(--opb-cyan);
+}
+.jf-opb .opb-made-d span {
+  min-width: 0;
+}
+.jf-opb .opb-card-next {
+  margin-top: 0;
+  padding: 8px 14px 2px;
+}
+.jf-opb .opb-card-next .opb-chip {
+  animation: opb-pop 0.36s var(--opb-spring) 0.3s both;
+}
+
 /* ── motion ──────────────────────────────────────────────────────────────── */
+@keyframes opb-land {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.94);
+  }
+  62% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.012);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes opb-think {
+  0%,
+  100% {
+    opacity: 0.3;
+    transform: translateY(0) scale(0.85);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.15);
+  }
+}
 @keyframes opb-in {
   from {
     opacity: 0;

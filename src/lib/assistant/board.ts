@@ -80,13 +80,19 @@ export interface BoardTask {
   /** This card's change is the one read-back that takes Do it / Cancel now. */
   waiting: boolean;
   /** A build under way: its step, and how far along (`at` of `of`). */
-  progress: { label: string; at: number; of: number } | null;
+  progress: { label: string; at: number; of: number; names?: readonly string[] } | null;
   /** What it looked up or did, in the tools' own short names. */
   steps: { label: string; done: boolean }[];
   opens: BoardOpen[];
   next: BoardNext[];
   /** The picture of what it built or found, when there is one to ask for. */
   show: BoardShow | null;
+  /** What a build or a change of this request made, read off its own words (madeFrom): the price, the price before,
+   *  what was done. Null for everything else. */
+  made: BoardMade | null;
+  /** Landing on this page it is shown large by itself (2026-12-07, "everything pops up instantly"): something was
+   *  built or changed, or one record was asked to be opened. */
+  pop: boolean;
   at: string;
   /** How long the answer took, when it was timed. */
   ms: number | null;
@@ -329,9 +335,8 @@ function buildNext(a: FeedAction, name: string): BoardNext[] {
 export function showFor(t: { state: BoardState; action: FeedAction | null; opens: readonly BoardOpen[] }): BoardShow | null {
   const a = t.action;
   const idIn = (href: string | null | undefined) => /\/dashboard\/proposals\/([A-Za-z0-9_-]{6,64})(?:[/?#]|$)/.exec(href ?? "")?.[1] ?? null;
-  if (a) {
-    const hint = SHOW_HINT[a.tool];
-    if (!hint) return null;
+  const hint = a ? SHOW_HINT[a.tool] : undefined;
+  if (a && hint) {
     const tags = [a.tool === "build_deck" ? factOf(a, "Deck") : hint === "roof" ? factOf(a, "Roof") : hint === "fence" ? factOf(a, "Fence") : null].filter((x): x is string => Boolean(x));
     if (t.state === "done") {
       const proposalId = idIn(a.link);
@@ -341,10 +346,55 @@ export function showFor(t: { state: BoardState; action: FeedAction | null; opens
     if (t.state === "working" && a.tool === "build_roof" && (a.status === "QUEUED" || a.status === "RUNNING")) return { proposalId: null, aerial: a.id, hint, tags };
     return null;
   }
-  if (t.state !== "done") return null;
+  // (a change that is not a build — the send a build offers, waiting for its yes — still shows the proposal it is
+  //  about: the deck just drawn does not vanish from its card because sending it was offered)
+  if (t.state !== "done" && !(a && t.state === "needs")) return null;
   const about = t.opens.find((o) => o.about && o.kind === "proposal");
   const proposalId = idIn(about?.href);
   return proposalId ? { proposalId, aerial: null, hint: null, tags: [] } : null;
+}
+
+/** WHAT A BUILD MADE, AT A GLANCE (2026-12-07, the owner: "it doesn't show what it's doing"). */
+export interface BoardMade {
+  /** The total as the proposal has it: "$9,840". */
+  price: string;
+  /** The total of the draft it replaced, when this was a change. */
+  was: string | null;
+  /** What was done and what is in it, in the estimator's own words — a sentence or two. */
+  detail: string | null;
+  changed: boolean;
+}
+
+const MONEY = "\\$\\d[\\d,]*(?:\\.\\d{2})?";
+/** A build's own words (lib/assistant/build builtWords: 'Built "…" for …: $9,840 (… tax) — was $9,200. …') read back
+ *  into the price, the price before and what was done. Null for words that are not a build's. */
+export function madeFrom(body: string | null | undefined): BoardMade | null {
+  const text = cardText(body ?? "");
+  const head = new RegExp(`^(Built|Changed) "[^"]{1,200}"[^:]{0,120}: (${MONEY})(?: \\([^)]*\\))?(?: — was (${MONEY}))?\\.\\s*`).exec(text);
+  if (!head) return null;
+  // What follows the price, up to where the reply turns to what happens next (the archive, sending it, a read-back).
+  const rest = text.slice(head[0].length).split(/\n/)[0] ?? "";
+  const end = rest.search(/(?:^|\s)(?:The earlier draft is archived\.|Tell me |Who's it for\?|Send it\b)/);
+  let detail = (end >= 0 ? rest.slice(0, end) : rest).replace(/\s+/g, " ").trim();
+  // A CHANGE says what was done, then the whole deck again in the estimator's shorthand ("12 ft × 16 ft deck · 192 sq
+  // ft · …"). The card shows the first: the deck itself is drawn right above it.
+  if (head[1] === "Changed") {
+    const facts = detail.indexOf(" · ");
+    const cut = facts > 0 ? detail.lastIndexOf(". ", facts) : -1;
+    if (cut > 0) detail = detail.slice(0, cut + 1);
+  }
+  return { price: head[2], was: head[3] ?? null, detail: detail || null, changed: head[1] === "Changed" };
+}
+
+/** A build's result as it is SAID aloud: the price and what was done — two sentences — never the whole answer (its
+ *  facts, its link and what to do next are on the screen). Anything that is not a build's words is said as it is. */
+export function spokenResult(words: string): string {
+  if (!/^(?:Built|Changed) "/.test(words)) return words;
+  const made = madeFrom(words);
+  const text = cardText(words).split(/\n/)[0] ?? "";
+  const head = firstLine(text, 200);
+  if (!made?.detail) return head;
+  return `${head} ${firstLine(made.detail, 160)}`;
 }
 
 /** What to try when nothing is on the board yet. */
@@ -402,7 +452,21 @@ function progressOf(a: FeedAction | null): BoardTask["progress"] {
   const steps = BUILD_STEPS[a.tool] ?? [];
   const i = stepIndex(a.tool, a.progress);
   // One part for "started", one for each step it names: a build that has only begun is not at nought.
-  return { label: i >= 0 ? steps[i] : a.status === "QUEUED" ? "Starting" : (a.progress ?? "Working"), at: i + 1, of: steps.length + 1 };
+  return { label: i >= 0 ? steps[i] : a.status === "QUEUED" ? "Starting" : (a.progress ?? "Working"), at: i + 1, of: steps.length + 1, names: steps };
+}
+
+/** A build that runs INSIDE its own request (2026-12-07: a deck drawn and priced in the turn) tells its steps to the
+ *  page as they happen — the same steps a build behind the page writes down. Read here as the same progress, so the
+ *  card counts and names them the one way. */
+function liveProgress(t: LiveTurn | null): BoardTask["progress"] {
+  const built = (t?.steps ?? []).filter((x) => x.kind === "build");
+  const last = built[built.length - 1];
+  if (!last?.tool) return null;
+  const names = BUILD_STEPS[last.tool] ?? [];
+  if (!names.length) return { label: last.label, at: built.length, of: built.length + 1 };
+  // (the tool's own step comes first, under the tool's name, before the build says its first step: it has begun)
+  const i = built.reduce((far, s) => (s.tool === last.tool ? Math.max(far, stepIndex(last.tool!, s.label)) : far), -1);
+  return { label: i >= 0 ? names[i] : "Starting", at: i + 1, of: names.length + 1, names };
 }
 
 function finish(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardTask {
@@ -430,6 +494,11 @@ function finish(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardTa
   const opens = state === "working" || state === "off" ? [] : opensFor(records, text, a ? [] : tools, a?.link ?? null, kind);
   const ms = d.outs.reduce<number | null>((sum, m) => (typeof m.ms === "number" ? (sum ?? 0) + m.ms : sum), null);
   const base = { state, kind, asked: d.asked, action: a, opens };
+  // What a build of this request made — from the build's own words, wherever they are (its result, or the reply that
+  // carried the send it offered).
+  const over = state === "done" || state === "needs";
+  const made = over ? (madeFrom(a && isBuild(a.tool) ? a.result : null) ?? [...d.outs].reverse().map((m) => madeFrom(m.body)).find(Boolean) ?? null) : null;
+  const pop = over && (made !== null || (tools.includes("open_record") && opens.some((o) => o.about)));
   return {
     id: d.id,
     uid: d.id,
@@ -447,6 +516,8 @@ function finish(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardTa
     opens,
     next: nextFor(base),
     show: showFor(base),
+    made,
+    pop,
     at: last?.createdAt ?? d.at,
     ms,
   };
@@ -552,11 +623,13 @@ export function boardFrom(input: BoardInput): Board {
       line: t?.words ? firstLine(cardText(t.words)) : null,
       action: card,
       waiting: false,
-      progress: null,
-      steps: (t?.steps ?? []).map((x) => ({ label: x.label, done: x.done })),
+      progress: liveProgress(t),
+      steps: (t?.steps ?? []).filter((x) => x.kind !== "build").map((x) => ({ label: x.label, done: x.done })),
       opens: [],
       next: [],
       show: showFor({ state: "working", action: card, opens: [] }),
+      made: null,
+      pop: false,
       ms: null,
     };
   };
@@ -605,6 +678,8 @@ export function boardFrom(input: BoardInput): Board {
           opens: [],
           next: failed ? [{ label: "Try again", say: l.text }] : [],
           show: null,
+          made: null,
+          pop: false,
           at,
           ms: null,
         });
@@ -614,7 +689,7 @@ export function boardFrom(input: BoardInput): Board {
     // The request that is out now — unless it is a yes or a no (that one shows on its own card, above).
     if (pending && !answering && !isAnswerLine(pending, waitingIds.size > 0)) tasks.push(liveTask({ id: "live", uid: "live", asked: pending, at: now.toISOString() }, turn));
     for (const q of queue) {
-      tasks.push({ id: q.id, uid: q.id, asked: q.text, title: titleOf(q.text), state: "next", kind: "answer", chip: "Next", text: null, line: null, action: null, waiting: false, progress: null, steps: [], opens: [], next: [], show: null, at: now.toISOString(), ms: null });
+      tasks.push({ id: q.id, uid: q.id, asked: q.text, title: titleOf(q.text), state: "next", kind: "answer", chip: "Next", text: null, line: null, action: null, waiting: false, progress: null, steps: [], opens: [], next: [], show: null, made: null, pop: false, at: now.toISOString(), ms: null });
     }
   }
 

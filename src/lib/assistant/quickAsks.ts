@@ -14,10 +14,10 @@
 import { dayOf } from "@/lib/assistant/shared";
 
 /** The look-ups a plain question opens with (lib/assistant/tools). */
-export type EarlyTool = "today" | "open_proposals" | "schedule" | "money";
+export type EarlyTool = "today" | "open_proposals" | "schedule" | "money" | "open_record";
 /** What the instant lane answers outright: the whole Today list, the proposals waiting on a signature, a day's
  *  calendar (today or tomorrow), a month's money (this month or last). */
-export type InstantKind = "today" | "unsigned" | "schedule" | "money";
+export type InstantKind = "today" | "unsigned" | "schedule" | "money" | "open";
 /** The look-up to start with the turn, its arguments, whether its data may be the answer, and the answer's lead word. */
 export type EarlyAsk = { tool: EarlyTool; args: Record<string, unknown>; instant: InstantKind | null; label: string };
 /** How an answer is given: read aloud, typed in the app, or a text message. */
@@ -113,7 +113,37 @@ const RULES: readonly Rule[] = [
 export function earlyAsk(text: string, now: Date, tz: string): EarlyAsk | null {
   const t = plainAsk(text);
   for (const r of RULES) if (r.re.test(t)) return { tool: r.tool, args: r.args?.({ now, tz }) ?? {}, instant: r.instant, label: r.label ?? "" };
+  const open = openAsk(t);
+  if (open) return { tool: "open_record", args: open, instant: "open", label: "" };
   return null;
+}
+
+// ── "open my last roof proposal" (2026-12-07) ───────────────────────────────────────────────────────────────────
+// The owner: "I'm asking open me a roof proposal and it couldn't open me the last roof proposal." Asked plainly — open,
+// show, pull up; the last / the newest / my; a trade or none; proposal or estimate — it has one meaning and one
+// look-up (lib/assistant/openRecord), so our code makes it with the turn and the record is on the screen with no model.
+// A name in it ("open the Smith proposal") is the model's: it knows which words are the name.
+
+/** Words that only ever mean "put it in front of me" — and softer ones ("get me", "give me", "find") that mean it
+ *  only beside "the last": "get me a roof estimate" asks for a new one to be priced. */
+const OPEN_ONLY = "(?:open|open up|show|pull up|bring up|bring back|see|view|display|load)";
+const OPEN_VERB = "(?:open|open up|show|pull up|bring up|bring back|get|give|find|see|view|display|load)";
+const OPEN_LEAD = "(?:(?:can|could|will|would) you (?:please )?|please |i (?:want|need|would like|'d like) to (?:see |open )?|let me see |let's (?:see|open) |go to |take me to )?";
+const OPEN_TRADE: Record<string, "roof" | "deck" | "fence" | "hvac" | "lawn"> = { roof: "roof", roofing: "roof", deck: "deck", gazebo: "deck", pergola: "deck", porch: "deck", fence: "fence", fencing: "fence", hvac: "hvac", furnace: "hvac", lawn: "lawn", yard: "lawn" };
+const OPEN_RE = new RegExp(
+  `^${OPEN_LEAD}(?:${OPEN_VERB} )?(?:me |us )?(?:up )?(?:the |my |our |that |this |a |an )?(?:very )?(?:last |latest |newest |most recent |recent |previous )?(?:(${Object.keys(OPEN_TRADE).join("|")}) )?(?:proposal|estimate|quote|bid)(?: (?:that )?(?:i|we|you) (?:just )?(?:made|built|did|created|priced))?(?: again| for me| now)?$`,
+);
+/** "Open it", "show it to me", "open that one": the proposal the conversation touched last (the look-up knows which). */
+const OPEN_IT = new RegExp(`^${OPEN_LEAD}${OPEN_ONLY} (?:it|that|that one|this|this one)(?: up)?(?: to me| for me| again| now)?$|^(?:show|give) me (?:it|that|that one)$|^let me see (?:it|that)$`);
+
+/** A plain "open the (last) (roof) proposal": what to open. Null for anything with more in it. */
+export function openAsk(plain: string): { what: "proposal"; id: null; trade: "roof" | "deck" | "fence" | "hvac" | "lawn" | null; query: null } | null {
+  if (!plain || plain.length > 80) return null;
+  if (OPEN_IT.test(plain)) return { what: "proposal", id: null, trade: null, query: null };
+  const m = OPEN_RE.exec(plain);
+  // (a verb or "the last" must be there: a bare "roof estimate" is a job to price, not a record to open)
+  if (!m || !new RegExp(`\\b${OPEN_ONLY}\\b|\\b(?:last|latest|newest|recent|previous)\\b|^(?:go to|take me to)\\b`).test(plain)) return null;
+  return { what: "proposal", id: null, trade: m[1] ? OPEN_TRADE[m[1]] : null, query: null };
 }
 
 // ── said, not asked: a hello, and a job with no job in it ────────────────────────────────────────────────────────
@@ -201,9 +231,25 @@ export function instantReply(ask: { instant: InstantKind; label: string }, data:
   if (!data || typeof data !== "object") return null;
   const d = data as Record<string, unknown>;
   const reply =
-    ask.instant === "today" ? todayReply(d, style) : ask.instant === "unsigned" ? unsignedReply(d, style) : ask.instant === "schedule" ? scheduleReply(d, ask.label, style) : moneyReply(d, ask.label, style);
+    ask.instant === "today" ? todayReply(d, style) : ask.instant === "unsigned" ? unsignedReply(d, style) : ask.instant === "schedule" ? scheduleReply(d, ask.label, style) : ask.instant === "open" ? openReply(d, style) : moneyReply(d, ask.label, style);
   if (!reply) return null;
   return style === "sms" && reply.length > 300 ? `${reply.slice(0, 298).trimEnd()}…` : reply;
+}
+
+/** "Open my last roof proposal": what opened, in a sentence — by text with its link (the screen has its own button).
+ *  Nothing to open is the model's to say (it may offer to build one): null. */
+function openReply(d: Record<string, unknown>, style: ReplyStyle): string | null {
+  if (d.opened !== true || typeof d.proposalId !== "string") return null;
+  const title = field(d.title);
+  const client = field(d.client);
+  const total = field(d.total);
+  const status = field(d.status).toLowerCase();
+  if (!title) return null;
+  const what = client && !title.toLowerCase().includes(client.toLowerCase()) ? `"${title}" for ${client}` : `"${title}"`;
+  const facts = [total, status === "draft" ? "a draft" : status].filter(Boolean).join(", ");
+  const say = `Here it is: ${what}${facts ? ` — ${facts}` : ""}.`;
+  const link = typeof d.link === "string" && /^https?:\/\//.test(d.link) ? d.link : "";
+  return style === "spoken" || !link ? say : `${say} Open it: ${link}`;
 }
 
 /** "What's on today": the open checks of the Today list, first ones first (its own order — money, then sales …). */

@@ -1,6 +1,7 @@
 // THE ESTIMATORS' WORDS (2026-11-05, the AI Operator): what a person says about a roof, a furnace or a lawn, turned
 // into the ids the engines read — pure, checked by qa/tests/logic/assistant.check.ts, no database.
-import { familyOfMaterial, likeForLikeSystem, type CatalogLists, type RoofFamily, type RoofSystem } from "@/lib/roofPackage/catalog";
+import { familyOfMaterial, likeForLikeSystem, type CatalogLists, type GutterPlan, type IceWaterCoverage, type LineKind, type PkgUnit, type RoofFamily, type RoofSystem, type Underlayment } from "@/lib/roofPackage/catalog";
+import type { RoofPackageSpec } from "@/lib/roofPackage/takeoff";
 import type { ExistingKey } from "@/lib/publicEstimate/roof";
 import type { ServiceId } from "@/lib/lawn/pricing";
 import type { YardMeasures } from "@/lib/lawn/measure";
@@ -50,6 +51,102 @@ export function roofSystemFor(words: string | null, family: RoofFamily, lists: C
     if (s) return s;
   }
   return lists.systems.find((s) => s.id === ROOF_SYSTEM_FOR[family]) ?? likeForLikeSystem(family, lists) ?? lists.systems[0] ?? null;
+}
+
+// ── what a hand changes on the roof page, by voice (2026-12-07) ───────────────
+// The owner: "check that the AI Operator follows everything that you can manually modify … in a roofing studio". A
+// roof by voice took a material and the layers to tear off, and nothing else: "add ice and water on the whole roof",
+// "fifteen percent waste", "four sheets of plywood", "new gutters" had nowhere to go. These are the roof page's own
+// settings (lib/roofPackage/takeoff RoofPackageSpec), set the way the page sets them — the package then prices them
+// with the company's rates, as it does for a hand.
+
+export interface RoofOptions {
+  wastePct?: number | null;
+  iceWater?: IceWaterCoverage | null;
+  underlayment?: string | null;
+  plywoodSheets?: number | null;
+  gutters?: GutterPlan | null;
+  fascia?: boolean | null;
+  dripEdge?: boolean | null;
+  chimneys?: number | null;
+  skylights?: number | null;
+  permit?: number | null;
+  extras?: Array<{ name: string; qty: number; unit: PkgUnit; unitPrice: number; kind: LineKind }> | null;
+}
+export type RoofOptionKey = keyof RoofOptions;
+
+/** The underlayment the words mean, in this book: the company's own row by its name, else the usual words for one.
+ *  null when they name none the book has. */
+export function roofUnderlaymentFor(words: string | null | undefined, lists: CatalogLists): Underlayment | null {
+  const w = (words ?? "").toLowerCase().replace(/\bunderlayment\b/g, "").replace(/\s+/g, " ").trim();
+  if (!w) return null;
+  const real = lists.underlayments.filter((u) => u.id !== "none");
+  const named = real.find((u) => u.label.toLowerCase() === w) ?? (w.length >= 4 ? real.find((u) => u.label.toLowerCase().includes(w)) : undefined);
+  if (named) return named;
+  const usual: Array<[RegExp, string]> = [
+    [/peel|stick|self.?adher/, "peel_stick"],
+    [/high.?temp|premium/, "synthetic_premium"],
+    [/synthetic/, "synthetic"],
+    [/\b60\b|sixty|paper/, "paper60"],
+    [/\b30\b|#30|thirty/, "felt30"],
+    [/\b15\b|#15|fifteen|felt|tar/, "felt15"],
+  ];
+  for (const [re, id] of usual) {
+    if (!re.test(w)) continue;
+    const u = real.find((x) => x.id === id);
+    if (u) return u;
+  }
+  return null;
+}
+
+/** The said options put on the spec, the roof page's way. `skipped`: the ones that could not be — with why, in
+ *  words for the person (`notes`). A flat roof's package has no shingle parts: those are told, not set. */
+export function withRoofOptions(spec0: RoofPackageSpec, o: RoofOptions, lists: CatalogLists): { spec: RoofPackageSpec; skipped: RoofOptionKey[]; notes: string[] } {
+  let spec = spec0;
+  const skipped: RoofOptionKey[] = [];
+  const notes: string[] = [];
+  const flat = spec.systemFamily === "low-slope";
+  const flatOnly: string[] = [];
+  /** Whether a shingle-roof setting may be set here. */
+  const steep = (key: RoofOptionKey, what: string): boolean => {
+    if (!flat) return true;
+    skipped.push(key);
+    flatOnly.push(what);
+    return false;
+  };
+  const whole = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(v)));
+  if (o.wastePct != null) spec = { ...spec, wastePct: Math.max(0, Math.min(40, o.wastePct)) };
+  if (o.iceWater != null && steep("iceWater", "ice and water shield")) spec = { ...spec, iceWater: o.iceWater };
+  if (o.underlayment && steep("underlayment", "an underlayment row")) {
+    const u = roofUnderlaymentFor(o.underlayment, lists);
+    if (u) spec = { ...spec, underlaymentId: u.id, underlaymentName: u.label, underlaymentPerSq: u.perSq };
+    else {
+      skipped.push("underlayment");
+      notes.push(`Your roof book has no "${o.underlayment.trim()}" underlayment — it stays ${spec.underlaymentName}.`);
+    }
+  }
+  if (o.plywoodSheets != null) spec = { ...spec, plywoodSheets: whole(o.plywoodSheets, 0, 400), plywoodUnit: "sheet" };
+  if (o.fascia != null && steep("fascia", "fascia")) spec = { ...spec, fasciaOn: o.fascia };
+  if (o.dripEdge != null && steep("dripEdge", "drip edge")) spec = { ...spec, dripEdgeOn: o.dripEdge };
+  if (o.gutters != null && steep("gutters", "gutter work")) {
+    spec = { ...spec, gutterPlan: o.gutters };
+    // (the page prices gutter work with the fascia it hangs on: with the fascia left alone there is no gutter line)
+    if (o.gutters !== "none" && !spec.fasciaOn) {
+      skipped.push("gutters");
+      notes.push("Gutter work is priced with the fascia — with the fascia left alone there is no gutter line. Say 'replace the fascia too' to price it.");
+    }
+  }
+  if (o.chimneys != null && steep("chimneys", "chimney flashing")) spec = { ...spec, chimneyCount: whole(o.chimneys, 0, 8) };
+  if (o.skylights != null && steep("skylights", "skylight flashing")) spec = { ...spec, curbCount: whole(o.skylights, 0, 20) };
+  if (o.permit != null) spec = { ...spec, permitLump: Math.max(0, Math.min(10000, Math.round(o.permit * 100) / 100)) };
+  const extras = (o.extras ?? []).filter((e) => e.name.trim() && e.qty > 0);
+  if (extras.length) {
+    // (said again on a change, the list is the whole list: the lines the Operator added before are not doubled)
+    const kept = spec.custom.filter((c) => !c.id.startsWith("op-"));
+    spec = { ...spec, custom: [...kept, ...extras.slice(0, 8).map((e, i) => ({ id: `op-${i + 1}`, name: e.name.trim().slice(0, 120), qty: e.qty, unit: e.unit, unitPrice: e.unitPrice, kind: e.kind }))] };
+  }
+  if (flatOnly.length) notes.push(`A flat roof's package has no ${flatOnly.length > 1 ? `${flatOnly.slice(0, -1).join(", ")} or ${flatOnly[flatOnly.length - 1]}` : flatOnly[0]} — left out.`);
+  return { spec, skipped, notes };
 }
 
 /** What is on the roof now, as the homeowner's range asks it; asphalt when nothing was said. */

@@ -13,7 +13,7 @@
 // asked back) — never guessed into a change.
 
 import { DECKING, deckingProduct, type DeckingFamily } from "../catalog";
-import type { CustomSlot, DeckDesign, FixtureKind, NotchCorner, RoofKind, Roofing, StairSide } from "../design";
+import { stepsAllRound, type CustomSlot, type DeckDesign, type FixtureKind, type NotchCorner, type RoofKind, type Roofing, type StairSide } from "../design";
 import { stateName } from "../stateCodes";
 import {
   COLORS,
@@ -532,8 +532,20 @@ function readStairs(c: string, ctx: ParseContext): Read {
   }
   const where = stairSide(c);
   const lower = /\b(?:from|off|on|to|for) (?:the )?lower (?:level|deck)\b|\blower (?:level )?(?:stairs|steps)\b/.test(c) ? "lower" : undefined;
-  const wrap = /\b(?:wrap(?:[- ]?around)?|box steps?|steps? all (?:the way )?around|full[- ]width (?:steps|stairs)|cascad(?:e|ing) (?:steps|stairs)|bleacher (?:steps|stairs)|step down all (?:the way )?around|around the (?:deck|front)|steps? along the (?:whole |entire )?front|(?:whole|entire|full) front)\b/.test(c);
-  const wrapSides = /\b(?:four|4|all) sides\b|\ball (?:the way )?around\b/.test(c) ? 4 : /\b(?:three|3) sides\b|\baround the sides\b|\bwrap(?:s)? the sides\b/.test(c) ? 3 : wrap ? 1 : undefined;
+  // BOX STEPS, SAID LOOSELY (2026-12-07): "steps around all four sides", "steps around the gazebo", "steps on every
+  // side", "steps all around it" were each read as ONE plain flight — the words named the sides and never the word
+  // "wrap". Every side said = all the way round; "around the deck" = round every side it has open (a deck against a
+  // house keeps its wall: three sides); "on each side" is all round only on a deck that stands free — against a house
+  // it stays what it always was, a flight on the left and one on the right.
+  const free = stepsAllRound(d);
+  const wrapSaid = /\b(?:wrap(?:[- ]?around)?|box steps?|steps? all (?:the way )?around|full[- ]width (?:steps|stairs)|cascad(?:e|ing) (?:steps|stairs)|bleacher (?:steps|stairs)|step down all (?:the way )?around|around the (?:deck|front)|steps? along the (?:whole |entire )?front|(?:whole|entire|full) front)\b/.test(c);
+  // (Railing, lights or skirting "all around" in the same breath are theirs, not the steps'.)
+  const otherRound = /\b(?:rail(?:ing|ings|s)?|balusters?|lights?|lighting|skirt(?:ing)?|lattice|fascia|screens?)\b/.test(c);
+  const everySide = !otherRound && (/\b(?:all|every|four|4)(?: of)?(?: the)?(?: four| 4)? sides?\b|\ball (?:the way )?(?:a)?round\b|\b(?:whole|entire|full) perimeter\b|\b(?:on|at|to|from) (?:every|all) (?:side|direction)s?\b/.test(c) || (free && /\beach (?:of the )?(?:four |4 )?sides?\b/.test(c)));
+  const threeSides = /\b(?:three|3) sides\b|\baround the sides\b|\bwrap(?:s)? the sides\b|\bfront and (?:both|the two|the|two) sides\b/.test(c) || (wrapSaid && !!where.both);
+  const roundIt = /\b(?:a)?round (?:it|(?:all (?:of )?)?(?:the|this|that|my) (?:whole |entire |full )?(?:deck|gazebo|pergola|pavilion|porch|platform|structure|perimeter|outside|whole thing))\b/.test(c);
+  const wrap = wrapSaid || everySide || threeSides || roundIt;
+  const wrapSides = everySide ? 4 : threeSides ? 3 : roundIt ? (free ? 4 : 3) : wrap ? 1 : undefined;
   const landing = /\b(?:onto|on|to|into) (?:a |the )?(?:new )?(?:concrete )?pad\b|\bconcrete (?:landing|pad)\b/.test(c) ? "pad" : /\b(?:patio|existing (?:patio|slab|concrete)|walkway|sidewalk|driveway|walk)\b/.test(c) ? "patio" : /\b(?:pavers?|stepping stones?|gravel|grass|lawn|dirt|the ground|on grade)\b/.test(c) ? "grade" : undefined;
   const handrail = /\bhandrails? on both sides\b|\btwo handrails\b|\bboth handrails\b|\bhandrails? (?:on )?each side\b/.test(c) ? "both" : /\bone handrail\b|\bhandrail on one side\b|\bsingle handrail\b|\bjust one handrail\b/.test(c) ? "one" : /\bno handrails?\b|\bwithout (?:a |any )?handrails?\b|\bremove (?:the )?handrails?\b/.test(c) ? "none" : /\bhandrails?\b/.test(c) ? "both" : undefined;
   // The width: "6 ft wide", "wider", a bare number at stair size (≤ 12 ft), inches over 12.
@@ -572,7 +584,8 @@ function readStairs(c: string, ctx: ParseContext): Read {
   if (!n || adding || (wrap && !d.stairs.some((s) => s.wrap))) {
     const count = where.both ? 2 : /\b(?:two|2) (?:sets of )?(?:stairs|steps)\b/.test(c) && !/\b(?:two|2) steps? (?:down|up)\b/.test(c) ? 2 : 1;
     const at: StairAt | undefined = fromNum ? { ft: Number(fromNum[1]) * (/ in$/.test(fromNum[0].split(" from")[0]) ? 1 / 12 : 1) } : /\b(?:middle|center|centered|centre)\b/.test(c) ? "center" : /\b(?:near|by|close to|next to) the house\b/.test(c) ? "house" : where.at;
-    return read([{ do: "stairs", op: "add", side: where.both ? undefined : wrap ? "front" : where.side, at, width, wrap: wrap || undefined, wrapSides: wrapSides as 1 | 3 | 4 | undefined, landing, handrail, level: lower, count }], "stairs");
+    // Box steps are ONE stair, off the front — "on each side" names how far round they go, not two flights.
+    return read([{ do: "stairs", op: "add", side: wrap ? "front" : where.both ? undefined : where.side, at, width, wrap: wrap || undefined, wrapSides: wrapSides as 1 | 3 | 4 | undefined, landing, handrail, level: lower, count: wrap ? 1 : count }], "stairs");
   }
   // A change to a stair that stands.
   const cmd: Extract<DeckCommand, { do: "stairs" }> = { do: "stairs", op: "change", which: which ?? (where.side && !moving && d.stairs.some((s) => s.side === where.side) ? { side: where.side } : undefined) };
@@ -1466,6 +1479,9 @@ function readHeight(c: string, ctx: ParseContext): Read {
   for (const [re, inches] of HEIGHT_PRESETS) if (re.test(c)) { preset = inches; break; }
   if (preset !== null && !/\bstairs?|steps? (?:down|to)\b/.test(c.replace(/\b(?:one|two|couple (?:of )?)steps?(?: up)?\b/, ""))) return read([{ do: "height", in: { to: preset } }], "height");
   if (!heightWords.test(c)) return null;
+  // PEOPLE going up and down are not the deck going up and down (2026-12-07: "let people walk up onto it from
+  // anywhere" raised the deck a foot). A bare "up"/"down" beside a verb of walking is left to whoever reads steps.
+  if (/\b(?:walk|step|climb|come)(?:s|ing)? (?:back |right |straight )?(?:up|down)\b|\b(?:go|get|head|lead)(?:s|ing)? (?:back |right |straight )?(?:up|down) (?:on|onto|to|into|from|off)\b/.test(c) && !/\b(?:high|higher|height|tall|taller|raise|raised|lower|elevat(?:e|ed|ion)|off the ground|lift)\b/.test(c)) return null;
   if (/\b(?:wider|deeper|longer|bigger|smaller)\b/.test(c) && !/\b(?:higher|taller|lower|raise)\b/.test(c)) return null;
   const v = nums(c).find((x) => x.unit === "ft" || x.unit === "in" || x.unit === null);
   if (/\bcut (?:it )?down\b|\bscale (?:it )?down\b/.test(c)) return null;
