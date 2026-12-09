@@ -8,13 +8,19 @@
 // A GET (2026-11-06, ?t=the words) streams the audio as it is made, so the page's
 // one audio element starts playing after the first moments; the POST answers the
 // whole file, for the panels that fetch it.
+// THE VOICE AFTER JANUARY 6 (2026-12-09): OpenAI shuts gpt-4o-mini-tts down on 2027-01-06. The sound is made by
+// lib/sdk/speech — its named replacement first (gpt-realtime-2.1-mini, a WAV), then gpt-audio-1.5, then the old voice
+// until its last day — for platform admins now, for everyone when Admin → AI models says so or the day comes.
 import { NextResponse } from "next/server";
 import { actorForSession, refusal } from "@/lib/assistant/actor";
 import { readDeskSettings } from "@/lib/aiDesk/numbers";
 import { VOICES } from "@/lib/aiDesk/shared";
 import { operatorAppFor } from "@/lib/assistant/open";
 import { readPrefs } from "@/lib/assistant/prefs";
-import { getOpenAI, isOpenAIEnabled } from "@/lib/sdk/openai";
+import { isOpenAIEnabled } from "@/lib/sdk/openai";
+import { makeSpeech, streamSpeech } from "@/lib/sdk/speech";
+import { speechCents } from "@/lib/sdk/speechShared";
+import { requestIsPlatformAdmin } from "@/lib/sdk/modelSwitch";
 import { rateLimitShared, HOUR } from "@/lib/rateLimit";
 import { notePaidCall } from "@/lib/trialMeter";
 
@@ -68,7 +74,7 @@ async function speak(text: string, stream: boolean, tryVoice: string | null = nu
   if (!isOpenAIEnabled()) return NextResponse.json({ error: "The voice needs the AI set up on this server." }, { status: 503 });
   const organizationId = actor.organizationId;
   // The checks and the shop's voice read together, not one after another (2026-11-07): the reply sounds sooner.
-  const [closed, limit, desk, prefs, own] = await Promise.all([
+  const [closed, limit, desk, prefs, own, admin] = await Promise.all([
     refusal(actor, "today", false).catch(() => "Not signed in."),
     // (600 an hour since 2026-12-07: the Operator's phone board asks for a reply's sound in up to three parts —
     // the same words and the same cost as one, three calls)
@@ -77,20 +83,22 @@ async function speak(text: string, stream: boolean, tryVoice: string | null = nu
     // The voice this person picked for it, and whether theirs is the Operator's own screen (it speaks warmer there).
     readPrefs(organizationId, actor.userId).catch(() => null),
     operatorAppFor(actor.userId).catch(() => false),
+    // (who hears the new voice first: lib/sdk/speech)
+    requestIsPlatformAdmin().catch(() => false),
   ]);
   if (closed) return NextResponse.json({ error: closed }, { status: 403 });
   if (!limit.ok) return NextResponse.json({ error: "Too much talking for one hour." }, { status: 429 });
   const voice = tryVoice ?? prefs?.say ?? (desk?.voice && (VOICES as readonly string[]).includes(desk.voice) ? desk.voice : "marin");
+  const ask = { text, voice, how: own ? HOW_WARM : HOW, admin };
   try {
-    const res = await getOpenAI().audio.speech.create({ model: "gpt-4o-mini-tts", voice, input: text, response_format: "mp3", instructions: own ? HOW_WARM : HOW });
-    if (stream && res.body) {
-      void notePaidCall("openai", "tts-assistant", { orgId: organizationId }).catch(() => null);
-      return new Response(res.body, { status: 200, headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" } });
+    if (stream) {
+      const out = await streamSpeech(ask);
+      void notePaidCall("openai", "tts-assistant", { orgId: organizationId, cents: speechCents(out.way, text) }).catch(() => null);
+      return new Response(out.body, { status: 200, headers: { "Content-Type": out.type, "Cache-Control": "no-store" } });
     }
-    const audio = Buffer.from(await res.arrayBuffer());
-    if (!audio.length) return NextResponse.json({ error: "No audio came back." }, { status: 502 });
-    void notePaidCall("openai", "tts-assistant", { orgId: organizationId }).catch(() => null);
-    return new NextResponse(new Uint8Array(audio), { status: 200, headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" } });
+    const out = await makeSpeech(ask);
+    void notePaidCall("openai", "tts-assistant", { orgId: organizationId, cents: speechCents(out.way, text) }).catch(() => null);
+    return new NextResponse(out.audio, { status: 200, headers: { "Content-Type": out.type, "Cache-Control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "The voice couldn't be made — the page reads it instead." }, { status: 502 });
   }

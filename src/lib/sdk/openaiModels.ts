@@ -191,10 +191,9 @@ export const MODEL_GROUPS: ModelGroup[] = [
  * must be taken off this list (or the check fails), and the page never says "still on the old model" about code
  * that has left it.
  */
+// (2026-12-09: the speaking voice left this list — the Operator, Deck Studio and the desk's greeting preview all speak
+//  through lib/sdk/speech, and the admin page reads where it stands from the voice switch)
 export const NAMED_USES: Array<{ group: ModelGroupId; what: string; file: string; model: string }> = [
-  { group: "voice", what: "The AI Operator talking back", file: "src/app/api/assistant/speak/route.ts", model: "gpt-4o-mini-tts" },
-  { group: "voice", what: "Deck Studio's voice", file: "src/app/api/deck/voice/speak/route.ts", model: "gpt-4o-mini-tts" },
-  { group: "voice", what: "The AI desk's greeting preview", file: "src/actions/aiDesk.ts", model: "gpt-4o-mini-tts" },
   { group: "ears", what: "Talking to the AI Operator (the engine before)", file: "src/app/api/assistant/transcribe/route.ts", model: "gpt-4o-mini-transcribe" },
   { group: "ears", what: "Talking to Deck Studio", file: "src/app/api/deck/voice/transcribe/route.ts", model: "whisper-1" },
   { group: "ears", what: "Talking to a feature still in test (admins only)", file: "src/lib/advisor/hearServer.ts", model: "gpt-4o-mini-transcribe" },

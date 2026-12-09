@@ -51,6 +51,10 @@
 //   (json_schema "overview_line") from its facts (2026-11-09, Project Overview part 3)
 //   Smart Proposal's own run (response_format json_object, no tools): a small estimate in the old draft shape.
 //   Speech (POST /v1/audio/speech, the Talk mode's voice): 0.3 s of silence as an MP3, so a page plays it and goes on.
+//   The voice after Jan 6 (2026-12-09, lib/sdk/speech): the Realtime API's socket at /v1/realtime answers a text with
+//   0.3 s of silent 24 kHz PCM and the words back as said; Chat Completions with `modalities: ["text","audio"]` answers
+//   the silent MP3 and the words. GET /__fake/speech = which ways spoke, newest last; POST {refuse: true} makes the
+//   socket refuse (the next way speaks), {reset: true} forgets.
 //   The Budget card's read (response_format json_schema "budget_read", 2026-11-07): words → the rules' own rows
 //   (lib/projectBudgetImport), with a figure changed when the words say "fakecheck"; a picture → a lender's page.
 //   The estimate reader (json_schema "quote_read", 2026-11-08, the subcontractors plan, part 2): words → the figures
@@ -94,6 +98,13 @@
 //   fake's host so the app may open it.
 //   NODE_PATH="" npx --no-install tsx qa/fixtures/assistant-fake-openai.ts     (FAKE_OPENAI_PORT, default 4601)
 import http from "node:http";
+import * as WSModule from "ws";
+import type { ServerOptions, WebSocketServer as WSServerType } from "ws";
+// (under tsx the named export may come through as `Server` only)
+const WSServer = ((WSModule as unknown as { WebSocketServer?: unknown }).WebSocketServer ?? (WSModule as unknown as { Server: unknown }).Server) as new (o: ServerOptions) => WSServerType;
+/** Which ways spoke on the stand (lib/sdk/speech), newest last — GET /__fake/speech. */
+const fakeSpeech: Array<{ way: "realtime" | "chat" | "old"; text: string }> = [];
+let speechRefuses = false;
 import { CATALOG } from "../../src/lib/assistant/catalog.generated";
 import { readBudgetText } from "../../src/lib/projectBudgetImport";
 
@@ -1498,14 +1509,25 @@ const fakeCalls: Array<{ To: string; From: string; Url: string; sid: string }> =
 /** The live voice line's keys: what was asked for, and whether to refuse. */
 const realtime: { refuse: number; sessions: Array<Record<string, unknown>> } = { refuse: 0, sessions: [] };
 
-http
+const fakeHttp = http
   .createServer((req, res) => {
     let raw = "";
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
       if (req.url?.includes("/audio/speech")) {
+        fakeSpeech.push({ way: "old", text: (() => { try { return String((JSON.parse(raw) as { input?: unknown }).input ?? ""); } catch { return ""; } })() });
         res.setHeader("content-type", "audio/mpeg");
         res.end(SILENT_MP3);
+        return;
+      }
+      if (req.url?.startsWith("/__fake/speech")) {
+        res.setHeader("content-type", "application/json");
+        if ((req.method ?? "GET").toUpperCase() === "POST") {
+          const o = (() => { try { return JSON.parse(raw || "{}") as { refuse?: boolean; reset?: boolean }; } catch { return {}; } })();
+          if (o.reset) fakeSpeech.length = 0;
+          if (typeof o.refuse === "boolean") speechRefuses = o.refuse;
+        }
+        res.end(JSON.stringify(fakeSpeech));
         return;
       }
       // A contractor's own website, for the email reader (2026-11-18).
@@ -1639,6 +1661,14 @@ http
       }
       if (req.url?.includes("/responses") && (req.method ?? "GET").toUpperCase() === "POST" && /web_search/.test(raw)) {
         res.end(JSON.stringify(fakeWebSearch()));
+        return;
+      }
+      if (req.url?.includes("/chat/completions") && /"modalities"\s*:\s*\[[^\]]*"audio"/.test(raw)) {
+        // The voice by Chat Completions (gpt-audio-1.5): the silent MP3, and the words back as said.
+        const body = JSON.parse(raw || "{}") as { messages?: Array<{ role: string; content: string }> };
+        const text = body.messages?.find((m) => m.role === "user")?.content ?? "";
+        fakeSpeech.push({ way: "chat", text });
+        res.end(JSON.stringify({ id: "chatcmpl-voice", object: "chat.completion", created: Math.floor(Date.now() / 1000), model: "gpt-audio-1.5", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: null, audio: { id: "audio_fake", data: SILENT_MP3.toString("base64"), transcript: text, expires_at: 0 } } }], usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } }));
         return;
       }
       if (req.url?.includes("/chat/completions")) {
@@ -1878,3 +1908,20 @@ http
     });
   })
   .listen(PORT, "127.0.0.1", () => console.log(`assistant fake model on http://127.0.0.1:${PORT}/v1`));
+
+// The Realtime API's socket, for the speaking voice (lib/sdk/speech): a text in, 0.3 s of silent 24 kHz PCM out.
+const fakeVoiceSocket = new WSServer({ server: fakeHttp, path: "/v1/realtime" });
+fakeVoiceSocket.on("connection", (ws) => {
+  ws.send(JSON.stringify({ type: "session.created", session: {} }));
+  let text = "";
+  ws.on("message", (raw) => {
+    const ev = (() => { try { return JSON.parse(String(raw)) as { type?: string; item?: { content?: Array<{ text?: string }> } }; } catch { return {}; } })();
+    if (ev.type === "conversation.item.create") text = ev.item?.content?.[0]?.text ?? "";
+    if (ev.type !== "response.create") return;
+    if (speechRefuses) return ws.send(JSON.stringify({ type: "error", error: { code: "model_not_found", message: "refused by the stand" } }));
+    fakeSpeech.push({ way: "realtime", text });
+    ws.send(JSON.stringify({ type: "response.output_audio.delta", delta: Buffer.alloc(14_400).toString("base64") }));
+    ws.send(JSON.stringify({ type: "response.output_audio_transcript.delta", delta: text }));
+    ws.send(JSON.stringify({ type: "response.done", response: { status: "completed" } }));
+  });
+});
