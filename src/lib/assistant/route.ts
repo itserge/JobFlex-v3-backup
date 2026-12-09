@@ -118,6 +118,23 @@ export function lookAhead(text: string, today: string): Ahead | null {
   // ── my reminders ──
   if (/^what reminders do i have$/.test(t) || /^(?:list )?my reminders$/.test(t)) return { tool: "reminders", args: {} };
 
+  // ── the business in one breath (2026-12-08, the owner: "give user quick overview of his business") ──
+  if (
+    /^how(?:'s| is| are) (?:my |the |our )?(?:business|company|shop)(?: doing| going| looking)?(?: overall| right now| lately)?$/.test(t) ||
+    /^how(?:'s| is| are) (?:things|everything)(?: going| looking)?(?: overall)?$/.test(t) ||
+    /^(?:a |an |the |my )?(?:quick |brief |short |fast )?(?:business |company )?(?:overview|rundown|run down|snapshot|big picture)(?: (?:of|on|for) (?:my |the |our )?(?:business|company|shop))?$/.test(t) ||
+    /^(?:a |an |the |my )?(?:quick |brief |short |fast )?(?:summary|status|status report|update) (?:of|on|for) (?:my |the |our )?(?:business|company|shop)$/.test(t) ||
+    /^brief me$|^where do we stand$|^where are we at$/.test(t)
+  )
+    return { tool: "business_overview", args: {} };
+
+  // ── the AI desk's calls (2026-12-08) ──
+  if (
+    /^(?:what|which|how many) calls did (?:the |my |our )?(?:ai )?desk (?:make|place|take|get|answer)(?: today)?$/.test(t) ||
+    /^(?:any|did we get any|do we have any|were there any) (?:new |missed )?(?:phone )?calls(?: today| while i was (?:out|away|gone))?$/.test(t)
+  )
+    return { tool: "desk_calls", args: { which: "today", name: null } };
+
   // ── jobs and their money ──
   if (/^which jobs are losing money$/.test(t)) return { tool: "jobs_money", args: { which: "losing" } };
   if (/^how are the open jobs doing$/.test(t)) return { tool: "jobs_money", args: { which: "open" } };
@@ -190,6 +207,8 @@ export const AHEAD_TOOLS: readonly string[] = [
   "site_problems",
   "sales_commission",
   "find",
+  "business_overview",
+  "desk_calls",
 ];
 
 /** How a request's tools are chosen: `all` — as before, every round of the model; `short` — a plain look-up is made
@@ -232,7 +251,8 @@ export const HEAVY_GROUPS = ["people", "estimates", "projects"] as const satisfi
 /** The words that point at a heavy group. Loose on purpose: a group shown without need costs a fraction of a second,
  *  a group missing costs a round. */
 const HINTS: Record<(typeof HEAVY_GROUPS)[number], RegExp> = {
-  people: /\b(?:clients?|customers?|leads?|inbox|repl(?:y|ies|ied)|wrote|write|writes|e-?mail|message|follow[- ]?ups?|promis\w*|campaigns?|merge|duplicates?|page|link|heard from|bring back|phone|address|was built|built in|house facts|waiting for an answer|unanswered|haven't answered)\b/,
+  // (2026-12-08: "use AI desk and call this lead", "send SMS to the client" — a call, a text and the desk are this group's)
+  people: /\b(?:clients?|customers?|leads?|inbox|repl(?:y|ies|ied)|wrote|write|writes|e-?mails?|messages?|calls?|called|calling|ring|dial|desk|texts?|texting|sms|voicemail|reach out|get in touch|follow[- ]?ups?|promis\w*|campaigns?|merge|duplicates?|page|link|heard from|bring back|phone|address|was built|built in|house facts|waiting for an answer|unanswered|haven't answered)\b/,
   // (2026-12-07: "Can you do a proposal?" and "Let's do smart proposal" each cost a round asking for this group —
   //  a proposal somebody wants MADE is an estimate; one they want sent or found is not, and stays out)
   estimates: /\b(?:estimates?|price|pricing|quote|bid|build|deck|pergola|gazebo|roof\w*|shingles?|metal|fence|fencing|gate|hvac|furnace|heat pump|air condition\w*|lawn|yard|mow\w*|fertiliz\w*|paint\w*|floor\w*|siding|gutters?|concrete|driveway|patio|insulation|drywall|square f(?:ee|oo)t|sq\.? ?ft|\d+ ?(?:by|x) ?\d+|make it|change it|cheaper|wider|taller|longer|composite|cedar|the best one|smart proposal|new proposal|another proposal|stairs?|(?<!next )steps|box steps|rail(?:ing)?s?|handrails?|decking|boards?|joists?|hot tub|bench(?:es)?|skirt(?:ing)?|pavilion|porch|ice (?:and|&) water|underlayment|plywood|sheathing|tear[- ]?off|drip edge|fascia|chimneys?|skylights?|waste)\b|\b(?:do|make|create|write|prepare|draft|start|generate|put together|work up|need|want)\b[^.?!]{0,24}\bproposals?\b|\b\d{2,6} [a-z0-9 ]{2,30} (?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|way)\b/,
@@ -278,8 +298,8 @@ export function fitGroups(text: string, ctx: FitContext = {}): Group[] {
 
 /** What each group is for, in a line — the directory the model reads to know what more_tools can bring in. */
 export const GROUP_ABOUT: Record<Group, string> = {
-  lookups: "today's list, the schedule, find any record, money for a month, jobs' profit, spending, the crew, a client's story, lead sources, the company's pulse, my reminders",
-  people: "add or update a client or a lead, merge duplicates, the inbox and replying to a client, follow-ups, promises made to clients, campaigns, a client's page, a house's facts",
+  lookups: "today's list, the business overview, the schedule, find any record, money for a month, jobs' profit, spending, the crew, a client's story, lead sources, the company's pulse, my reminders",
+  people: "add or update a client or a lead, merge duplicates, the inbox, text or email a client or a lead, have the AI desk phone a lead or a client and the desk's calls, follow-ups, promises made to clients, campaigns, a client's page, a house's facts",
   visits: "book, move or cancel a visit with a client or a lead",
   schedule: "put a job on the calendar with its crew, open times, book a repair",
   crew: "text the crew, who is on site, come-backs",

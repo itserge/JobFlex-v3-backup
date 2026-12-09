@@ -132,6 +132,21 @@ export async function findLeads(organizationId: string, q: string) {
   );
 }
 
+/** Leads by name, with how to reach them and whose they are (2026-12-08: "text the lead Dana", "have the desk call
+ *  him") — what a message or a call needs beside the name; lib/assistant/contact asks the guards. */
+export async function findLeadContacts(organizationId: string, q: string) {
+  const t = q.trim().slice(0, 80);
+  if (t.length < 2) return [];
+  return tolerant((has) =>
+    db.lead.findMany({
+      where: { organizationId, OR: [{ name: has(t) }, { email: has(t) }, { phone: has(t) }, { address: has(t) }] },
+      select: { id: true, name: true, status: true, source: true, phone: true, email: true, city: true, projectType: true, assignedToId: true, claimedById: true, createdAt: true },
+      orderBy: { createdAt: "desc" },
+      take: TAKE,
+    }),
+  );
+}
+
 /** Visits (appointments) still scheduled, a month back to four ahead, where every word hits the title, the client's or
  *  the lead's name (2026-11-05: "move my visit with Lee to 4"). */
 export async function findVisits(organizationId: string, q: string, now = new Date()) {

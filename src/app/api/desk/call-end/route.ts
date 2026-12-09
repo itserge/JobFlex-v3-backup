@@ -1,5 +1,6 @@
 // The call is over: the transcript and outcome (lib/aiDesk/liveCall finishCall).
 import { finishCall, type CallOutcome } from "@/lib/aiDesk/liveCall";
+import { finishClientCall } from "@/lib/aiDesk/clientCalls";
 import { finishLeadCall } from "@/lib/aiDesk/leadCalls";
 import { finishOutreachCall } from "@/lib/outreach/server";
 import { leadForToken } from "@/lib/smartbook/phone";
@@ -29,6 +30,11 @@ export async function POST(req: Request) {
   // The desk's own call to a lead: onto that lead (never a new one), and the lead marked reached when they talked.
   if (r.token.kind === "lead") {
     await finishLeadCall(r.token, input);
+    return json({ ok: true });
+  }
+  // The desk's own call to a client: onto the call's row and the client's trail — never a lead.
+  if (r.token.kind === "client") {
+    await finishClientCall(r.token, input);
     return json({ ok: true });
   }
   // A lead SmartBook is scheduling called in: their lead is on file — the transcript never makes a second one.

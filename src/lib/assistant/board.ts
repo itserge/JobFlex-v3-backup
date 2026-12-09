@@ -197,8 +197,11 @@ export function firstLine(text: string, max = 150): string {
   const flat = text.replace(/\s+/g, " ").trim();
   if (!flat) return "";
   // A sentence ends at . ! ? followed by a space and a capital or a digit — never inside "$1,200.50" or "9:30 a.m. site".
-  const m = /^(.{12,}?[.!?])(?=\s+[A-Z0-9"“(]|$)/.exec(flat);
-  const first = m ? m[1] : flat;
+  // What someone said, quoted at the very start ("No problem. See you at 3" — Olga told the AI desk.), is one piece:
+  // a full stop inside the quote does not end the sentence (a desk call's news, lib/aiDesk/askedCallShared).
+  const quoted = /^"[^"]*"/.exec(flat)?.[0] ?? "";
+  const m = new RegExp(`^(.{${Math.max(1, 12 - quoted.length)},}?[.!?])(?=\\s+[A-Z0-9"“(]|$)`).exec(flat.slice(quoted.length));
+  const first = m ? quoted + m[1] : flat;
   if (first.length <= max) return first;
   const cut = first.slice(0, max);
   const at = cut.lastIndexOf(" ");
@@ -469,6 +472,24 @@ function liveProgress(t: LiveTurn | null): BoardTask["progress"] {
   return { label: i >= 0 ? names[i] : "Starting", at: i + 1, of: names.length + 1, names };
 }
 
+/** Changes whose real news comes after they ran (2026-12-08): a desk call is "done" the moment it is placed, and how
+ *  it went — reached, a message taken, a voicemail, no answer — is said minutes later, on the same change
+ *  (lib/aiDesk/askedCall). */
+export const LATER_NEWS_TOOLS: readonly string[] = ["desk_call"];
+/** The chip a placed call wears until its news comes. */
+export const CALLING_CHIP = "Calling";
+
+/** What came back about a change after it ran — the newest line on its card, unless that line is still the change's
+ *  own "it's going" or its read-back. Null when no news has come yet. */
+export function laterNews(a: FeedAction | null, outs: readonly FeedMessage[]): string | null {
+  if (!a || a.status !== "DONE" || !a.result || !LATER_NEWS_TOOLS.includes(a.tool)) return null;
+  const newest = outs[outs.length - 1]?.body.trim() ?? "";
+  if (!newest) return null;
+  const going = a.result.trim().slice(0, 40);
+  const asked = a.readback.trim().slice(0, 40);
+  return newest.startsWith(going) || (asked && newest.includes(asked)) ? null : newest;
+}
+
 function finish(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardTask {
   const a = d.action;
   const tools = [...new Set(d.outs.flatMap((m) => m.tools ?? []))];
@@ -488,7 +509,9 @@ function finish(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardTa
   // when it has run.
   const last = d.outs[d.outs.length - 1] ?? null;
   const state = stateOf(d, waiting, stale);
-  const said = state === "needs" ? (a?.readback ?? last?.body ?? null) : a && (a.status === "DONE" || a.status === "FAILED") && a.result ? a.result : (last?.body ?? a?.readback ?? null);
+  // (a desk call's news — how it went — replaces its "calling now" once it comes)
+  const news = laterNews(a, d.outs);
+  const said = state === "needs" ? (a?.readback ?? last?.body ?? null) : news ? news : a && (a.status === "DONE" || a.status === "FAILED") && a.result ? a.result : (last?.body ?? a?.readback ?? null);
   const text = state === "failed" && !said ? "No answer came back. Ask again." : said ? cardText(said) : null;
   const kind = kindOf(a, tools, records);
   const opens = state === "working" || state === "off" ? [] : opensFor(records, text, a ? [] : tools, a?.link ?? null, kind);
@@ -506,7 +529,8 @@ function finish(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardTa
     title: d.asked ? titleOf(d.asked) : a ? (TOOL_LABEL[a.tool] ?? "Change") : "From your operator",
     state,
     kind,
-    chip: chipOf(state, kind, a, opens.some((o) => o.about)),
+    // (a call that was placed and has not been heard of yet is still being made)
+    chip: state === "done" && a && LATER_NEWS_TOOLS.includes(a.tool) && !news ? CALLING_CHIP : chipOf(state, kind, a, opens.some((o) => o.about)),
     text,
     line: text ? firstLine(text) : null,
     action: a,

@@ -7,6 +7,7 @@
 // lib/aiDesk/callBack scheduleCallBack): the caller asked the desk to call them back at a time — on a call the desk
 // answers and on its own call to a lead; the promise is written down and the every-minute sweep keeps it.
 import { appBaseUrl } from "@/lib/appUrl";
+import { clientCallTool } from "@/lib/aiDesk/clientCalls";
 import { leadCallTool } from "@/lib/aiDesk/leadCalls";
 import { checkTime } from "@/lib/aiDesk/liveCall";
 import { scheduleCallBack } from "@/lib/aiDesk/callBack";
@@ -37,6 +38,11 @@ export async function POST(req: Request) {
     else if (t.none) afterResponse(() => noteCallAsk(callSid, { none: t.none, notOpen: t.asked ?? null }));
     // A day that could not be read is the desk's next question, not a failure of the call: it goes back as words.
     return json({ ok: true, output: t.ok ? { asked: t.asked, open: t.open, ...(t.time ? { time: t.time } : {}), ...(t.nearest.length ? { nearest: t.nearest } : {}), note: t.note, say: t.say } : { error: t.error } });
+  }
+  // A call to a client the team asked for: its only tool here is "do not call me again" (no booking, no call back).
+  if (r.token.kind === "client") {
+    const out = await clientCallTool(r.token, name, args);
+    return json(out, out.ok ? 200 : out.error.startsWith("no such tool") ? 404 : 400);
   }
   if (name === CALL_BACK) {
     const out = await scheduleCallBack(r.token, args);
