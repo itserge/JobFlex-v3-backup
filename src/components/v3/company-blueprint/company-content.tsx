@@ -27,6 +27,8 @@ import type { ActivityEntry, CompanyOrgState, TeamMember } from "./company-data"
 import { CompanySprite } from "./sprite";
 import { LOGO_ACCEPT, LOGO_HINT } from "@/lib/logoClient";
 import { CompanyNameNote } from "@/components/company-name/company-name-note";
+import { CompanyDocumentsCard } from "@/components/v3/company-docs/company-documents-card";
+import type { CompanyDocRow } from "@/lib/companyDocs/shared";
 
 export type CompanyContentProps = {
   org: CompanyOrgState;
@@ -37,9 +39,11 @@ export type CompanyContentProps = {
   canEdit: boolean;
   /** The name is the passwordless sign-up's stand-in (lib/orgName). */
   nameUnset?: boolean;
+  /** The papers that go with the company's proposals — terms, warranty, policies (lib/companyDocs). */
+  documents?: CompanyDocRow[];
 };
 
-export function CompanyContent({ org, activity, members, canEdit, nameUnset = false }: CompanyContentProps) {
+export function CompanyContent({ org, activity, members, canEdit, nameUnset = false, documents = [] }: CompanyContentProps) {
   // Server data reaches `init` through a ref, NOT through the callback's deps:
   // `useBlueprintContent` re-runs whenever `init` changes identity, and a re-run
   // tears the page down and replays the whole reveal cascade. The ref is never
@@ -249,6 +253,19 @@ export function CompanyContent({ org, activity, members, canEdit, nameUnset = fa
               ></button>
             </div>
             <div className="save-line" id="saveLead"></div>
+          </div>
+        </div>
+
+        {/* TERMS, WARRANTY & POLICIES (2026-12-08) — the papers that go with every proposal. Its own React block
+            (it saves through its own actions); the ported script above never touches it. */}
+        <div className="card co-card" id="documents" style={{ marginTop: 16 }}>
+          <div className="card-head">
+            <div className="card-titles">
+              <div className="card-title">Terms, warranty &amp; policies</div>
+            </div>
+          </div>
+          <div className="co-body">
+            <CompanyDocumentsCard initial={documents} canEdit={canEdit} />
           </div>
         </div>
       </section>

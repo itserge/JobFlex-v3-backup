@@ -222,6 +222,10 @@ export interface ProposalPdfData {
   clientAddress?: string | null;
   /** "Show to client" — the scope prints only when asked; every route passes it. */
   showScope?: boolean;
+  /** The company's terms, warranty and policies that come with the proposal (lib/companyDocs), by name. */
+  documents?: Array<{ name: string; kindLabel: string }>;
+  /** True once the proposal is accepted: the list reads as what was agreed to. */
+  documentsAccepted?: boolean;
   lineItems: Array<{
     name: string;
     description?: string | null;
@@ -432,6 +436,22 @@ export function ProposalPdfDocument({ data }: { data: ProposalPdfData }) {
                 </View>
               ))}
             </View>
+          </View>
+        )}
+
+        {data.documents && data.documents.length > 0 && (
+          <View style={s.section} wrap={false}>
+            <Text style={s.sectionLabel}>Terms, warranty &amp; policies</Text>
+            <Text style={s.prose}>
+              {data.documentsAccepted
+                ? "Accepted together with this proposal:"
+                : "These come with this proposal — by accepting it, you agree to them. Read them on your proposal page:"}
+            </Text>
+            {data.documents.map((d, i) => (
+              <Text key={i} style={s.prose}>
+                {`•  ${d.name}${d.kindLabel && d.kindLabel !== d.name ? ` (${d.kindLabel})` : ""}`}
+              </Text>
+            ))}
           </View>
         )}
 

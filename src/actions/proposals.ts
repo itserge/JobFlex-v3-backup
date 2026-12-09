@@ -592,6 +592,12 @@ export async function updateProposalStatus(id: string, status: ProposalStatus): 
   if (status === "DRAFT" && paidStages.length > 0) {
     return { ok: false, reason: "has_paid_stages" };
   }
+  // The company's terms, warranty and policies that went with it (lib/companyDocs, 2026-12-08): an office "mark
+  // accepted" freezes them as the client's own acceptance does — before the status moves. Never throws.
+  if (status === "ACCEPTED" || status === "COMPLETED" || status === "PAID") {
+    const { freezeDocsByOffice } = await import("@/lib/companyDocs/server");
+    await freezeDocsByOffice({ id: p.id, organizationId, status: p.status });
+  }
   await db.proposal.update({
     where: { id },
     data: {
@@ -685,8 +691,13 @@ export async function bulkUpdateProposalStatus(ids: string[], status: ProposalSt
   }
   const touched = await db.proposal.findMany({
     where: { id: { in: eligible }, organizationId, ...proposalScope },
-    select: { id: true, title: true, clientId: true },
+    select: { id: true, title: true, clientId: true, status: true },
   });
+  // The papers each one carried are frozen before it is marked sold (lib/companyDocs). Never throws.
+  if (status === "ACCEPTED" || status === "COMPLETED" || status === "PAID") {
+    const { freezeDocsByOffice } = await import("@/lib/companyDocs/server");
+    for (const p of touched) await freezeDocsByOffice({ id: p.id, organizationId, status: p.status });
+  }
   const { count } = await db.proposal.updateMany({
     where: { id: { in: eligible }, organizationId, ...proposalScope },
     data: {

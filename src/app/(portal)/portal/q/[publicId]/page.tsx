@@ -51,6 +51,9 @@ import { syncLoanForPublicId } from "@/lib/financing/service";
 import { formatAvg, orgPublicRating, publicReviewsPath } from "@/lib/reviews/publicSummary";
 import { StarsInline } from "@/components/reviews/StarsInline";
 import { updateNote } from "@/lib/proposals/sendChange";
+import { portalDocsOf } from "@/lib/companyDocs/server";
+import { papersTitle } from "@/lib/companyDocs/shared";
+import { ProposalPapers } from "@/components/portal/proposal-papers";
 import { PortalActions } from "./portal-actions";
 import { PortalPayment } from "./portal-payment";
 import { PortalReveal } from "./portal-reveal";
@@ -215,6 +218,9 @@ export default async function PublicProposalPortal({
   const contractValue = contractTotal(proposal.total, proposal.changeOrders);
   const approvedChangesTotal = Math.round((contractValue - proposal.total) * 100) / 100;
   const orgTerms = parseProposalSettings(org.proposalSettingsJson).terms?.trim() || "";
+  // The company's terms, warranty and policies that come with this proposal (lib/companyDocs, 2026-12-08): the list
+  // by this proposal's ticks while it is open, the frozen ones once accepted. None is fine; it never throws.
+  const papers = await portalDocsOf(publicId, proposal);
   const monogram = (org.name?.trim()?.[0] ?? "J").toUpperCase();
   // The logo from Company → Branding, when the shop has set one; the letter
   // box is only the stand-in for a shop without a logo.
@@ -249,6 +255,7 @@ export default async function PublicProposalPortal({
     rating,
     pictures,
     update,
+    papers,
   });
 
   return (
@@ -356,6 +363,7 @@ export default async function PublicProposalPortal({
               publicId={publicId}
               status={proposal.status}
                 model={payModel}
+              papers={papers.docs}
             />
           </div>
 
@@ -464,6 +472,16 @@ export default async function PublicProposalPortal({
             on the next one. Always rendered: a proposal with no stages is one
             "Full payment" stage, and that is exactly what the client pays. */}
         <PortalPayment model={payModel} focus={focusStage} method={methodParam} />
+
+        {/* TERMS, WARRANTY & POLICIES — the company's papers that come with this proposal (2026-12-08):
+            uploaded once in Company → Branding, ticked per proposal in its editor. The client agrees to them by
+            accepting; after that the section shows the very files they accepted. */}
+        {papers.docs.length ? (
+          <section className="pv-sec rv" id="pvPapers">
+            <h2 className="pv-sec-h">{papersTitle(papers.docs.map((d) => d.kind))}</h2>
+            <ProposalPapers papers={papers} />
+          </section>
+        ) : null}
 
         {/* TERMS & CONDITIONS — a disclosure, closed by default.
             Source is the ORG's terms (settings/proposals). The manual builder

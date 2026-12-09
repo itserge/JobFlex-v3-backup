@@ -21,6 +21,7 @@ import { CompanyContent } from "@/components/v3/company-blueprint/company-conten
 import { toActivityEntries } from "@/components/v3/company-blueprint/company-data";
 import { customPageGate } from "@/components/v3/upgrade-gate/custom-page-gate";
 import { isOrgNameUnset } from "@/lib/orgName";
+import { companyDocs } from "@/lib/companyDocs/server";
 
 export const dynamic = "force-dynamic";
 
@@ -51,10 +52,12 @@ export default async function CompanyPage() {
     throw err;
   }
 
-  const [org, activity, nameUnset] = await Promise.all([
+  const [org, activity, nameUnset, documents] = await Promise.all([
     db.organization.findUnique({ where: { id: organizationId } }),
     loadTeamActivity(organizationId, { take: 1000, since: activityWindowStart() }),
     isOrgNameUnset(organizationId),
+    // The papers that go with its proposals (lib/companyDocs). A missing table costs the list, never the page.
+    companyDocs(organizationId).catch(() => []),
   ]);
   if (!org) notFound();
 
@@ -81,6 +84,7 @@ export default async function CompanyPage() {
       members={activity.members}
       canEdit={isOwnerOrManager(role)}
       nameUnset={nameUnset}
+      documents={documents}
     />
   );
 }

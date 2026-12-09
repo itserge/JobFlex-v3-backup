@@ -77,7 +77,13 @@ export async function GET(
     }
   }
 
+  // The company's terms, warranty and policies that come with it (lib/companyDocs). Never throws.
+  const { docsOfProposal } = await import("@/lib/companyDocs/server");
+  const { DOC_KIND_LABEL } = await import("@/lib/companyDocs/shared");
+  const papers = await docsOfProposal(proposal);
   const data: ProposalPdfData = {
+    documents: papers.docs.map((d) => ({ name: d.name, kindLabel: DOC_KIND_LABEL[d.kind] })),
+    documentsAccepted: papers.accepted != null,
     title: proposal.title,
     description: proposal.description,
     scopeOfWork: proposal.scopeOfWork,

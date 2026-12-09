@@ -22,6 +22,7 @@ import { Btn, Ic, IconBtn, Segmented, ToggleCell, cx } from "./bp-ui";
 import { useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { ProposalWarehouseCard } from "@/components/v3/inventory-link/proposal-warehouse-card";
+import { ProposalDocumentsPick } from "@/components/v3/company-docs/proposal-documents-pick";
 
 /* ============================================================
    06 — SHOW TO CLIENT
@@ -66,6 +67,8 @@ export function PrintOptions({
           onChange={(on) => onPatch({ showSignature: on })}
         />
       </div>
+      {/* The company's terms, warranty and policies, each with a tick for THIS proposal (2026-12-08). */}
+      <ProposalDocumentsPick proposalId={proposalId} />
       <ProposalWarehouseCard proposalId={proposalId} />
     </div>
   );

@@ -29,6 +29,7 @@ import type { UpdateNote } from "@/lib/proposals/sendChange";
 import { clientSplit, splitCaption } from "@/lib/pricing/markup";
 import { proposalLogoHref } from "@/lib/orgLogo";
 import { measureWords } from "@/lib/measureWords";
+import type { PortalDocs } from "@/lib/companyDocs/shared";
 
 /** Donor rule: "roof_squares" → "roof squares", empty → null. */
 
@@ -115,6 +116,9 @@ export type PortalView = {
   pay: PortalPayModel;
   /** Org standard terms, shown as a disclosure. Empty when none are set. */
   terms: string;
+  /** The company's terms, warranty and policies that come with this proposal — and, once accepted, when
+   *  (lib/companyDocs, 2026-12-08). None is fine. */
+  papers: PortalDocs;
   /** The client's own job in pictures — the fence's 3D and layout, the
    *  roof from the air (2026-09-23) — or none. */
   pictures: PortalPicture[];
@@ -178,7 +182,7 @@ export function buildPortalView(
   proposal: ProposalRow,
   fmt: Fmt,
   /** Built by the caller, which already has the row + org connections. */
-  extras: { pay: PortalPayModel; terms: string; rating?: PortalRating | null; pictures?: PortalPicture[]; update?: UpdateNote | null },
+  extras: { pay: PortalPayModel; terms: string; rating?: PortalRating | null; pictures?: PortalPicture[]; update?: UpdateNote | null; papers?: PortalDocs },
 ): PortalView {
   const { money, longDate } = fmt;
   const org = proposal.organization;
@@ -191,6 +195,7 @@ export function buildPortalView(
     update: extras.update ?? null,
     pay: extras.pay,
     terms: extras.terms,
+    papers: extras.papers ?? { docs: [], accepted: null },
     rating: extras.rating ?? null,
     pictures: extras.pictures ?? [],
     publicId,
