@@ -14,6 +14,8 @@ import { openAiChatCents } from "@/lib/paidApiCosts";
 import { DEFAULT_VOICE_MODEL } from "@/lib/aiDesk/testCall";
 import { DEFAULT_LIVE_MODEL } from "@/lib/assistant/liveCall";
 import { NEW_BRAIN_MODEL, NEW_EARS_MODEL } from "@/lib/assistant/words";
+import { readVoiceSwitch } from "./speech";
+import { CHAT_SPEECH_MODEL, OLD_SPEECH_MODEL, REALTIME_SPEECH_MODEL, type VoiceSwitch } from "./speechShared";
 
 export type Access = "yes" | "no" | "unknown";
 
@@ -44,6 +46,8 @@ export type AiModelsView = {
   /** False when this server has no OpenAI key: nothing can be asked. */
   key: boolean;
   switch: ModelSwitch;
+  /** Who hears the new speaking voice (lib/sdk/speech). */
+  voice: VoiceSwitch;
   /** What the server runs on with the switch off, and what reads its pictures. */
   base: string;
   basePictures: string;
@@ -78,7 +82,8 @@ const pictureRow = (what: string, model: string): UseRow => {
 };
 
 export async function buildAiModelsView(now = new Date()): Promise<AiModelsView> {
-  const sw = await readModelSwitch(true);
+  const [sw, voice] = await Promise.all([readModelSwitch(true), readVoiceSwitch(true)]);
+  const oldVoiceGone = daysLeft(GROUP_DATE.voice, now) < 0;
   const base = getOpenAIModel();
   const basePictures = getVisionModel();
   const wanted = [...new Set(Object.values(GROUP_TARGETS).flat())];
@@ -88,7 +93,12 @@ export async function buildAiModelsView(now = new Date()): Promise<AiModelsView>
   const deskTest = process.env.VOICE_MODEL?.trim() || DEFAULT_VOICE_MODEL;
   const operatorLive = process.env.OPERATOR_VOICE_MODEL?.trim() || process.env.VOICE_MODEL?.trim() || DEFAULT_LIVE_MODEL;
   const computed: Record<ModelGroupId, UseRow[]> = {
-    voice: [],
+    // The Operator, Deck Studio and the desk's greeting preview all speak through lib/sdk/speech: the new voice first,
+    // gpt-audio-1.5 when it fails, the old voice behind both until its last day.
+    voice: [
+      row(`The voice for platform admins (if it fails: ${CHAT_SPEECH_MODEL})`, REALTIME_SPEECH_MODEL),
+      row("The voice for everyone else", voice.mode === "everyone" || oldVoiceGone ? REALTIME_SPEECH_MODEL : OLD_SPEECH_MODEL),
+    ],
     main: [
       row("Everything that writes or reads words", base),
       // Pictures do not follow the words to a small tier: they go to the family's larger model.
@@ -113,13 +123,16 @@ export async function buildAiModelsView(now = new Date()): Promise<AiModelsView>
           ? { tone: "wait", text: "Ready to try — use the switch" }
           : { tone: "ok", text: `Runs on ${base}, which is staying` };
   const states: Record<ModelGroupId, GroupView["state"]> = {
-    voice: { tone: "wait", text: "Not moved yet — next after the main AI" },
+    voice:
+      voice.mode === "everyone" || oldVoiceGone
+        ? { tone: "ok", text: `Moved — everyone hears ${REALTIME_SPEECH_MODEL}` }
+        : { tone: "bp", text: `Being tried — platform admins hear ${REALTIME_SPEECH_MODEL}, everyone else the old voice` },
     main: mainState,
     calls: { tone: "wait", text: "Not moved yet" },
     ears: { tone: "wait", text: "Partly moved — the Operator's new engine only" },
   };
   const notes: Record<ModelGroupId, string | null> = {
-    voice: "OpenAI gives no replacement at the same address: speech has to be made a new way (gpt-audio-1.5, or a live voice model told what to say). That is built next.",
+    voice: "OpenAI gives no replacement at the same address. Both new ways are AI models told to read the words — what they said comes back written and is compared with what was asked (the server log says \"[speech] off-script\" when it differs). On Jan 6 everyone moves by itself.",
     main: `With the new model, pictures are read by ${pictureModelFor(sw.model)}.`,
     calls: "The voice server has its own OpenAI key, checked apart from this page. On Nov 22, 2026 that key could not use gpt-realtime-2.1-mini — it needs access before the move.",
     ears: "The new model returns the words without their times; the video estimator already spreads them over the clip when that happens.",
@@ -134,7 +147,7 @@ export async function buildAiModelsView(now = new Date()): Promise<AiModelsView>
     state: states[g.id],
     note: notes[g.id],
   }));
-  return { at: now.toISOString(), key: isOpenAIEnabled(), switch: sw, base, basePictures, newPictures: pictureModelFor(sw.model), groups };
+  return { at: now.toISOString(), key: isOpenAIEnabled(), switch: sw, voice, base, basePictures, newPictures: pictureModelFor(sw.model), groups };
 }
 
 /* ── The one-cent check ──────────────────────────────────────────────────────────────────────────────────────── */

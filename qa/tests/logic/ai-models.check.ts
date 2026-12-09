@@ -92,7 +92,8 @@ check("a switch that cannot be read is the last one that could (a database blip 
 check("the switch is read wherever there is a database: production's POSTGRES_URL as well as a stand's DATABASE_URL", /if \(!process\.env\.DATABASE_URL && !process\.env\.POSTGRES_URL\) return SWITCH_BEFORE;/.test(core) && /env\("POSTGRES_URL"\)/.test(src("prisma/schema.production.prisma")) && /env\("DATABASE_URL"\)/.test(src("prisma/schema.prisma")));
 check("the default is the named replacement, and a refused model hands over to it", /const DEFAULT_MODEL = "gpt-6-luna";/.test(core) && /noteRefusedModel/.test(core) && /modelOverride = DEFAULT_MODEL;/.test(core));
 const act = src("src/actions/aiModels.ts");
-check("every admin call asks the admin gate first", (act.match(/await requirePlatformAdmin\(\)/g) ?? []).length === 3 && (act.match(/^export async function /gm) ?? []).length === 3);
+// (2026-12-09: five calls — the voice switch and "hear the new voice" joined; each still asks the gate first)
+check("every admin call asks the admin gate first", (act.match(/^export async function /gm) ?? []).length === 5 && (act.match(/await requirePlatformAdmin\(\)/g) ?? []).length === (act.match(/^export async function /gm) ?? []).length);
 check("turning the new model on asks the API first; a no or no answer changes nothing", /if \(raw\.mode !== "before"\)/.test(act) && /access === "no"/.test(act) && /access === "unknown"/.test(act));
 check("the paid check is rate-limited", /enforceRateLimit\(`ai-model-check:/.test(act));
 

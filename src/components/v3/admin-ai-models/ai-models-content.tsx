@@ -8,10 +8,11 @@
 //
 // A model's name is shown here and nowhere a contractor can see (owner, 2026-11-21: "Don't show it to users").
 
-import { useRef, useState, useTransition } from "react";
+import { useRef, useState, useTransition, type ReactNode } from "react";
 import { Chip, KpiStrip, Seg, cx, useReveal, type Tone } from "@/components/v3/admin-influencers/admin-ui";
 import ui from "@/components/v3/admin-influencers/admin-ui.module.css";
-import { loadAiModels, runAiModelCheck, setAiModelSwitch } from "@/actions/aiModels";
+import { hearNewVoice, loadAiModels, runAiModelCheck, setAiModelSwitch, setAiVoiceSwitch, type HeardVoice } from "@/actions/aiModels";
+import type { VoiceMode } from "@/lib/sdk/speechShared";
 import { pictureModelFor, readableDate, type NewMainModel, type SwitchMode } from "@/lib/sdk/openaiModels";
 import type { Access, AiModelsView, GroupView, ProbeResult } from "@/lib/sdk/modelReport";
 import s from "./ai-models.module.css";
@@ -32,7 +33,7 @@ const ACCESS: Record<Access, { tone: Tone; text: string }> = {
   unknown: { tone: "mute", text: "OpenAI did not say" },
 };
 
-function Group({ g }: { g: GroupView }) {
+function Group({ g, extra }: { g: GroupView; extra?: ReactNode }) {
   return (
     <section className="card rv" data-ai-group={g.id}>
       <div className={cx("card-head", ui.cardHead)}>
@@ -82,7 +83,92 @@ function Group({ g }: { g: GroupView }) {
         ))}
       </ul>
       {g.note ? <p className={cx(s.pad, s.note)}>{g.note}</p> : null}
+      {extra}
     </section>
+  );
+}
+
+const VOICE_LABEL: Record<VoiceMode, string> = { admins: "Only platform admins", everyone: "Everyone" };
+
+/** THE SPEAKING VOICE (2026-12-09, lib/sdk/speech): who hears the new voice, and one real sentence of it to hear. */
+function VoiceControls({ view, onView }: { view: AiModelsView; onView: (v: AiModelsView) => void }) {
+  const [mode, setMode] = useState<VoiceMode>(view.voice.mode);
+  const [busy, setBusy] = useState<"save" | "hear" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+  const [heard, setHeard] = useState<Extract<HeardVoice, { ok: true }> | null>(null);
+  const [, start] = useTransition();
+  const go = (what: "save" | "hear", fn: () => Promise<void>) => {
+    setBusy(what);
+    setError(null);
+    setSaved(null);
+    start(async () => {
+      try {
+        await fn();
+      } catch {
+        setError("That did not go through. Check the connection and try again.");
+      } finally {
+        setBusy(null);
+      }
+    });
+  };
+  const save = () =>
+    go("save", async () => {
+      const got = await setAiVoiceSwitch({ mode });
+      if (!got.ok) return setError(got.error);
+      onView(got.view);
+      setMode(got.view.voice.mode);
+      setSaved(got.view.voice.mode === "everyone" ? "Saved. Everyone hears the new voice now." : "Saved. Platform admins hear the new voice; everyone else the old one until Jan 6.");
+    });
+  const hear = () =>
+    go("hear", async () => {
+      const got = await hearNewVoice({});
+      if (!got.ok) return setError(got.error);
+      setHeard(got);
+      try {
+        await new Audio(`data:${got.type};base64,${got.audio}`).play();
+      } catch {
+        /* the player below plays it on a tap */
+      }
+    });
+  return (
+    <div className={s.pad} data-ai-voice data-voice-mode={view.voice.mode}>
+      <div className={s.field}>
+        <div className={s.label}>Who hears the new voice</div>
+        <Seg<VoiceMode> label="Who hears the new voice" value={mode} onChange={setMode} options={(["admins", "everyone"] as const).map((m) => ({ value: m, label: VOICE_LABEL[m] }))} />
+      </div>
+      <div className={s.actions}>
+        <button className="btn btn-accent" type="button" onClick={save} disabled={busy !== null || mode === view.voice.mode} data-ai-voice-save>
+          {busy === "save" ? "Saving…" : "Save"}
+        </button>
+        <button className={cx("btn", ui.btnGhost)} type="button" onClick={hear} disabled={busy !== null || !view.key} data-ai-voice-hear>
+          {busy === "hear" ? "Making it…" : "Hear the new voice (costs under 1 cent)"}
+        </button>
+        <span className={s.sub} data-ai-voice-set>
+          {view.voice.at ? `Set to “${VOICE_LABEL[view.voice.mode]}” by ${view.voice.by ?? "an admin"}, ${when(view.voice.at)}.` : "Never changed: platform admins hear the new voice, everyone else the old one."} On Jan 6 everyone moves by itself.
+        </span>
+      </div>
+      {error ? (
+        <p className={s.error} role="alert" data-ai-voice-error>
+          {error}
+        </p>
+      ) : null}
+      {saved ? (
+        <p className={s.done} role="status" data-ai-voice-saved>
+          {saved}
+        </p>
+      ) : null}
+      {heard ? (
+        <div className={s.results} data-ai-voice-heard data-model={heard.model}>
+          <div className={s.label}>
+            {heard.model} · {(heard.ms / 1000).toFixed(1)} s · {cents(heard.cents)}
+            {heard.asWritten !== null ? ` · ${Math.round(heard.asWritten * 100)}% of the words read as written` : ""}
+          </div>
+          <audio controls src={`data:${heard.type};base64,${heard.audio}`} />
+          {heard.said ? <p className={s.sub}>What it said, written down: “{heard.said}”</p> : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -278,7 +364,7 @@ export function AiModelsContent({ initial }: { initial: AiModelsView | null }) {
       </section>
 
       {view.groups.map((g) => (
-        <Group g={g} key={g.id} />
+        <Group g={g} key={g.id} extra={g.id === "voice" ? <VoiceControls view={view} onView={setView} /> : null} />
       ))}
 
       <div className={s.actions}>
