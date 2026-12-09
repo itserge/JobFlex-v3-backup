@@ -6,6 +6,8 @@ import { db } from "@/lib/db";
 import { ProposalPdfDocument, money, type ProposalPdfData } from "@/lib/pdf/ProposalPdf";
 import { pdfLogoSrc } from "@/lib/orgLogoServer";
 import { rateLimitShared, ipFromRequest, HOUR } from "@/lib/rateLimit";
+import { docsOfProposal } from "@/lib/companyDocs/server";
+import { DOC_KIND_LABEL } from "@/lib/companyDocs/shared";
 
 export const runtime = "nodejs";
 
@@ -30,7 +32,11 @@ export async function GET(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  // The company's terms, warranty and policies that come with it (lib/companyDocs). Never throws.
+  const papers = await docsOfProposal(proposal);
   const data: ProposalPdfData = {
+    documents: papers.docs.map((d) => ({ name: d.name, kindLabel: DOC_KIND_LABEL[d.kind] })),
+    documentsAccepted: papers.accepted != null,
     title: proposal.title,
     description: proposal.description,
     scopeOfWork: proposal.scopeOfWork,

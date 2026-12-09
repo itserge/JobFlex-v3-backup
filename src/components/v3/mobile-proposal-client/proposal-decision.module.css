@@ -25,6 +25,9 @@ div.inline { margin-top: 22px; }
 .actions { display: flex; flex: 1 1 300px; gap: 10px; min-width: 0; }
 .actions .primary { flex: 1 1 auto; }
 .actions .decline { flex: 0 0 auto; }
+/* What accepting means, when the company's terms, warranty or policies come with the proposal (lib/companyDocs). */
+.form .agree { margin: 10px 0 0; font-family: var(--font-sans); font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--ink-soft, var(--ink)); }
+.form .agree a { color: var(--accent); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
 .form .error { margin: 8px 0 0; font-family: var(--font-sans); font-size: 13px; font-weight: 700; line-height: 1.4; color: var(--rose); }
 
 /* ── Stamp buttons ──────────────────────────────────────────────────────── */

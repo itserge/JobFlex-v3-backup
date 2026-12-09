@@ -213,6 +213,16 @@ async function proposalEmail(input: NotifyProposalSentInput) {
   } catch {
     after = undefined;
   }
+  // The company's terms, warranty and policies that come with it (lib/companyDocs, 2026-12-08): the mail names
+  // them, so the client knows what accepting means and where to read them.
+  try {
+    const { docsOfProposal } = await import("@/lib/companyDocs/server");
+    const { docNamesLine } = await import("@/lib/companyDocs/shared");
+    const papers = (await docsOfProposal(proposal)).docs;
+    if (papers.length) after = [...(after ?? []), `Our ${docNamesLine(papers.map((d) => d.name))} ${papers.length > 1 ? "come" : "comes"} with this proposal — ${papers.length > 1 ? "they are" : "it is"} on your page to read before you accept.`];
+  } catch {
+    /* the mail goes without the line */
+  }
 
   const { subject, html } = renderEmail(
     buildProposalSent({

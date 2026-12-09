@@ -38,6 +38,7 @@ import { formatAvg, orgPublicRating, publicReviewsPath } from "@/lib/reviews/pub
 import { MobileProposalClient } from "@/components/v3/mobile-proposal-client/mobile-proposal-client";
 import { BrandAccentStyle } from "@/components/portal/brand-accent-style";
 import { proposalPictures } from "@/lib/proposalPictures";
+import { portalDocsOf } from "@/lib/companyDocs/server";
 
 export const dynamic = "force-dynamic";
 
@@ -100,7 +101,7 @@ export default async function MobileProposalClientPage({
     <>
     <BrandAccentStyle color={proposal.organization.primaryColor} />
     <MobileProposalClient
-      view={buildPortalView(publicId, proposal, { money, longDate }, { pay, terms: "", rating, pictures })}
+      view={buildPortalView(publicId, proposal, { money, longDate }, { pay, terms: "", rating, pictures, papers: await portalDocsOf(publicId, proposal) })}
     />
     </>
   );

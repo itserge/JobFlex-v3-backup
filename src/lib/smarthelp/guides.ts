@@ -294,6 +294,32 @@ export const GUIDES: Guide[] = [
     ],
   },
   {
+    id: "proposal-documents",
+    title: "Your terms and warranty on proposals",
+    group: "setup",
+    icon: "FileCheck",
+    steps: [
+      {
+        text: "Open Company. On Branding, go to the bottom, to Terms, warranty & policies.",
+        open: "/dashboard/company",
+        show: "branding:documents",
+      },
+      {
+        text: "Press Upload a file and pick your terms, your warranty, your policies — a PDF works best. Each one takes its name and its kind from the file; you can change both.",
+        show: "branding:documents-upload",
+      },
+      {
+        text: "Leave Goes with every proposal ticked, and every proposal you send carries it. Untick it for a paper only some jobs need.",
+      },
+      {
+        text: "On one proposal, open it and look under Show to client: tick or untick each paper for that proposal alone.",
+      },
+      {
+        text: "Your client sees them on the proposal page and agrees to them by pressing Accept proposal. What they accepted stays with the proposal.",
+      },
+    ],
+  },
+  {
     id: "own-leads",
     title: "Bring in your own leads",
     group: "setup",

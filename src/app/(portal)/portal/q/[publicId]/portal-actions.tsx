@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "@/components/ui/Toast";
 import { markAcceptedLocally } from "./portal-accepted";
-import { ProposalDecision } from "@/components/v3/mobile-proposal-client/proposal-decision";
+import { ProposalDecision, type DecisionPaper } from "@/components/v3/mobile-proposal-client/proposal-decision";
 import type { PortalPayModel } from "@/lib/payments/portalModel";
 
 /** `"open"` is the one local value the SERVER never sends: a reverted decline
@@ -30,7 +30,7 @@ function settledFrom(status: string): Settled {
 }
 
 // Acceptance and the payment shortcut share one row; the schedule stays below.
-export function PortalActions({ publicId, status, model }: { publicId: string; status: string; model: PortalPayModel }) {
+export function PortalActions({ publicId, status, model, papers = [] }: { publicId: string; status: string; model: PortalPayModel; papers?: DecisionPaper[] }) {
   const router = useRouter();
   const [freshPay, setFreshPay] = useState<PortalPayModel | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -53,7 +53,8 @@ export function PortalActions({ publicId, status, model }: { publicId: string; s
     setBusy("accept");
     try {
       const res = await fetch(`/api/public-quote/${publicId}/accept`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+        // The papers shown beside the button go with the name: the route keeps exactly what was agreed to.
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, documents: papers.map((p) => p.id) }),
       });
       const data = await res.json().catch(() => ({})) as { error?: string; pay?: PortalPayModel };
       if (!res.ok) throw new Error(data.error ?? "Couldn't record acceptance");
@@ -148,7 +149,7 @@ export function PortalActions({ publicId, status, model }: { publicId: string; s
 
   return (
     <div className="pv-actions" id="pvActions">
-      <ProposalDecision settled={settled} busy={busy !== null} model={["ACCEPTED", "COMPLETED", "PAID"].includes(status) ? model : freshPay ?? model}
+      <ProposalDecision settled={settled} busy={busy !== null} papers={papers} model={["ACCEPTED", "COMPLETED", "PAID"].includes(status) ? model : freshPay ?? model}
         acceptedMessage={
           <div
             className="pv-state"

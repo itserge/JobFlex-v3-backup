@@ -201,6 +201,8 @@ model Organization {
   subPayments            SubPayment[]
   subPayoutAccounts      SubPayoutAccount[]
   subCardPayments        SubCardPayment[]
+  // The papers that go with its proposals — terms, warranty, policies (2026-12-08; lib/companyDocs).
+  companyDocuments       CompanyDocument[]
   signupPromo            PromoCode?              @relation("OrgSignupPromo", fields: [signupPromoCodeId], references: [id], onDelete: SetNull)
 
   @@index([slug])
@@ -1291,10 +1293,57 @@ model Proposal {
   snapshots      PricingSnapshot[]
   appointments   Appointment[]
   reviewRequests ReviewRequest[]
+  // Which of the company's papers go with it, and what the client agreed to (2026-12-08; lib/companyDocs).
+  documentSet    ProposalDocumentSet?
 
   @@index([organizationId, status])
   @@index([publicId])
   @@index([projectId])
+}
+
+// THE COMPANY'S PAPERS FOR ITS PROPOSALS (2026-12-08; lib/companyDocs) — the terms, the warranty, a policy: files the
+// company uploads once in Company → Branding. `attachDefault`: it goes with every proposal by itself. A row's file
+// never changes (a new version is a new row) and "Remove" only sets `removedAt`, so a proposal accepted with a
+// paper keeps reading the very file the client agreed to. `kind`: TERMS | WARRANTY | POLICY | OTHER.
+model CompanyDocument {
+  id             String    @id @default(cuid())
+  organizationId String
+  kind           String    @default("OTHER")
+  name           String
+  fileName       String
+  url            String
+  contentType    String
+  bytes          Int
+  attachDefault  Boolean   @default(true)
+  position       Int       @default(0)
+  uploadedById   String?
+  removedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, removedAt])
+}
+
+// WHICH OF THEM GO WITH ONE PROPOSAL (2026-12-08) — a row only once somebody chose, or the proposal was accepted.
+// `idsJson`: the office's own ticks (null = the company's list as it stands). `acceptedJson`: what was agreed to at
+// acceptance, frozen — [{id,name,kind,fileName,contentType,bytes}] — with when, and the name the client typed
+// (null when the office marked it accepted).
+model ProposalDocumentSet {
+  id             String    @id @default(cuid())
+  organizationId String
+  proposalId     String    @unique
+  idsJson        String?
+  acceptedJson   String?
+  acceptedAt     DateTime?
+  acceptedName   String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  proposal Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
 }
 
 model PricingSnapshot {

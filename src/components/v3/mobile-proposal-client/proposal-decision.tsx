@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { PortalPayModel } from "@/lib/payments/portalModel";
 import { proposalAcceptanceSchema } from "@/lib/proposalAcceptance";
@@ -18,7 +18,12 @@ const noSubscription = () => () => {};
  * the decision at all. It stays mounted and slides in and out on a CSS
  * transition; `inert` keeps it out of the tab order while it is down.
  */
-export function ProposalDecision({ settled, busy, model, acceptedMessage, onAccept, onDecline }: {
+/** A paper the client agrees to by accepting — the company's terms, warranty or policy (lib/companyDocs). */
+export type DecisionPaper = { id: string; name: string; href: string };
+
+export function ProposalDecision({ settled, busy, model, acceptedMessage, onAccept, onDecline, papers = [] }: {
+  /** The papers that come with the proposal: named, and linked, right under the Accept button. */
+  papers?: DecisionPaper[];
   settled: string | null;
   busy: boolean;
   model: PortalPayModel;
@@ -83,6 +88,13 @@ export function ProposalDecision({ settled, busy, model, acceptedMessage, onAcce
         </div>
       </div>
       {error && <p className={styles.error} id={fieldId + "-error"} role="alert">{error}</p>}
+      {papers.length > 0 && <p className={styles.agree} data-accept-agree>
+        By accepting, you agree to{" "}
+        {papers.map((p, i) => <Fragment key={p.id}>
+          {i === 0 ? "" : i === papers.length - 1 ? " and " : ", "}
+          <a href={p.href} target="_blank" rel="noreferrer">{p.name}</a>
+        </Fragment>)}.
+      </p>}
     </form>;
   }
 

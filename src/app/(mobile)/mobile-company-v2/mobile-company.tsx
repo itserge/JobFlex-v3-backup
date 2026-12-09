@@ -53,6 +53,7 @@ import styles from "./mobile-company.module.css";
 import { MobileNav } from "@/components/v3/mobile-shell/mobile-nav";
 import { useSheetDrag } from "@/components/v3/mobile-shell/use-sheet-drag";
 import { LOGO_ACCEPT, LOGO_HINT, LogoFileError, prepareLogo } from "@/lib/logoClient";
+import { CompanyDocumentsLoader } from "@/components/v3/company-docs/company-documents-card";
 import { lockScroll } from "@/lib/scrollLock";
 import { roleLabel } from "@/lib/team/who";
 import {
@@ -1232,6 +1233,17 @@ function CompanyBoard({ seed }: { seed: CompanySeed }) {
                   error={saveLead.error}
                   idle="Autosaves as you edit"
                 />
+              </div>
+
+              {/* TERMS, WARRANTY & POLICIES (2026-12-08) — the papers that go with every proposal; the same
+                  block as the desk's Company → Branding (components/v3/company-docs). */}
+              <div className={styles.card} id="documents">
+                <div className={styles.cardHead}>
+                  <div className={styles.cardTitle}>Terms, warranty &amp; policies</div>
+                </div>
+                <div className={styles.cardBody}>
+                  <CompanyDocumentsLoader />
+                </div>
               </div>
             </>
           )}

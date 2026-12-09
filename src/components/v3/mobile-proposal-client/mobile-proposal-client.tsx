@@ -10,6 +10,8 @@ import { useSheetDrag } from "@/components/v3/mobile-shell/use-sheet-drag";
 import type { PortalView } from "./portal-view";
 import type { PortalPayModel } from "@/lib/payments/portalModel";
 import { ProposalDecision } from "./proposal-decision";
+import { ProposalPapers } from "@/components/portal/proposal-papers";
+import { papersTitle } from "@/lib/companyDocs/shared";
 import { PaymentCenter } from "./payment-center";
 import { PayOverTime } from "@/components/v3/financing/pay-over-time";
 import { usePayReturn } from "./use-pay-return";
@@ -209,7 +211,8 @@ export function MobileProposalClient({ view }: { view: PortalView }) {
     closeSheets();
     try {
       const res = await fetch(`/api/public-quote/${view.publicId}/accept`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+        // The papers shown beside the button go with the name: the route keeps exactly what was agreed to.
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, documents: view.papers.docs.map((d) => d.id) }),
       });
       const data = await res.json().catch(() => ({})) as { error?: string; pay?: PortalPayModel };
       if (!res.ok) throw new Error(data.error ?? "Couldn't record acceptance");
@@ -405,7 +408,7 @@ export function MobileProposalClient({ view }: { view: PortalView }) {
             <Suspense fallback={null}>
               <PayReturnBanner publicId={view.publicId} paidInFull={view.status === "PAID"} />
             </Suspense>
-            <ProposalDecision settled={settled} busy={busy !== null} model={pay}
+            <ProposalDecision settled={settled} busy={busy !== null} model={pay} papers={view.papers.docs}
               acceptedMessage={
                 <div
                   className="mpc-state"
@@ -577,6 +580,14 @@ export function MobileProposalClient({ view }: { view: PortalView }) {
             <div className="mpc-pay-sum">The team will be in touch about payment.</div>
           ) : null}
         </section>
+
+        {/* The company's terms, warranty and policies that come with this proposal (2026-12-08). */}
+        {view.papers.docs.length ? (
+          <section className="mpc-sec rv">
+            <h2 className="mpc-sec-h">{papersTitle(view.papers.docs.map((d) => d.kind))}</h2>
+            <ProposalPapers papers={view.papers} />
+          </section>
+        ) : null}
 
         {/* Terms as a disclosure — closed by default. Long legal copy between a
             thumb and the Accept button is copy nobody reads, but it has to be

@@ -6,6 +6,8 @@ import { trackActivation } from "@/lib/activation-events";
 import { proposalAcceptanceSchema } from "@/lib/proposalAcceptance";
 import { buildPortalPayModel } from "@/lib/payments/portalModel";
 import { money, longDate } from "@/lib/format";
+import { acceptedDocsWrite, docsOfProposal } from "@/lib/companyDocs/server";
+import { docNamesLine } from "@/lib/companyDocs/shared";
 
 export async function POST(
   req: Request,
@@ -55,21 +57,33 @@ export async function POST(
   // What the row says now — the update below is conditional on it.
   const prev = proposal.status;
 
+  // THE PAPERS THAT COME WITH IT (lib/companyDocs, 2026-12-08) — the company's terms, warranty and policies. The
+  // client agrees to them by accepting, so the page sends the ones it showed beside the button; one the proposal
+  // carries now that they were NOT shown (the office ticked it after the page loaded) stops the acceptance until
+  // they have seen it. What is agreed to is then frozen in the same transaction as the acceptance.
+  const carried = (await docsOfProposal(proposal)).docs;
+  const shown = new Set(input.data.documents ?? []);
+  if (carried.some((d) => !shown.has(d.id))) {
+    return NextResponse.json({ error: "The documents that come with this proposal changed. Refresh the page, read them, and accept again." }, { status: 409 });
+  }
+
   const pay = await paymentModel();
+  const acceptedAt = new Date();
   const recorded = await db.$transaction(async (tx) => {
     const changed = await tx.proposal.updateMany({
       where: { id: proposal.id, status: prev },
-      data: { status: "ACCEPTED", acceptedAt: new Date(), acceptedIp: ip ?? undefined },
+      data: { status: "ACCEPTED", acceptedAt, acceptedIp: ip ?? undefined },
     });
     if (!changed.count) return false;
+    await acceptedDocsWrite(tx, proposal, carried, acceptedAt, acceptedName);
     await tx.activityEvent.create({
       data: {
         organizationId: proposal.organizationId,
         proposalId: proposal.id,
         clientId: proposal.clientId,
         kind: "ACCEPTED",
-        summary: acceptedName + " accepted the proposal",
-        meta: JSON.stringify({ ip, acceptedName }),
+        summary: acceptedName + " accepted the proposal" + (carried.length ? ` and its ${docNamesLine(carried.map((d) => d.name))}`.slice(0, 300) : ""),
+        meta: JSON.stringify({ ip, acceptedName, ...(carried.length ? { documents: carried.map((d) => ({ id: d.id, name: d.name, kind: d.kind })) } : {}) }),
       },
     });
     return true;

@@ -58,7 +58,7 @@ Other settings: *Passwordless* (code, then "Pick a plan.") or *2/3 steps* (passw
 ### Profile, email, company
 - Settings (sidebar gear or name plate) → /dashboard/settings?pane=account. Profile: "Full name", "Email" (locked), "Phone" → "Save changes". Business card: Owner/Admin/Manager only.
 - **Customers can't change their login email.** Staff do it (Admin → Users) after confirming identity.
-- Company (/dashboard/company) → Branding: "Company name", "Billing email", "Phone", "Website", "Address", "Brand color", "Logo" ("Replace", "Remove logo"); Lead matching: "Business address", "Service radius, miles", "Trades you take", "Accept platform leads". Limited roles can't open it.
+- Company (/dashboard/company) → Branding: "Company name", "Billing email", "Phone", "Website", "Address", "Brand color", "Logo" ("Replace", "Remove logo"); at the bottom "Terms, warranty & policies" ("Upload a file", "Goes with every proposal"); Lead matching: "Business address", "Service radius, miles", "Trades you take", "Accept platform leads". Limited roles can't open it.
 - Time zone: AI desk → "AI desk setup" → Booking → "Your time zone" (default America/New_York).
 
 ### Team & roles
@@ -394,6 +394,16 @@ const PROPOSALS = `## Proposals, clients & projects
 - Company → Branding: Logo "Drop or click" (PNG, JPG, WebP or SVG up to 15 MB), **Replace** / **Remove logo**; Brand color. Logo shows on the client page, email and PDF; colour only on the client page.
 - Client page pictures: fence 3D ("Your fence, as it will stand") + "Your fence on the lot"; deck 3D; roof aerial with ONE pin, never an outline (no aerial → no picture).
 - "Listen to this proposal" is retired: "Proposal audio is no longer available."
+
+### Terms, warranty, policies on proposals
+- Where: Company → Branding, the last card, **Terms, warranty & policies** → **+ Upload a file** (or drop files): PDF, Word or a picture, up to 25 MB each, 12 at most. Owner or manager only; other roles see the list and can open the files.
+- Each paper takes its kind (Terms & conditions / Warranty / Policy / Other document) and its name from the file's name; both can be changed on the row. A Word file is downloaded by the client; a PDF opens on their page — suggest a PDF.
+- **Goes with every proposal** (ticked by default): every proposal — deck, roof, fence, any — carries it by itself. Unticked: only the proposals it is ticked on.
+- One proposal: open it → **Show to client** → "Terms, warranty & policies" → tick or untick each paper (saves at once); "Back to the usual set" undoes the proposal's own choice.
+- The client: the proposal page lists them under their own heading, and under the name field it says "By accepting, you agree to …" with each paper as a link. The proposal email and the PDF name them too.
+- Accepting freezes what was agreed to: the proposal keeps those exact files, the date and the typed name, even if the company later renames or removes a paper ("Remove" takes it off the list only). The editor then shows "Accepted by … on … — with these documents".
+- If the company changes the papers while the client has the page open, Accept answers "The documents that come with this proposal changed. Refresh the page, read them, and accept again."
+- A proposal accepted before any papers were uploaded carries none.
 
 ### Sending
 - **Save & send** (no email on file → "Where should this go?"), or list ⋯ → **Send to client**: a typed email is saved on the client record; a proposal with no client is filed under the client with that email or a new one ("Add the client's name — this proposal has no client yet."). Empty box → **Mark as sent**: "No email went out — there is no client email. Add one and send it again, or share the client link."
