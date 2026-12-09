@@ -3,7 +3,7 @@
 // range, the milestones, a bigger budget — on fixtures with hand-checked answers.
 //   npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/investor-recurring.check.ts
 import { addDays } from "../../../src/lib/investorModel";
-import { aheadAt, bigDollars, milestoneMarks, milestoneWhen, recurringAhead, recurringStory, type RecurringInput } from "../../../src/lib/investorRecurring";
+import { aheadAt, bigDollars, billedOutside, milestoneMarks, milestoneWhen, outsideStart, payingCustomers, recurringAhead, recurringStory, type BilledSub, type RecurringInput } from "../../../src/lib/investorRecurring";
 
 let bad = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => {
@@ -106,6 +106,41 @@ check("the words: how many paid a year up front, what part of the MRR, the money
 check("…and in one clause for a slide", ys.yearlyBrief === "1 customer has paid a full year up front ($1,200), counted as a twelfth each month.", ys.yearlyBrief);
 check("no yearly plan: nothing is said, the other words are the same", st.yearly === null && st.yearlyBrief === null && ys.now === st.now && ys.ahead === st.ahead);
 check("a first renewal a year away is written with its year", /the first comes on Dec 2, 2027 /.test(recurringStory({ ...base, today: "2026-12-02", churn: { left: 0, due: 0, firstRenewal: "2027-12-02" } }, a).churn), recurringStory({ ...base, today: "2026-12-02", churn: { left: 0, due: 0, firstRenewal: "2027-12-02" } }, a).churn);
+
+// ONE FIGURE WITH ADMIN → REVENUE (2026-12-08): the MRR is every subscription Stripe bills — the accounts on the
+// page's sign-up list and the ones billed from outside it (an account left out of the statistics, a subscription no
+// account claims) — and the customers are counted as customers.
+console.log("── one figure with Admin → Revenue");
+const sub = (id: string, organizationId: string | null, stripeCustomerId: string | null, amountCents: number, made: string, countsTowardMrr = true): BilledSub => ({ id, organizationId, stripeCustomerId, countsTowardMrr, amountCents, createdAt: new Date(`${made}T12:00:00Z`) });
+const billed: BilledSub[] = [
+  sub("s1", "orgA", "cusA", 10_000, "2026-10-20"), // on the list
+  sub("s2", "orgA", "cusA", 2_000, "2026-10-21"), // …its second subscription
+  sub("s3", "orgB", "cusB", 0, "2026-10-20"), // on the list, a coupon brings it to $0
+  sub("s4", "orgT", "cusT", 10_000, "2026-10-30", false), // on the list, still in its trial
+  sub("s5", "orgH", "cusH", 9_500, "2026-10-25"), // left out of the statistics, billed
+  sub("s6", "orgH", "cusH", 1_500, "2026-10-22"), // …its second subscription, made earlier
+  sub("s7", null, "cusU", 5_000, "2026-09-01"), // no account claims it
+  sub("s8", null, null, 3_000, "2026-10-28"), // …nor names a customer
+  sub("s9", "orgZ", "cusZ", 0, "2026-10-28"), // left out of the statistics, billed nothing
+];
+const onList = new Set(["orgA", "orgB", "orgT"]);
+const everyCents = billed.filter((x) => x.countsTowardMrr).reduce((n, x) => n + x.amountCents, 0);
+const listCents = billed.filter((x) => x.countsTowardMrr && x.organizationId !== null && onList.has(x.organizationId)).reduce((n, x) => n + x.amountCents, 0);
+const outside = billedOutside(billed, onList);
+const byKey = (k: string) => outside.find((o) => o.key === k);
+check("billed from outside the list: one entry a customer, each at all it is billed", outside.length === 3 && byKey("orgH")?.cents === 11_000 && byKey("cusU")?.cents === 5_000 && byKey("s8")?.cents === 3_000, outside.map((o) => [o.key, o.cents]));
+check("…with the list's own they are the MRR of every row ($310): the figure Revenue shows", listCents === 12_000 && listCents + outside.reduce((n, o) => n + o.cents, 0) === everyCents && everyCents === 31_000, [listCents, everyCents]);
+check("…its customer to find the payments by, and its earliest subscription's day", byKey("orgH")?.customer === "cusH" && byKey("orgH")?.createdAt.toISOString().slice(0, 10) === "2026-10-22" && byKey("s8")?.customer === null, byKey("orgH"));
+check("…a trial, a plan billed nothing and an account on the list are none of them", !byKey("orgT") && !byKey("orgZ") && !byKey("orgA") && !byKey("orgB"));
+check("nothing is outside when every account is on the list", billedOutside(billed.filter((x) => x.organizationId !== null), new Set(["orgA", "orgB", "orgT", "orgH", "orgZ"])).length === 0);
+check("paying customers: each billed more than $0, once — 4, where the subscriptions under the rule are 8", payingCustomers(billed) === 4 && billed.filter((x) => x.countsTowardMrr).length === 8, payingCustomers(billed));
+check("…none when nothing is billed", payingCustomers([sub("s3", "orgB", "cusB", 0, "2026-10-20"), sub("s4", "orgT", "cusT", 10_000, "2026-10-30", false)]) === 0);
+const sinceDay = "2026-10-08", todayDay = "2026-11-20";
+check("it counts from its first payment kept (a trial pays at its end)", outsideStart("2026-10-25", "2026-11-01", sinceDay, todayDay) === "2026-11-01");
+check("…from the first day when its subscription is older than the start day", outsideStart("2026-09-01", "2026-10-10", sinceDay, todayDay) === "2026-09-01");
+check("…from the day it was made when no payment was read", outsideStart("2026-10-25", undefined, sinceDay, todayDay) === "2026-10-25");
+check("…a payment from before the subscription was made is an earlier one's: not its start", outsideStart("2026-10-25", "2026-10-12", sinceDay, todayDay) === "2026-10-25");
+check("…and never past today", outsideStart("2026-11-18", "2026-11-25", sinceDay, todayDay) === todayDay);
 
 console.log(bad === 0 ? "\nAll recurring revenue checks passed." : `\n${bad} recurring revenue check(s) FAILED.`);
 process.exit(bad === 0 ? 0 : 1);
