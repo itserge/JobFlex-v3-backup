@@ -90,8 +90,14 @@ export const STOCK_LENGTHS_FT = [8, 10, 12, 14, 16, 18, 20] as const;
 export const MIN_FRAME_CLEAR_IN = 1.5;
 /** Wood closer to the soil than this is ordered ground-contact (AWPA). */
 export const GROUND_CONTACT_WITHIN_IN = 6;
-/** No joist layout is tried with more middle beams than this. */
+/** No joist layout is tried with more middle beams than this — on a run of joists up to 40 ft. */
 const MAX_MIDDLE_BEAMS = 4;
+/**
+ * The most middle beams one rectangle is tried with: 4 up to a 40-ft run of joists (as it always was — no deck that
+ * size is framed differently), then one more for every 10 ft (2026-12-09). A 65-ft path with its joists the long
+ * way, or a deck 100 ft out from the house, stood on 6 beams at most before: 20-ft spans, past every table.
+ */
+const maxMiddleBeams = (zone: { y0: number; y1: number }): number => Math.max(MAX_MIDDLE_BEAMS, Math.ceil((zone.y1 - zone.y0) / 120 - 1e-9));
 /** How near a lower floor's post must fall to an upper deck's post to be that post (a double deck shaped level by level). */
 export const SEAT_NEAR_IN = 6;
 /** The default overhang past the outer beam: a fifth of the depth, to the half foot, 2 ft at most. */
@@ -576,7 +582,7 @@ const NO_HAND: HandBeams = { backIn: null, lines: [] };
 function handLinesIn(zone: Zone, start: number, front: number, hand: HandBeams): Array<{ id: string; y: number }> {
   const out: Array<{ id: string; y: number }> = [];
   for (const l of [...hand.lines].sort((a, b) => a.y - b.y)) {
-    if (out.length >= MAX_MIDDLE_BEAMS) break;
+    if (out.length >= maxMiddleBeams(zone)) break;
     if (l.zones.length && !l.zones.includes(zone.id)) continue;
     if (l.y < start + DECK_BEAM_LIMITS.gapIn - 0.01 || l.y > front - DECK_BEAM_LIMITS.gapIn + 0.01) continue;
     if (out.some((o) => Math.abs(o.y - l.y) < DECK_BEAM_LIMITS.gapIn - 0.01)) continue;
@@ -611,7 +617,7 @@ function layoutZone(zone: Zone, back: "ledger" | "beam", cIn: number, middle: nu
   if (!byHand.length) for (let i = 1; i <= middle; i++) beamYs.push(Math.round(start + ((front - start) * i) / (middle + 1)));
   else {
     const mids = byHand.map((h) => h.y);
-    for (let i = 0; i < middle && mids.length < MAX_MIDDLE_BEAMS; i++) {
+    for (let i = 0; i < middle && mids.length < maxMiddleBeams(zone); i++) {
       const all = [start, ...mids, front];
       let w = 0;
       for (let k = 1; k < all.length - 1; k++) if (all[k + 1] - all[k] > all[w + 1] - all[w] + 0.01) w = k;
@@ -706,7 +712,7 @@ function planJoists(zones: Zone[], backs: Array<"ledger" | "beam">, style: BeamS
       let all = true;
       zones.forEach((zone, i) => {
         let found: ZoneFrame | null = null;
-        for (let k = 0; k <= MAX_MIDDLE_BEAMS && !found; k++) {
+        for (let k = 0; k <= maxMiddleBeams(zone) && !found; k++) {
           const l = layoutZone(zone, backs[i], c, k, hand);
           // NO JOIST SPLICED IN THE AIR (2026-12-07). A joist longer than a yard stocks (20 ft) is two pieces, and
           // they meet over a beam. A rectangle that long on two beams of its own had none there: joists along the
@@ -737,7 +743,7 @@ function planJoists(zones: Zone[], backs: Array<"ledger" | "beam">, style: BeamS
   let middle = 0;
   const drawn = zones.map((zone, i) => {
     let l = layoutZone(zone, backs[i], want, 0, hand);
-    for (let k = 1; k <= MAX_MIDDLE_BEAMS && l.spansIn.some((s) => s > max); k++) l = layoutZone(zone, backs[i], want, k, hand);
+    for (let k = 1; k <= maxMiddleBeams(zone) && l.spansIn.some((s) => s > max); k++) l = layoutZone(zone, backs[i], want, k, hand);
     middle += l.beamYs.length - (backs[i] === "beam" ? 2 : 1);
     return { ...l, ok: zoneInsideTable(l, size, spacing, group, load, extraFrontIn) };
   });

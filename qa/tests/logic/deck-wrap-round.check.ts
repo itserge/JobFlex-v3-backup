@@ -39,7 +39,7 @@ const farther = lay(turned, wrapRound(turned.house, turned.shape, "right", 14, L
 check("farther round: the walkway keeps its width, the wrap grows", deckPast(farther.house).rightFt === 4 && deckPast(farther.house).wrapRightFt === 14);
 const all = lay(turned, wrapRound(turned.house, turned.shape, "right", 99, L));
 check("never past the house's side (24 ft deep)", deckPast(all.house).wrapRightFt === HOUSE_BODY_FT && wrapMaxFt({ depthFt: 12 }) === 24);
-check("…nor past what a deck can be deep, its own depth and the wrap together", wrapMaxFt({ depthFt: 20 }) === DECK_LIMITS.depthFt.max - 20);
+check("…nor past what a deck can be deep, its own depth and the wrap together", wrapMaxFt({ depthFt: 110 }) === DECK_LIMITS.depthFt.max - 110);
 const back = lay(farther, wrapRound(farther.house, farther.shape, "right", 0, L));
 check("back to 0: the deck stops at the corner's line again, the walkway stays past it", deckPast(back.house).wrapRightFt === 0 && deckPast(back.house).rightFt === 4);
 check("nothing to do: nothing comes back", wrapRound(farther.house, farther.shape, "right", 14, L) === null);

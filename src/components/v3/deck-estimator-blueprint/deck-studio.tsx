@@ -42,6 +42,7 @@ import {
   CUSTOM_LIMITS,
   OWN_UNITS,
   DECK_LIMITS,
+  deckSideMaxFt,
   ELECTRICAL_LIMITS,
   FASCIA_FINISH_LABEL,
   FIXTURE_KINDS,
@@ -2153,11 +2154,11 @@ export function DeckStudio({ initialBook, homeState, initialAddress, clientId, a
                 options={[{ value: "rect", label: "Rectangle" }, { value: "L", label: "L-shaped" }, ...(design.shape.kind === "wall" ? [{ value: "wall" as const, label: "Follows the wall" }] : [])]}
               />
               <div className={s.grid2}>
-                <Field label="Along the house" aside="ft">
-                  <NumberInput label="Width along the house, feet" value={design.shape.widthFt} parse={parseFeet} format={feetText} min={DECK_LIMITS.widthFt.min} max={DECK_LIMITS.widthFt.max} onCommit={(n2) => patch({ shape: { ...design.shape, widthFt: n2 } })} />
+                <Field label="Along the house" aside={`ft · ${DECK_LIMITS.widthFt.min} to ${deckSideMaxFt("width", design.shape.depthFt)}`}>
+                  <NumberInput label="Width along the house, feet" value={design.shape.widthFt} parse={parseFeet} format={feetText} min={DECK_LIMITS.widthFt.min} max={deckSideMaxFt("width", design.shape.depthFt)} onCommit={(n2) => patch({ shape: { ...design.shape, widthFt: n2 } })} />
                 </Field>
-                <Field label="Out from the house" aside="ft">
-                  <NumberInput label="Depth out from the house, feet" value={design.shape.depthFt} parse={parseFeet} format={feetText} min={DECK_LIMITS.depthFt.min} max={DECK_LIMITS.depthFt.max} onCommit={(n2) => patch({ shape: { ...design.shape, depthFt: n2 } })} />
+                <Field label="Out from the house" aside={`ft · ${DECK_LIMITS.depthFt.min} to ${deckSideMaxFt("depth", design.shape.widthFt)}`}>
+                  <NumberInput label="Depth out from the house, feet" value={design.shape.depthFt} parse={parseFeet} format={feetText} min={DECK_LIMITS.depthFt.min} max={deckSideMaxFt("depth", design.shape.widthFt)} onCommit={(n2) => patch({ shape: { ...design.shape, depthFt: n2 } })} />
                 </Field>
               </div>
               {design.shape.kind === "L" ? (
