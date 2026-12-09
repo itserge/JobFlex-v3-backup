@@ -50,26 +50,18 @@ function Ic({ id, className }: { id: keyof typeof ICON; className?: string }) {
 const GROUP_ICON: Record<CheckGroup, keyof typeof ICON> = { money: "money", sales: "flag", schedule: "cal", clients: "heart", team: "users" };
 const TONE_CLS: Record<Tone, string> = { danger: s.tDanger, warn: s.tWarn, ok: s.tOk, info: s.tInfo };
 
-function Ring({ done, total, clear }: { done: number; total: number; clear: boolean }) {
-  const r = 26;
-  const c = 2 * Math.PI * r;
-  const frac = total ? done / total : 0;
+/** How far through the list: a drawing's scale bar, one division per check. */
+function Scale({ done, total, clear }: { done: number; total: number; clear: boolean }) {
   return (
-    <div className={`${s.ring} ${clear ? s.ringClear : ""}`} role="img" aria-label={total ? `${done} of ${total} checked` : "Nothing to check"}>
-      <svg viewBox="0 0 64 64" className={s.ringSvg}>
-        <circle className={s.ringTrack} cx="32" cy="32" r={r} />
-        <circle className={s.ringFill} cx="32" cy="32" r={r} strokeDasharray={c} strokeDashoffset={c * (1 - frac)} />
-      </svg>
-      <div className={s.ringTxt}>
-        {clear ? (
-          <Ic id="check" className={s.ringCheck} />
-        ) : (
-          <>
-            <b>{done}</b>
-            <i>of {total}</i>
-          </>
-        )}
-      </div>
+    <div className={`${s.scale} ${clear ? s.scaleClear : ""}`} role="img" aria-label={`${done} of ${total} checked`}>
+      <span className={s.scaleN}>
+        <b>{done}</b> of {total} done
+      </span>
+      <span className={s.scaleBar} aria-hidden="true">
+        {Array.from({ length: total }, (_, i) => (
+          <i key={i} className={i < done ? s.scaleOn : undefined} />
+        ))}
+      </span>
     </div>
   );
 }
@@ -169,7 +161,6 @@ export function TodayPanel({ today, onGoto, extra, extraOpen = 0 }: { today: Tod
     <div className={`${s.brief} ${s.today}`} data-crm-today data-day={today.dayKey} data-total={total} data-done={doneN}>
       <header className={`${s.head} ${clear ? s.headClear : ""}`}>
         <div className={s.headTxt}>
-          <div className={s.kicker}>Today · what to check</div>
           <h2 className={s.h}>{today.heading}</h2>
           <p className={s.line} data-crm-line>
             {urgent > 0 && !clear ? (
@@ -192,38 +183,38 @@ export function TodayPanel({ today, onGoto, extra, extraOpen = 0 }: { today: Tod
               </button>
             </p>
           )}
-          {groups.length > 0 && (
-            <nav className={s.rail} aria-label="Groups">
-              {groups.map((g) => (
-                <a
-                  key={g.key}
-                  href={`#crm-group-${g.key}`}
-                  className={`${s.railChip} ${g.done === g.count ? s.railDone : ""}`}
-                  data-crm-group-chip={g.key}
-                  // While only the urgent cards show, a group may not be on the sheet: its shortcut brings everything
-                  // back first, then goes to the group as it always did.
-                  onClick={
-                    onlyUrgent
-                      ? (e) => {
-                          e.preventDefault();
-                          askUrgent(false);
-                          const id = `crm-group-${g.key}`;
-                          requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start" })));
-                        }
-                      : undefined
-                  }
-                >
-                  <Ic id={GROUP_ICON[g.key]} className={s.icSm} />
-                  {g.label}
-                  <b>
-                    {g.done}/{g.count}
-                  </b>
-                </a>
-              ))}
-            </nav>
-          )}
         </div>
-        <Ring done={doneN} total={total} clear={clear} />
+        {total > 0 && <Scale done={doneN} total={total} clear={clear} />}
+        {groups.length > 0 && (
+          <nav className={s.rail} aria-label="Groups">
+            {groups.map((g) => (
+              <a
+                key={g.key}
+                href={`#crm-group-${g.key}`}
+                className={`${s.railChip} ${g.done === g.count ? s.railDone : ""}`}
+                data-crm-group-chip={g.key}
+                // While only the urgent cards show, a group may not be on the sheet: its shortcut brings everything
+                // back first, then goes to the group as it always did.
+                onClick={
+                  onlyUrgent
+                    ? (e) => {
+                        e.preventDefault();
+                        askUrgent(false);
+                        const id = `crm-group-${g.key}`;
+                        requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start" })));
+                      }
+                    : undefined
+                }
+              >
+                <Ic id={GROUP_ICON[g.key]} className={s.icSm} />
+                {g.label}
+                <b>
+                  {g.done}/{g.count}
+                </b>
+              </a>
+            ))}
+          </nav>
+        )}
       </header>
 
       {err && (
@@ -233,15 +224,16 @@ export function TodayPanel({ today, onGoto, extra, extraOpen = 0 }: { today: Tod
       )}
 
       {/* The desk band keeps its place in the tree (it holds its own loaded state) and only moves on screen: while the
-          short list is asked for, the cards come right under the head and the band goes below them. */}
-      {extra ? <div className={`${s.extraWrap} ${onlyUrgent ? s.extraLast : ""}`}>{extra}</div> : null}
+          short list is asked for, or while the band holds nothing for today, the checks come right under the head and
+          the band goes below them. */}
+      {extra ? <div className={`${s.extraWrap} ${onlyUrgent || extraOpen === 0 ? s.extraLast : ""}`}>{extra}</div> : null}
 
       {total === 0 ? (
         extraOpen > 0 ? null : (
         <div className={s.quiet} data-crm-quiet>
           <Ic id="check" className={s.quietIc} />
-          <b>Nothing waiting on you.</b>
-          <span>No late payments, no unanswered leads, no crew to confirm. Go build something.</span>
+          <b>Nothing waiting on you</b>
+          <span>No late payments, no unanswered leads, no crew to confirm.</span>
         </div>
         )
       ) : (
@@ -253,8 +245,8 @@ export function TodayPanel({ today, onGoto, extra, extraOpen = 0 }: { today: Tod
               <span className={s.groupN}>{onlyUrgent ? `${g.shown.length} of ${g.count}` : `${g.done}/${g.count}`}</span>
             </h3>
             <ul className={s.cards}>
-              {g.shown.map((c, i) => (
-                  <CheckCard key={c.key} check={c} i={i} done={done.has(c.key)} busy={busy === c.key} expanded={open.has(c.key)} onToggleOpen={() => setOpen((p) => { const n = new Set(p); if (n.has(c.key)) n.delete(c.key); else n.add(c.key); return n; })} onTick={(v) => tick(c.key, v)} onGoto={onGoto} />
+              {g.shown.map((c) => (
+                  <CheckCard key={c.key} check={c} done={done.has(c.key)} busy={busy === c.key} expanded={open.has(c.key)} onToggleOpen={() => setOpen((p) => { const n = new Set(p); if (n.has(c.key)) n.delete(c.key); else n.add(c.key); return n; })} onTick={(v) => tick(c.key, v)} onGoto={onGoto} />
                 ))}
             </ul>
           </section>
@@ -264,7 +256,7 @@ export function TodayPanel({ today, onGoto, extra, extraOpen = 0 }: { today: Tod
   );
 }
 
-function CheckCard({ check: c, i, done, busy, expanded, onToggleOpen, onTick, onGoto }: { check: TodayCheck; i: number; done: boolean; busy: boolean; expanded: boolean; onToggleOpen: () => void; onTick: (v: boolean) => void; onGoto?: (tab: GotoTab) => void }) {
+function CheckCard({ check: c, done, busy, expanded, onToggleOpen, onTick, onGoto }: { check: TodayCheck; done: boolean; busy: boolean; expanded: boolean; onToggleOpen: () => void; onTick: (v: boolean) => void; onGoto?: (tab: GotoTab) => void }) {
   const showItems = c.items.length > 0 && (!done || expanded);
   const cta =
     c.goto ? (
@@ -281,16 +273,27 @@ function CheckCard({ check: c, i, done, busy, expanded, onToggleOpen, onTick, on
       </Link>
     ) : null;
   return (
-    <li className={`${s.card} ${TONE_CLS[c.tone]} ${done ? s.cardDone : ""}`} style={{ animationDelay: `${Math.min(i, 8) * 55}ms` }} data-crm-check={c.key} data-tone={c.tone} data-done={done ? "1" : "0"}>
-      <div className={s.cardTop}>
-        <button type="button" className={`${s.tick} ${done ? s.tickOn : ""}`} aria-pressed={done} disabled={busy} onClick={() => onTick(!done)} data-crm-tick title={done ? "Untick" : "Checked — tick it off"}>
+    <li className={`${s.card} ${TONE_CLS[c.tone]} ${done ? s.cardDone : ""}`} data-crm-check={c.key} data-tone={c.tone} data-done={done ? "1" : "0"}>
+      <button type="button" className={`${s.tick} ${done ? s.tickOn : ""}`} aria-pressed={done} aria-label={done ? `Untick: ${c.title}` : `Tick off: ${c.title}`} disabled={busy} onClick={() => onTick(!done)} data-crm-tick title={done ? "Untick" : "Checked — tick it off"}>
+        <span className={s.tickBox}>
           <Ic id="check" className={s.tickIc} />
-        </button>
-        <div className={s.cardTxt}>
-          <div className={s.cardT}>{c.title}</div>
-          {!done && <div className={s.cardWhy}>{c.why}</div>}
+        </span>
+      </button>
+      <div className={s.cardTxt}>
+        <div className={s.cardT}>
+          {c.title}
+          {!done && c.tone === "danger" ? <span className={s.stamp}>Can&apos;t wait</span> : null}
         </div>
-        {c.amount != null && c.amount > 0 && <div className={s.amt}>{money(c.amount)}</div>}
+        {!done && <div className={s.cardWhy}>{c.why}</div>}
+      </div>
+      {c.amount != null && c.amount > 0 && <div className={s.amt}>{money(c.amount)}</div>}
+      <div className={s.cardFoot}>
+        {done && c.items.length > 0 && (
+          <button type="button" className={s.ghost} onClick={onToggleOpen}>
+            {expanded ? "Hide the rows" : `Show the ${c.count === 1 ? "row" : "rows"}`}
+          </button>
+        )}
+        {cta}
       </div>
       {showItems && (
         <ul className={s.items}>
@@ -329,16 +332,6 @@ function CheckCard({ check: c, i, done, busy, expanded, onToggleOpen, onTick, on
           )}
         </ul>
       )}
-      <div className={s.cardFoot}>
-        {cta}
-        {done && c.items.length > 0 && (
-          <button type="button" className={s.ghost} onClick={onToggleOpen}>
-            {expanded ? "Hide the rows" : `Show the ${c.count === 1 ? "row" : "rows"}`}
-          </button>
-        )}
-        <span className={s.spacer} />
-        <span className={s.toneWord}>{c.tone === "danger" ? "can't wait" : c.tone === "warn" ? "today" : c.tone === "ok" ? "good news" : "for the record"}</span>
-      </div>
     </li>
   );
 }
@@ -365,10 +358,6 @@ export function OfficePanel({ office, company, extra }: { office: OfficeBrief; c
       {/* RIGHT NOW */}
       <section className={s.now} data-crm-now>
         <div className={s.nowHead}>
-          <span className={s.live}>
-            <i />
-            Right now
-          </span>
           <h2 className={s.h}>{company ? `${company}, right now` : "Right now"}</h2>
           <p className={s.line} data-crm-now-line>
             {office.now.line}
@@ -425,11 +414,11 @@ export function OfficePanel({ office, company, extra }: { office: OfficeBrief; c
           </div>
           <div className={s.nowCol}>
             <div className={s.colT}>
-              Money &amp; eyes
+              Money in today
             </div>
             <div className={s.nowBig}>
               <b data-crm-paid-today>{money(office.now.paidToday.amount)}</b>
-              <span>{office.now.paidToday.count ? `in today · ${office.now.paidToday.count} payment${office.now.paidToday.count === 1 ? "" : "s"}` : "nothing in yet today"}</span>
+              <span>{office.now.paidToday.count ? `${office.now.paidToday.count} payment${office.now.paidToday.count === 1 ? "" : "s"}` : "Nothing in yet"}</span>
             </div>
             {office.now.reading.length > 0 ? (
               <ul className={s.nowList}>
@@ -454,8 +443,8 @@ export function OfficePanel({ office, company, extra }: { office: OfficeBrief; c
       <section className={s.sec}>
         <h3 className={s.secH}>How the company is doing</h3>
         <div className={s.tiles} data-crm-health>
-          {office.health.map((t, i) => (
-            <div key={t.key} className={`${s.tile} ${t.tone ? TONE_CLS[t.tone] : ""}`} style={{ animationDelay: `${i * 45}ms` }} data-crm-stat={t.key}>
+          {office.health.map((t) => (
+            <div key={t.key} className={`${s.tile} ${t.tone ? TONE_CLS[t.tone] : ""}`} data-crm-stat={t.key}>
               <div className={s.tileL}>{t.label}</div>
               <div className={s.tileV}>{t.value}</div>
               <div className={s.tileS}>{t.sub}</div>
@@ -520,8 +509,8 @@ export function OfficePanel({ office, company, extra }: { office: OfficeBrief; c
                 <span className={s.dayBar}>
                   <span className={s.dayFill} style={{ height: `${Math.max(d.visits + d.jobs > 0 ? 10 : 0, ((d.visits + d.jobs) / maxDay) * 100)}%` }} />
                 </span>
-                <span className={s.dayC}>{d.visits + d.jobs > 0 ? `${d.visits + d.jobs}` : "·"}</span>
-                <span className={s.dayS}>{d.visits + d.jobs > 0 ? `${d.visits}v ${d.jobs}j` : ""}</span>
+                <span className={s.dayC}>{d.visits + d.jobs > 0 ? d.visits + d.jobs : ""}</span>
+                <span className={s.dayS}>{[d.visits ? `${d.visits} visit${d.visits === 1 ? "" : "s"}` : "", d.jobs ? `${d.jobs} job${d.jobs === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ")}</span>
               </div>
             ))}
           </div>
@@ -532,31 +521,33 @@ export function OfficePanel({ office, company, extra }: { office: OfficeBrief; c
           <h3 className={s.secH}>
             The team <span className={s.secSub}>last 30 days</span>
           </h3>
-          <table className={s.team} data-crm-team>
-            <thead>
-              <tr>
-                <th>Who</th>
-                <th className={s.num}>Sent</th>
-                <th className={s.num}>Won</th>
-                <th className={s.num}>Won $</th>
-                <th className={s.num}>Leads</th>
-              </tr>
-            </thead>
-            <tbody>
-              {office.team.map((m) => (
-                <tr key={m.userId}>
-                  <td>
-                    <Who who={{ id: m.userId, name: m.name, role: m.role }} compact />
-                    {m.onSite && <span className={s.onSiteTag}>on site</span>}
-                  </td>
-                  <td className={s.num}>{m.sent}</td>
-                  <td className={s.num}>{m.won}</td>
-                  <td className={s.num}>{m.wonValue ? moneyShort(m.wonValue) : "—"}</td>
-                  <td className={s.num}>{m.leads}</td>
+          <div className={s.teamBox}>
+            <table className={s.team} data-crm-team>
+              <thead>
+                <tr>
+                  <th>Who</th>
+                  <th className={s.num}>Sent</th>
+                  <th className={s.num}>Won</th>
+                  <th className={s.num}>Won $</th>
+                  <th className={s.num}>Leads</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {office.team.map((m) => (
+                  <tr key={m.userId}>
+                    <td>
+                      <Who who={{ id: m.userId, name: m.name, role: m.role }} compact />
+                      {m.onSite && <span className={s.onSiteTag}>on site</span>}
+                    </td>
+                    <td className={s.num}>{m.sent}</td>
+                    <td className={s.num}>{m.won}</td>
+                    <td className={s.num}>{m.wonValue ? moneyShort(m.wonValue) : "—"}</td>
+                    <td className={s.num}>{m.leads}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       </div>
 

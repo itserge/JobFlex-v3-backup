@@ -1,16 +1,18 @@
 /* ============================================================
-   MOBILE CRM (mobile-crm-v2) — Blueprint system, handheld build.
-   Fourth sibling to mobile-v2 (Overview), mobile-proposals-v2 and
-   mobile-clients-v2: same tokens, same palette, same type scale,
-   same Motion System "Balanced", same shared nav. The desktop CRM
-   sheet (src/components/v3/crm-blueprint) supplies the content
-   inventory; nothing here touches app-level tokens.
+   MOBILE CRM (mobile-crm-v2) — Blueprint system, handheld build of
+   the desktop CRM sheet (src/components/v3/crm-blueprint).
+
+   Redesigned with it 2026-12-08 (DESIGN.md "The CRM"): the CRM's
+   own tab bar (crm-nav.module.css), and under it PLATES — white, a
+   2px ink frame, the title inside over a 1px ink rule, rows split
+   by hairlines. No shadow, no box in a box, nothing that fades in.
+   Text is 15–16px, supporting text 14px, never mono.
    ============================================================ */
 .app {
   /* ---- palette (reference values, verbatim) ----
      Paper is the #f2f0eb drafting cream — the desktop shell, globals.css and
-     all three sibling mobile modules. A white-paper variant was tried and
-     reverted; paper-deep stays a shade RECESSED from the sheet. */
+     the sibling mobile modules. `--paper-deep` here is the shared nav's; the
+     page's own cards are white (`.scroll`, `.sheet` below). */
   --paper: #f2f0eb;
   --paper-deep: #ebe8e1;
   --ink: #0a0a0a;
@@ -50,10 +52,9 @@
 
   /* ---- MOBILE FLUID SCALE — one composition, 320px → 768px ---- */
   --pad-x: clamp(12px, 3.8vw, 22px);
-  --gap: clamp(14px, 4vw, 20px);
-  --card-pad: clamp(14px, 4.2vw, 20px);
+  --gap: 16px;
+  --card-pad: 16px;
   --fs-h1: clamp(30px, 9.2vw, 44px);
-  --fs-mast: clamp(34px, 11vw, 52px);
   /* 64px, up from 56px (owner, 2026-07-30). The bar carries 44px controls,
      so 56px left only 6px of air above and below them; 64px gives 10px and
      lets the enlarged mark breathe. Desktop equivalent is 62px. */
@@ -102,6 +103,14 @@
   flex-shrink: 0;
   shape-rendering: geometricPrecision;
 }
+/* Cards and sheets are white on the cream page (DESIGN.md, phone cards) — the
+   app's own meaning of the token, which the shared CRM panels read too. */
+.scroll, .sheet {
+  --paper-deep: #ffffff;
+  --success-dark: #2c6335;
+  --warning-dark: #96691a;
+}
+
 /* ============================================================
    SCROLLER — owns the graph-paper parallax
    ============================================================ */
@@ -111,6 +120,9 @@
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
   background: var(--paper);
+  /* Room for the floating support plate (support-widget.css, owner's call 2026-08-27): it stands just above the fleet's
+     tab bar, so the last row of every list can scroll clear of it. */
+  padding-bottom: 60px;
 }
 .scroll::before {
   content: "";
@@ -130,677 +142,150 @@
   padding: 16px var(--pad-x) calc(var(--safe-b) + 56px);
   display: flex; flex-direction: column;
   gap: var(--gap);
+  min-width: 0;
 }
-/* ============================================================
-   PAGE HEAD — the desktop's "Pipeline / CRM" head. The New-rule
-   button is promoted out of the Workflows card: on a phone the
-   page's one create action belongs in the head, like the New
-   client action on the clients surface.
-   ============================================================ */
-/* No `.kicker` any more. The head used to carry a dotted "PIPELINE" eyebrow
-   above a title that already says which section this is — it named the section
-   twice and cost a line of thumb-height at the top of every scroll. Same trim
-   the mobile Clients head got. */
-.pageHead { padding-top: 2px; }
 .pageTitle {
+  margin: 0;
   font-size: var(--fs-h1); font-weight: 900;
   letter-spacing: -0.03em; text-transform: uppercase;
   line-height: 0.95;
 }
-/* Intrinsic grid — the tablet range needs no rules of its own */
-.pageActions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
-  margin-top: 16px;
-}
+/* The tab bar's place while the read decides which tabs this person has. */
+.navWait { height: 52px; margin-inline: calc(-1 * var(--pad-x)); border-block: 2px solid var(--ink); background: var(--paper-deep); }
+
+/* ============================================================
+   BUTTONS — one blue primary per group; the rest white in ink
+   ============================================================ */
 .btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 9px;
-  min-height: 48px;
-  padding: 0 14px;
-  border: var(--border);
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 46px;
+  padding: 0 16px;
+  border: 1.5px solid var(--ink);
   border-radius: var(--radius);
-  font-size: 12.5px; font-weight: 800;
-  letter-spacing: 0.12em; text-transform: uppercase;
-  text-align: center;
-  transition: transform 0.12s var(--ease), box-shadow 0.12s var(--ease), background 0.12s;
+  font-size: 15px; font-weight: 700; line-height: 1.2;
+  text-align: center; white-space: nowrap;
+  transition: background 0.14s, color 0.14s;
 }
-.btn .ic { width: 18px; height: 18px; }
-.btn:active { transform: translate(1px, 1px); box-shadow: none; }
-/* The only FILLED controls on the surface, alongside the filter button.
-   Everything else is flat: a fill on every button flattens the hierarchy. */
-.btnPrimary { background: var(--blueprint); color: #fff; box-shadow: 3px 3px 0 var(--ink); }
-.btnGhost { background: var(--paper); color: var(--ink); box-shadow: 3px 3px 0 var(--shadow); }
+.btn .ic { width: 17px; height: 17px; }
+.btnPrimary { background: var(--blueprint); color: #fff; font-weight: 800; }
+.btnPrimary:active { background: var(--blueprint-dark); }
+.btnGhost { background: var(--paper-deep); color: var(--ink); }
+.btnGhost:active { background: rgba(24, 84, 160, 0.08); }
+.btn:disabled { opacity: 0.6; cursor: progress; }
+
 /* ============================================================
-   MASTHEAD — one numeral + a mono kicker + EXACTLY two
-   annotations, per tab, all three computed from the fixture so
-   every mutation moves them. It absorbs the desktop's 4-cell stat
-   grid and the customer book's 3 tiles.
+   THE PLATE
    ============================================================ */
-.cmast {
+.plate {
+  min-width: 0;
   border: var(--border);
   border-radius: var(--radius);
-  background: var(--paper);
-  box-shadow: 3px 3px 0 var(--shadow);
-  overflow: hidden;
-}
-.cmastTop { padding: var(--card-pad); }
-.cmastLbl {
-  display: flex; align-items: center; gap: 10px;
-  font-family: var(--font-mono);
-  font-size: 11.5px; font-weight: 600;
-  letter-spacing: 0.16em; text-transform: uppercase;
-  color: var(--muted);
-  margin-bottom: 12px;
-}
-.cmastRule { flex: 1; height: 1.5px; background: var(--hair); }
-.cmastVal {
-  font-size: var(--fs-mast); font-weight: 900;
-  letter-spacing: -0.005em; line-height: 0.92;
-  color: var(--blueprint);
-  font-variant-numeric: tabular-nums;
-}
-/* Overdue is a status, so the Due tab's numeral is allowed a status tone. */
-.cmastVal.isBad { color: var(--danger); }
-.cmastVal.isGood { color: var(--success); }
-.cmastCnt {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  border-top: 1.5px solid var(--ink);
   background: var(--paper-deep);
-}
-/* Stat cells: label and figure are ONE stack, centred together, so the number
-   sits squarely under its words at any value. Flush-left looked wrong for two
-   reasons at once — a short figure ("1") bunched at the left edge of a wide
-   label, and the two faces do not share a left side bearing, so a tabular "1"
-   sat ~1px right of its label's first letter while a "0" sat ~1px left of it.
-   Centring both removes the bearing question entirely: mono glyphs and tabular
-   figures are each centred in their own advance, so their ink centres agree. */
-.cmastSub { padding: 11px var(--card-pad) 12px; border-right: 1.5px solid var(--ink); text-align: center; }
-.cmastSub:last-child { border-right: none; }
-.cmastSubL {
-  font-family: var(--font-mono);
-  font-size: 12px; font-weight: 600;
-  letter-spacing: 0.1em; text-transform: uppercase;
-  color: var(--muted);
-  margin-bottom: 7px;
-  /* letter-spacing pays out AFTER the last glyph too, which would drag the
-     centred label a half-space left of the figure below it. Cancel exactly. */
-  margin-right: -0.1em;
-}
-.cmastSubV { font-size: 23px; font-weight: 800; letter-spacing: -0.005em; font-variant-numeric: tabular-nums; }
-@keyframes mastIn {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: none; }
-}
-.slide { animation: mastIn 320ms var(--ease-out); }
-/* ============================================================
-   TABS — the desktop's 4 CRM panels, sliding blueprint rule.
-   Sentence case at 13px; only the queue tab carries a count, as
-   on the desktop (its badge is the overdue figure). Four badges
-   cannot fit four 72px columns at 320px, so the other three
-   panels put their numbers in the masthead instead.
-   ============================================================ */
-.tabs {
-  position: relative;
-  display: grid;
-  /* minmax(0, 1fr), not 1fr: .tabInd is width 25% translated by index * 100%,
-     so the rule only lands under its tab if the columns are EXACT quarters.
-     Plain 1fr floors at auto, so one wide label would desynchronise it. */
-  grid-template-columns: repeat(var(--tabs, 4), minmax(0, 1fr));
-  border: var(--border);
-  border-radius: var(--radius);
-  background: var(--paper);
   overflow: hidden;
 }
-/* Six tabs (Today · Office · Overview · Book · Rules · Due) at 390px: ~60px
-   each, so the label shrinks a step and keeps its one line. */
-.tabs[data-n="7"] .tab, .tabs[data-n="6"] .tab, .tabs[data-n="5"] .tab { font-size: 11.5px; gap: 4px; padding: 0 2px; }
-.tabs[data-n="7"] .tabCount, .tabs[data-n="6"] .tabCount, .tabs[data-n="5"] .tabCount { min-width: 18px; height: 17px; font-size: 10px; }
-/* Seven tabs (the office's, with Win back) cannot share 358px: the strip
-   scrolls sideways instead, each tab at least 62px. The columns and the
-   indicator keep ONE width, so the rule still lands under its tab. */
-.tabs[data-n="7"] {
-  grid-template-columns: repeat(7, max(62px, calc(100% / 7)));
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-}
-.tabs[data-n="7"]::-webkit-scrollbar { display: none; }
-.tabs[data-n="7"] .tabInd { width: max(62px, calc(100% / 7)); }
-/* Label and count sit on ONE line at every width — never stacked. */
-.tab {
-  display: flex; align-items: center; justify-content: center; gap: 7px;
+.plateHead {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
   min-height: 48px;
-  padding: 0 3px;
-  font-size: 13px; font-weight: 800;
-  letter-spacing: 0; text-transform: none;
-  line-height: 1;
-  color: var(--muted);
-  border-right: 1.5px solid var(--ink);
-  transition: color 0.16s, background 0.16s;
+  padding: 6px var(--card-pad);
+  border-bottom: 1px solid var(--ink);
 }
-.tab:last-child { border-right: none; }
-.tab.active { color: var(--ink); background: var(--paper-deep); }
-.tabCount {
-  display: inline-flex; align-items: center; justify-content: center;
-  /* A hair taller than the 13px label so the digits sit in a real badge
-     rather than being crushed to the cap height. */
-  height: 19px;
-  min-width: 22px;
-  padding: 0 3px;
-  font-family: var(--font-mono);
-  font-size: 11px; font-weight: 600;
-  line-height: 1;
-  border: 1px solid var(--hair);
-  border-radius: var(--radius);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-.tab.active .tabCount { border-color: var(--blueprint); color: var(--blueprint); }
-.tabInd {
-  position: absolute;
-  bottom: 0; left: 0;
-  width: calc(100% / var(--tabs, 4)); height: 3px;
-  background: var(--blueprint);
-  transition: transform 0.34s var(--ease-soft);
-  pointer-events: none;
-}
+.plateHead .btn { min-height: 44px; margin-right: -8px; }
+.plateT { margin: 0; font-size: 15px; font-weight: 800; line-height: 1.25; letter-spacing: 0.03em; text-transform: uppercase; }
+/* Nothing in it: a sentence, and the one thing to do about it. */
+.none { margin: 0; padding: 18px var(--card-pad); font-size: 15px; line-height: 1.5; color: var(--muted); }
+.empty { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 22px var(--card-pad); }
+.emptyT { font-size: 18px; font-weight: 800; line-height: 1.3; }
+.emptyS { font-size: 15px; line-height: 1.5; color: var(--muted); }
+.empty .btn { margin-top: 10px; }
+.refused { padding: 12px var(--card-pad); border: 1.5px solid var(--danger); border-radius: var(--radius); background: var(--paper-deep); color: var(--danger); font-size: 15px; line-height: 1.45; }
+
+/* figures: one plate ruled into cells (the 1px gap shows the hairline behind) */
+.figs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--hair); }
+.fig { min-width: 0; padding: 13px var(--card-pad) 14px; background: var(--paper-deep); }
+.figL { font-size: 14px; font-weight: 600; color: var(--muted); }
+.figV { margin-top: 4px; font-size: 26px; font-weight: 900; line-height: 1.15; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.figN { margin-top: 2px; font-size: 14px; color: var(--muted); }
+
 /* ============================================================
-   FIND BAR — search over the book, plus the filter as ONE
-   dropdown. The desktop's eight-chip status rail cannot survive
-   320px, and with thirteen customers search is the faster route
-   to a named account.
+   FIND — search, and the filter as sliding segments
    ============================================================ */
-.find { display: flex; flex-direction: column; gap: 10px; }
+.find { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .srch {
   display: flex; align-items: center; gap: 10px;
   min-height: 50px;
   padding: 0 14px;
-  border: var(--border);
+  border: 1.5px solid var(--ink);
   border-radius: var(--radius);
-  background: var(--paper);
-  box-shadow: 3px 3px 0 var(--shadow);
+  background: var(--paper-deep);
 }
-.srch .ic { width: 17px; height: 17px; color: var(--muted); }
+.srch:focus-within { outline: 2px solid var(--blueprint); outline-offset: 1px; }
+.srch .ic { color: var(--muted); }
 .srchInput {
   flex: 1; min-width: 0;
   border: none; outline: none; background: transparent;
   font-size: 16px; /* 16, not 15: iOS zooms the page on focus under 16px */ font-weight: 500;
   color: var(--ink);
 }
-.srchInput::placeholder { color: var(--muted-light); }
-.srchX {
-  width: 34px; height: 34px;
-  margin-right: -8px;
-  display: flex; align-items: center; justify-content: center;
-  color: var(--muted);
-}
-.srchX .ic { width: 15px; height: 15px; }
-/* Custom .dd, never a native select: rotating caret, a menu on a 2px frame,
-   and the chosen value reading back on the face as PLAIN TEXT — no pill, no
-   frame, tone-only colouring. NO box-shadow on either the button or the menu:
-   a hard ink drop read as a black slab and was removed. */
-.dd { position: relative; }
-.ddBtn {
-  display: flex; align-items: center; gap: 10px;
-  width: 100%;
-  min-height: 50px;
-  padding: 0 14px;
-  border: var(--border);
-  border-radius: var(--radius);
-  background: var(--paper);
-  font-size: 12.5px; font-weight: 800;
-  letter-spacing: 0.12em; text-transform: uppercase;
-  color: var(--ink);
-  transition: background 0.12s, transform 0.12s var(--ease);
-}
-.ddBtn .ic { width: 17px; height: 17px; }
-.ddCaret { color: var(--muted); transition: transform 0.2s var(--ease-out); }
-.dd.open .ddCaret { transform: rotate(180deg); }
-.dd.open .ddBtn { background: var(--paper-deep); }
-/* The value sits hard right, the caret last. Tone-only colouring: the active
-   filter inherits its own status tone, with no badge frame around it. */
-.ddValue {
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: 12.5px; font-weight: 600;
-  letter-spacing: 0.08em;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.ddValue[data-f="ALL"] { color: var(--ink); }
-.ddValue[data-f="PAID"] { color: var(--ink); }
-.ddValue[data-f="ACCEPTED"] { color: var(--success); }
-.ddValue[data-f="VIEWED"] { color: var(--blueprint); }
-.ddValue[data-f="SENT"] { color: var(--blueprint); }
-.ddValue[data-f="DECLINED"] { color: var(--danger); }
-.ddValue[data-f="EXPIRED"] { color: var(--warning); }
-.ddValue[data-f="DUE"] { color: var(--danger); }
-.ddValue[data-f="SCHEDULED"] { color: var(--blueprint); }
-.ddMenu {
-  position: absolute;
-  top: calc(100% + 6px); left: 0; right: 0;
-  z-index: 40;
-  background: var(--paper);
-  border: var(--border);
-  border-radius: var(--radius);
-  /* A 3-COLUMN GRID, not a one-deep list: eight statuses in a vertical list
-     is a 500px panel on a phone. padding:0 so the CELL borders below are the
-     grid's own rules, with no gutter between a cell edge and the frame. */
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  padding: 0;
-  overflow: hidden;
-  max-height: 60vh;
-  overflow-y: auto;
-  visibility: hidden;
-  opacity: 0;
-  transform: translateY(-6px);
-  transition: opacity 0.18s ease, transform 0.18s var(--ease-out), visibility 0.18s;
-}
-.dd.open .ddMenu { visibility: visible; opacity: 1; transform: none; }
-/* A cell, not a row: label over count, centred. Dividers are border-TOP and
-   border-LEFT with the first row and first column cleared — that draws a
-   correct table at ANY item count and never doubles a line against the menu's
-   own 2px frame, which a trailing border-right/bottom would. */
-.ddItem {
-  position: relative;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: 5px;
-  width: 100%;
-  min-height: 62px;
-  padding: 9px 6px;
-  border-radius: 0;
-  border-top: 1.5px solid var(--hair);
-  border-left: 1.5px solid var(--hair);
-  font-size: 11.5px; font-weight: 700;
-  letter-spacing: 0.04em; text-transform: uppercase;
-  line-height: 1.2;
-  color: var(--ink-soft);
-  text-align: center;
-  transition: background 0.12s, color 0.12s;
-}
-.ddItem:nth-child(-n + 3) { border-top: none; }
-.ddItem:nth-child(3n + 1) { border-left: none; }
-/* An option count that is not a multiple of 3 would leave the final row ragged.
-   A last cell that would otherwise sit alone (or in a half-empty row) stretches
-   across the remainder instead, so the drawn table stays a complete rectangle at
-   any option count. Matches the announcements filter menu. */
-.ddItem:last-child:nth-child(3n + 1) { grid-column: 1 / -1; }
-.ddItem:last-child:nth-child(3n + 2) { grid-column: 2 / -1; }
-.ddItem:active { background: var(--paper-deep); }
-.ddItem.active { color: var(--blueprint); font-weight: 800; background: var(--paper-deep); }
-/* Absolute, so it cannot squeeze the label in a ~87px cell. */
-.ddItem .ic {
-  position: absolute; top: 5px; right: 5px;
-  width: 13px; height: 13px;
-  color: var(--blueprint);
-}
-.ddCount {
-  font-family: var(--font-mono);
-  font-size: 11.5px; font-weight: 600;
-  color: var(--muted-light);
-  font-variant-numeric: tabular-nums;
-}
-.ddItem.active .ddCount { color: var(--blueprint); }
-/* ============================================================
-   CARDS — the Overview panel's three blocks
-   ============================================================ */
-.card {
-  border: var(--border);
-  border-radius: var(--radius);
-  background: var(--paper);
-  box-shadow: 3px 3px 0 var(--shadow);
-  padding: var(--card-pad);
-}
-.cardHead { margin-bottom: 14px; }
-.cardTitle { font-size: 14px; font-weight: 900; letter-spacing: 0.1em; text-transform: uppercase; }
-.cardSub { margin-top: 5px; font-size: 12.5px; font-weight: 500; color: var(--muted-light); line-height: 1.45; }
-/* ============================================================
-   STATUS BADGES — 1.5px base border + soft fill + base text,
-   caps. Sent = sky, Viewed = deep blueprint: both blue, instantly
-   apart. Statuses only — never decoration.
-   ============================================================ */
-.pstatus {
-  display: inline-block;
-  font-size: 10.5px; font-weight: 800;
-  letter-spacing: 0.12em; text-transform: uppercase;
-  border: 1.5px solid var(--muted-faint);
-  border-radius: var(--radius);
-  padding: 3px 7px;
-  white-space: nowrap;
-  color: var(--muted);
-}
-.pstatusSent { border-color: var(--sky); background: rgba(74, 158, 255, 0.13); color: var(--blueprint); }
-.pstatusViewed { border-color: var(--blueprint); background: rgba(24, 84, 160, 0.1); color: var(--blueprint); }
-.pstatusAccepted { border-color: var(--success); background: var(--success-soft); color: var(--success); }
-.pstatusDeclined { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
-.pstatusExpired { border-color: var(--warning); background: var(--warning-soft); color: var(--warning); }
-.pstatusPaid { border-color: var(--ink); background: var(--ink); color: var(--paper); }
-/* Rule state — a status, so it takes the same three-tone treatment. */
-.rstOn { border-color: var(--success); background: var(--success-soft); color: var(--success); }
-.rstOff { border-color: var(--hair); background: var(--paper-deep); color: var(--muted); }
-/* A starter rule's tag (lib/followUps/defaults): flat, Inter, normal case. */
-.ruleDef {
-  display: inline-flex; align-items: center; vertical-align: 2px;
-  margin-left: 8px; padding: 1px 6px;
-  border: 1px solid var(--hair); border-radius: var(--radius);
-  font-size: 11px; font-weight: 600; line-height: 16px; letter-spacing: 0; text-transform: none;
-  color: var(--ink-soft);
-}
-/* Workflows status line: one framed line over the rules, a flat square in its
-   tone (no shadow behind a coloured square — owner, 2026-10-18). */
-.fuStatus {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px;
-  margin-bottom: 14px; padding: 12px var(--card-pad);
-  border: var(--border); border-radius: var(--radius);
-  background: var(--paper);
-}
-.fuTxt { display: flex; align-items: flex-start; gap: 10px; min-width: 0; margin: 0; font-size: 14px; line-height: 1.4; color: var(--ink-soft); }
-.fuTxt b { color: var(--ink); font-weight: 700; }
-.fuDot { width: 8px; height: 8px; flex-shrink: 0; margin-top: 6px; background: var(--success); }
-.fuOff .fuDot { background: var(--muted); }
-.fuBtn {
-  width: 100%; min-height: 44px; padding: 0 14px;
-  border: var(--border); border-radius: var(--radius);
-  background: var(--blueprint); color: #fff;
-  font: inherit; font-size: 14px; font-weight: 800;
-}
-.fuBtn:disabled { opacity: 0.6; cursor: progress; }
-/* Queue severity ladder */
-.sev {
-  display: inline-block;
-  font-size: 10.5px; font-weight: 800;
-  letter-spacing: 0.12em; text-transform: uppercase;
-  border: 1.5px solid var(--muted-faint);
-  border-radius: var(--radius);
-  padding: 3px 7px;
-  white-space: nowrap;
-  color: var(--muted);
-}
-.sevSched { border-color: var(--blueprint); color: var(--blueprint); background: rgba(24, 84, 160, 0.06); }
-.sevSoon { border-color: var(--warning); color: var(--warning); background: var(--warning-soft); }
-.sevLate,
-.sevVlate { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
-/* ============================================================
-   FRESH LEADS — two lines, and the whole row is the tap target
-   (a named party, five records, no room for a third column at
-   320px). Opens the lead actions sheet.
-   ============================================================ */
-.fresh { display: block; }
-.fitem {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 4px 10px;
-  width: 100%;
-  min-height: 62px;
-  padding: 12px 0 13px;
-  border-top: 1.5px solid var(--ink);
-  text-align: left;
-  transition: background 0.12s;
-}
-.fitem:first-child { border-top: none; padding-top: 2px; }
-.fitem:active { background: var(--paper-deep); }
-/* Every child of a grid gets an EXPLICIT grid-column: a definite grid-row with
-   no column is placed in its own earlier pass and claims the wrong column,
-   shoving a sibling sideways. */
-.fname {
-  grid-column: 1; grid-row: 1;
-  font-size: 15px; font-weight: 700;
-  color: var(--ink);
-  line-height: 1.25;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.fbadge { grid-column: 2; grid-row: 1; justify-self: end; align-self: center; }
-.fsub {
-  grid-column: 1; grid-row: 2;
-  font-family: var(--font-mono);
-  font-size: 11.5px; font-weight: 600;
-  letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--muted-light);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.fage {
-  grid-column: 2; grid-row: 2;
-  justify-self: end;
-  font-family: var(--font-mono);
-  font-size: 11.5px; font-weight: 600;
-  letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--muted-faint);
-  white-space: nowrap;
-}
-/* ============================================================
-   WHAT NEEDS YOU — the desktop action rows. Flat buttons: the
-   26px tonal box is an icon frame, not a button fill.
-   ============================================================ */
-.arows { display: block; }
-.arow {
-  display: flex; align-items: center; gap: 12px;
-  width: 100%;
-  min-height: 60px;
-  padding: 11px 0;
-  border-top: 1.5px solid var(--hair-soft);
-  text-align: left;
-  transition: background 0.12s;
-}
-.arows .arow:first-child { border-top: none; padding-top: 2px; }
-.arow:active { background: var(--paper-deep); }
-.arowTxt { min-width: 0; flex: 1; }
-.arowT { display: block; font-size: 15px; font-weight: 700; line-height: 1.3; }
-.arowH { display: block; margin-top: 3px; font-size: 12.5px; font-weight: 500; color: var(--muted-light); }
-.arowGo { width: 15px; height: 15px; color: var(--muted-light); flex: 0 0 auto; }
-/* One 26px tonal box, shared by the action rows and the sheet rows — never a
-   parallel style set for identical blocks. */
-.mIc {
-  width: 26px; height: 26px;
-  display: flex; align-items: center; justify-content: center;
-  border: 1.5px solid var(--muted-faint);
-  border-radius: var(--radius);
-  color: var(--muted);
-  flex-shrink: 0;
-}
-.mIc .ic { width: 14px; height: 14px; }
-.toneBp { border-color: var(--blueprint); background: rgba(24, 84, 160, 0.1); color: var(--blueprint); }
-.toneSky { border-color: var(--sky); background: rgba(74, 158, 255, 0.13); color: var(--blueprint); }
-.toneOk { border-color: var(--success); background: var(--success-soft); color: var(--success); }
-.toneWarn { border-color: var(--warning); background: var(--warning-soft); color: var(--warning); }
-.toneDanger { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
-/* ============================================================
-   RECENT ACTIVITY — five rows, internal scroll at ~4 visible
-   (the house list rule). Scrollbar: 6px, thumb muted-faint,
-   transparent track — never painted with --hair.
-   ============================================================ */
-.recent {
-  max-height: 188px;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  padding-right: 8px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--muted-faint) transparent;
-}
-.recent::-webkit-scrollbar { width: 6px; }
-.recent::-webkit-scrollbar-track { background: transparent; }
-.recent::-webkit-scrollbar-thumb { background: var(--muted-faint); border-radius: 0; }
-.ritem {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px;
-  padding: 11px 0;
-  border-top: 1.5px solid var(--hair-soft);
-}
-.recent .ritem:first-child { border-top: none; padding-top: 0; }
-.rtxt { font-size: 14px; font-weight: 500; line-height: 1.4; min-width: 0; overflow-wrap: anywhere; }
-/* The author's mark takes the row's second line. */
-.rwho { flex: 1 0 100%; margin-top: -6px; }
-.rage {
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: 11.5px; font-weight: 600;
-  letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--muted-faint);
-  white-space: nowrap;
-}
-/* ============================================================
-   RECORD LIST — the shared frame for the book, the rules and the
-   queue. The desktop's 6-column tables become row cards: a
-   6-column table cannot survive 320px, and hiding columns is not
-   an option. The separator is a real drawn 1.5px ink rule.
-   ============================================================ */
-.list {
-  border: var(--border);
-  border-radius: var(--radius);
-  background: var(--paper);
-  box-shadow: 3px 3px 0 var(--shadow);
-  overflow: hidden;
-}
-.row {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  gap: 0 12px;
-  padding: 14px var(--card-pad) 15px;
-  border-bottom: 1.5px solid var(--ink);
-  width: 100%;
-  text-align: left;
-  transition: background 0.12s, opacity 0.24s var(--ease);
-}
-.row:last-child { border-bottom: none; }
-.row:active { background: var(--paper-deep); }
-/* Rule and queue rows carry no avatar, so they drop to two columns. Keeping
-   the 3-column template with an empty first track would still pay that track's
-   12px column gap and indent every card by 12px. */
-.rowB { grid-template-columns: 1fr auto; }
-.rowB .rowOpen { grid-column: 2; }
-/* Book row, three lines: avatar + name + actions, email, then status and the
-   figure. Two letters scan far faster than the same glyph repeated thirteen
-   times. EVERY child is pinned to an explicit cell. */
-.cav {
-  grid-column: 1;
-  grid-row: 1 / 3;
-  width: 38px; height: 38px;
-  display: flex; align-items: center; justify-content: center;
+.srchInput::placeholder { color: #6b6b6b; opacity: 1; }
+.srchInput::-webkit-search-cancel-button { display: none; }
+.srchX { width: 44px; height: 44px; margin-right: -14px; display: flex; align-items: center; justify-content: center; }
+.segs {
+  display: flex; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
   border: 1.5px solid var(--ink);
   border-radius: var(--radius);
   background: var(--paper-deep);
-  font-size: 13px; font-weight: 900;
-  letter-spacing: 0.02em;
-  color: var(--ink);
-  flex-shrink: 0;
 }
-/* A company account takes the ink plate — the strongest mark on the row, and
-   never a status colour (those are reserved for statuses). */
-.cav.isCo { background: var(--ink); color: var(--paper); border-color: var(--ink); }
-.cname {
-  grid-column: 2;
-  grid-row: 1;
-  font-size: 15px; font-weight: 700;
-  color: var(--ink);
-  line-height: 1.25;
-  align-self: end;
-  min-width: 0;
-  overflow-wrap: anywhere;
+.segs::-webkit-scrollbar { display: none; }
+.seg {
+  flex: 1 0 auto;
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 46px;
+  padding: 0 15px;
+  border-left: 1px solid var(--hair);
+  font-size: 15px; font-weight: 500; white-space: nowrap;
 }
-.cmail {
-  grid-column: 2;
-  grid-row: 2;
-  align-self: start;
-  margin-top: 4px;
-  font-family: var(--font-mono);
-  font-size: 11.5px; font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--muted-light);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.rowOpen {
-  grid-column: 3;
-  grid-row: 1 / 3;
-  align-self: start;
-  width: 44px; height: 44px;
-  margin: -4px -6px 0 0;
-  display: flex; align-items: center; justify-content: center;
-  border: 1.5px solid var(--ink);
-  border-radius: var(--radius);
-  color: var(--ink);
-  flex-shrink: 0;
-  transition: background 0.12s, box-shadow 0.12s var(--ease), transform 0.12s var(--ease);
-}
-.rowOpen:active { background: var(--paper-deep); transform: translate(-1px, -1px); box-shadow: 2px 2px 0 var(--ink); }
-.rowOpen .ic { width: 18px; height: 18px; }
-/* Rows 2 and 3 are ONE group: ~16px above row 2, only ~5px between 2 and 3,
-   so the card reads identity / gap / data instead of three competing lines.
-   Spans 1/-1 so the badge starts at the card's left grid edge and the figure
-   closes at the far right. */
-.rowFoot {
-  grid-column: 1 / -1;
-  grid-row: 3;
+.seg:first-child { border-left: 0; }
+.segN { color: var(--muted); font-variant-numeric: tabular-nums; }
+.segOn { background: rgba(24, 84, 160, 0.08); color: var(--blueprint); font-weight: 700; box-shadow: inset 0 -2px 0 var(--blueprint); }
+.segOn .segN { color: var(--blueprint); }
+.seg:focus-visible { outline-offset: -3px; }
+
+/* ============================================================
+   ROWS
+   ============================================================ */
+.row {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px 10px;
-  margin-top: 13px;
+  gap: 0 4px;
+  padding: 0 6px 0 var(--card-pad);
+  border-top: 1px solid var(--hair);
 }
-.rowB .rowFoot { margin-top: 5px; }
-.rowMeta {
-  grid-column: 1;
-  display: flex; align-items: center; flex-wrap: wrap;
-  gap: 6px 9px;
-  min-width: 0;
-}
-.rowMono {
-  font-family: var(--font-mono);
-  font-size: 11.5px; font-weight: 600;
-  letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--muted-light);
-  white-space: nowrap;
-}
-.rowFig {
-  grid-column: 2;
-  justify-self: end;
-  font-size: 20px; font-weight: 900;
-  letter-spacing: -0.005em;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink);
-  white-space: nowrap;
-}
-/* Nothing collected reads as a dash, not $0 — zero is a number, "nothing
-   paid" is an absence. */
-.rowFig.isZero { color: var(--muted-faint); font-weight: 800; }
-/* ---- RULE row: name + actions, trigger line, then state + delay ----
-   Same three-line shape as the book row, minus the avatar. Here rows 2 and 3
-   are ONE group (16px above row 2, 5px between 2 and 3), because the mono line
-   is the record's DATA — on the book row it is part of the identity, sitting
-   under the name beside the avatar, so it takes the tighter 4px there. */
-.rname {
-  grid-column: 1;
-  grid-row: 1;
-  font-size: 15px; font-weight: 700;
-  color: var(--ink);
-  line-height: 1.25;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.rmeta {
-  grid-column: 1;
-  grid-row: 2;
-  margin-top: 16px;
-  font-family: var(--font-mono);
-  font-size: 11.5px; font-weight: 600;
-  letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--muted-light);
-  overflow-wrap: anywhere;
-}
-/* A drawn switch, not a native checkbox: the native control carries neither
-   the 2px frame nor the ink knob, and renders differently on every platform.
-   The 44px tap height lives on the button; the track is the drawing. */
-.tgl {
-  width: 52px; height: 44px;
-  display: flex; align-items: center;
-  flex-shrink: 0;
-}
+.plate > .row:first-child, .plateHead + .row { border-top: 0; }
+.rowTxt, .rowMain { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 13px 0; text-align: left; }
+.rowMain { min-height: 68px; justify-content: center; }
+.rowMain:active .rowName { color: var(--blueprint); }
+.rowTop { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.rowName { min-width: 0; font-size: 16px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.rowSub { min-width: 0; font-size: 14px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.rowSub b { font-weight: 700; }
+.paid { color: var(--success-dark); }
+.age { font-size: 14px; color: var(--muted); white-space: nowrap; }
+.rowOpen { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: var(--radius); color: var(--ink); transition: background 0.14s; }
+.rowOpen:active { background: rgba(24, 84, 160, 0.08); }
+.rowOpen .ic { width: 20px; height: 20px; }
+/* The stamp, the day, and Send. */
+.rowFoot { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -3px 10px 14px 0; }
+.rowWhen { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; min-width: 0; }
+
+/* rules: the words, the switch, the dots */
+.rowRule { grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 6px; align-items: start; }
+.rowRule .tgl, .rowRule .rowOpen { margin-top: 3px; }
+.rowRule .rowTxt { padding-right: 8px; }
+.ruleSays { font-size: 15px; line-height: 1.45; }
+.ruleSays b { font-weight: 700; }
+.ruleDef { margin-left: 8px; font-size: 14px; font-weight: 500; color: var(--muted); }
+.tgl { width: 52px; height: 44px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .tglTrack {
   width: 46px; height: 26px;
   display: block;
@@ -816,132 +301,86 @@
   width: 17px; height: 17px;
   background: var(--ink);
   border-radius: 1px;
-  transition: transform 0.24s var(--ease-soft), background 0.2s var(--ease);
+  transition: transform 0.24s var(--ease-out), background 0.2s var(--ease);
 }
 .tgl[aria-pressed="true"] .tglTrack { background: rgba(24, 84, 160, 0.12); border-color: var(--blueprint); }
 .tgl[aria-pressed="true"] .tglKnob { transform: translateX(20px); background: var(--blueprint); }
-.tgl:active .tglTrack { background: var(--paper-deep); }
-/* ---- QUEUE row: client + actions, project, then severity + Send ---- */
-.qwho {
-  grid-column: 1;
-  grid-row: 1;
-  font-size: 15px; font-weight: 700;
-  color: var(--ink);
-  line-height: 1.25;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.qtitle {
-  grid-column: 1;
-  grid-row: 2;
-  margin-top: 16px;
-  font-family: var(--font-mono);
-  font-size: 11.5px; font-weight: 600;
-  letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--muted-light);
-  overflow-wrap: anywhere;
-}
-/* Why a queued follow-up is held ("Someone wrote to them Mon — waiting 2 days"):
-   a plain sentence on its own line under the job's name. */
-.qreason {
-  display: block;
-  margin-top: 5px;
-  font-family: var(--font);
-  font-size: 12.5px; font-weight: 500;
-  letter-spacing: 0; text-transform: none;
-  line-height: 1.4;
+
+/* the rules' status line: a flat square in its tone */
+.fuStatus { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 13px var(--card-pad); }
+.fuStatus .btn { width: 100%; }
+.fuTxt { display: flex; align-items: flex-start; gap: 10px; min-width: 0; margin: 0; font-size: 15px; line-height: 1.45; }
+.fuTxt b { font-weight: 700; }
+.fuDot { width: 9px; height: 9px; flex-shrink: 0; margin-top: 6px; background: var(--success); }
+.fuOff .fuDot { background: var(--muted); }
+
+/* ---- Overview's lists ---- */
+.arow, .fitem { width: 100%; padding: 13px var(--card-pad); border-top: 1px solid var(--hair); text-align: left; transition: background 0.14s; }
+.plateHead + .arow, .plateHead + .fitem { border-top: 0; }
+.arow:active, .fitem:active { background: rgba(24, 84, 160, 0.08); }
+.arow { display: flex; align-items: center; gap: 14px; min-height: 66px; }
+.arow .ic { width: 20px; height: 20px; }
+.arowTxt { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.arowGo { color: var(--muted); }
+.icBad { color: var(--danger); }
+.icBlue { color: var(--blueprint); }
+.fitem { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 12px; min-height: 66px; }
+.fitem > :nth-child(even) { justify-self: end; }
+.arow:focus-visible, .fitem:focus-visible, .rowMain:focus-visible { outline-offset: -3px; }
+.recent { margin: 0; padding: 0; }
+.ritem { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 12px var(--card-pad); border-top: 1px solid var(--hair); }
+.ritem:first-child { border-top: 0; }
+.rtxt { flex: 1; min-width: 0; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+/* The author's mark takes the row's second line. */
+.rwho { flex: 1 0 100%; }
+
+/* ============================================================
+   STAMPS — statuses only, never decoration
+   ============================================================ */
+.pstatus {
+  display: inline-block;
+  flex: none;
+  padding: 2px 6px;
+  border: 1.5px solid currentColor;
+  border-radius: var(--radius);
+  font-size: 11px; font-weight: 800; line-height: 1.3;
+  letter-spacing: 0.05em; text-transform: uppercase;
+  white-space: nowrap;
   color: var(--muted);
 }
-/* Flat, framed, 44px: the queue's one-tap action. Everything else about a
-   follow-up lives in its sheet. */
-.qsend {
-  grid-column: 2;
-  justify-self: end;
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: 44px;
-  padding: 0 13px;
-  border: var(--border-thin);
-  border-radius: var(--radius);
-  font-size: 11.5px; font-weight: 800;
-  letter-spacing: 0.14em; text-transform: uppercase;
-  color: var(--ink);
-  white-space: nowrap;
-  transition: background 0.12s, transform 0.12s var(--ease), box-shadow 0.12s var(--ease);
-}
-.qsend .ic { width: 15px; height: 15px; }
-.qsend:active { background: var(--paper-deep); transform: translate(-1px, -1px); box-shadow: 2px 2px 0 var(--ink); }
-/* A row on its way out of the queue: the donor's 240ms fade.
-   It has to be an ANIMATION, not `opacity: 0`. `.rowIn` runs with fill-mode
-   `both`, so after its stagger lands it keeps holding opacity:1 from the
-   animation origin — which outranks every ordinary declaration, and the row
-   would vanish without ever fading. `.row.gone` (0,2,0) replaces the whole
-   `animation` shorthand of `.rowIn` (0,1,0), so this one wins outright. */
+.pstatusSent, .sevSched { background: rgba(24, 84, 160, 0.08); color: var(--blueprint); }
+.pstatusViewed { background: rgba(24, 84, 160, 0.08); color: var(--blueprint-dark); }
+.pstatusAccepted, .pstatusPaid { background: var(--success-soft); color: var(--success-dark); }
+.pstatusDeclined, .sevLate, .sevVlate { background: var(--danger-soft); color: var(--danger); }
+.pstatusExpired, .sevSoon { background: var(--warning-soft); color: var(--warning-dark); }
+
+/* A row on its way out of the queue. */
 @keyframes rowOut {
   from { opacity: 1; }
   to { opacity: 0; }
 }
 .row.gone { animation: rowOut 240ms var(--ease) both; pointer-events: none; }
+
 /* ============================================================
-   PAGER + EMPTY STATES
+   PAGER
    ============================================================ */
 .pager { display: flex; align-items: center; gap: 10px; }
 .pagerBtn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: 44px; min-width: 44px;
-  padding: 0 14px;
-  border: var(--border-thin);
+  min-height: 46px; min-width: 46px;
+  padding: 0 16px;
+  border: 1.5px solid var(--ink);
   border-radius: var(--radius);
-  font-size: 11.5px; font-weight: 800;
-  letter-spacing: 0.14em; text-transform: uppercase;
-  transition: background 0.12s, transform 0.12s var(--ease), box-shadow 0.12s var(--ease);
+  background: var(--paper-deep);
+  font-size: 15px; font-weight: 700;
 }
-.pagerBtn:active:not(:disabled) { transform: translate(-1px, -1px); box-shadow: 2px 2px 0 var(--ink); }
-.pagerBtn:disabled { opacity: 0.35; }
-.pagerBtn .ic { width: 14px; height: 14px; }
-.pagerInfo {
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: 12px; font-weight: 600;
-  letter-spacing: 0.12em; text-transform: uppercase;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-/* A dashed note, like an annotation on a drawing. Never blank: it says what
-   happened AND what to do. A filter that can exclude everything gets its own
-   second state ("No matches"), distinct from "nothing yet". */
-.empty {
-  border: 1.5px dashed var(--muted-faint);
-  border-radius: var(--radius);
-  padding: 28px 18px;
-  text-align: center;
-}
-.emptyT { font-size: 15px; font-weight: 900; letter-spacing: 0.06em; text-transform: uppercase; }
-.emptyS { margin-top: 8px; font-size: 14.5px; font-weight: 500; color: var(--muted); line-height: 1.5; }
-.emptyA {
-  display: inline-flex; align-items: center; gap: 8px;
-  margin-top: 16px;
-  min-height: 44px;
-  padding: 0 14px;
-  border: var(--border-thin);
-  border-radius: var(--radius);
-  font-size: 11.5px; font-weight: 800;
-  letter-spacing: 0.14em; text-transform: uppercase;
-}
-.emptyA .ic { width: 15px; height: 15px; }
-/* The card-level note (the Overview's fresh-leads list) is the same drawing
-   annotation at card scale. */
-.note {
-  border: 1.5px dashed var(--muted-faint);
-  border-radius: var(--radius);
-  padding: 20px 16px;
-  text-align: center;
-}
-.noteT { font-size: 15px; font-weight: 900; letter-spacing: 0.06em; text-transform: uppercase; }
-.noteS { margin-top: 7px; font-size: 14px; font-weight: 500; color: var(--muted); line-height: 1.45; }
+.pagerBtn:disabled { border-color: #8a8a8a; color: #6b6b6b; background: none; }
+.pagerBtn .ic { width: 16px; height: 16px; }
+.pagerInfo { margin-left: auto; font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
 /* ============================================================
    BOTTOM SHEETS — hand-rolled (house style, no dialog library).
-   Two of them: the row "⋮" popover, and the rule form (the
-   desktop's inline form panel has no place on a phone).
+   Two of them: a row's actions, and the rule form.
    translateY + visibility:hidden when closed, so a closed sheet
    leaves the tab order and the accessibility tree.
    ============================================================ */
@@ -971,200 +410,130 @@
 .sheet.on { transform: none; visibility: visible; }
 .sheetGrab { width: var(--msheet-grab-w); height: var(--msheet-grab-h); background: var(--hair); margin: var(--msheet-grab-top) auto 0; flex-shrink: 0; }
 .sheetHead { padding: var(--msheet-head-pad); border-bottom: 1.5px solid var(--ink); flex-shrink: 0; }
-.sheetKicker {
-  font-family: var(--font-mono);
-  font-size: 11px; font-weight: 600;
-  letter-spacing: 0.16em; text-transform: uppercase;
-  color: var(--muted);
-  margin-bottom: 6px;
-}
-.sheetTitle { font-size: 18px; font-weight: 900; letter-spacing: 0.02em; text-transform: uppercase; line-height: 1.2; }
+.sheetTitle { font-size: 20px; font-weight: 900; line-height: 1.2; overflow-wrap: anywhere; }
+.sheetSub { margin-top: 3px; font-size: 15px; line-height: 1.4; color: var(--muted); }
+.sheetSub:empty { display: none; }
 .sheetBody { overflow-y: auto; -webkit-overflow-scrolling: touch; flex: 0 1 auto; min-height: 0; }
-/* Sheet rows: icon in a 26px tonal box, title + sub. Every record kind offers
-   at least one disabled row driven by real fixture state and one danger row. */
 .cmenuItem {
-  display: flex; align-items: center; gap: 12px;
+  display: flex; align-items: center; gap: 14px;
   width: 100%;
-  min-height: 60px;
-  padding: 8px var(--pad-x);
-  border-bottom: 1px solid var(--hair-soft);
+  min-height: 62px;
+  padding: 9px var(--msheet-pad-x);
+  border-bottom: 1px solid var(--hair);
   text-align: left;
   transition: background 0.12s;
 }
-.cmenuItem:active:not(:disabled) { background: var(--paper-deep); }
-.cmenuItem:disabled { opacity: 0.45; }
-.cmenuItemT { display: block; font-size: 15px; font-weight: 700; }
-.cmenuItemS { display: block; margin-top: 3px; font-size: 12.5px; font-weight: 500; color: var(--muted-light); }
-.cmenuItemDanger .cmenuItemT { color: var(--danger); }
+.cmenuItem .ic { width: 20px; height: 20px; }
+.cmenuItem:active:not(:disabled) { background: rgba(24, 84, 160, 0.08); }
+.cmenuItem:disabled { color: #6b6b6b; }
+.cmenuItemT { display: block; font-size: 16px; font-weight: 700; line-height: 1.3; }
+.cmenuItemS { display: block; margin-top: 2px; font-size: 14px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.cmenuItemDanger, .cmenuItemDanger .cmenuItemT { color: var(--danger); }
 .sheetCancel {
   min-height: var(--msheet-cancel-h);
   margin: 12px var(--msheet-pad-x) 14px;
   display: flex; align-items: center; justify-content: center;
-  border: var(--border-thin);
+  border: 1.5px solid var(--ink);
   border-radius: var(--radius);
-  font-size: 12px; font-weight: 800;
-  letter-spacing: 0.14em; text-transform: uppercase;
+  background: var(--paper-deep);
+  font-size: 15px; font-weight: 700;
   flex-shrink: 0;
 }
+
 /* ============================================================
-   RULE FORM — the desktop's .rule-form panel, rebuilt as a sheet.
+   RULE FORM
    ============================================================ */
-.formBody { padding: var(--card-pad) var(--pad-x) 4px; display: flex; flex-direction: column; gap: 18px; }
+.formBody { padding: 16px var(--msheet-pad-x) 4px; display: flex; flex-direction: column; gap: 18px; }
 .fld { display: flex; flex-direction: column; }
-.fldLbl {
-  font-size: 11.5px; font-weight: 800;
-  letter-spacing: 0.14em; text-transform: uppercase;
-  color: var(--muted);
-  margin-bottom: 8px;
-}
+.fldLbl { margin-bottom: 7px; font-size: 15px; font-weight: 700; }
 .req { color: var(--danger); margin-left: 3px; }
-.pinput {
+.pinput, .psel {
   min-height: 50px;
   padding: 0 12px;
-  border: var(--border-thin);
+  border: 1.5px solid var(--ink);
   border-radius: var(--radius);
-  background: var(--paper);
-  font-size: 15px; font-weight: 500;
+  background: var(--paper-deep);
+  font-size: 16px; font-weight: 500;
   color: var(--ink);
   width: 100%;
 }
-.pinput::placeholder { color: var(--muted-faint); }
-.pinput:focus { outline: none; background: var(--paper-deep); border-color: var(--blueprint); }
+.pinput::placeholder { color: #6b6b6b; opacity: 1; }
+.pinput:focus, .psel:focus { outline: 2px solid var(--blueprint); outline-offset: 1px; }
 /* A native select keeps the platform's own touch picker — the one control a
    phone does better than a hand-rolled menu. Only its chrome is replaced. */
 .pselBox { position: relative; display: block; }
-.psel {
-  appearance: none;
-  -webkit-appearance: none;
-  min-height: 50px;
-  padding: 0 40px 0 12px;
-  border: var(--border-thin);
-  border-radius: var(--radius);
-  background: var(--paper);
-  font-size: 15px; font-weight: 500;
-  color: var(--ink);
-  width: 100%;
-}
-.psel:focus { outline: none; background: var(--paper-deep); border-color: var(--blueprint); }
+.psel { appearance: none; -webkit-appearance: none; padding-right: 40px; }
 .pselCaret {
   position: absolute;
   top: 50%; right: 13px;
-  width: 15px; height: 15px;
-  margin-top: -7px;
+  width: 16px; height: 16px;
+  margin-top: -8px;
   color: var(--muted);
   pointer-events: none;
 }
+.fldHint { margin-top: 7px; font-size: 14px; line-height: 1.45; color: var(--muted); }
+.fldErr { margin-top: 7px; font-size: 14px; font-weight: 700; color: var(--danger); }
+.fld.invalid .pinput { border-color: var(--danger); background: var(--danger-soft); }
+/* The submit pair sits in a foot OUTSIDE the scrolling body and reaches the
+   form with the form= attribute, so it is there without scrolling to the end
+   of the fields. */
+.formFoot {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 10px;
+  padding: var(--msheet-foot-pad-y) var(--msheet-pad-x) calc(var(--msheet-foot-pad-y) + var(--msheet-safe-b));
+  margin-top: 18px;
+  border-top: 1.5px solid var(--ink);
+  flex-shrink: 0;
+}
+.formFoot .btn { min-height: 48px; }
+/* The foot pays the home indicator itself; the sheet under it does not pay it again. */
+.sheet:has(> .formFoot) { padding-bottom: 0; }
+
 /* ============================================================
    PREVIEW — what the client receives.
-   The desktop puts this card to the RIGHT of the rules; at 390px
-   there is no "right of", so it goes under them. The email itself
-   is an iframe: it is a whole document with its own <style> and its
-   own 560px measure, and inlining it would let this stylesheet leak
-   in and stop the preview being truthful. It is authored at its
-   natural 600px and scaled to the column in JS.
+   The email itself is an iframe: it is a whole document with its
+   own <style> and its own 560px measure, and inlining it would let
+   this stylesheet leak in and stop the preview being truthful. It
+   is authored at its natural 600px and scaled to the column in JS.
    ============================================================ */
-.prevCard {
-  margin-top: 14px;
-  border: var(--border);
-  border-radius: var(--radius);
-  background: var(--paper);
-  box-shadow: 3px 3px 0 var(--shadow);
-  overflow: hidden;
-}
-.prevHead { padding: var(--card-pad); }
-.prevTitles { margin-bottom: 12px; }
-.prevTitle {
-  font-size: 15px; font-weight: 900;
-  letter-spacing: 0.02em; text-transform: uppercase;
-  color: var(--ink);
-}
-.prevSub {
-  margin-top: 5px;
-  font-family: var(--font-mono);
-  font-size: 11.5px; font-weight: 600;
-  letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--muted-light);
-}
-/* Graph paper under the message, like a drawing board — the email sits ON the
-   blueprint rather than floating on nothing. Height is set inline from the
-   rendered document, scaled to the column. */
+.prevHead { display: flex; flex-direction: column; gap: 4px; padding: 14px var(--card-pad) 16px; }
+.prevHead .pselBox { margin-top: 8px; }
+/* Graph paper under the message, like a drawing board. Height is set inline
+   from the rendered document, scaled to the column. */
 .prevStage {
   position: relative;
   overflow: hidden;
-  border-top: 2px solid var(--ink);
-  background-color: var(--paper-deep);
+  border-top: 1px solid var(--ink);
+  background-color: var(--paper);
   background-image: linear-gradient(var(--grid-light) 1px, transparent 1px),
     linear-gradient(90deg, var(--grid-light) 1px, transparent 1px);
   background-size: 22px 22px;
 }
 .prevFrame { display: block; width: 600px; border: 0; transform-origin: top left; background: transparent; }
-/* A text has no document, just the words — so no iframe. The bubble uses the
-   blueprint's own frame vocabulary, not an iMessage pastiche. */
+/* A text has no document, just the words — so no iframe. */
 .prevSms { padding: 18px var(--card-pad) 22px; }
-.prevSmsHd {
-  font-family: var(--font-mono);
-  font-size: 10.5px; font-weight: 700;
-  letter-spacing: 0.16em; text-transform: uppercase;
-  color: var(--muted);
-  margin-bottom: 10px;
-}
+.prevSmsHd { margin-bottom: 8px; font-size: 14px; font-weight: 600; color: var(--muted); }
 .prevSmsBub {
   max-width: 300px;
   padding: 13px 15px;
-  border: var(--border);
+  border: 1.5px solid var(--ink);
   border-radius: var(--radius);
-  background: var(--paper);
-  box-shadow: 3px 3px 0 var(--shadow);
-  font-size: 14.5px; line-height: 1.55; color: var(--ink);
-}
-.prevSmsWarn { margin-top: 14px; font-size: 12px; font-weight: 700; color: var(--warning); }
-
-.fldHint { margin-top: 7px; font-size: 12.5px; font-weight: 500; color: var(--muted-light); line-height: 1.45; }
-.fldHint code {
-  font-family: var(--font-mono);
-  font-size: 11.5px; font-weight: 600;
-  color: var(--ink-soft);
-}
-.fldErr { margin-top: 7px; font-size: 12.5px; font-weight: 700; color: var(--danger); }
-.fld.invalid .pinput { border-color: var(--danger); background: var(--danger-soft); }
-/* The submit pair sits in a beige foot OUTSIDE the scrolling body and reaches
-   the form with the form= attribute, so it is there without scrolling to the
-   end of the fields. */
-.formFoot {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 10px;
-  padding: var(--msheet-foot-pad-y) var(--msheet-pad-x) calc(var(--msheet-foot-pad-y) + var(--msheet-safe-b));
-  margin-top: 18px;
-  border-top: 1.5px solid var(--ink);
   background: var(--paper-deep);
-  flex-shrink: 0;
+  font-size: 15px; line-height: 1.5;
 }
-/* The foot pays the home indicator itself; the sheet under it does not pay it again. */
-.sheet:has(> .formFoot) { padding-bottom: 0; }
+.prevSmsWarn { margin-top: 12px; font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--warning-dark); }
+
 /* ============================================================
-   MOTION SYSTEM — BALANCED (package 02, the standard)
+   MOTION — a press, and one flash on the record just changed
    ============================================================ */
-.rv {
-  opacity: 0;
-  transform: translateY(14px);
-  transition: opacity 0.42s var(--ease-out), transform 0.42s var(--ease-out);
-}
-.rvIn { opacity: 1; transform: none; }
-@keyframes rowIn {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: none; }
-}
-.rowIn { animation: rowIn 300ms var(--ease-out) both; }
 @keyframes press2 {
   0% { transform: scale(0.97); }
   100% { transform: scale(1); }
 }
 .pressed { animation: press2 0.18s ease-out; }
-/* A record that just changed gets one blue flash, so the row you acted on is
-   findable after the list re-sorts around it. */
 @keyframes landFlash {
-  0% { background: rgba(24, 84, 160, 0.1); }
+  0% { background: rgba(24, 84, 160, 0.12); }
   100% { background: transparent; }
 }
 .landed { animation: landFlash 0.6s var(--ease-out); }
@@ -1178,38 +547,3 @@
     animation: none !important;
   }
 }
-/* ============================================================
-   MOBILE LAYER — must be the LAST block in this file. Anything
-   the page declares after it would win at equal specificity and
-   part of the responsive behaviour would silently fail to apply.
-   ============================================================ */
-@media (max-width: 860px) {
-  /* Compact density on true phones */
-  .ritem { padding: 10px 0; }
-}
-@media (max-width: 520px) {
-  /* The head action stops sharing a line with anything */
-  .pageActions { grid-template-columns: 1fr; }
-  .btn { min-height: 46px; }
-  .rowFig { font-size: 18px; }
-  .formFoot { grid-template-columns: 1fr; }
-}
-@media (max-width: 360px) {
-  .cmastCnt { grid-template-columns: 1fr; }
-  .cmastSub { border-right: none; border-bottom: 1.5px solid var(--ink); }
-  .cmastSub:last-child { border-bottom: none; }
-  .cav { width: 34px; height: 34px; font-size: 12px; }
-  /* Severity + Send stop competing for one line at the narrowest width */
-  .rowFoot { grid-template-columns: 1fr; }
-  .rowMeta { grid-column: 1; }
-  .rowFig { grid-column: 1; justify-self: start; }
-  .qsend { grid-column: 1; justify-self: start; }
-}
-
-/* ── Room for the floating support plate ──────────────────────
-   The Help launcher is a fixed pill in the bottom-right corner
-   again (support-widget.css, owner's call 2026-08-27). It floats
-   just above this fleet's tab bar, so the scroller reserves the
-   strip it stands in — otherwise the last row of every list ends
-   underneath it with no way to scroll clear. */
-.scroll { padding-bottom: 60px; }

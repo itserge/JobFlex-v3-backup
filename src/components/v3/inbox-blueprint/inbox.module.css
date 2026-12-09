@@ -1,105 +1,144 @@
 /* THE INBOX (Smart CRM part 2, 2026-11-08) — scoped under the shell's .jf-blueprint root like client-detail;
-   shell tokens only (--ink, --muted, --accent, --warning, --danger, --success, --paper, --radius, --font-*).
-   Three columns on a desk (threads · conversation · what it means), one column at ≤768px. */
+   shell tokens only. One plate (DESIGN.md, the CRM): the filters across its top, then three panes split by 1px ink
+   rules — threads · conversation · what it means — each with its own scroll. ≤768px it is the list, or one
+   conversation (inbox-content `phone`). */
 
-:global(.jf-blueprint) .page { --ib-card: #ffffff; --ib-rule: rgba(10, 10, 10, 0.12); display: grid; gap: 16px; min-width: 0; }
-:global(.jf-blueprint) .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
-:global(.jf-blueprint) .headNote { font: 500 10px/1.5 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+:global(.jf-blueprint) .page { --ib-card: var(--paper-deep, #ffffff); --ib-line: var(--ink-line, rgba(10, 10, 10, 0.12)); --ib-pad: 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; min-width: 0; }
+:global(.jf-blueprint) .head { align-items: flex-end; }
+:global(.jf-blueprint) .who { margin: 0; font-size: 15px; line-height: 1.5; color: var(--muted); }
+:global(.jf-blueprint) .who a { color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+:global(.jf-blueprint) .notice { padding: 12px 16px; border: 1.5px solid var(--warning); border-radius: var(--radius); background: var(--ib-card); font-size: 15px; line-height: 1.45; }
 
-:global(.jf-blueprint) .notice { padding: 10px 14px; border: 1.5px solid var(--warning); border-left-width: 4px; border-radius: var(--radius); background: var(--ib-card); font-size: 13px; }
+:global(.jf-blueprint) .plate { min-width: 0; border: 2px solid var(--ink); border-radius: var(--radius); background: var(--ib-card); }
 
-:global(.jf-blueprint) .filters { display: flex; flex-wrap: wrap; gap: 8px; }
-:global(.jf-blueprint) .filter { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 6px 12px; border: 1.5px solid var(--ink); border-radius: var(--radius); background: var(--ib-card); color: var(--ink); font: 800 10px/1.2 var(--font-sans); letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer; }
-:global(.jf-blueprint) .filterOn { background: var(--ink); color: var(--paper); }
-:global(.jf-blueprint) .filterHot:not(.filterOn) { color: var(--danger); border-color: var(--danger); }
-:global(.jf-blueprint) .filterN { font-family: var(--font-mono); font-weight: 700; opacity: 0.75; }
+/* filters: segments along the plate's top */
+:global(.jf-blueprint) .filters { display: flex; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--ink); }
+:global(.jf-blueprint) .filters::-webkit-scrollbar { display: none; }
+:global(.jf-blueprint) .filter { display: inline-flex; align-items: center; gap: 7px; flex: none; min-height: 46px; padding: 0 16px; border: 0; border-right: 1px solid var(--ib-line); border-radius: 0; background: transparent; color: var(--ink); font: 500 14px/1 var(--font-sans); white-space: nowrap; cursor: pointer; transition: background 0.14s; }
+:global(.jf-blueprint) .filter:hover { background: var(--accent-soft); }
+:global(.jf-blueprint) .filter:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+:global(.jf-blueprint) .filterN { color: var(--muted); font-variant-numeric: tabular-nums; }
+:global(.jf-blueprint) .filterHot, :global(.jf-blueprint) .filterHot .filterN { color: var(--danger); font-weight: 700; }
+:global(.jf-blueprint) .filterOn, :global(.jf-blueprint) .filterOn .filterN { color: var(--accent); font-weight: 700; }
+:global(.jf-blueprint) .filterOn { background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); }
 
-:global(.jf-blueprint) .cols { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr) minmax(240px, 1fr); gap: 16px; align-items: start; min-width: 0; }
-:global(.jf-blueprint) .card { background: var(--ib-card); border: 2px solid var(--ink); border-radius: var(--radius); min-width: 0; }
-:global(.jf-blueprint) .empty { margin: 0; padding: 18px; font-size: 13px; color: var(--muted); }
+:global(.jf-blueprint) .cols { display: grid; grid-template-columns: minmax(230px, 0.9fr) minmax(0, 1.75fr) minmax(220px, 0.95fr); height: max(540px, calc(var(--app-h, 100vh) - 330px)); min-width: 0; }
+:global(.jf-blueprint) .cols > * + * { border-left: 1px solid var(--ink); }
+:global(.jf-blueprint) .list, :global(.jf-blueprint) .meaning { min-width: 0; overflow-y: auto; overscroll-behavior: contain; }
+:global(.jf-blueprint) .empty { margin: 0; padding: 18px var(--ib-pad); font-size: 15px; line-height: 1.5; color: var(--muted); }
 
 /* threads */
-:global(.jf-blueprint) .list { max-height: calc(var(--app-h, 100vh) - 230px); overflow: auto; }
-:global(.jf-blueprint) .row { position: relative; display: grid; gap: 4px; width: 100%; padding: 12px 28px 12px 14px; border: 0; border-bottom: 1px solid var(--ib-rule); background: none; text-align: left; font: inherit; color: var(--ink); cursor: pointer; }
-:global(.jf-blueprint) .row:hover { background: rgba(10, 10, 10, 0.03); }
-:global(.jf-blueprint) .rowOn { background: color-mix(in srgb, var(--accent) 8%, var(--ib-card)); box-shadow: inset 4px 0 0 var(--accent); }
-:global(.jf-blueprint) .rowTop { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
-:global(.jf-blueprint) .rowName { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:global(.jf-blueprint) .rowWhen { flex: none; font: 500 10px/1.6 var(--font-mono); color: var(--muted); }
-:global(.jf-blueprint) .rowPrev { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:global(.jf-blueprint) .stamps { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
-:global(.jf-blueprint) .stamp { display: inline-flex; padding: 2px 6px; border: 1.5px solid currentColor; border-radius: var(--radius); color: var(--muted); font: 800 9px/1.2 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
-:global(.jf-blueprint) .accent { color: var(--accent); }
-:global(.jf-blueprint) .good { color: var(--success); }
-:global(.jf-blueprint) .warn { color: var(--warning); }
-:global(.jf-blueprint) .bad { color: var(--danger); }
-:global(.jf-blueprint) .dot { position: absolute; top: 16px; right: 12px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+:global(.jf-blueprint) .row { display: grid; gap: 3px; width: 100%; padding: 13px var(--ib-pad); border: 0; border-bottom: 1px solid var(--ib-line); background: none; text-align: left; font: inherit; color: var(--ink); cursor: pointer; transition: background 0.14s; }
+:global(.jf-blueprint) .row:hover, :global(.jf-blueprint) .rowOn { background: var(--accent-soft); }
+:global(.jf-blueprint) .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+:global(.jf-blueprint) .rowTop { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+:global(.jf-blueprint) .rowName { min-width: 0; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:global(.jf-blueprint) .rowNew .rowName { font-weight: 800; }
+:global(.jf-blueprint) .rowOn .rowName { color: var(--accent); }
+:global(.jf-blueprint) .rowWhen { flex: none; font-size: 13px; color: var(--muted); }
+:global(.jf-blueprint) .rowPrev { font-size: 14px; line-height: 1.4; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:global(.jf-blueprint) .rowNew .rowPrev { color: var(--ink); }
+:global(.jf-blueprint) .rowFacts { font-size: 13px; color: var(--muted); }
+:global(.jf-blueprint) .stamps { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+:global(.jf-blueprint) .stamp { display: inline-block; padding: 2px 6px; border: 1.5px solid currentColor; border-radius: var(--radius); color: var(--muted); font: 800 11px/1.25 var(--font-sans); letter-spacing: 0.05em; text-transform: uppercase; white-space: nowrap; }
+:global(.jf-blueprint) .warn { color: var(--warning-dark, #96691a); background: var(--warning-soft); }
+:global(.jf-blueprint) .bad { color: var(--danger); background: var(--danger-soft); }
+:global(.jf-blueprint) .dot { display: inline-block; width: 9px; height: 9px; margin-right: 8px; background: var(--accent); }
+
+/* buttons */
+:global(.jf-blueprint) .act, :global(.jf-blueprint) .go { display: inline-flex; align-items: center; justify-content: center; min-height: 38px; padding: 0 12px; border: 1.5px solid var(--ink); border-radius: var(--radius); background: var(--ib-card); color: var(--ink); font: 600 14px/1.2 var(--font-sans); white-space: nowrap; cursor: pointer; transition: background 0.14s, color 0.14s, border-color 0.14s; }
+:global(.jf-blueprint) .act:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+:global(.jf-blueprint) .go { min-height: 42px; padding: 0 20px; background: var(--accent); color: #fff; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
+:global(.jf-blueprint) .go:hover:not(:disabled) { background: var(--accent-ink); }
+:global(.jf-blueprint) .go:disabled { background: var(--ib-card); border-color: #8a8a8a; color: #6b6b6b; cursor: not-allowed; }
+:global(.jf-blueprint) .act:disabled { opacity: 0.6; cursor: wait; }
+:global(.jf-blueprint) .act:focus-visible, :global(.jf-blueprint) .go:focus-visible, :global(.jf-blueprint) .back:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* the conversation */
-:global(.jf-blueprint) .thread { display: flex; flex-direction: column; min-height: 420px; }
-:global(.jf-blueprint) .threadHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-bottom: 2px solid var(--ink); background: var(--paper); }
+:global(.jf-blueprint) .thread { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+:global(.jf-blueprint) .threadHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px var(--ib-pad); border-bottom: 1px solid var(--ink); }
 :global(.jf-blueprint) .threadWho { min-width: 0; }
-:global(.jf-blueprint) .threadName { font-size: 15px; font-weight: 850; letter-spacing: 0.02em; text-transform: uppercase; overflow-wrap: anywhere; }
-:global(.jf-blueprint) .threadMeta { font: 500 10px/1.6 var(--font-mono); letter-spacing: 0.06em; color: var(--muted); overflow-wrap: anywhere; }
-:global(.jf-blueprint) .threadActs { display: flex; flex-wrap: wrap; gap: 6px; }
-:global(.jf-blueprint) .talk { display: flex; flex-direction: column; gap: 12px; padding: 16px; max-height: calc(var(--app-h, 100vh) - 470px); min-height: 160px; overflow: auto; }
-:global(.jf-blueprint) .bubble { max-width: min(560px, 88%); padding: 10px 14px; border: 1.5px solid var(--ink); border-radius: var(--radius); background: var(--ib-card); }
+:global(.jf-blueprint) .threadName { font-size: 18px; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
+:global(.jf-blueprint) .threadMeta { font-size: 14px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+:global(.jf-blueprint) .threadActs { display: flex; flex-wrap: wrap; gap: 8px; }
+:global(.jf-blueprint) .missed { margin: 0; padding: 10px var(--ib-pad); border-bottom: 1px solid var(--ib-line); background: var(--danger-soft); font-size: 14px; line-height: 1.45; font-weight: 600; color: var(--danger); }
+:global(.jf-blueprint) .talk { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 18px var(--ib-pad); min-height: 120px; overflow-y: auto; overscroll-behavior: contain; }
+:global(.jf-blueprint) .talk > :first-child { margin-top: auto; }
+:global(.jf-blueprint) .talk .empty { padding: 0; }
+:global(.jf-blueprint) .bubble { max-width: min(560px, 88%); padding: 11px 14px; border-radius: var(--radius); background: var(--paper); }
 :global(.jf-blueprint) .in { align-self: flex-start; }
-:global(.jf-blueprint) .out { align-self: flex-end; background: color-mix(in srgb, var(--accent) 8%, var(--ib-card)); }
-:global(.jf-blueprint) .subject { font-size: 12px; font-weight: 800; margin-bottom: 4px; }
-:global(.jf-blueprint) .body { font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-:global(.jf-blueprint) .files { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; font-size: 12px; }
-:global(.jf-blueprint) .files a { text-decoration: underline; }
-:global(.jf-blueprint) .meta { margin-top: 6px; font: 500 9.5px/1.5 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+:global(.jf-blueprint) .out { align-self: flex-end; background: color-mix(in srgb, var(--accent) 11%, var(--ib-card)); }
+:global(.jf-blueprint) .subject { font-size: 15px; font-weight: 700; margin-bottom: 3px; }
+:global(.jf-blueprint) .body { font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+:global(.jf-blueprint) .files { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font-size: 14px; }
+:global(.jf-blueprint) .files a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+:global(.jf-blueprint) .meta { margin-top: 5px; font-size: 13px; line-height: 1.4; color: var(--muted); }
+:global(.jf-blueprint) .meta.badTxt, :global(.jf-blueprint) .badTxt { color: var(--danger); }
 
 /* the answer */
-:global(.jf-blueprint) .answer { display: grid; gap: 10px; padding: 14px 16px; border-top: 1px solid var(--ib-rule); }
-:global(.jf-blueprint) .answerTop { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+:global(.jf-blueprint) .answer { display: grid; gap: 10px; padding: 14px var(--ib-pad) 16px; border-top: 1px solid var(--ink); }
+:global(.jf-blueprint) .answerTop, :global(.jf-blueprint) .answerFoot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 :global(.jf-blueprint) .seg { display: inline-flex; border: 1.5px solid var(--ink); border-radius: var(--radius); overflow: hidden; }
-:global(.jf-blueprint) .segBtn { padding: 6px 14px; border: 0; background: var(--ib-card); font: 800 10px/1.2 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; color: var(--ink); }
-:global(.jf-blueprint) .segBtn + .segBtn { border-left: 1.5px solid var(--ink); }
-:global(.jf-blueprint) .segOn { background: var(--ink); color: var(--paper); }
-:global(.jf-blueprint) .segBtn:disabled { color: var(--muted); cursor: not-allowed; }
-:global(.jf-blueprint) .drafts { display: grid; gap: 8px; }
-:global(.jf-blueprint) .draft { display: grid; gap: 3px; padding: 10px 12px; border: 1.5px solid var(--accent); border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 5%, var(--ib-card)); text-align: left; font: inherit; color: var(--ink); cursor: pointer; }
-:global(.jf-blueprint) .draft b { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
-:global(.jf-blueprint) .draft span { font-size: 13px; line-height: 1.45; }
-:global(.jf-blueprint) .draftNote { font: 500 9.5px/1.5 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
-:global(.jf-blueprint) .box { width: 100%; box-sizing: border-box; min-height: 92px; padding: 10px 12px; border: 2px solid var(--ink); border-radius: var(--radius); background: var(--ib-card); font: 16px/1.45 var(--font-sans); color: var(--ink); resize: vertical; }
-:global(.jf-blueprint) .answerFoot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-:global(.jf-blueprint) .ok { font-size: 12px; color: var(--success); }
-:global(.jf-blueprint) .err { font-size: 12px; color: var(--danger); }
-/* Why Text is greyed out, and texts that never reached the client (audit brief 09, 2026-11-30): plain sentences. */
-:global(.jf-blueprint) .textWhy { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
-:global(.jf-blueprint) .textWhy a { color: var(--accent); font-weight: 700; text-decoration: underline; }
-:global(.jf-blueprint) .who { margin: 8px 0 0; max-width: 62ch; font-size: 13px; line-height: 1.5; color: var(--muted); }
-:global(.jf-blueprint) .who a { color: var(--ink); font-weight: 700; text-decoration: underline; }
-:global(.jf-blueprint) .missed { margin: 0; padding: 10px 16px 0; font-size: 12.5px; line-height: 1.45; font-weight: 600; color: var(--danger); }
+:global(.jf-blueprint) .segBtn { min-height: 38px; padding: 0 16px; border: 0; background: transparent; font: 500 14px/1 var(--font-sans); cursor: pointer; color: var(--ink); }
+:global(.jf-blueprint) .segBtn + .segBtn { border-left: 1px solid var(--ib-line); }
+:global(.jf-blueprint) .segOn { background: var(--accent-soft); color: var(--accent); font-weight: 700; box-shadow: inset 0 -2px 0 var(--accent); }
+:global(.jf-blueprint) .segBtn:disabled { color: #6b6b6b; cursor: not-allowed; }
+:global(.jf-blueprint) .segBtn:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+:global(.jf-blueprint) .drafts { display: grid; border: 1.5px solid var(--ink); border-radius: var(--radius); max-height: 260px; overflow-y: auto; }
+:global(.jf-blueprint) .draft { display: grid; gap: 2px; padding: 11px 14px; border: 0; border-bottom: 1px solid var(--ib-line); background: none; text-align: left; font: inherit; color: var(--ink); cursor: pointer; transition: background 0.14s; }
+:global(.jf-blueprint) .draft:hover { background: var(--accent-soft); }
+:global(.jf-blueprint) .draft:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+:global(.jf-blueprint) .draft b { font-size: 14px; font-weight: 700; color: var(--accent); }
+:global(.jf-blueprint) .draft span { font-size: 15px; line-height: 1.45; }
+:global(.jf-blueprint) .draftNote { padding: 9px 14px; font-size: 13px; line-height: 1.4; color: var(--muted); }
+:global(.jf-blueprint) .box { width: 100%; box-sizing: border-box; min-height: 84px; padding: 11px 13px; border: 1.5px solid var(--ink); border-radius: var(--radius); background: var(--ib-card); font: 16px/1.45 var(--font-sans); color: var(--ink); resize: vertical; }
+:global(.jf-blueprint) .box::placeholder { color: #6b6b6b; opacity: 1; }
+:global(.jf-blueprint) .box:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+:global(.jf-blueprint) .ok { font-size: 14px; font-weight: 600; color: var(--success-dark, #2c6335); }
+:global(.jf-blueprint) .err { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; color: var(--danger); }
+/* Why Text is greyed out (audit brief 09, 2026-11-30): a plain sentence. */
+:global(.jf-blueprint) .textWhy { margin: 0; font-size: 14px; line-height: 1.45; color: var(--muted); }
+:global(.jf-blueprint) .textWhy a { color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 :global(.jf-blueprint) .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* what this means */
-:global(.jf-blueprint) .meaning { padding: 0 0 6px; }
-:global(.jf-blueprint) .meaningHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; border-bottom: 2px solid var(--ink); background: var(--paper); }
-:global(.jf-blueprint) .meaningTitle { font-size: 12px; font-weight: 850; letter-spacing: 0.04em; text-transform: uppercase; }
-:global(.jf-blueprint) .aiStamp { display: inline-flex; padding: 3px 7px; border: 1.5px solid var(--accent); border-radius: var(--radius); color: var(--accent); font: 800 9px/1.2 var(--font-sans); letter-spacing: 0.1em; text-transform: uppercase; }
-:global(.jf-blueprint) .summary { margin: 0; padding: 12px 14px; font-size: 13px; line-height: 1.5; border-bottom: 1px solid var(--ib-rule); background: color-mix(in srgb, var(--accent) 5%, var(--ib-card)); }
-:global(.jf-blueprint) .mRow, :global(.jf-blueprint) .suggest { display: grid; gap: 2px; padding: 9px 14px; border-bottom: 1px solid var(--ib-rule); }
-:global(.jf-blueprint) .mKey { font: 500 9.5px/1.5 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
-:global(.jf-blueprint) .mVal { font-size: 13px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
-:global(.jf-blueprint) .warnTxt { color: var(--warning); }
-:global(.jf-blueprint) .badTxt { color: var(--danger); }
-:global(.jf-blueprint) .suggest { background: color-mix(in srgb, var(--accent) 5%, var(--ib-card)); }
-:global(.jf-blueprint) .source { margin: 0; padding: 10px 14px; font: 500 9.5px/1.5 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-:global(.jf-blueprint) .memory { padding-top: 10px; border-top: 2px solid var(--ink); }
-:global(.jf-blueprint) .memory > .meaningTitle { display: block; padding: 0 14px 4px; }
+:global(.jf-blueprint) .meaningHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; padding: 14px var(--ib-pad) 10px; }
+:global(.jf-blueprint) .meaningTitle { font-size: 15px; font-weight: 800; letter-spacing: 0.03em; text-transform: uppercase; }
+:global(.jf-blueprint) .ai { font-size: 13px; color: var(--muted); }
+:global(.jf-blueprint) .meaning > .empty { padding-top: 0; }
+:global(.jf-blueprint) .summary { margin: 0; padding: 0 var(--ib-pad) 12px; font-size: 15px; line-height: 1.5; }
+:global(.jf-blueprint) .mRow, :global(.jf-blueprint) .suggest { display: grid; gap: 1px; padding: 10px var(--ib-pad); border-top: 1px solid var(--ib-line); }
+:global(.jf-blueprint) .mKey { font-size: 13px; color: var(--muted); }
+:global(.jf-blueprint) .mVal { font-size: 15px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+:global(.jf-blueprint) .warnTxt { color: var(--warning-dark, #96691a); }
+:global(.jf-blueprint) .suggest { background: var(--accent-soft); }
+:global(.jf-blueprint) .suggest .mKey { color: var(--accent); font-weight: 600; }
+:global(.jf-blueprint) .source { margin: 0; padding: 10px var(--ib-pad) 14px; border-top: 1px solid var(--ib-line); font-size: 13px; line-height: 1.45; color: var(--muted); }
+:global(.jf-blueprint) .memory { border-top: 1px solid var(--ink); }
 
-@media (max-width: 1100px) {
-  :global(.jf-blueprint) .cols { grid-template-columns: minmax(240px, 1fr) minmax(0, 2fr); }
-  :global(.jf-blueprint) .meaning { grid-column: 1 / -1; }
+/* A narrow desk window: the reading goes under the conversation, inside its column. */
+@media (max-width: 1180px) {
+  :global(.jf-blueprint) .cols { grid-template-columns: minmax(230px, 1fr) minmax(0, 2fr); height: auto; }
+  :global(.jf-blueprint) .list { grid-row: 1 / span 2; }
+  :global(.jf-blueprint) .meaning { grid-column: 2; border-top: 1px solid var(--ink); }
+  :global(.jf-blueprint) .talk { max-height: 440px; }
 }
-@media (max-width: 768px) {
-  :global(.jf-blueprint) .cols { grid-template-columns: minmax(0, 1fr); }
-  :global(.jf-blueprint) .list { max-height: 300px; }
-  :global(.jf-blueprint) .talk { max-height: none; }
-  :global(.jf-blueprint) .head { align-items: flex-start; }
-}
+
+/* the handheld */
+:global(.jf-blueprint) .phone { --ib-pad: 16px; gap: 16px; }
+:global(.jf-blueprint) .phone .head { margin: 0; padding: 0; gap: 6px; }
+/* The same title the phone CRM wears, so the tab bar under it never moves between the tabs. */
+:global(.jf-blueprint) .phone .head :global(.page-title) { font-size: clamp(30px, 9.2vw, 44px); line-height: 0.95; }
+:global(.jf-blueprint) .phone .cols { display: block; height: auto; }
+:global(.jf-blueprint) .phone .list, :global(.jf-blueprint) .phone .meaning { overflow: visible; }
+:global(.jf-blueprint) .phone .row:last-child { border-bottom: 0; }
+:global(.jf-blueprint) .phone .row { min-height: 72px; }
+:global(.jf-blueprint) .phone .rowName { font-size: 16px; }
+:global(.jf-blueprint) .phone .rowPrev { font-size: 15px; }
+:global(.jf-blueprint) .phone .talk { max-height: 56vh; }
+:global(.jf-blueprint) .phone .meaning { border-top: 2px solid var(--ink); }
+:global(.jf-blueprint) .phone .act, :global(.jf-blueprint) .phone .segBtn { min-height: 44px; }
+:global(.jf-blueprint) .phone .threadActs { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:global(.jf-blueprint) .phone .go { min-height: 48px; width: 100%; }
+:global(.jf-blueprint) .phone .answerFoot { flex-direction: column; align-items: stretch; }
+:global(.jf-blueprint) .back { display: inline-flex; align-items: center; justify-self: start; gap: 6px; min-height: 44px; margin: -6px 0 -6px -4px; padding: 0 8px 0 0; border: 0; background: none; color: var(--accent); font: 700 16px/1 var(--font-sans); cursor: pointer; }

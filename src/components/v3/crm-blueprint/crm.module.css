@@ -1284,136 +1284,174 @@
 .bp :global(.content button), .bp :global(.content a) { -webkit-user-select: none; user-select: none; }
 
 /* ============================================================
-   CRM PAGE
+   CRM PAGE — customers, overview, workflows, the queue
+   (2026-12-08). THE PLATE, as in ./crm-brief.module.css: what
+   belongs together is one white plate in a 2px ink frame — its
+   title inside over a 1px ink rule, rows and figures split by
+   hairlines, edge to edge. No box in a box, no shadow, no lift on
+   hover, no mono caps. `--ink-line` is the quiet hairline here:
+   this sheet's own `--hair` is solid ink.
+   The tabs: ./crm-nav.
    ============================================================ */
-.bp :global(.content .crm-tabs) { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
-.bp :global(.content .crm-tab) {
-  display: inline-flex; align-items: center; gap: 8px;
-  height: 34px; padding: 0 14px;
-  border: 1.5px solid var(--hair-soft); border-radius: var(--radius);
-  background: #fff;
-  font-size: 12.5px; font-weight: 700; color: var(--muted);
-  transition: border-color 0.12s, color 0.12s, background 0.12s;
-}
-.bp :global(.content .crm-tab .ic) { width: 14px; height: 14px; }
-.bp :global(.content .crm-tab:hover) { border-color: var(--ink); color: var(--ink); }
-.bp :global(.content .crm-tab.active) { background: var(--ink); border-color: var(--ink); color: var(--paper); }
-.bp :global(.content .crm-tab-n) { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; opacity: 0.75; }
+.bp :global(.content .ppanel) { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 
-/* — StatCard 4-up — */
-.bp :global(.content .stat-grid) { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 20px; }
-.bp :global(.content .stat) {
-  border: var(--border); border-radius: var(--radius);
-  background: #fff; box-shadow: 3px 3px 0 var(--shadow);
-  padding: 14px 16px 15px;
+.bp :global(.content .plate) { min-width: 0; background: #fff; border: var(--border); border-radius: var(--radius); }
+.bp :global(.content .plate-head) {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px;
+  min-height: 52px; padding: 7px 24px;
+  border-bottom: 1px solid var(--ink);
 }
-.bp :global(.content .stat-val) { margin-top: 8px; font-size: 28px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-.bp :global(.content .stat-delta) { margin-top: 9px; display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
-.bp :global(.content .stat-delta.up) { color: var(--success-dark); }
-.bp :global(.content .stat-delta.down) { color: var(--danger); }
+.bp :global(.content .plate-t) { font-size: 15px; font-weight: 800; line-height: 1.25; letter-spacing: 0.03em; text-transform: uppercase; }
+.bp :global(.content .plate-sub) { flex: 1 0 100%; margin: -4px 0 4px; font-size: 14px; color: var(--muted); }
+.bp :global(.content .plate-sub:empty) { display: none; }
+.bp :global(.content .plate-link) { margin-left: auto; padding: 8px 0; font-size: 14px; font-weight: 600; color: var(--blueprint); text-decoration: underline; text-underline-offset: 3px; }
+.bp :global(.content .plate-link:hover) { color: var(--ink); }
+.bp :global(.content .plate .plate-none) { padding: 18px 24px; font-size: 15px; color: var(--muted); }
 
-/* — Overview two columns — */
-.bp :global(.content .crm-cols) { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; align-items: start; }
-.bp :global(.content .card-titles .card-sub code) { font-family: var(--font-mono); font-size: 10.5px; background: var(--paper-deep); padding: 1px 4px; border-radius: 2px; }
+/* — Buttons on this page: flat, readable, nothing lifts — */
+.bp :global(.content .ppanel .btn) { justify-content: center; border-width: 1.5px; font-size: 13px; letter-spacing: 0.05em; transition: background 0.14s, border-color 0.14s, color 0.14s; }
+.bp :global(.content .ppanel .btn:hover) { transform: none; box-shadow: none; }
+.bp :global(.content .ppanel .btn-ghost) { font-size: 14px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+.bp :global(.content .ppanel .btn-ghost:hover) { background: var(--accent-soft); border-color: var(--blueprint); color: var(--blueprint); }
+.bp :global(.content .ppanel .btn.btn--sm) { height: 38px; padding: 0 14px; gap: 7px; }
+.bp :global(.content .ppanel .btn.btn--sm .ic) { width: 15px; height: 15px; }
+.bp :global(.content .ppanel .btn:focus-visible), .bp :global(.content .plate-link:focus-visible) { outline: 2px solid var(--blueprint); outline-offset: 2px; }
+
+/* — The figures: one plate ruled into cells — */
+.bp :global(.content .stat-grid), .bp :global(.content .cb-tiles) {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1px;
+  background: var(--ink-line); border: var(--border); border-radius: var(--radius); overflow: hidden;
+}
+.bp :global(.content .stat), .bp :global(.content .cb-tile) { min-width: 0; padding: 16px 24px 18px; background: #fff; }
+.bp :global(.content .ppanel .kpi-lbl) { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.bp :global(.content .stat-val), .bp :global(.content .cb-val) { margin-top: 5px; font-size: 30px; font-weight: 900; line-height: 1.15; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.bp :global(.content .stat-delta), .bp :global(.content .cb-hint) { margin-top: 2px; font-size: 14px; color: var(--muted); }
+
+/* — Overview — */
+.bp :global(.content .crm-cols) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
+
+/* What needs you: each row is the button */
+.bp :global(.content .actions), .bp :global(.content .fresh), .bp :global(.content .recent-list) { list-style: none; margin: 0; padding: 0; }
+.bp :global(.content .actions li + li), .bp :global(.content .fresh li + li), .bp :global(.content .recent-list li + li) { border-top: 1px solid var(--ink-line); }
+.bp :global(.content .arow) {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) 16px; align-items: center; gap: 14px;
+  width: 100%; min-height: 60px; padding: 12px 24px;
+  text-align: left;
+  transition: background 0.14s;
+}
+.bp :global(.content .arow:hover) { background: var(--accent-soft); }
+.bp :global(.content .arow:focus-visible) { outline: 2px solid var(--blueprint); outline-offset: -3px; }
+.bp :global(.content svg.ic.arow-ic) { width: 19px; height: 19px; color: var(--muted); }
+.bp :global(.content .arow--danger svg.ic.arow-ic) { color: var(--danger); }
+.bp :global(.content .arow--accent svg.ic.arow-ic) { color: var(--blueprint); }
+.bp :global(.content .arow-t) { display: block; font-size: 15px; font-weight: 700; line-height: 1.35; }
+.bp :global(.content .arow-h) { display: block; margin-top: 1px; font-size: 14px; line-height: 1.4; color: var(--muted); }
+.bp :global(.content svg.ic.arow-go) { width: 16px; height: 16px; color: var(--muted); }
+.bp :global(.content .arow:hover svg.ic.arow-go) { color: var(--blueprint); }
 
 /* Fresh leads */
-.bp :global(.content .fresh) { list-style: none; margin: 0; padding: 0 16px 6px; }
-.bp :global(.content .fresh li) { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 11px 0; border-bottom: 1.5px solid var(--hair-soft); }
-.bp :global(.content .fresh li:last-child) { border-bottom: none; }
-.bp :global(.content .fresh-name) { font-size: 13px; font-weight: 700; }
-.bp :global(.content .fresh-sub) { margin-top: 3px; font-size: 12px; color: var(--muted); }
-.bp :global(.content .fresh-right) { display: flex; align-items: center; gap: 9px; flex-shrink: 0; }
-.bp :global(.content .fresh-age) { font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--muted); }
+.bp :global(.content .fresh li) { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 60px; padding: 12px 24px; }
+.bp :global(.content .fresh-txt) { min-width: 0; }
+.bp :global(.content .fresh-name) { font-size: 15px; font-weight: 700; line-height: 1.35; }
+.bp :global(.content .fresh-sub) { margin-top: 1px; font-size: 14px; line-height: 1.4; color: var(--muted); }
+.bp :global(.content .fresh-right) { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+.bp :global(.content .fresh-age), .bp :global(.content .recent-age) { font-size: 14px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-/* What needs you */
-.bp :global(.content .actions) { list-style: none; margin: 0; padding: 4px 16px 0; display: flex; flex-direction: column; gap: 9px; }
-.bp :global(.content .arow) {
-  display: flex; align-items: center; gap: 12px; width: 100%;
-  padding: 11px 12px;
-  border: 1.5px solid var(--hair-soft); border-radius: var(--radius);
-  background: #fff;
-  text-align: left;
-  transition: border-color 0.12s, background 0.12s, transform 0.12s var(--ease);
+/* Recent activity: the sentence, when, and who under it */
+.bp :global(.content .recent-list li) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 3px 20px; padding: 13px 24px; font-size: 15px; line-height: 1.4; }
+.bp :global(.content .recent-who) { grid-column: 1 / -1; }
+
+/* — The segmented filter (blueprint-shell/filter-bar.css's plate) for the
+     customers' statuses and the queue's three lists — */
+.bp :global(.content .cb-chips), .bp :global(.content .ptabs) {
+  display: inline-flex; align-self: flex-start; max-width: 100%; min-width: 0; margin: 0; gap: 0;
+  border: 1.5px solid var(--ink); border-radius: var(--radius); background: #fff;
+  overflow-x: auto; scrollbar-width: none;
 }
-.bp :global(.content .arow:hover) { border-color: var(--ink); background: var(--paper-deep); transform: translateX(2px); }
-.bp :global(.content .arow-ic) {
-  width: 30px; height: 30px; flex: 0 0 auto;
-  display: inline-flex; align-items: center; justify-content: center;
-  border: 1.5px solid var(--hair-soft); border-radius: var(--radius);
-  background: var(--paper-deep); color: var(--muted);
+.bp :global(.content .cb-chips)::-webkit-scrollbar, .bp :global(.content .ptabs)::-webkit-scrollbar { display: none; }
+.bp :global(.content .cb-chip), .bp :global(.content .ptab), .bp :global(.content .ptab.active) {
+  display: inline-flex; align-items: center; gap: 7px; flex: none;
+  min-height: 38px; padding: 0 15px;
+  border: 0; border-left: 1px solid var(--ink-line); border-radius: 0; background: transparent;
+  font-size: 14px; font-weight: 500; color: var(--ink); white-space: nowrap;
+  box-shadow: none; transform: none;
+  transition: background 0.14s, color 0.14s;
 }
-.bp :global(.content .arow-ic .ic) { width: 15px; height: 15px; }
-.bp :global(.content .arow--danger .arow-ic) { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
-.bp :global(.content .arow--accent .arow-ic) { border-color: var(--blueprint); background: rgba(24, 84, 160, 0.08); color: var(--blueprint); }
-.bp :global(.content .arow-txt) { min-width: 0; flex: 1; }
-.bp :global(.content .arow-t) { font-size: 13px; font-weight: 700; }
-.bp :global(.content .arow-h) { margin-top: 2px; font-size: 11.5px; color: var(--muted); }
-.bp :global(.content .arow-go) { width: 15px; height: 15px; color: var(--muted-light); flex: 0 0 auto; }
+.bp :global(.content .cb-chip:first-child), .bp :global(.content .ptab:first-child) { border-left: 0; }
+.bp :global(.content .cb-chip:hover), .bp :global(.content .ptab:hover) { background: var(--accent-soft); color: var(--ink); }
+.bp :global(.content .cb-chip.on), .bp :global(.content .ptab.active) { background: var(--accent-soft); color: var(--blueprint); font-weight: 700; box-shadow: inset 0 -2px 0 var(--blueprint); }
+.bp :global(.content .cb-chip:focus-visible), .bp :global(.content .ptab:focus-visible) { outline: 2px solid var(--blueprint); outline-offset: -3px; }
+.bp :global(.content .cb-n), .bp :global(.content .ptab-count) { font-family: inherit; font-size: 14px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+.bp :global(.content .cb-chip.on .cb-n), .bp :global(.content .ptab.active .ptab-count) { color: var(--blueprint); }
 
-.bp :global(.content .recent) { margin-top: 16px; padding: 14px 16px 16px; border-top: 2px solid var(--hair-soft); }
-.bp :global(.content .recent-list) { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
-.bp :global(.content .recent-list li) { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 12.5px; }
-/* The author's mark takes the whole second line of a row. */
-.bp :global(.content .recent-who) { flex: 1 0 100%; margin-top: -8px; }
-.bp :global(.content .recent-list span:first-child) { color: var(--ink-soft); min-width: 0; }
-.bp :global(.content .recent-age) { font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--muted); flex-shrink: 0; }
-
-/* — Customer book — */
-.bp :global(.content .cb-tiles) { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 18px; }
-.bp :global(.content .cb-tile) { border: var(--border); border-radius: var(--radius); background: #fff; box-shadow: 3px 3px 0 var(--shadow); padding: 14px 16px 15px; }
-.bp :global(.content .cb-val) { margin-top: 8px; font-size: 26px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
-.bp :global(.content .cb-hint) { margin-top: 8px; font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; color: var(--muted); }
+/* — Customers — */
+.bp :global(.content .cb-filters) { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
+.bp :global(.content .cb-caption) { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* Who is on the list, and where the others are (audit WORK-008). */
-.bp :global(.content .cb-note) { margin: -6px 0 14px; font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--muted); }
-.bp :global(.content .cb-note-link) { min-height: 28px; margin-left: 5px; padding: 0 2px; border: 0; background: none; font: inherit; font-weight: 800; color: var(--blueprint); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.bp :global(.content .cb-note) { margin: -12px 0 -8px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.bp :global(.content .cb-note-link) { min-height: 28px; margin-left: 5px; padding: 0; font: inherit; font-weight: 600; color: var(--blueprint); text-decoration: underline; text-underline-offset: 3px; }
 .bp :global(.content .cb-note-link:hover) { color: var(--ink); }
-.bp :global(.content .cb-filters) { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
-.bp :global(.content .cb-chips) { display: flex; flex-wrap: wrap; gap: 6px; }
-.bp :global(.content .cb-chip) {
-  display: inline-flex; align-items: center; gap: 7px;
-  height: 28px; padding: 0 10px;
-  border: 1.5px solid var(--hair-soft); border-radius: var(--radius);
-  background: #fff;
-  font-size: 11.5px; font-weight: 700; color: var(--muted);
-  transition: border-color 0.12s, background 0.12s, color 0.12s;
-}
-.bp :global(.content .cb-chip:hover) { border-color: var(--ink); color: var(--ink); }
-/* Active = the chip takes on its own status color (same 3-tone treatment as
-   .pstatus--*), which is why the status dots are gone. "All" has no status,
-   so it keeps the neutral ink fill. */
-.bp :global(.content .cb-chip.on) { background: var(--ink); border-color: var(--ink); color: var(--paper); }
-.bp :global(.content .cb-chip--paid.on) { border-color: var(--success-dark); color: var(--success-dark); background: var(--success-soft); }
-.bp :global(.content .cb-chip--accepted.on) { border-color: var(--success); color: var(--success); background: var(--success-soft); }
-.bp :global(.content .cb-chip--viewed.on) { border-color: var(--blueprint); color: var(--blueprint-dark); background: rgba(24, 84, 160, 0.1); }
-.bp :global(.content .cb-chip--sent.on) { border-color: var(--sky); color: var(--blueprint); background: rgba(74, 158, 255, 0.13); }
-.bp :global(.content .cb-chip--declined.on) { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
-.bp :global(.content .cb-chip--expired.on) { border-color: var(--warning); color: var(--warning-dark); background: var(--warning-soft); }
-.bp :global(.content .cb-chip--draft.on),
-.bp :global(.content .cb-chip--archived.on) { border-color: var(--ink); color: var(--ink); background: var(--paper-deep); }
-.bp :global(.content .cb-n) { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; opacity: 0.7; }
-.bp :global(.content .cb-caption) { margin-left: auto; font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--muted); }
-.bp :global(.content .cb-table .cb-name) { font-size: 13px; font-weight: 700; }
+
+/* — The two tables — */
+.bp :global(.content .ppanel .ptable th) { padding: 12px 16px; border-bottom: 1px solid var(--ink); font-family: inherit; font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--muted); }
+.bp :global(.content .ppanel .ptable td) { padding: 13px 16px; border-bottom: 1px solid var(--ink-line); }
+.bp :global(.content .ppanel .ptable tbody tr:last-child td) { border-bottom: 0; }
+.bp :global(.content .ppanel .ptable th:first-child), .bp :global(.content .ppanel .ptable td:first-child) { padding-left: 24px; }
+.bp :global(.content .ppanel .ptable th:last-child), .bp :global(.content .ppanel .ptable td:last-child) { padding-right: 24px; }
+.bp :global(.content .ppanel .ptable tbody tr:hover) { background: var(--accent-soft); }
+.bp :global(.content .ppanel .pt-none), .bp :global(.content .ppanel .ptable tbody tr:hover .pt-none) { padding: 32px 24px; font-size: 15px; color: var(--muted); background: #fff; }
+.bp :global(.content .ppanel .pt-money) { font-size: 15px; }
+.bp :global(.content .ppanel .pt-mono) { font-family: inherit; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.bp :global(.content .ppanel .pstatus), .bp :global(.content .ppanel .sev) { padding: 3px 8px; font-size: 11px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.3; }
+.bp :global(.content .cb-table .cb-name) { font-size: 15px; font-weight: 700; }
 /* A row opens the client's record: the name is the button (it takes the keyboard), the row takes the mouse. */
 .bp :global(.content .cb-table .cb-row) { cursor: pointer; }
 .bp :global(.content .cb-table button.cb-name) { display: block; padding: 0; border: 0; background: none; font-family: inherit; color: inherit; text-align: left; cursor: pointer; }
 .bp :global(.content .cb-table .cb-row:hover .cb-name), .bp :global(.content .cb-table button.cb-name:focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
-.bp :global(.content .cb-table .cb-mail) { margin-top: 3px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.bp :global(.content .cb-table .cb-mail) { margin-top: 1px; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 .bp :global(.content .cb-ltv) { color: var(--success-dark); }
-.bp :global(.content .cb-none) { color: var(--muted-faint); }
+.bp :global(.content .cb-none) { color: var(--muted); }
 
-/* — Workflows — */
-.bp :global(.content .rules) { list-style: none; margin: 0; padding: 4px 16px 8px; }
-.bp :global(.content .rules li) { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 13px 0; border-bottom: 1.5px solid var(--hair-soft); }
-.bp :global(.content .rules li:last-child) { border-bottom: none; }
-.bp :global(.content .rule-name) { display: flex; align-items: center; gap: 9px; font-size: 13.5px; font-weight: 700; }
-.bp :global(.content .rule-meta) { margin-top: 6px; font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); }
-.bp :global(.content .rule-meta b) { color: var(--ink-soft); font-weight: 700; }
-.bp :global(.content .rule-tpl) { margin-top: 4px; font-size: 11px; color: var(--muted); }
-.bp :global(.content .rule-tpl code) { font-family: var(--font-mono); background: var(--paper-deep); padding: 1px 5px; border-radius: 2px; }
-.bp :global(.content .rule-act) { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-.bp :global(.content .rule-del) { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border: 1.5px solid var(--hair-soft); border-radius: var(--radius); color: var(--muted); }
-.bp :global(.content .rule-del:hover) { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
-.bp :global(.content .rule-del .ic) { width: 14px; height: 14px; }
+/* ============================================================
+   WORKFLOWS — the rules and the message they send, side by side.
+   The preview is the same render the dispatcher posts, so it gets
+   a column of its own; one column when there isn't room for both.
+   ============================================================ */
+.bp :global(.content .wf-cols) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 24px; align-items: start; }
+/* Workflows status line (crm-behavior renderFuStatus): one framed white line
+   over the rules, a flat square in its tone — no shadow behind it (owner,
+   2026-10-18) — and "Turn on defaults" only while every rule is off. */
+.bp :global(.content .fu-status) {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px;
+  min-height: 54px; padding: 8px 24px;
+  background: #fff; border: var(--border); border-radius: var(--radius);
+}
+.bp :global(.content .fu-status-txt) { display: flex; align-items: center; gap: 10px; min-width: 0; margin: 0; font-size: 15px; color: var(--muted); }
+.bp :global(.content .fu-status-txt b) { color: var(--ink); font-weight: 700; }
+.bp :global(.content .fu-dot) { width: 9px; height: 9px; flex-shrink: 0; background: var(--success); }
+.bp :global(.content .fu-status.is-off .fu-dot) { background: var(--muted); }
+
+.bp :global(.content .newrule-btn) { margin-left: auto; flex-shrink: 0; height: 38px; padding: 0 14px; }
+.bp :global(.content .rules) { list-style: none; margin: 0; padding: 0; }
+.bp :global(.content .rules li) { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 16px 24px 12px; }
+.bp :global(.content .rules li + li) { border-top: 1px solid var(--ink-line); }
+.bp :global(.content .rules li > .rf-body) { flex: 1; min-width: 0; padding-bottom: 8px; }
+.bp :global(.content .rule-txt) { flex: 1; min-width: 0; }
+.bp :global(.content .rule-name) { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; font-size: 16px; font-weight: 700; line-height: 1.3; }
+.bp :global(.content .rule-meta) { margin-top: 4px; font-size: 15px; line-height: 1.45; color: var(--muted); }
+.bp :global(.content .rule-meta b) { color: var(--ink); font-weight: 600; }
+.bp :global(.content .rule-tpl) { margin-top: 1px; font-size: 14px; line-height: 1.45; color: var(--muted); }
+/* A starter rule's tag: flat, Inter, normal case. */
+.bp :global(.content .rule-def) { font-size: 13px; font-weight: 500; color: var(--muted); }
+.bp :global(.content .rule-name .rule-def + .pstatus), .bp :global(.content .rule-name .pstatus) { transition: background 0.2s var(--ease), border-color 0.2s var(--ease), color 0.2s var(--ease); }
+/* Preview · Edit · Delete: words, under the rule they are for. */
+.bp :global(.content .rule-act) { display: flex; align-items: center; gap: 20px; margin-top: 2px; }
+.bp :global(.content .ppanel .rule-act .btn.btn--sm) { height: 40px; padding: 0; border: 0; background: none; color: var(--blueprint); font-weight: 600; }
+.bp :global(.content .ppanel .rule-act .btn.btn--sm:hover) { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.bp :global(.content .rule-del) { width: 40px; height: 40px; margin-left: -10px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius); color: var(--muted); transition: background 0.14s, color 0.14s; }
+.bp :global(.content .rule-del:hover) { color: var(--danger); background: var(--danger-soft); }
+.bp :global(.content .rule-del:focus-visible) { outline: 2px solid var(--blueprint); outline-offset: -3px; }
+.bp :global(.content .rule-del .ic) { width: 16px; height: 16px; }
 /* Workflow rule switch.
    ONE movement, driven by ONE mechanism. It previously ran a `transform`
    transition AND a `crmTglKick` keyframe on the same pseudo-element at the
@@ -1476,95 +1514,41 @@
   .bp :global(.content .tgl:active) { transform: none; }
 }
 .bp :global(.content .rst--on) { border-color: var(--success); color: var(--success-dark); background: var(--success-soft); }
-.bp :global(.content .rst--off) { border-color: var(--hair-soft); color: var(--muted); background: var(--paper-deep); }
-.bp :global(.content .rule-name .pstatus) { transition: background 0.2s var(--ease), border-color 0.2s var(--ease), color 0.2s var(--ease); }
-/* New rule sits top-right of the rules card, matched to the CRM tab metrics.
-   `margin-left: auto` is what pins it to the card's right border: .card-head is
-   a flex row and .card-titles is `flex: 0 1 auto`, so on a wide card the
-   description fits on one line and the button used to hug the end of that text
-   instead of the card edge. Same mechanism .card-link already uses — one
-   pattern for "trailing action in a card head", not two.
-   `align-self: flex-start` keeps it level with the TITLE; without it the head's
-   `align-items: center` would centre a 34px button against a two-line text
-   block and drop it below the title line. */
-.bp :global(.content .newrule-btn) { align-self: flex-start; margin-left: auto; height: 34px; padding: 0 14px; font-size: 12.5px; border-width: 1.5px; flex-shrink: 0; }
-.bp :global(.content .newrule-btn .ic) { width: 14px; height: 14px; }
-.bp :global(.content .rule-form) { padding: 14px 16px 16px; border-bottom: 2px solid var(--hair-soft); background: var(--paper-deep); }
+.bp :global(.content .rst--off) { border-color: var(--muted); color: var(--muted); background: #fff; }
+.bp :global(.content .rules .tgl) { margin-top: 1px; }
+
+/* The rule form: on the page's paper, so it reads as being filled in. */
+.bp :global(.content .rule-form) { padding: 18px 24px 20px; border-bottom: 1px solid var(--ink); background: var(--paper); }
 .bp :global(.content .rule-form.is-hidden) { display: none; }
-.bp :global(.content .rf-grid) { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-.bp :global(.content .rf-lbl) { display: block; font-family: var(--font-mono); font-size: 9.5px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); margin-bottom: 5px; }
+.bp :global(.content .rf-grid) { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; }
+.bp :global(.content .rf-lbl) { display: block; margin-bottom: 5px; font-size: 14px; font-weight: 600; color: var(--ink); }
 .bp :global(.content .rf-in) {
-  width: 100%; height: 36px; padding: 0 10px;
-  border: 1.5px solid var(--hair-soft); border-radius: var(--radius);
-  background: #fff; font-family: var(--font); font-size: 13px; color: var(--ink);
+  width: 100%; height: 42px; padding: 0 12px;
+  border: 1.5px solid var(--ink); border-radius: var(--radius);
+  background: #fff; font-family: var(--font); font-size: 15px; color: var(--ink);
 }
-.bp :global(.content .rf-in:focus) { outline: none; border-color: var(--ink); }
-/* The rule form's two selects are on the shared `.bp-sel` / `.bp-sel-in`
-   treatment (blueprint-global.css), which owns appearance, chevron, mono type
-   and focus — none of that is re-derived here. The old `.rf-sel` rule is gone
-   rather than kept alongside it: at `.bp .content .rf-sel` (3 classes) it
-   out-specified `.jf-blueprint .bp-sel-in` (2) and would have pulled the
-   native font, size and border straight back.
+.bp :global(.content .rf-in:focus-visible) { outline: 2px solid var(--blueprint); outline-offset: 1px; }
+/* The selects are on the shared `.bp-sel` / `.bp-sel-in` treatment
+   (blueprint-global.css), which owns appearance, chevron and focus. Left to
+   the host form is what makes one line up with its <input> siblings: height,
+   inset, size, border. Scoped on `.rf-body`, not `.rule-form`: ruleFormHtml()
+   renders into #ruleForm when CREATING but into a rules <li> when EDITING, and
+   `.rf-body` is the one wrapper both share. */
+.bp :global(.content .rf-body .bp-sel-in) { height: 42px; padding-left: 12px; border-color: var(--ink); font-family: var(--font); font-size: 15px; }
+.bp :global(.content .rf-body .bp-sel-in:hover), .bp :global(.content .rf-body .bp-sel-in:focus) { border-color: var(--blueprint); }
+.bp :global(.content .rf-act) { display: flex; gap: 10px; margin-top: 16px; }
+/* Said once under the selects rather than left for the user to discover at send time. */
+.bp :global(.content .rf-note) { margin-top: 10px; max-width: 68ch; font-size: 14px; line-height: 1.45; color: var(--muted); }
 
-   What IS left to the host form is geometry, and only the two values that make
-   a converted select line up with its <input> siblings in the same .rf-grid
-   row: the 36px row height and the 10px text inset (`.bp-sel-in` sets only
-   `padding-right: 30px`, clearing the chevron). Border color is re-pointed at
-   this card's own `--hair-soft` hairline; the global default `--ink-line` is
-   far lighter and would have made the selects read as a different weight of
-   control from the inputs beside them.
-
-   Scoped on `.rf-body`, not `.rule-form`: ruleFormHtml() is rendered into
-   #ruleForm when CREATING but straight into a rules <li> when EDITING, and
-   `.rf-body` is the one wrapper both paths share. */
-.bp :global(.content .rf-body .bp-sel-in) {
-  height: 36px; padding-left: 10px;
-  border-color: var(--hair-soft);
-}
-.bp :global(.content .rf-body .bp-sel-in:hover),
-.bp :global(.content .rf-body .bp-sel-in:focus) { border-color: var(--ink); }
-.bp :global(.content .rf-act) { display: flex; gap: 8px; margin-top: 14px; }
-/* Said once under the selects rather than left for the user to discover at
-   send time. */
-.bp :global(.content .rf-note) { margin-top: 10px; font-size: 11px; color: var(--muted); }
-
-/* ============================================================
-   WORKFLOWS — rules card + the message it sends, side by side.
-   The preview is the same render the dispatcher posts, so it gets
-   real estate: a fixed 460px column beside a fluid rules card,
-   collapsing to one column when there isn't room for both.
-   ============================================================ */
-.bp :global(.content .wf-cols) { display: grid; grid-template-columns: minmax(0, 1fr) 460px; gap: 16px; align-items: start; }
-/* Workflows status line (crm-behavior renderFuStatus): one framed white line
-   over the rules, a flat square in its tone — no shadow behind it (owner,
-   2026-10-18) — and "Turn on defaults" only while every rule is off. */
-.bp :global(.content .fu-status) {
-  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px;
-  margin-bottom: 16px; padding: 10px 16px; min-height: 52px;
-  background: #fff; border: var(--border); border-radius: var(--radius);
-}
-.bp :global(.content .fu-status-txt) { display: flex; align-items: center; gap: 10px; min-width: 0; margin: 0; font-size: 14px; color: var(--ink-soft); }
-.bp :global(.content .fu-status-txt b) { color: var(--ink); font-weight: 700; }
-.bp :global(.content .fu-dot) { width: 8px; height: 8px; flex-shrink: 0; background: var(--success); }
-.bp :global(.content .fu-status.is-off .fu-dot) { background: var(--muted); }
-/* A starter rule's tag: flat, Inter, normal case. */
-.bp :global(.content .rule-def) {
-  display: inline-flex; align-items: center; padding: 1px 6px;
-  border: 1px solid var(--hair); border-radius: var(--radius);
-  font-size: 11px; font-weight: 600; line-height: 16px; letter-spacing: 0; text-transform: none;
-  color: var(--ink-soft);
-}
 .bp :global(.content .prev-card) { overflow: hidden; }
 .bp :global(.content .prev-pick) { flex-shrink: 0; margin-left: auto; }
-.bp :global(.content .prev-pick .bp-sel-in) { height: 34px; padding-left: 10px; font-size: 12.5px; border-color: var(--hair-soft); }
-.bp :global(.content .prev-pick .bp-sel-in:hover), .bp :global(.content .prev-pick .bp-sel-in:focus) { border-color: var(--ink); }
+.bp :global(.content .prev-pick .bp-sel-in) { height: 38px; padding-left: 12px; font-family: var(--font); font-size: 14px; border-color: var(--ink); }
 /* The stage is graph paper, like a drawing board: the email sits ON the
    blueprint rather than floating on nothing. Its height is set in JS from the
    rendered document, scaled to the column. */
 .bp :global(.content .prev-stage) {
   position: relative; overflow: hidden;
-  border-top: 2px solid var(--ink);
-  background-color: var(--paper-deep);
+  background-color: var(--paper);
   background-image: linear-gradient(var(--grid-light) 1px, transparent 1px), linear-gradient(90deg, var(--grid-light) 1px, transparent 1px);
   background-size: 22px 22px;
 }
@@ -1573,70 +1557,64 @@
   transform-origin: top left;
   background: transparent;
 }
-/* Text message: no iframe — a text has no document, just the words. Bubble in
-   the blueprint's own frame vocabulary, not an iMessage pastiche. */
-.bp :global(.content .prev-sms) { padding: 20px 16px 24px; }
-.bp :global(.content .prev-sms-hd) { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
+/* Text message: no iframe — a text has no document, just the words. */
+.bp :global(.content .prev-sms) { padding: 20px 24px 24px; }
+.bp :global(.content .prev-sms-hd) { margin-bottom: 8px; font-size: 14px; font-weight: 600; color: var(--muted); }
 .bp :global(.content .prev-sms-bub) {
   max-width: 330px; padding: 13px 15px;
-  border: 2px solid var(--ink); border-radius: var(--radius);
-  background: var(--paper); box-shadow: 3px 3px 0 var(--shadow);
-  font-size: 14px; line-height: 1.55; color: var(--ink);
+  border: 1.5px solid var(--ink); border-radius: var(--radius);
+  background: #fff;
+  font-size: 15px; line-height: 1.55; color: var(--ink);
 }
-.bp :global(.content .prev-sms-warn) { margin-top: 14px; font-size: 11.5px; font-weight: 700; color: var(--warning); }
+.bp :global(.content .prev-sms-warn) { margin-top: 12px; font-size: 14px; font-weight: 600; color: var(--warning-dark); }
 
 /* Action failures.
    Rule CRUD is manager-gated and the queue actions are org-scoped, so a refusal
    is a normal outcome, not an exception — the server writes those messages for
    the user and they have to land somewhere visible. Same treatment the Workers
    dialogs already use; only the outer margins differ, because here the box sits
-   inside a card (`--boxed`) or free on the sheet (`--flush`). */
-.bp :global(.content .mf-err) { font-size: 12px; font-weight: 700; line-height: 1.45; color: var(--danger); }
-.bp :global(.content .mf-err--boxed) { margin: 0 16px 12px; padding: 9px 11px; border: 1.5px solid var(--danger); border-radius: var(--radius); background: var(--danger-soft); }
-.bp :global(.content .mf-err--flush) { margin-left: 0; margin-right: 0; }
+   inside a plate (`--boxed`) or free on the sheet (`--flush`). */
+.bp :global(.content .mf-err) { font-size: 15px; font-weight: 600; line-height: 1.45; color: var(--danger); }
+.bp :global(.content .mf-err--boxed) { margin: 14px 24px; padding: 11px 14px; border: 1.5px solid var(--danger); border-radius: var(--radius); background: var(--danger-soft); }
+.bp :global(.content .mf-err--flush) { margin: 0; }
 .bp :global(.content .rf-body .mf-err) { margin: 12px 0 0; }
 .bp :global(.content .mf-err.is-hidden) { display: none; }
-/* A button with a write in flight: dimmed, no hover lift, cursor says "wait". */
-.bp :global(.content .btn.is-busy) { opacity: 0.72; cursor: progress; }
-.bp :global(.content .btn.is-busy:hover) { transform: none; box-shadow: none; }
-/* The rule row's own controls while its write is in flight — the switch has no
-   `.btn` treatment to inherit. */
+/* A button with a write in flight: dimmed, cursor says "wait". */
+.bp :global(.content .btn.is-busy), .bp :global(.content .ppanel .btn[disabled]) { opacity: 0.6; cursor: progress; }
 .bp :global(.content .tgl[disabled]),
 .bp :global(.content .rule-del[disabled]) { opacity: 0.6; cursor: progress; }
 
+.bp :global(.content .ppanel .pempty) { padding: 32px 24px; border: 2px solid var(--ink); border-radius: var(--radius); background: #fff; text-align: left; font-size: 15px; line-height: 1.5; color: var(--muted); }
+.bp :global(.content .ppanel .pempty b) { font-size: 17px; color: var(--ink); }
+.bp :global(.content .ppanel .plate .pempty) { border: 0; padding: 24px; }
+
 /* — Follow-up queue — */
-.bp :global(.content .q-table .q-who) { font-size: 13px; font-weight: 700; }
-.bp :global(.content .q-table .q-title) { margin-top: 3px; font-size: 12px; color: var(--muted); }
-.bp :global(.content .q-table .q-date) { font-size: 12.5px; font-weight: 600; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
-.bp :global(.content .q-table .q-rel) { margin-top: 3px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.bp :global(.content .q-table .q-who) { font-size: 15px; font-weight: 700; }
+.bp :global(.content .q-table .q-title) { margin-top: 1px; font-size: 14px; color: var(--muted); }
+.bp :global(.content .q-table .q-date) { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.bp :global(.content .q-table .q-rel) { margin-top: 1px; font-size: 14px; color: var(--muted); }
 .bp :global(.content .q-act) { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.bp :global(.content .sev) { display: inline-flex; align-items: center; padding: 3px 8px; border: 1.5px solid; border-radius: var(--radius); font-size: 9.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; }
+.bp.bp :global(.content .q-act .btn) { font-size: 14px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+.bp :global(.content .sev) { display: inline-flex; align-items: center; border: 1.5px solid; border-radius: var(--radius); white-space: nowrap; }
 .bp :global(.content .sev--sched) { border-color: var(--blueprint); color: var(--blueprint); background: rgba(24, 84, 160, 0.06); }
 .bp :global(.content .sev--soon) { border-color: var(--warning); color: var(--warning-dark); background: var(--warning-soft); }
-/* All severities use the same soft badge treatment — tinted fill, colored
-   border + label. `vlate` used to be a solid danger block, which read louder
-   than the rest of the status vocabulary. */
+/* All severities use the same soft badge treatment — tinted fill, colored border + label. */
 .bp :global(.content .sev--late),
 .bp :global(.content .sev--vlate) { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
 .bp :global(.content .q-row.gone) { opacity: 0; transition: opacity 0.24s var(--ease); }
+.bp :global(.content .ppanel .pager) { margin: 0; }
+.bp :global(.content .ppanel .pager:empty) { display: none; }
+.bp :global(.content .ppanel .pager-info) { font-family: inherit; font-size: 14px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--muted); }
+.bp :global(.content .ppanel .pager-btn) { width: 40px; height: 40px; border-width: 1.5px; }
+.bp :global(.content .ppanel .pager-btn:hover) { transform: none; box-shadow: none; background: var(--accent-soft); }
 
+/* A narrow desk window: one column. */
+@media (max-width: 1100px) {
+  .bp :global(.content .wf-cols) { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 860px) {
-  .bp :global(.content .crm-tabs) { gap: 6px; }
-  .bp :global(.content .crm-tab) { height: 36px; padding: 0 11px; font-size: 11.5px; }
-  .bp :global(.content .stat-grid), .bp :global(.content .cb-tiles) { grid-template-columns: repeat(2, 1fr); gap: 12px; }
-  .bp :global(.content .stat-val) { font-size: 22px; }
-  .bp :global(.content .cb-val) { font-size: 21px; }
-  .bp :global(.content .crm-cols) { grid-template-columns: 1fr; }
-  /* Below this width the 460px preview column and the rules card cannot both
-     hold their shape — the preview drops under the rules rather than squeezing
-     the form into two-word lines. */
-  .bp :global(.content .wf-cols) { grid-template-columns: 1fr; }
-  .bp :global(.content .cb-caption) { margin-left: 0; }
+  .bp :global(.content .crm-cols) { grid-template-columns: minmax(0, 1fr); }
   .bp :global(.content .cb-table th:nth-child(3)), .bp :global(.content .cb-table td:nth-child(3)),
   .bp :global(.content .cb-table th:nth-child(6)), .bp :global(.content .cb-table td:nth-child(6)) { display: none; }
   .bp :global(.content .q-table th:nth-child(3)), .bp :global(.content .q-table td:nth-child(3)) { display: none; }
-  .bp :global(.content .q-act) { flex-direction: column; align-items: stretch; }
-  .bp :global(.content .rules li) { flex-direction: column; gap: 10px; }
-  .bp :global(.content .rule-act) { width: 100%; }
-  .bp :global(.content .newrule-btn) { height: 36px; padding: 0 11px; font-size: 11.5px; }
 }

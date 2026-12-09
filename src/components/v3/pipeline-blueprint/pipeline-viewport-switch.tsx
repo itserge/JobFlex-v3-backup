@@ -25,12 +25,12 @@ function subscribe(onStoreChange: () => void) {
 const getSnapshot = () => window.matchMedia(HANDHELD).matches;
 const getServerSnapshot = () => false;
 
-export function PipelineViewportSwitch({ view }: { view: PipelineView }) {
+export function PipelineViewportSwitch({ view, office }: { view: PipelineView; office: boolean }) {
   const isHandheld = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  return isHandheld ? <HandheldPipeline view={view} /> : <PipelineContent view={view} />;
+  return isHandheld ? <HandheldPipeline view={view} office={office} /> : <PipelineContent view={view} office={office} />;
 }
 
-function HandheldPipeline({ view }: { view: PipelineView }) {
+function HandheldPipeline({ view, office }: { view: PipelineView; office: boolean }) {
   useEffect(() => {
     const apply = () => {
       const h = window.visualViewport?.height ?? window.innerHeight;
@@ -52,7 +52,7 @@ function HandheldPipeline({ view }: { view: PipelineView }) {
       <div className={cx(proposalStyles.bp, dashboardStyles.bp, shell.mshellBody)}>
         <div className={cx("main", shell.mshellScroll)}>
           <div className="content">
-            <PipelineContent view={view} />
+            <PipelineContent view={view} office={office} phone />
           </div>
         </div>
       </div>

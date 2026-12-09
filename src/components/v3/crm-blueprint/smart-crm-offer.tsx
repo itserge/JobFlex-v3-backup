@@ -36,11 +36,10 @@ export function SmartCrmOffer({ access, place }: { access: SmartCrmAccess; place
 
   return (
     <section className={s.offer} data-smart-crm-offer={place} aria-label={`Smart CRM — ${offer.title}`}>
-      <div className={s.kick}>Smart CRM</div>
       <h3 className={s.title}>{offer.title}</h3>
       <p className={s.line}>{offer.line}</p>
       {offer.why ? <p className={s.why}>{offer.why}</p> : null}
-      {offer.price ? <p className={s.price}>{toolMoney(cents)}/mo on your bill</p> : null}
+      {offer.price ? <p className={s.price}>Smart CRM: {toolMoney(cents)}/mo on your bill</p> : null}
       {offer.note ? <p className={s.note}>{offer.note}</p> : null}
       {offer.button ? (
         <div className={s.row}>

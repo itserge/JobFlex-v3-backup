@@ -23,7 +23,7 @@ const day = (iso: string | null) => {
 };
 const tail = (phone: string) => `…${phone.slice(-4)}`;
 
-export function ContactStops({ clientId, variant = "band" }: { clientId: string; variant?: "band" | "strip" }) {
+export function ContactStops({ clientId, variant = "band" }: { clientId: string; variant?: "band" | "strip" | "stack" }) {
   const [stops, setStops] = useState<ClientContactStops | null>(null);
   const [busy, setBusy] = useState<"email" | "text" | null>(null);
 
@@ -97,7 +97,7 @@ export function ContactStops({ clientId, variant = "band" }: { clientId: string;
   };
 
   return (
-    <div data-nest className={cx(styles.stops, variant === "strip" ? styles.strip : styles.band)} aria-label="Stop emails or texts to this client" role="group">
+    <div data-nest className={cx(styles.stops, variant === "strip" ? styles.strip : variant === "stack" ? styles.stack : styles.band)} aria-label="Stop emails or texts to this client" role="group">
       {row("email")}
       {row("text")}
     </div>

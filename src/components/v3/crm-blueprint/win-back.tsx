@@ -355,26 +355,23 @@ export function WinBackPanel() {
   const cantSend = data?.sendingProblem ?? (list && list.preview.willSend === 0 ? "Nobody on this list can get an email right now." : null);
   const more = list ? list.preview.total - list.preview.people.length : 0;
 
+  const readyFull = data?.ready.filter((r) => r.count > 0) ?? [];
+  const readyEmpty = data?.ready.filter((r) => r.count === 0) ?? [];
+  const readyRow = (r: (typeof readyFull)[number]) => (
+    <li key={r.key}>
+      <button type="button" className={`${w.ready} ${list?.name === r.name ? w.readyOn : ""}`} disabled={busy !== null || r.count === 0} aria-pressed={list?.name === r.name} onClick={() => void open(`r:${r.key}`, r.filter, r.name, null)} data-wb-ready={r.key}>
+        <span className={w.readyT}>{r.name}</span>
+        <span className={w.readyW}>{r.why}</span>
+        <span className={w.readyN}>{busy === `r:${r.key}` ? "…" : r.count.toLocaleString("en-US")}</span>
+      </button>
+    </li>
+  );
+
   return (
     <section className={w.wb} ref={root} data-nest data-win-back aria-busy={loading || busy !== null}>
       <header className={w.head}>
         <h2 className={w.title}>Bring clients back</h2>
-        <p className={w.lede}>Say who you want to hear from again. JobFlex finds them in your own records, writes them one email in your name, and shows what came of it.</p>
-        {data ? (
-          <ul className={w.facts} data-wb-facts>
-            <li>
-              <b>{data.clients.toLocaleString("en-US")}</b> {data.clients === 1 ? "client" : "clients"} on file
-            </li>
-            <li>
-              <b>{data.withEmail.toLocaleString("en-US")}</b> with an email
-            </li>
-            {data.optedOut ? (
-              <li>
-                <b>{data.optedOut.toLocaleString("en-US")}</b> unsubscribed
-              </li>
-            ) : null}
-          </ul>
-        ) : null}
+        <p className={w.lede}>Pick who you want to hear from again. JobFlex writes them one email in your name.</p>
       </header>
 
       {err ? (
@@ -405,7 +402,22 @@ export function WinBackPanel() {
             <>
               {/* ── who ── */}
               <section className={w.sec} data-wb-who>
-                <h3 className={w.secH}>Who</h3>
+                <div className={w.secHead}>
+                  <h3 className={w.secH}>Who</h3>
+                  <ul className={w.facts} data-wb-facts>
+                    <li>
+                      <b>{data.clients.toLocaleString("en-US")}</b> {data.clients === 1 ? "client" : "clients"}
+                    </li>
+                    <li>
+                      <b>{data.withEmail.toLocaleString("en-US")}</b> with an email
+                    </li>
+                    {data.optedOut ? (
+                      <li>
+                        <b>{data.optedOut.toLocaleString("en-US")}</b> unsubscribed
+                      </li>
+                    ) : null}
+                  </ul>
+                </div>
                 <form
                   className={w.ask}
                   onSubmit={(e) => {
@@ -429,17 +441,16 @@ export function WinBackPanel() {
                 </form>
                 {noteAt("who")}
 
-                <ul className={w.readyGrid}>
-                  {data.ready.map((r) => (
-                    <li key={r.key}>
-                      <button type="button" className={`${w.ready} ${list?.name === r.name ? w.readyOn : ""}`} disabled={busy !== null || r.count === 0} onClick={() => void open(`r:${r.key}`, r.filter, r.name, null)} data-wb-ready={r.key}>
-                        <span className={w.readyT}>{r.name}</span>
-                        <span className={w.readyW}>{r.why}</span>
-                        <span className={w.readyN}>{busy === `r:${r.key}` ? "…" : r.count.toLocaleString("en-US")}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                {/* The lists with somebody on them; the empty ones are one press away, not a wall of greyed-out zeros. */}
+                {readyFull.length ? <ul className={w.readyList}>{readyFull.map(readyRow)}</ul> : null}
+                {readyEmpty.length ? (
+                  <details className={w.empties}>
+                    <summary>
+                      {readyFull.length ? `${readyEmpty.length} more ${readyEmpty.length === 1 ? "list" : "lists"} with nobody on ${readyEmpty.length === 1 ? "it" : "them"} yet` : "Ready-made lists: nobody on them yet"}
+                    </summary>
+                    <ul className={w.readyList}>{readyEmpty.map(readyRow)}</ul>
+                  </details>
+                ) : null}
 
                 {data.saved.length ? (
                   <div className={w.savedRow} data-wb-saved>
@@ -471,7 +482,7 @@ export function WinBackPanel() {
                       Close
                     </button>
                   </div>
-                  <div className={`${w.box} ${w.boxIn}`} ref={listRef}>
+                  <div className={w.box} ref={listRef}>
                     <div className={w.chips}>
                       {parts.map((p) => (
                         <span className={w.chip} key={p.key}>
@@ -564,11 +575,13 @@ export function WinBackPanel() {
               {/* ── the email ── */}
               {list && mail ? (
                 <section className={w.sec} data-wb-mail>
-                  <h3 className={w.secH}>The email</h3>
+                  <div className={w.secHead}>
+                    <h3 className={w.secH}>The email</h3>
+                  </div>
                   <p className={w.secSub}>
                     {mail.by === "ai" ? "A first draft, written from the list. Read it and change anything before it goes." : mail.by === "rules" ? "These are the standard words. Change anything." : "Your words. Each client gets their own copy."}
                   </p>
-                  <div className={`${w.box} ${w.boxIn}`} ref={mailRef}>
+                  <div className={w.box} ref={mailRef}>
                     <div className={w.mailGrid}>
                       <div className={w.mailSide}>
                         <label className={w.field}>
@@ -630,7 +643,7 @@ export function WinBackPanel() {
                           <b>Email {count(list.preview.willSend, "client")}?</b> {data.open ? paceWords(list.preview.willSend) : "It is outside sending hours now, so the first emails leave after 8 AM your time."} The list is counted once more at this moment, each email carries your address and an unsubscribe link, and nobody gets it twice.
                         </p>
                         <div className={w.foot}>
-                          <button type="button" className={`${w.cta} ${w.ctaGo}`} disabled={busy !== null} onClick={() => void send()} data-wb-send-yes>
+                          <button type="button" className={`${w.cta}`} disabled={busy !== null} onClick={() => void send()} data-wb-send-yes>
                             {busy === "send" ? "Sending…" : `Yes, send to ${list.preview.willSend.toLocaleString("en-US")}`}
                           </button>
                           <button type="button" className={w.ghost} disabled={busy !== null} onClick={() => setConfirm(false)}>
@@ -640,7 +653,7 @@ export function WinBackPanel() {
                       </div>
                     ) : (
                       <div className={w.foot}>
-                        <button type="button" className={`${w.cta} ${w.ctaGo}`} disabled={busy !== null || cantSend !== null} title={cantSend ?? undefined} onClick={() => void askSend()} data-wb-send>
+                        <button type="button" className={`${w.cta}`} disabled={busy !== null || cantSend !== null} title={cantSend ?? undefined} onClick={() => void askSend()} data-wb-send>
                           {busy === "ask" ? "One moment…" : `Send to ${count(list.preview.willSend, "client")}`}
                         </button>
                         <button type="button" className={w.ghost} disabled={busy !== null || data.sendingProblem !== null} onClick={() => void test()} data-wb-test>
@@ -702,14 +715,16 @@ export function WinBackPanel() {
                 ) : (
                   <div className={w.none}>
                     <b>Nothing sent yet</b>
-                    Pick a list above and write them an email. What came of it shows here: who wrote back, who came back, who bought.
+                    Who wrote back and who bought shows here after your first email.
                   </div>
                 )}
               </section>
 
               {/* ── house facts ── */}
               <section className={w.sec} data-wb-house>
-                <h3 className={w.secH}>House facts</h3>
+                <div className={w.secHead}>
+                  <h3 className={w.secH}>House facts</h3>
+                </div>
                 <p className={w.secSub}>The year a home was built and its size, from free public records. Lists like &ldquo;Older homes&rdquo; run on them.</p>
                 <div className={w.box}>
                   <ul className={w.facts}>

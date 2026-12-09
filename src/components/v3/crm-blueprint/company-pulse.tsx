@@ -88,9 +88,9 @@ export function CompanyPulse() {
   const maxBucket = data ? Math.max(1, ...data.speed.buckets.map((x) => x.count)) : 1;
 
   return (
-    <section className={`${b.sec} ${p.pulse}`} ref={root} id="pulse" data-company-pulse aria-busy={busy}>
+    <section className={p.pulse} ref={root} id="pulse" data-company-pulse aria-busy={busy}>
       <div className={p.headRow}>
-        <h3 className={b.secH}>
+        <h3 className={p.title}>
           Company pulse {data ? <span className={b.secSub}>{data.range}</span> : null}
         </h3>
         {/* On the Free plan there is nothing to switch between — only the way back to a plan. */}

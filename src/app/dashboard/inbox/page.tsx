@@ -8,6 +8,7 @@
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 import { NoOrgError, UnauthorizedError, requireOrg } from "@/lib/orgContext";
+import { viewerKindOf } from "@/lib/crm/briefServer";
 import { loadInbox } from "@/components/v3/inbox-blueprint/inbox-load";
 import { InboxViewportSwitch } from "@/components/v3/inbox-blueprint/inbox-viewport-switch";
 import { customPageGate } from "@/components/v3/upgrade-gate/custom-page-gate";
@@ -26,15 +27,18 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   const { f, t } = await searchParams;
   let organizationId: string;
   let userId: string;
+  let role: string;
   try {
     const ctx = await requireOrg();
     organizationId = ctx.organizationId;
     userId = ctx.user.id;
+    role = ctx.role;
   } catch (err) {
     if (err instanceof UnauthorizedError) redirect("/auth/login?next=%2Fdashboard%2Finbox");
     if (err instanceof NoOrgError) redirect("/dashboard?error=forbidden");
     throw err;
   }
   const view = await loadInbox(organizationId, userId, f, t);
-  return <InboxViewportSwitch view={view} />;
+  // Office and Win back are the office's tabs (the CRM sheet's own rule), so the shared tab bar shows them to it alone.
+  return <InboxViewportSwitch view={view} office={viewerKindOf(role) === "office"} />;
 }

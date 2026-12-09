@@ -36,7 +36,7 @@ import {
   turnOnDefaultFollowUps,
   upsertFollowUpRule,
 } from "@/actions/followUps";
-import { leaveRow, staggerIn } from "@/components/v3/blueprint-shell/list-motion";
+import { leaveRow } from "@/components/v3/blueprint-shell/list-motion";
 import { whoHtml } from "@/lib/team/who";
 import { renderEmail } from "@/lib/email/renderEmail";
 import {
@@ -50,7 +50,6 @@ import {
   followUpEmailDoc,
   followUpSmsText,
   previewContext,
-  triggerMoment,
   type FollowUpChannel,
 } from "@/lib/followUps/copy";
 import { FOLLOW_UP_MODES, FOLLOW_UP_WORDS, modeLabel, parseMode, parseWords, type FollowUpMode, type FollowUpWords } from "@/lib/followUps/agent";
@@ -105,7 +104,6 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
   // Scoped to `.content`, which the shared shell owns and re-fills on every
   // navigation. `.main` lives in the shell, above this element.
   const root = content;
-  const main = content.closest<HTMLElement>(".main");
 
   const disposers: Array<() => void> = [];
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -235,11 +233,6 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
   function titleCase(s: string) {
     return s.charAt(0) + s.slice(1).toLowerCase();
   }
-  function humanDelay(min: number) {
-    if (min < 60) return min + "m";
-    if (min < 60 * 24) return Math.round(min / 60) + "h";
-    return Math.round(min / 60 / 24) + "d";
-  }
   function dueNow() {
     return queueData.filter(function (q) {
       return q.overdue;
@@ -262,14 +255,14 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
     const cards: Array<{
       lbl: string;
       val: string;
-      delta?: { txt: string; dir: string } | null;
+      delta?: string | null;
     }> = [
       {
         lbl: "Conversion rate",
         val: rate.toFixed(1) + "%",
         delta:
           won + lost > 0
-            ? { txt: won + " won · " + lost + " lost", dir: rate >= 50 ? "up" : "down" }
+            ? won + " won · " + lost + " lost"
             : null,
       },
       { lbl: "Active leads", val: String(active) },
@@ -289,13 +282,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
           c.val +
           "</div>" +
           (c.delta
-            ? '<div class="stat-delta ' +
-              c.delta.dir +
-              '">' +
-              (c.delta.dir === "up" ? "▲" : "▼") +
-              " " +
-              c.delta.txt +
-              "</div>"
+            ? '<div class="stat-delta">' + c.delta + "</div>"
             : "") +
           "</div>"
         );
@@ -313,7 +300,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
       rows
         .map(function (l) {
           return (
-            '<li><div style="min-width:0"><div class="fresh-name">' +
+            '<li><div class="fresh-txt"><div class="fresh-name">' +
             escapeAttr(l.name) +
             "</div>" +
             '<div class="fresh-sub">' +
@@ -328,7 +315,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
             "</span></div></li>"
           );
         })
-        .join("") || '<li><span class="fresh-sub">No new leads.</span></li>';
+        .join("") || '<li class="plate-none">No new leads.</li>';
   }
 
   function renderActions() {
@@ -350,13 +337,13 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
           (r.go ? ' data-goto="' + r.go + '"' : "") +
           (r.nav ? ' data-nav="' + escapeAttr(r.nav) + '"' : "") +
           ">" +
-          '<span class="arow-ic"><svg class="ic"><use href="#' +
+          '<svg class="ic arow-ic"><use href="#' +
           r.icon +
-          '"/></svg></span>' +
-          '<span class="arow-txt"><span class="arow-t" style="display:block">' +
+          '"/></svg>' +
+          '<span class="arow-txt"><span class="arow-t">' +
           escapeAttr(r.title) +
           "</span>" +
-          '<span class="arow-h" style="display:block">' +
+          '<span class="arow-h">' +
           escapeAttr(r.hint) +
           "</span></span>" +
           '<svg class="ic arow-go"><use href="#i-arrow"/></svg></button></li>'
@@ -383,7 +370,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
             "</span></li>"
           );
         })
-        .join("") || '<li><span class="recent-age">Nothing recorded yet.</span></li>';
+        .join("") || '<li class="plate-none">Nothing recorded yet.</li>';
   }
 
   // ================= CUSTOMER BOOK =================
@@ -399,13 +386,13 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
     tiles.innerHTML =
       '<div class="cb-tile"><div class="kpi-lbl">Customers</div><div class="cb-val">' +
       customersData.length +
-      '</div><div class="cb-hint">with ≥1 proposal</div></div>' +
-      '<div class="cb-tile"><div class="kpi-lbl">Lifetime value</div><div class="cb-val">' +
+      '</div><div class="cb-hint">with a proposal</div></div>' +
+      '<div class="cb-tile"><div class="kpi-lbl">Paid to date</div><div class="cb-val">' +
       money(totalLtv) +
-      '</div><div class="cb-hint">paid to date</div></div>' +
-      '<div class="cb-tile"><div class="kpi-lbl">Total proposals</div><div class="cb-val">' +
+      '</div><div class="cb-hint">from all of them</div></div>' +
+      '<div class="cb-tile"><div class="kpi-lbl">Proposals</div><div class="cb-val">' +
       totalQuotes +
-      '</div><div class="cb-hint">all statuses</div></div>';
+      '</div><div class="cb-hint">every status</div></div>';
   }
 
   function cbFiltered() {
@@ -500,7 +487,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
             );
           })
           .join("")
-      : '<tr><td colspan="6" style="text-align:center;padding:38px 16px;color:var(--muted)">No customers match this filter.</td></tr>';
+      : '<tr><td colspan="6" class="pt-none">No customers match this filter.</td></tr>';
   }
 
   // ================= WORKFLOWS =================
@@ -537,7 +524,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
             '<li data-rule="' +
             escapeAttr(r.id) +
             '">' +
-            '<div style="min-width:0;flex:1">' +
+            '<div class="rule-txt">' +
             '<div class="rule-name">' +
             escapeAttr(r.name) +
             (r.isDefault ? '<span class="rule-def">Default</span>' : "") +
@@ -546,24 +533,35 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
             '">' +
             ruleBadge(r) +
             "</span></div>" +
-            '<div class="rule-meta">Trigger: <b>' +
-            escapeAttr(trig) +
-            "</b> · Delay: <b>" +
-            humanDelay(r.delayMinutes) +
-            "</b> · Sends: <b>" +
-            channelLabel(r.channel) +
-            "</b> · <b data-rule-mode=\"" +
+            // One sentence, the way a person would say the rule.
+            '<div class="rule-meta"><b>' +
+            escapeAttr(delayLabel(r.delayMinutes)) +
+            "</b> after the proposal is <b>" +
+            escapeAttr(trig.replace(/^proposal\s+/i, "").toLowerCase()) +
+            "</b>, by <b>" +
+            escapeAttr(channelLabel(r.channel).toLowerCase()) +
+            "</b></div>" +
+            '<div class="rule-tpl"><span data-rule-mode="' +
             parseMode(r.mode) +
-            "\">" +
-            modeLabel(parseMode(r.mode)) +
-            "</b>" +
-            (agentChoices && parseWords(r.words) === "AI" ? " · <b data-rule-words=\"AI\">Written for each client</b>" : "") +
-            "</div>" +
-            '<div class="rule-tpl">' +
-            escapeAttr(triggerMoment(r.triggerStatus)) +
-            "</div>" +
+            '">' +
+            escapeAttr(modeLabel(parseMode(r.mode))) +
+            "</span>" +
+            (agentChoices && parseWords(r.words) === "AI" ? '<span data-rule-words="AI"> · Written for each client</span>' : "") +
             "</div>" +
             '<div class="rule-act">' +
+            '<button class="btn btn-ghost btn--sm" type="button" data-act="preview" aria-label="Preview ' +
+            escapeAttr(r.name) +
+            '">Preview</button>' +
+            '<button class="btn btn-ghost btn--sm" type="button" data-act="edit"' + busy + ">Edit</button>" +
+            // A turned-off starter rule has nothing left to delete; the switch turns it back on.
+            (r.isDefault && !r.enabled
+              ? ""
+              : '<button class="rule-del" type="button" data-act="del-rule" aria-label="' +
+                (r.isDefault ? "Turn off rule" : "Delete rule") +
+                '"' +
+                busy +
+                '><svg class="ic"><use href="#i-trash"/></svg></button>') +
+            "</div></div>" +
             '<button class="tgl' +
             (r.enabled ? " on" : "") +
             '" type="button" data-act="toggle" aria-pressed="' +
@@ -571,20 +569,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
             '" aria-label="Toggle rule"' +
             busy +
             "></button>" +
-            '<button class="btn btn-ghost btn--sm" type="button" data-act="preview" aria-label="Preview ' +
-            escapeAttr(r.name) +
-            '">Preview</button>' +
-            '<button class="btn btn-ghost btn--sm" type="button" data-act="edit"' + busy + ">Edit</button>" +
-            // A turned-off starter rule has nothing left to delete; the switch turns it back on.
-            // The empty cell keeps its switch and Edit in line with the rows around it.
-            (r.isDefault && !r.enabled
-              ? '<span class="rule-del" aria-hidden="true" style="visibility:hidden"></span>'
-              : '<button class="rule-del" type="button" data-act="del-rule" aria-label="' +
-                (r.isDefault ? "Turn off rule" : "Delete rule") +
-                '"' +
-                busy +
-                '><svg class="ic"><use href="#i-trash"/></svg></button>') +
-            "</div></li>"
+            "</li>"
           );
         })
         .join("");
@@ -814,7 +799,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
     const nSched = $('[data-qn="SCHEDULED"]');
     if (nSched) nSched.textContent = String(scheduled().length);
     const tabN = $("#queueTabN");
-    if (tabN) tabN.textContent = String(dueNow().length);
+    if (tabN) tabN.textContent = dueNow().length ? String(dueNow().length) : "";
 
     const pages = Math.max(1, Math.ceil(qRows().length / Q_PAGE));
     if (crm.qPage > pages) crm.qPage = pages;
@@ -882,7 +867,10 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
           '<button class="btn btn-ghost btn--sm" type="button" data-act="q-done"' +
           busy +
           '><svg class="ic"><use href="#i-check"/></svg><span data-q-lbl>Done</span></button>' +
-          '<button class="btn btn-primary btn--sm" type="button" data-act="q-send"' +
+          // Blue while its time has come; one sent ahead of its day is the exception, so it is quiet.
+          '<button class="btn ' +
+          (q.overdue || q.waiting ? "btn-primary" : "btn-ghost") +
+          ' btn--sm" type="button" data-act="q-send"' +
           busy +
           '><svg class="ic"><use href="#i-send"/></svg><span data-q-lbl>Send</span></button>' +
           "</div></td></tr>"
@@ -905,23 +893,6 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
   }
 
   // ================= EVENTS =================
-  /** A panel's row cascade plays once, the first time that panel is actually on
-   *  screen. Staggering inside a `display: none` subtree leaves the inline
-   *  `transform: none` pinned forever, which outranks every stylesheet `:hover`
-   *  rule — the rows silently stop lifting. */
-  const staggered: Record<string, boolean> = { overview: true };
-  function playPanelStagger(name: string) {
-    if (staggered[name]) return;
-    staggered[name] = true;
-    const ids =
-      name === "customers" ? ["#cbTiles", "#cbBody"] : name === "queue" ? ["#queueBody"] : [];
-    ids.forEach((id) => {
-      const host = $(id);
-      if (!host) return;
-      staggerIn(Array.from(host.querySelectorAll<HTMLElement>(".prow, .stat, .cb-tile")));
-    });
-  }
-
   /** Write the place into the address — no navigation, and never while another page is on screen. */
   function keepPlaceInAddress() {
     try {
@@ -942,7 +913,6 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
     $$(".ppanel").forEach(function (p) {
       p.classList.toggle("is-hidden", p.dataset.panel !== name);
     });
-    playPanelStagger(name);
     // The preview frame was scaled against a zero-width stage while the panel
     // was `display: none`; measure it now that it has a column to fit.
     if (name === "workflows") fitPreviewFrame();
@@ -1202,7 +1172,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
    *  on the same nodes if the action refuses. */
   /** "Turned off" for a starter rule (deleting one turns it off), "off" for the company's own. */
   function ruleBadge(r: FollowUpRule) {
-    return r.enabled ? "active" : r.isDefault ? "Turned off" : "off";
+    return r.enabled ? "On" : "Off";
   }
 
   function paintToggle(r: FollowUpRule, tgl: HTMLElement, li: HTMLElement) {
@@ -1438,115 +1408,9 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
   // ================= MOTION SYSTEM — BALANCED (package 02) =================
   (function () {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    // (The donor's local EASE constant is gone with its row-stagger block —
-    // `staggerIn` / `leaveRow` carry the system curve now.)
-
-    // Reveal: load + scroll. Reveal adapts to scroll speed: a slow scroll gets
-    // the full 420ms animation; a fast one gets a shorter pass.
-    const vpH = window.innerHeight;
-    const scrollHost = main;
-    let velLastY = scrollHost ? scrollHost.scrollTop : 0;
-    let velLastT = performance.now();
-    let scrollVel = 0; // px/ms
-    if (scrollHost) {
-      on(
-        scrollHost,
-        "scroll",
-        () => {
-          const now = performance.now();
-          scrollVel = Math.abs(scrollHost.scrollTop - velLastY) / Math.max(1, now - velLastT);
-          velLastY = scrollHost.scrollTop;
-          velLastT = now;
-        },
-        { passive: true },
-      );
-    }
-    const blocks = $$(".content > *");
-    blocks.forEach((el, i) => {
-      el.classList.add("rv");
-      const initial = el.getBoundingClientRect().top < vpH;
-      if (!initial) el.dataset.rvScroll = "1";
-      el.style.transitionDelay = initial ? i * 60 + "ms" : "200ms";
-    });
-    // Second layer of the arrival — Overview cascades its `.kpi` strip here.
-    // This page has no `.kpi`, so the layer was silently absent; its strip of
-    // small units is the section tab row (`.stat` and `.cb-tile` already
-    // stagger through animateRows below, so they stay out of this). Skip
-    // anything the block cascade claimed — never `rv` and `rv-cell` together.
-    const cells = $$(".crm-tab").filter((el) => !el.classList.contains("rv"));
-    cells.forEach((el, i) => {
-      el.classList.add("rv-cell");
-      const initial = el.getBoundingClientRect().top < vpH;
-      if (!initial) el.dataset.rvScroll = "1";
-      el.style.transitionDelay = initial ? 160 + (i % 8) * 45 + "ms" : "200ms";
-    });
-    const io = new IntersectionObserver(
-      (es) => {
-        es.forEach((en) => {
-          if (!en.isIntersecting) return;
-          const target = en.target as HTMLElement;
-          if (target.dataset.rvScroll) {
-            // below the fold: duration follows the current scroll speed
-            const dur = Math.round(Math.max(550, 900 - scrollVel * 160));
-            target.style.transitionDuration = dur + "ms";
-          }
-          target.classList.add("rv-in");
-          io.unobserve(target);
-          target.addEventListener("transitionend", function te() {
-            target.style.transitionDelay = "";
-            target.style.transitionDuration = "";
-            target.removeEventListener("transitionend", te);
-          });
-        });
-      },
-      { threshold: 0, rootMargin: "0px 0px 60px 0px" },
-    );
-    blocks.concat(cells).forEach((el) => io.observe(el));
-    disposers.push(() => io.disconnect());
-
-    // (Sidebar cascade lives in the shell — it plays once, on first load.)
-
-    // Row stagger — on ARRIVAL only.
-    //
-    // The donor wired this to `new MutationObserver(…, { childList: true })` on
-    // each list, so EVERY render replayed the full 45ms-per-row entrance: a
-    // chip filter, a queue tab, a pager step, one row leaving. The list dropped
-    // to opacity 0 and crawled back each time, which reads as "the list wiped
-    // itself" — and with the queue now doing real writes it would have fought
-    // `leaveRow` for the same nodes on every Done/Send. The observer is gone;
-    // the caller decides when a list genuinely arrives. Overview is the only
-    // panel visible on mount, so it is the only one staggered here — the other
-    // three play on first reveal, in `playPanelStagger`, because a stagger
-    // inside a `display: none` subtree pins `transform: none` and kills hover.
-    ["#statGrid", "#freshList"].forEach((sel) => {
-      const list = $(sel);
-      if (!list) return;
-      staggerIn(Array.from(list.querySelectorAll<HTMLElement>(".prow, .stat, .cb-tile")));
-    });
-
-    // Numeral count-up — Overview's `.kpi-val`; here the stat grid, the
-    // callback tiles and the tab counts. The donor rebuilt the text from
-    // digits alone, safe only for its own plain "$12,400"/"18": it drops any
-    // trailing unit and would wipe an inline icon. So keep whatever frames the
-    // number, skip decimals (digits-only mangles them), and skip nodes that
-    // hold elements rather than bare text.
-    $$(".stat-val, .cb-val, .ptab-count").forEach((el) => {
-      if (el.children.length) return;
-      const m = (el.textContent || "").trim().match(/^([^\d]*)(\d[\d,]*)([^\d]*)$/);
-      if (!m) return;
-      const [, prefix, digits, suffix] = m;
-      const target = parseInt(digits.replace(/,/g, ""), 10);
-      if (!isFinite(target)) return;
-      let t0: number | null = null;
-      function frame(t: number) {
-        if (!t0) t0 = t;
-        const pr = Math.min(1, (t - t0) / 750);
-        const e = 1 - Math.pow(1 - pr, 3);
-        el.textContent = prefix + Math.round(target * e).toLocaleString("en-US") + suffix;
-        if (pr < 1) requestAnimationFrame(frame);
-      }
-      requestAnimationFrame(frame);
-    });
+    // The page arrives whole (2026-12-08; DESIGN.md → Mobile and motion): no block starts at opacity 0 and waits for an
+    // observer, no list re-plays a row cascade, no figure counts up to itself. What moves is what the person moved —
+    // a pressed button, a row that leaves the queue (`leaveRow`).
 
     // Press effects. Shell controls (.icon-btn, .sb-foot-*) press from the shell.
     // Delegated to `root` so nodes injected after init (menu items, JS-rendered

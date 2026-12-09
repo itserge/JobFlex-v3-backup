@@ -1,41 +1,15 @@
 "use client";
 
-// MOBILE CRM (mobile-crm-v2) — Blueprint system, handheld build.
-//
-// Fourth sibling to /mobile-v2 (Overview), /mobile-proposals-v2 and
-// /mobile-clients-v2. Tokens, palette, type scale, status tones, the shared nav
-// and Motion System "Balanced" are theirs; where the mobile-app-ui-design skill
-// disagrees with the house system (soft shadows, rounded-3xl, gradients) the
-// house system wins — hard 3px offset shadows, 2px radii and Inter 900 caps.
-//
-// Every region of the desktop CRM sheet (src/components/v3/crm-blueprint) is
-// covered:
-//  · page head (Pipeline / CRM) + the New-rule action
-//  · the 4 CRM panels as one tab strip with a sliding rule
-//  · the 4-cell stat grid → the Overview masthead (conversion, won·lost, active)
-//  · Fresh leads (5 rows), What needs you (action rows), Recent activity
-//  · Customer book: the 3 tiles → the Book masthead, the 8-status chip rail →
-//    ONE filter dropdown, the 6-column table → row cards with initials avatars
-//  · Workflows: the rules list with its drawn toggle, and the rule form
-//  · Follow-up queue: the All/Due/Scheduled sub-tabs → the Due tab's filter
-//    dropdown, the 4-column table → row cards with the severity ladder, pager
-//  · the "⋮" popover → one bottom sheet serving all four record kinds, each
-//    with a disabled row driven by real fixture state and a danger row
-//  · every empty state, plus the second "no matches" state behind each filter
-//
-// What changes versus the desktop sheet, and why:
-//  · Tab labels are short ("Book", "Rules", "Due"): four columns of a 320px
-//    screen are ~72px each, and "Customer book" / "Follow-up queue" cannot
-//    survive that at 13px.
-//  · A search box is added to the book. Finding a named account is the real
-//    job on a phone; it filters the already-loaded rows client-side — no new
-//    endpoint.
-//  · "Last activity" leaves the row for the sheet, the same call that took
-//    "updated" off the proposals ledger and the clients book.
-//  · Page sizes drop (book 13-unpaged → 8, queue 20 → 6): a handheld record
-//    card is three lines tall.
-//  · The desktop's per-row Done + Send pair becomes one flat framed Send on the
-//    row; Done and everything else live in the row's sheet.
+// MOBILE CRM (mobile-crm-v2) — Blueprint system, handheld build of the desktop CRM sheet
+// (src/components/v3/crm-blueprint). Redesigned 2026-12-08 with it (DESIGN.md "The CRM"):
+//  · the CRM's own tab bar (crm-nav), edge to edge and sliding, with Inbox and Pipeline in it
+//  · Today, Office and Win back are the desktop's own panels
+//  · everything else is plates: a 2px ink frame, the title inside, rows split by hairlines. No masthead over the
+//    tabs: each tab opens on its own figures or its own list
+//  · Customers: a row opens the client; the six-column table is two lines. A search box is added — finding a named
+//    account is the real job on a phone; it filters the loaded rows
+//  · Rules: the switch on the row, New rule in the list's own head, the rule form in a sheet
+//  · Due: one Send on the row (blue when its time has come); Done and the rest live in the row's sheet
 //
 // DATA: every row, figure and badge below is the signed-in org's own, read
 // through `getCrmSnapshot()` (crm-snapshot.ts) — the same org-scoped Prisma
@@ -74,14 +48,15 @@ import {
 } from "@/lib/followUps/copy";
 import { getCrmSnapshot } from "./crm-snapshot";
 import { getCrmBrief } from "@/actions/crmBrief";
-import { moneyShort, type CrmBrief } from "@/lib/crm/brief";
+import type { CrmBrief } from "@/lib/crm/brief";
 import { OfficePanel, TodayPanel } from "@/components/v3/crm-blueprint/crm-brief";
-import { CRM_PATH, crmPlaceSearch, deskTabOf, overviewRows, phoneTabOf, readCrmPlace } from "@/lib/crm/sheet";
+import { CRM_PATH, crmPlaceSearch, deskTabOf, overviewRows, phoneTabOf, readCrmPlace, talkTile } from "@/lib/crm/sheet";
+import { CrmNav } from "@/components/v3/crm-blueprint/crm-nav";
 import { CompanyPulse } from "@/components/v3/crm-blueprint/company-pulse";
 import { AgentDesk } from "@/components/v3/crm-blueprint/crm-agent";
 import { WinBackPanel } from "@/components/v3/crm-blueprint/win-back";
 import { SmartCrmOffer } from "@/components/v3/crm-blueprint/smart-crm-offer";
-import { agentChoicesShown, waitsInQueueNote, type SmartCrmAccess } from "@/lib/crm/smartAccess";
+import { agentChoicesShown, smartTabsShown, waitsInQueueNote, type SmartCrmAccess } from "@/lib/crm/smartAccess";
 import { FOLLOW_UP_MODES, FOLLOW_UP_WORDS, modeLabel, type FollowUpMode, type FollowUpWords } from "@/lib/followUps/agent";
 import {
   LEAD_CLS,
@@ -90,11 +65,8 @@ import {
   QUEUE_FILTERS,
   STATUS_CLS,
   STATUS_ORDER,
-  TABS,
   TRIGGERS,
   humanDelay,
-  initials,
-  isCompany,
   matchesCustomer,
   money,
   severity,
@@ -117,12 +89,6 @@ const EMPTY_ORG: PreviewOrg = { name: "Your company", phone: null, logoUrl: null
 const prefersReducedMotion = () =>
   typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/* Stable module-scope formatters: an inline one would be a new function every
-   render and would restart the count-up on every keystroke. */
-const fmtMoney = (n: number) => money(n);
-const fmtInt = (n: number) => String(Math.round(n));
-const fmtPct = (n: number) => `${n.toFixed(1)}%`;
-
 function Icon({ id, className }: { id: string; className?: string }) {
   return (
     <svg className={className ?? styles.ic} aria-hidden="true">
@@ -131,38 +97,27 @@ function Icon({ id, className }: { id: string; className?: string }) {
   );
 }
 
-/** 750ms easeOutCubic. tabular-nums keep the digit columns from jumping. */
-function CountUp({
-  value,
-  format,
-  className,
-}: {
-  value: number;
-  format: (n: number) => string;
-  className?: string;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (prefersReducedMotion()) {
-      el.textContent = format(value);
-      return;
-    }
-    let raf = 0;
-    let t0: number | null = null;
-    const frame = (t: number) => {
-      if (t0 === null) t0 = t;
-      const pr = Math.min(1, (t - t0) / 750);
-      el.textContent = format(value * (1 - Math.pow(1 - pr, 3)));
-      if (pr < 1) raf = requestAnimationFrame(frame);
-    };
-    raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
-  }, [value, format]);
+/** One figure of a plate's strip. */
+function Fig({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
-    <div ref={ref} className={className}>
-      {format(value)}
+    <div className={styles.fig}>
+      <div className={styles.figL}>{label}</div>
+      <div className={styles.figV}>{value}</div>
+      {note ? <div className={styles.figN}>{note}</div> : null}
+    </div>
+  );
+}
+
+/** A sliding row of segments (DESIGN.md, the filter bar): one choice, each with its count. */
+function Segments<K extends string>({ label, options, value, onPick }: { label: string; options: ReadonlyArray<{ key: K; label: string; n: number }>; value: K; onPick: (key: K) => void }) {
+  return (
+    <div className={styles.segs} role="group" aria-label={label}>
+      {options.map((o) => (
+        <button key={o.key} type="button" className={`${styles.seg} ${o.key === value ? styles.segOn : ""}`} aria-pressed={o.key === value} onClick={() => onPick(o.key)}>
+          {o.label}
+          <span className={styles.segN}>{o.n}</span>
+        </button>
+      ))}
     </div>
   );
 }
@@ -261,7 +216,6 @@ function MessagePreview({
 type MenuRow = {
   act: string;
   icon: string;
-  tone?: string;
   title: string;
   sub: string;
   disabled?: boolean;
@@ -310,7 +264,7 @@ function Pager({
         <Icon id="i-chevr" />
       </button>
       <span className={styles.pagerInfo}>
-        {page} / {pages}
+        {page} of {pages}
       </span>
     </div>
   );
@@ -319,7 +273,6 @@ function Pager({
 export function MobileCrm() {
   const router = useRouter();
   const scrollRef = useRef<HTMLElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
 
   /* ---- live rows, read from the database on mount and after every write ---- */
   const [loading, setLoading] = useState(true);
@@ -355,9 +308,6 @@ export function MobileCrm() {
   const [bookPage, setBookPage] = useState(1);
   const [qFilter, setQFilter] = useState<QueueFilterKey>("ALL");
   const [qPage, setQPage] = useState(1);
-
-  const [filterOpen, setFilterOpen] = useState(false);
-  const filterRef = useRef<HTMLDivElement>(null);
 
   const [sheet, setSheet] = useState<SheetTarget | null>(null);
   const [landedId, setLandedId] = useState<string | null>(null);
@@ -499,61 +449,6 @@ export function MobileCrm() {
     };
   }, []);
 
-  /* ---------- Motion: reveal on load + adaptive reveal on scroll -------- */
-  useEffect(() => {
-    if (prefersReducedMotion()) return;
-    const host = scrollRef.current;
-    const content = contentRef.current;
-    if (!host || !content) return;
-
-    let velLastY = host.scrollTop;
-    let velLastT = performance.now();
-    let vel = 0;
-    const onScroll = () => {
-      const now = performance.now();
-      vel = Math.abs(host.scrollTop - velLastY) / Math.max(1, now - velLastT);
-      velLastY = host.scrollTop;
-      velLastT = now;
-    };
-    host.addEventListener("scroll", onScroll, { passive: true });
-
-    const vpH = window.innerHeight;
-    const blocks = Array.from(content.children) as HTMLElement[];
-    blocks.forEach((el, i) => {
-      el.classList.add(styles.rv);
-      const initial = el.getBoundingClientRect().top < vpH;
-      if (!initial) el.dataset.rvScroll = "1";
-      el.style.transitionDelay = initial ? `${i * 60}ms` : "200ms";
-    });
-    const io = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((en) => {
-          if (!en.isIntersecting) return;
-          const t = en.target as HTMLElement;
-          // Below the fold: duration follows scroll speed — slow ≈ 900ms,
-          // fast never shorter than 550ms.
-          if (t.dataset.rvScroll) {
-            t.style.transitionDuration = `${Math.round(Math.max(550, 900 - vel * 160))}ms`;
-          }
-          t.classList.add(styles.rvIn);
-          io.unobserve(t);
-          const done = () => {
-            t.style.transitionDelay = "";
-            t.style.transitionDuration = "";
-            t.removeEventListener("transitionend", done);
-          };
-          t.addEventListener("transitionend", done);
-        });
-      },
-      { threshold: 0, rootMargin: "0px 0px 60px 0px" },
-    );
-    blocks.forEach((el) => io.observe(el));
-    return () => {
-      io.disconnect();
-      host.removeEventListener("scroll", onScroll);
-    };
-  }, []);
-
   /* ---------- Motion: graph-paper parallax ----------------------------- */
   useEffect(() => {
     if (prefersReducedMotion()) return;
@@ -576,9 +471,8 @@ export function MobileCrm() {
   const onRootClick = useCallback((e: React.MouseEvent) => {
     if (prefersReducedMotion()) return;
     const sel = [
-      styles.btn, styles.tab, styles.ddBtn, styles.ddItem, styles.pagerBtn,
-      styles.cmenuItem, styles.sheetCancel, styles.rowOpen, styles.qsend,
-      styles.arow, styles.fitem, styles.emptyA, styles.srchX, styles.tgl,
+      styles.btn, styles.pagerBtn, styles.sheetCancel, styles.rowOpen,
+      styles.srchX, styles.tgl,
     ].map((c) => `.${c}`).join(", ");
     const el = (e.target as HTMLElement).closest<HTMLElement>(sel);
     if (!el) return;
@@ -588,35 +482,19 @@ export function MobileCrm() {
     el.addEventListener("animationend", () => el.classList.remove(styles.pressed), { once: true });
   }, []);
 
-  /* The donor flashed an "Opened" stamp on the action rows that went nowhere.
-     Every one of them navigates now, so the stamp is gone with them. */
-
   /* ---------- Esc closes what the PAGE owns ---------------------------
      The drawer is not listed: MobileNav owns its own Escape and only binds
      while open, so the two listeners cannot both claim one key press. */
   useEffect(() => {
-    if (!filterOpen && !ruleOpen && !sheet) return;
+    if (!ruleOpen && !sheet) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (filterOpen) setFilterOpen(false);
-      else if (ruleOpen) setRuleOpen(false);
+      if (ruleOpen) setRuleOpen(false);
       else setSheet(null);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [filterOpen, ruleOpen, sheet]);
-
-  /* ---------- Filter dropdown: close on outside pointerdown ------------
-     Only one dropdown is mounted at a time (the tab decides which), so one ref
-     and one flag serve both. */
-  useEffect(() => {
-    if (!filterOpen) return;
-    const onDown = (e: PointerEvent) => {
-      if (!filterRef.current?.contains(e.target as Node)) setFilterOpen(false);
-    };
-    document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
-  }, [filterOpen]);
+  }, [ruleOpen, sheet]);
 
   /* ---------- Paging returns you to the top of the list -----------------
      In an effect, not the click handler: the ref must not be read during
@@ -659,13 +537,9 @@ export function MobileCrm() {
   const lost = stats.lost;
   const active = stats.active;
   const rate = won + lost > 0 ? (won / (won + lost)) * 100 : 0;
-  const fresh = leads;
+  const talk = talkTile(stats);
   const dueNow = useMemo(() => queue.filter((q) => q.overdue), [queue]);
   const laterOn = useMemo(() => queue.filter((q) => !q.overdue), [queue]);
-  const oldest = useMemo(
-    () => dueNow.reduce((a, q) => Math.max(a, q.days), 0),
-    [dueNow],
-  );
 
   /* ---------- derived: book ------------------------------------------- */
   const bookCounts = useMemo(() => {
@@ -675,12 +549,12 @@ export function MobileCrm() {
     });
     return out;
   }, [customers]);
-  /* Only the statuses the book actually holds get a cell — the desktop chip
-     rail does the same, so an empty status never becomes a dead target. */
+  /* Only the statuses the book actually holds get a segment — the desktop's
+     does the same, so an empty status never becomes a dead target. */
   const bookOptions = useMemo(
     () => [
-      { key: "ALL", label: "All" },
-      ...STATUS_ORDER.filter((s) => bookCounts[s] > 0).map((s) => ({ key: s, label: titleCase(s) })),
+      { key: "ALL", label: "All", n: bookCounts.ALL },
+      ...STATUS_ORDER.filter((s) => bookCounts[s] > 0).map((s) => ({ key: s, label: titleCase(s), n: bookCounts[s] })),
     ],
     [bookCounts],
   );
@@ -692,18 +566,12 @@ export function MobileCrm() {
     [customers, bookFilter, bookQuery],
   );
   const ltvTotal = useMemo(() => customers.reduce((a, c) => a + c.ltv, 0), [customers]);
-  const quotesTotal = useMemo(() => customers.reduce((a, c) => a + c.quotes, 0), [customers]);
-  const payers = useMemo(() => customers.filter((c) => c.ltv > 0).length, [customers]);
   const bookPages = Math.max(1, Math.ceil(bookVisible.length / PAGE_BOOK));
   const bookSafe = Math.min(bookPage, bookPages);
   const bookSlice = bookVisible.slice((bookSafe - 1) * PAGE_BOOK, bookSafe * PAGE_BOOK);
 
   /* ---------- derived: rules ------------------------------------------ */
   const rulesOn = useMemo(() => rules.filter((r) => r.enabled), [rules]);
-  const fastest = useMemo(
-    () => (rulesOn.length ? Math.min(...rulesOn.map((r) => r.delayMinutes)) : 0),
-    [rulesOn],
-  );
 
   /* ---------- derived: queue ------------------------------------------ */
   const qCounts = useMemo(
@@ -718,89 +586,6 @@ export function MobileCrm() {
   const qSafe = Math.min(qPage, qPages);
   const qSlice = qVisible.slice((qSafe - 1) * PAGE_QUEUE, qSafe * PAGE_QUEUE);
 
-  /* ---------- masthead: one numeral, mono kicker, TWO annotations -------
-     Never a third, and all three computed — claim a lead or send a follow-up
-     and the head moves with it. */
-  const mast = useMemo(() => {
-    if (tab === "today") {
-      const t = brief?.today ?? null;
-      const open = t ? t.score.open : 0;
-      const urgent = t ? t.checks.filter((c) => c.tone === "danger" && !c.done).length : 0;
-      return {
-        kicker: "Today · to check",
-        value: open,
-        format: fmtInt,
-        tone: t && t.score.total > 0 && open === 0 ? styles.isGood : urgent ? styles.isBad : "",
-        a1: { l: "Checked", v: t ? `${t.score.done} of ${t.score.total}` : "—" },
-        a2: { l: "Can't wait", v: t ? String(urgent) : "—" },
-      };
-    }
-    if (tab === "office") {
-      const o = brief?.office ?? null;
-      const by = (k: string) => o?.health.find((x) => x.key === k);
-      return {
-        kicker: "Collected this month",
-        value: by("mtd")?.raw ?? 0,
-        format: fmtMoney,
-        tone: "",
-        a1: { l: "Still owed", v: o ? moneyShort(by("outstanding")?.raw ?? 0) : "—" },
-        a2: { l: "Win rate · 90d", v: by("win")?.value ?? "—" },
-      };
-    }
-    if (tab === "back") {
-      return {
-        // Money, not a head count: the panel below counts the clients itself, by its own (wider) rule.
-        kicker: "Win back · paid by your clients, all time",
-        value: ltvTotal,
-        format: fmtMoney,
-        tone: "",
-        a1: { l: "Paying clients", v: String(payers) },
-        a2: { l: "Proposals", v: String(quotesTotal) },
-      };
-    }
-    if (tab === "overview") {
-      return {
-        kicker: "Conversion · won rate",
-        value: rate,
-        format: fmtPct,
-        tone: "",
-        a1: { l: "Won · lost", v: `${won} · ${lost}` },
-        a2: { l: "Active leads", v: String(active) },
-      };
-    }
-    if (tab === "book") {
-      return {
-        kicker: "Lifetime value · paid",
-        value: ltvTotal,
-        format: fmtMoney,
-        tone: "",
-        a1: { l: "Customers", v: String(customers.length) },
-        a2: { l: "Proposals", v: String(quotesTotal) },
-      };
-    }
-    if (tab === "rules") {
-      return {
-        kicker: "Follow-up rules · live",
-        value: rulesOn.length,
-        format: fmtInt,
-        tone: "",
-        a1: { l: "Rules total", v: String(rules.length) },
-        a2: { l: "Fastest", v: fastest ? humanDelay(fastest) : "—" },
-      };
-    }
-    return {
-      kicker: "Follow-ups · overdue",
-      value: dueNow.length,
-      format: fmtInt,
-      tone: dueNow.length ? styles.isBad : styles.isGood,
-      a1: { l: "Scheduled", v: String(laterOn.length) },
-      a2: { l: "Oldest", v: oldest ? `${oldest}d` : "—" },
-    };
-  }, [
-    tab, brief, rate, won, lost, active, ltvTotal, customers.length, quotesTotal, payers,
-    rulesOn.length, rules.length, fastest, dueNow.length, laterOn.length, oldest,
-  ]);
-
   /* ---------- What needs you — the donor's action rows ------------------
      `go` switches a tab on this page; `nav` leaves for another page. Every row
      does one or the other — none of them is decoration. */
@@ -810,7 +595,7 @@ export function MobileCrm() {
       // and opens the place it names. The phone's Leads page opens on its list, so no board is promised here.
       overviewRows({ due: dueNow.length, active, needsAnswer: stats.needsAnswer, teamChats: stats.teamChats }, { board: false }).map((r) => ({
         key: r.key,
-        tone: r.tone === "danger" ? styles.toneDanger : r.tone === "accent" ? styles.toneBp : "",
+        tone: r.tone === "danger" ? styles.icBad : r.tone === "accent" ? styles.icBlue : "",
         icon: r.icon,
         t: r.title,
         h: r.hint,
@@ -827,8 +612,11 @@ export function MobileCrm() {
     [router],
   );
 
+  // The client's record the other handheld lists open (2026-12-03) — the handheld build, not the classic page.
+  const openCustomer = (id: string) => go(`/dashboard/client-detail?client=${encodeURIComponent(id)}`);
+
   /* ---------- the row sheet, one per record kind ------------------------ */
-  const sheetView = useMemo<{ kicker: string; title: string; rows: MenuRow[] } | null>(() => {
+  const sheetView = useMemo<{ title: string; sub: string; rows: MenuRow[] } | null>(() => {
     if (!sheet) return null;
 
     if (sheet.kind === "lead") {
@@ -836,27 +624,27 @@ export function MobileCrm() {
       if (!l) return null;
       const claimed = l.status === "CLAIMED";
       return {
-        kicker: `Lead · ${l.status.toLowerCase()} · ${l.age}`,
+        sub: `Lead · ${l.status.toLowerCase()} · ${l.age}`,
         title: l.name,
         rows: [
-          { act: "open", icon: "i-target", tone: styles.toneBp, title: "Open lead", sub: l.project },
+          { act: "open", icon: "i-target", title: "Open lead", sub: l.project },
           {
-            act: "claim", icon: "i-userplus", tone: styles.toneSky,
+            act: "claim", icon: "i-userplus",
             title: claimed ? "Already claimed" : "Claim lead",
             sub: claimed ? `Working with ${l.assignee ?? "the shop"}` : "Assign it to you",
             disabled: claimed,
           },
           {
-            act: "msg", icon: "i-msg", tone: styles.toneOk, title: "Message assignee",
+            act: "msg", icon: "i-msg", title: "Message assignee",
             sub: l.assignee ? `Open the inbox — ${l.assignee}` : "Unassigned — route it first",
             disabled: !l.assignee,
           },
           {
-            act: "quote", icon: "i-fileplus", tone: styles.toneWarn,
+            act: "quote", icon: "i-fileplus",
             title: "Convert to proposal", sub: "Start a Smart Proposal",
           },
           {
-            act: "drop", icon: "i-trash", tone: styles.toneDanger,
+            act: "drop", icon: "i-trash",
             title: "Discard lead", sub: "Removes it from the pipeline", danger: true,
           },
         ],
@@ -870,16 +658,16 @@ export function MobileCrm() {
       // proposal, and there is no client-delete action in the data layer to
       // wire it to. A row that only hides itself would be a lie.
       return {
-        kicker: `${c.quotes} proposal${c.quotes === 1 ? "" : "s"} · ${money(c.quoted)} quoted · last ${c.last}`,
+        sub: `${c.quotes} proposal${c.quotes === 1 ? "" : "s"} · ${money(c.quoted)} quoted · last ${c.last}`,
         title: c.name,
         rows: [
           {
-            act: "open", icon: "i-user", tone: styles.toneBp, title: "Open customer",
+            act: "open", icon: "i-user", title: "Open customer",
             sub: c.ltv ? `Record, proposals and ${money(c.ltv)} collected` : "Record and proposal history",
           },
-          { act: "prop", icon: "i-fileplus", tone: styles.toneSky, title: "New proposal", sub: `Start one for ${c.name}` },
+          { act: "prop", icon: "i-fileplus", title: "New proposal", sub: `Start one for ${c.name}` },
           {
-            act: "mail", icon: "i-mail", tone: styles.toneOk, title: "Send email",
+            act: "mail", icon: "i-mail", title: "Send email",
             sub: c.email || "No email on file", disabled: !c.email,
           },
         ],
@@ -890,16 +678,16 @@ export function MobileCrm() {
       const r = rules.find((x) => x.id === sheet.id);
       if (!r) return null;
       return {
-        kicker: `${triggerLabel(r.triggerStatus)} · ${humanDelay(r.delayMinutes)} delay`,
+        sub: `${triggerLabel(r.triggerStatus)} · ${humanDelay(r.delayMinutes)} delay`,
         title: r.name,
         rows: [
-          { act: "edit", icon: "i-gear", tone: styles.toneBp, title: "Edit rule", sub: "Trigger, delay and channel" },
+          { act: "edit", icon: "i-gear", title: "Edit rule", sub: "Trigger, delay and channel" },
           {
-            act: "preview", icon: "i-file", tone: styles.toneSky, title: "Preview the message",
+            act: "preview", icon: "i-file", title: "Preview the message",
             sub: `Shows the ${channelLabel(r.channel).toLowerCase()} this rule sends`,
           },
           {
-            act: "flip", icon: "i-rotate", tone: styles.toneOk,
+            act: "flip", icon: "i-rotate",
             title: r.enabled ? "Turn off" : "Turn on",
             sub: r.enabled ? "Stops scheduling new follow-ups" : "Starts scheduling again",
           },
@@ -907,7 +695,7 @@ export function MobileCrm() {
           // instead), so its sheet keeps only the Turn off / Turn on row above.
           ...(r.isDefault
             ? []
-            : [{ act: "del", icon: "i-trash", tone: styles.toneDanger, title: "Delete rule", sub: "Scheduled follow-ups stay in the queue", danger: true }]),
+            : [{ act: "del", icon: "i-trash", title: "Delete rule", sub: "Scheduled follow-ups stay in the queue", danger: true }]),
         ],
       };
     }
@@ -917,13 +705,13 @@ export function MobileCrm() {
     // Reschedule and Cancel are gone: `FollowUp` has no reschedule or cancel
     // action, only runFollowUpNow / markFollowUpDone. Both of those are here.
     return {
-      kicker: `${q.date} · ${q.rel}`,
+      sub: `${q.date} · ${q.rel}`,
       title: q.client,
       rows: [
-        { act: "send", icon: "i-send", tone: styles.toneSky, title: "Send now", sub: "Delivers the follow-up and clears it" },
-        { act: "done", icon: "i-check", tone: styles.toneOk, title: "Mark done", sub: "Clears it without sending" },
+        { act: "send", icon: "i-send", title: "Send now", sub: "Delivers the follow-up and clears it" },
+        { act: "done", icon: "i-check", title: "Mark done", sub: "Clears it without sending" },
         {
-          act: "open", icon: "i-folder", tone: styles.toneBp, title: "Open proposal",
+          act: "open", icon: "i-folder", title: "Open proposal",
           sub: q.proposalId ? (q.title ?? "The proposal this follow-up chases") : "No proposal on this follow-up",
           disabled: !q.proposalId,
         },
@@ -952,7 +740,6 @@ export function MobileCrm() {
     setActionErr(null);
     setSheet(null);
     setTab("rules");
-    setFilterOpen(false);
     setRuleOpen(true);
     // Focus after the slide settles — focusing mid-transform makes the
     // keyboard fight the animation.
@@ -1045,8 +832,7 @@ export function MobileCrm() {
     if (target.kind === "customer") {
       const c = customers.find((x) => x.id === target.id);
       if (act === "open") {
-        // The client's record the other handheld lists open (2026-12-03) — the handheld build, not the classic page.
-        go(`/dashboard/client-detail?client=${encodeURIComponent(target.id)}`);
+        openCustomer(target.id);
       } else if (act === "prop") {
         go("/dashboard/manual-blueprint");
       } else if (act === "mail" && c?.email) {
@@ -1101,7 +887,7 @@ export function MobileCrm() {
      one link serves both editions (lib/crm/sheet). Written without a navigation; a fresh CRM still opens on Today. */
   const goTab = (next: TabKey) => {
     setTab(next);
-    setFilterOpen(false);
+    scrollRef.current?.scrollTo({ top: 0 });
     try {
       const url = new URL(window.location.href);
       if (url.pathname.replace(/\/+$/, "") !== CRM_PATH) return;
@@ -1113,9 +899,6 @@ export function MobileCrm() {
     }
   };
 
-  /* The Office and Win back tabs are the office's alone; a sales rep or an
-     estimator never sees them (lib/crm/brief decides who is who). */
-  const tabs = useMemo(() => TABS.filter((t) => (t.key !== "office" && t.key !== "back") || !!brief?.office), [brief?.office]);
   /* A link may open the page on one of its tabs (2026-11-10: the Monday report's button → ?tab=office; 2026-11-29:
      Back from the Inbox or a client → the tab they left) — once, when the read says this person has that tab. */
   const linkTab = useRef<TabKey | null>(null);
@@ -1123,6 +906,8 @@ export function MobileCrm() {
     const asked = phoneTabOf(readCrmPlace(window.location.search).tab) as TabKey;
     linkTab.current = asked === "today" ? null : asked;
   }, []);
+  /* The Office and Win back tabs are the office's alone; a sales rep or an
+     estimator never sees them (lib/crm/brief decides who is who). */
   const hasOffice = !!brief?.office;
   const briefRead = !!brief;
   useEffect(() => {
@@ -1133,10 +918,9 @@ export function MobileCrm() {
     if ((asked === "office" || asked === "back") && !hasOffice) return;
     setTab(asked);
   }, [briefRead, hasOffice]);
-  const tabIndex = Math.max(0, tabs.findIndex((t) => t.key === tab));
   const anyOverlay = Boolean(sheetView) || ruleOpen;
-  /* Panels wait for the read. Rendering them first would print "Book is
-     empty" / "Queue is clear" over rows that are still in flight. */
+  /* Panels wait for the read. Rendering them first would print "No customers
+     yet" over rows that are still in flight. */
   const ready = !loading && !loadErr;
 
   // Swipe-down dismissal, one gesture per sheet, wired to the close paths the
@@ -1153,102 +937,57 @@ export function MobileCrm() {
 
       {/* ============ SCROLLER ============ */}
       <main className={styles.scroll} ref={scrollRef}>
-        <div className={styles.content} ref={contentRef}>
-          {/* PAGE HEAD
-              No eyebrow. The "Pipeline" kicker named the SECTION above a title
-              that already says which section it is — the same trim the mobile
-              Clients head got. */}
-          <div className={styles.pageHead}>
-            <h1 className={styles.pageTitle}>CRM</h1>
-            <div className={styles.pageActions}>
-              <button
-                className={`${styles.btn} ${styles.btnPrimary}`}
-                type="button"
-                onClick={() => openRule(null)}
-              >
-                <Icon id="i-plus" />New rule
-              </button>
-            </div>
-          </div>
+        <div className={styles.content}>
+          <h1 className={styles.pageTitle}>CRM</h1>
 
-          {/* MASTHEAD — key on tab so the 320ms slide-in replays */}
-          <div className={`${styles.cmast} ${styles.slide}`} key={tab}>
-            <div className={styles.cmastTop}>
-              <div className={styles.cmastLbl}>
-                {mast.kicker}
-                <span className={styles.cmastRule} />
-              </div>
-              <CountUp
-                value={mast.value}
-                format={mast.format}
-                className={`${styles.cmastVal} ${mast.tone}`}
-              />
-            </div>
-            <div className={styles.cmastCnt}>
-              {[mast.a1, mast.a2].map((a) => (
-                <div className={styles.cmastSub} key={a.l}>
-                  <div className={styles.cmastSubL}>{a.l}</div>
-                  <div className={styles.cmastSubV}>{a.v}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* TABS — the desktop's four CRM panels */}
-          <div className={styles.tabs} data-n={tabs.length} style={{ ["--tabs" as string]: tabs.length }}>
-            <span className={styles.tabInd} style={{ transform: `translateX(${tabIndex * 100}%)` }} />
-            {tabs.map((t) => (
-              <button
-                key={t.key}
-                className={`${styles.tab} ${tab === t.key ? styles.active : ""}`}
-                type="button"
-                aria-current={tab === t.key ? "page" : undefined}
-                data-crm-phone-tab={t.key}
-                onClick={(e) => {
-                  goTab(t.key);
-                  /* Seven tabs scroll sideways on a phone: keep the chosen one whole. */
-                  e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
-                }}
-              >
-                {t.label}
-                {t.key === "queue" ? <span className={styles.tabCount}>{dueNow.length}</span> : null}
-              </button>
-            ))}
-          </div>
+          {/* Which tabs a person has comes with the read (Smart CRM, the office's two): the bar waits for it, so no tab
+              ever slides from under a thumb. */}
+          {loading ? (
+            <div className={styles.navWait} aria-hidden="true" />
+          ) : (
+            <CrmNav
+              here="sheet"
+              phone
+              office={hasOffice}
+              smart={smart ? smartTabsShown(smart) : false}
+              todayN={(brief?.today.score.open ?? 0) + deskN}
+              dueN={dueNow.length}
+              tab={deskTabOf(tab)}
+              onTab={(t) => goTab(phoneTabOf(t) as TabKey)}
+            />
+          )}
 
           {/* ---- read state: the panels only paint once the rows are in ---- */}
           {loading ? (
-            <div className={styles.note} role="status">
-              <div className={styles.noteT}>Loading your CRM…</div>
-              <div className={styles.noteS}>
-                Leads, the customer book, your workflow rules and the follow-up queue.
-              </div>
+            <div className={styles.plate}>
+              <p className={styles.none} role="status">Loading your CRM…</p>
             </div>
           ) : null}
 
           {!loading && loadErr ? (
-            <div className={styles.empty} role="alert">
-              <div className={styles.emptyT}>Couldn&rsquo;t load the CRM</div>
-              <div className={styles.emptyS}>{loadErr}</div>
-              <button
-                className={styles.emptyA}
-                type="button"
-                onClick={() => {
-                  setLoading(true);
-                  refresh().finally(() => setLoading(false));
-                }}
-              >
-                <Icon id="i-rotate" />Try again
-              </button>
+            <div className={styles.plate} role="alert">
+              <div className={styles.empty}>
+                <div className={styles.emptyT}>Couldn&rsquo;t load the CRM</div>
+                <div className={styles.emptyS}>{loadErr}</div>
+                <button
+                  className={`${styles.btn} ${styles.btnGhost}`}
+                  type="button"
+                  onClick={() => {
+                    setLoading(true);
+                    refresh().finally(() => setLoading(false));
+                  }}
+                >
+                  <Icon id="i-rotate" />Try again
+                </button>
+              </div>
             </div>
           ) : null}
 
           {/* A write the server refused (rule CRUD is manager-only, the queue
               is sales-or-manager) reports here rather than silently snapping. */}
           {actionErr ? (
-            <div className={styles.note} role="alert">
-              <div className={styles.noteT}>That didn&rsquo;t go through</div>
-              <div className={styles.noteS}>{actionErr}</div>
+            <div className={styles.refused} role="alert">
+              <b>That didn&rsquo;t go through.</b> {actionErr}
             </div>
           ) : null}
 
@@ -1257,9 +996,8 @@ export function MobileCrm() {
             <TodayPanel key={brief.today.dayKey} today={brief.today} onGoto={(t) => goTab(t === "queue" ? "queue" : t === "workflows" ? "rules" : "book")} extraOpen={deskN} extra={smart?.open ? <AgentDesk onFollowUpClosed={followUpClosed} onCount={setDeskN} /> : null} />
           )}
           {ready && tab === "today" && !brief && (
-            <div className={styles.note} role="status">
-              <div className={styles.noteT}>Today&rsquo;s checks didn&rsquo;t load</div>
-              <div className={styles.noteS}>Pull down to try again.</div>
+            <div className={styles.plate}>
+              <p className={styles.none} role="status">Today&rsquo;s checks didn&rsquo;t load. Pull down to try again.</p>
             </div>
           )}
 
@@ -1271,54 +1009,18 @@ export function MobileCrm() {
 
           {/* ============ TAB: OVERVIEW ============ */}
           {ready && tab === "overview" && (
-            <div className={styles.card}>
-              <div className={styles.cardHead}>
-                <div className={styles.cardTitle}>Fresh leads</div>
-                <div className={styles.cardSub}>Latest five — tap one to claim or route.</div>
+            <>
+              <div className={`${styles.plate} ${styles.figs}`}>
+                <Fig label="Conversion rate" value={`${rate.toFixed(1)}%`} note={`${won} won · ${lost} lost`} />
+                <Fig label="Active leads" value={String(active)} />
+                <Fig label="Follow-ups due" value={String(dueNow.length)} />
+                <Fig label={talk.label} value={String(talk.value)} />
               </div>
-              {fresh.length === 0 ? (
-                <div className={styles.note}>
-                  <div className={styles.noteT}>No new leads</div>
-                  <div className={styles.noteS}>
-                    Claimed and routed work moves on to the pipeline. New enquiries land here on
-                    their own.
-                  </div>
-                </div>
-              ) : (
-                <div className={styles.fresh}>
-                  {fresh.map((l, i) => (
-                    <button
-                      key={l.id}
-                      className={`${styles.fitem} ${styles.rowIn} ${landedId === l.id ? styles.landed : ""}`}
-                      style={{ animationDelay: `${i * 45}ms` }}
-                      type="button"
-                      onClick={() => setSheet({ kind: "lead", id: l.id })}
-                    >
-                      <span className={styles.fname}>{l.name}</span>
-                      <span className={styles.fbadge}>
-                        <span className={`${styles.pstatus} ${styles[LEAD_CLS[l.status]] ?? ""}`}>
-                          {l.status.toLowerCase()}
-                        </span>
-                      </span>
-                      <span className={styles.fsub}>
-                        {l.project}
-                        {l.assignee ? ` · ${l.assignee}` : ""}
-                      </span>
-                      <span className={styles.fage}>{l.age}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
 
-          {ready && tab === "overview" && (
-            <div className={styles.card}>
-              <div className={styles.cardHead}>
-                <div className={styles.cardTitle}>What needs you</div>
-                <div className={styles.cardSub}>Pinch points worth acting on.</div>
-              </div>
-              <div className={styles.arows}>
+              <section className={styles.plate}>
+                <div className={styles.plateHead}>
+                  <h2 className={styles.plateT}>What needs you</h2>
+                </div>
                 {actionRows.map((r) => (
                   <button
                     key={r.key}
@@ -1327,457 +1029,330 @@ export function MobileCrm() {
                     type="button"
                     onClick={() => (r.go ? goTab(r.go) : r.nav ? go(r.nav) : undefined)}
                   >
-                    <span className={`${styles.mIc} ${r.tone}`}>
-                      <Icon id={r.icon} />
-                    </span>
+                    <Icon id={r.icon} className={`${styles.ic} ${r.tone}`} />
                     <span className={styles.arowTxt}>
-                      <span className={styles.arowT}>{r.t}</span>
-                      <span className={styles.arowH}>{r.h}</span>
+                      <span className={styles.rowName}>{r.t}</span>
+                      <span className={styles.rowSub}>{r.h}</span>
                     </span>
-                    <Icon id="i-arrow" className={`${styles.ic} ${styles.arowGo}`} />
+                    <Icon id="i-chevr" className={`${styles.ic} ${styles.arowGo}`} />
                   </button>
                 ))}
-              </div>
-            </div>
-          )}
+              </section>
 
-          {ready && tab === "overview" && (
-            <div className={styles.card}>
-              <div className={styles.cardHead}>
-                <div className={styles.cardTitle}>Recent activity</div>
-              </div>
-              {activity.length === 0 ? (
-                <div className={styles.note}>
-                  <div className={styles.noteT}>Nothing recorded yet</div>
-                  <div className={styles.noteS}>
-                    Sends, views, payments and status changes are logged here as they happen.
-                  </div>
+              <section className={styles.plate}>
+                <div className={styles.plateHead}>
+                  <h2 className={styles.plateT}>Fresh leads</h2>
                 </div>
-              ) : (
-                <ul className={styles.recent}>
-                  {activity.slice(0, 5).map((a) => (
-                    <li className={styles.ritem} key={a.id}>
-                      <span className={styles.rtxt}>{a.summary}</span>
-                      <span className={styles.rage}>{a.age}</span>
-                      <Who who={a.who} compact className={styles.rwho} />
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+                {leads.length === 0 ? (
+                  <p className={styles.none}>No new leads. New enquiries land here on their own.</p>
+                ) : (
+                  leads.map((l) => (
+                    <button
+                      key={l.id}
+                      className={`${styles.fitem} ${landedId === l.id ? styles.landed : ""}`}
+                      type="button"
+                      onClick={() => setSheet({ kind: "lead", id: l.id })}
+                    >
+                      <span className={styles.rowName}>{l.name}</span>
+                      <span className={`${styles.pstatus} ${styles[LEAD_CLS[l.status]] ?? ""}`}>{l.status.toLowerCase()}</span>
+                      <span className={styles.rowSub}>
+                        {l.project}
+                        {l.assignee ? ` · ${l.assignee}` : ""}
+                      </span>
+                      <span className={styles.age}>{l.age}</span>
+                    </button>
+                  ))
+                )}
+              </section>
+
+              <section className={styles.plate}>
+                <div className={styles.plateHead}>
+                  <h2 className={styles.plateT}>Recent activity</h2>
+                </div>
+                {activity.length === 0 ? (
+                  <p className={styles.none}>Nothing yet. Sends, views, payments and status changes show here.</p>
+                ) : (
+                  <ul className={styles.recent}>
+                    {activity.slice(0, 5).map((a) => (
+                      <li className={styles.ritem} key={a.id}>
+                        <span className={styles.rtxt}>{a.summary}</span>
+                        <span className={styles.age}>{a.age}</span>
+                        <Who who={a.who} compact className={styles.rwho} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </>
           )}
 
-          {/* ============ TAB: CUSTOMER BOOK ============ */}
+          {/* ============ TAB: CUSTOMERS ============ */}
           {ready && tab === "book" && (
-            <div className={styles.find}>
-              <label className={styles.srch}>
-                <Icon id="i-search" />
-                <input
-                  className={styles.srchInput}
-                  type="search"
-                  value={bookQuery}
-                  placeholder="Search name, email or status…"
-                  autoComplete="off"
-                  aria-label="Search the customer book"
-                  onChange={(e) => {
-                    setBookQuery(e.target.value);
-                    setBookPage(1);
-                  }}
-                />
-                {bookQuery ? (
-                  <button
-                    className={styles.srchX}
-                    type="button"
-                    aria-label="Clear search"
-                    onClick={() => {
-                      setBookQuery("");
+            <>
+              <div className={`${styles.plate} ${styles.figs}`}>
+                <Fig label="Customers" value={String(customers.length)} note="with a proposal" />
+                <Fig label="Paid to date" value={money(ltvTotal)} note="from all of them" />
+              </div>
+
+              {customers.length > 0 ? (
+                <div className={styles.find}>
+                  <label className={styles.srch}>
+                    <Icon id="i-search" />
+                    <input
+                      className={styles.srchInput}
+                      type="search"
+                      value={bookQuery}
+                      placeholder="Search name, email or status"
+                      autoComplete="off"
+                      aria-label="Search customers"
+                      onChange={(e) => {
+                        setBookQuery(e.target.value);
+                        setBookPage(1);
+                      }}
+                    />
+                    {bookQuery ? (
+                      <button
+                        className={styles.srchX}
+                        type="button"
+                        aria-label="Clear search"
+                        onClick={() => {
+                          setBookQuery("");
+                          setBookPage(1);
+                        }}
+                      >
+                        <Icon id="i-x" />
+                      </button>
+                    ) : null}
+                  </label>
+                  <Segments
+                    label="Filter customers by status"
+                    options={bookOptions}
+                    value={bookFilter}
+                    onPick={(k) => {
+                      setBookFilter(k);
                       setBookPage(1);
                     }}
-                  >
-                    <Icon id="i-x" />
-                  </button>
-                ) : null}
-              </label>
-
-              <div className={`${styles.dd} ${filterOpen ? styles.open : ""}`} ref={filterRef}>
-                <button
-                  className={styles.ddBtn}
-                  type="button"
-                  aria-haspopup="listbox"
-                  aria-expanded={filterOpen}
-                  onClick={() => setFilterOpen((v) => !v)}
-                >
-                  <Icon id="i-filter" />
-                  Filter
-                  <span className={styles.ddValue} data-f={bookFilter}>
-                    {bookOptions.find((o) => o.key === bookFilter)?.label ?? "All"} ·{" "}
-                    {bookCounts[bookFilter] ?? 0}
-                  </span>
-                  <Icon id="i-chev" className={`${styles.ic} ${styles.ddCaret}`} />
-                </button>
-                <div className={styles.ddMenu} role="listbox">
-                  {bookOptions.map((o) => (
-                    <button
-                      key={o.key}
-                      className={`${styles.ddItem} ${bookFilter === o.key ? styles.active : ""}`}
-                      type="button"
-                      role="option"
-                      aria-selected={bookFilter === o.key}
-                      onClick={() => {
-                        setBookFilter(o.key);
-                        setBookPage(1);
-                        setFilterOpen(false);
-                      }}
-                    >
-                      {o.label}
-                      <span className={styles.ddCount}>{bookCounts[o.key] ?? 0}</span>
-                      {bookFilter === o.key ? <Icon id="i-check" /> : null}
-                    </button>
-                  ))}
+                  />
                 </div>
-              </div>
-            </div>
-          )}
+              ) : null}
 
-          {ready && tab === "book" && (
-            bookVisible.length === 0 ? (
-              <div className={styles.empty}>
+              <div className={styles.plate}>
                 {customers.length === 0 ? (
-                  <>
-                    <div className={styles.emptyT}>Book is empty</div>
-                    <div className={styles.emptyS}>
-                      An account joins the book on its first proposal. Send one and it appears here.
-                    </div>
-                    <button
-                      className={styles.emptyA}
-                      type="button"
-                      onClick={() => go("/dashboard/manual-blueprint")}
-                    >
+                  <div className={styles.empty}>
+                    <div className={styles.emptyT}>No customers yet</div>
+                    <div className={styles.emptyS}>A client shows here after their first proposal.</div>
+                    <button className={`${styles.btn} ${styles.btnPrimary}`} type="button" onClick={() => go("/dashboard/manual-blueprint")}>
                       <Icon id="i-fileplus" />New proposal
                     </button>
-                  </>
-                ) : (
-                  <>
+                  </div>
+                ) : bookVisible.length === 0 ? (
+                  <div className={styles.empty}>
                     <div className={styles.emptyT}>No matches</div>
-                    <div className={styles.emptyS}>
-                      No customer matches that search and filter.
-                    </div>
-                    <button className={styles.emptyA} type="button" onClick={clearBook}>
-                      <Icon id="i-x" />Clear filters
+                    <div className={styles.emptyS}>No customer matches that search and filter.</div>
+                    <button className={`${styles.btn} ${styles.btnGhost}`} type="button" onClick={clearBook}>
+                      Show all
                     </button>
-                  </>
+                  </div>
+                ) : (
+                  bookSlice.map((c) => (
+                    <div key={c.id} className={`${styles.row} ${landedId === c.id ? styles.landed : ""}`}>
+                      {/* The row opens the client; the dots are everything else. */}
+                      <button className={styles.rowMain} type="button" onClick={() => openCustomer(c.id)}>
+                        <span className={styles.rowTop}>
+                          <span className={styles.rowName}>{c.name}</span>
+                          <span className={`${styles.pstatus} ${styles[STATUS_CLS[c.top]] ?? ""}`}>{titleCase(c.top)}</span>
+                        </span>
+                        <span className={styles.rowSub}>
+                          {money(c.quoted)} quoted · {c.ltv ? <b className={styles.paid}>{money(c.ltv)} paid</b> : "nothing paid yet"}
+                        </span>
+                      </button>
+                      <button className={styles.rowOpen} type="button" aria-label={`Actions for ${c.name}`} onClick={() => setSheet({ kind: "customer", id: c.id })}>
+                        <Icon id="i-dots" />
+                      </button>
+                    </div>
+                  ))
                 )}
               </div>
-            ) : (
-              <div className={styles.list}>
-                {bookSlice.map((c, i) => (
-                  <div
-                    key={c.id}
-                    className={`${styles.row} ${styles.rowIn} ${landedId === c.id ? styles.landed : ""}`}
-                    style={{ animationDelay: `${i * 45}ms` }}
-                  >
-                    <span className={`${styles.cav} ${isCompany(c.name) ? styles.isCo : ""}`}>
-                      {initials(c.name)}
-                    </span>
-                    <div className={styles.cname}>{c.name}</div>
-                    <button
-                      className={styles.rowOpen}
-                      type="button"
-                      aria-label={`Actions for ${c.name}`}
-                      onClick={() => setSheet({ kind: "customer", id: c.id })}
-                    >
-                      <Icon id="i-dots" />
-                    </button>
-                    <div className={styles.cmail}>{c.email}</div>
-                    <div className={styles.rowFoot}>
-                      <span className={styles.rowMeta}>
-                        <span className={`${styles.pstatus} ${styles[STATUS_CLS[c.top]] ?? ""}`}>
-                          {titleCase(c.top)}
-                        </span>
-                        <span className={styles.rowMono}>
-                          {c.quotes} quote{c.quotes === 1 ? "" : "s"}
-                        </span>
-                      </span>
-                      {/* A figure of zero is an em dash, never "$0": zero is a
-                          number, "nothing collected" is an absence. */}
-                      <span className={`${styles.rowFig} ${c.ltv ? "" : styles.isZero}`}>
-                        {c.ltv ? money(c.ltv) : "—"}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )
-          )}
 
-          {ready && tab === "book" && (
-            <Pager page={bookSafe} total={bookVisible.length} per={PAGE_BOOK} onGo={setBookPage} />
+              <Pager page={bookSafe} total={bookVisible.length} per={PAGE_BOOK} onGo={setBookPage} />
+            </>
           )}
 
           {/* ============ TAB: WORKFLOWS ============ */}
-          {ready && tab === "rules" && (() => {
-            const next = queue.reduce<number | null>((m, q) => (m === null || q.runAt < m ? q.runAt : m), null);
-            const st = followUpsStatus(rulesOn.length, next, renderedAt);
-            return (
-              <div className={`${styles.fuStatus} ${st.on ? "" : styles.fuOff}`} role="status">
-                <p className={styles.fuTxt}>
-                  <span className={styles.fuDot} aria-hidden="true" />
-                  <span>
-                    <b>{st.lead}</b>
-                    {st.rest ? ` ${st.rest}` : ""}
-                  </span>
-                </p>
-                {st.on ? null : (
-                  <button
-                    className={styles.fuBtn}
-                    type="button"
-                    disabled={busyId === "fu-defaults"}
-                    onClick={() => void commit("fu-defaults", () => turnOnDefaultFollowUps())}
-                  >
-                    Turn on defaults
-                  </button>
-                )}
-              </div>
-            );
-          })()}
           {ready && tab === "rules" && (
-            rules.length === 0 ? (
-              <div className={styles.empty}>
-                <div className={styles.emptyT}>No rules yet</div>
-                <div className={styles.emptyS}>
-                  A rule schedules a follow-up when a proposal hits a status. Create one to start
-                  automating reminders.
-                </div>
-                <button className={styles.emptyA} type="button" onClick={() => openRule(null)}>
-                  <Icon id="i-plus" />New rule
-                </button>
-              </div>
-            ) : (
-              <div className={styles.list}>
-                {rules.map((r, i) => (
-                  <div
-                    key={r.id}
-                    className={`${styles.row} ${styles.rowB} ${styles.rowIn} ${landedId === r.id ? styles.landed : ""}`}
-                    style={{ animationDelay: `${i * 45}ms` }}
-                  >
-                    <div className={styles.rname}>
-                      {r.name}
-                      {r.isDefault ? <span className={styles.ruleDef}>Default</span> : null}
-                    </div>
-                    <button
-                      className={styles.rowOpen}
-                      type="button"
-                      aria-label={`Actions for ${r.name}`}
-                      onClick={() => setSheet({ kind: "rule", id: r.id })}
-                    >
-                      <Icon id="i-dots" />
-                    </button>
-                    <div className={styles.rmeta}>
-                      {triggerLabel(r.triggerStatus)} · {channelLabel(r.channel)} · <span data-rule-mode={r.mode ?? "AUTO"}>{modeLabel(r.mode ?? "AUTO")}</span>
-                      {agentChoices && r.words === "AI" && r.mode !== "SUGGEST" ? " · Written for each client" : ""}
-                    </div>
-                    <div className={styles.rowFoot}>
-                      <span className={styles.rowMeta}>
-                        <span className={`${styles.pstatus} ${r.enabled ? styles.rstOn : styles.rstOff}`}>
-                          {r.enabled ? "active" : r.isDefault ? "Turned off" : "off"}
-                        </span>
-                        {/* A drawn switch: the native control carries neither
-                            the ink frame nor a 44px tap height. */}
-                        <button
-                          className={styles.tgl}
-                          type="button"
-                          aria-pressed={r.enabled}
-                          disabled={busyId === r.id}
-                          aria-label={`${r.enabled ? "Disable" : "Enable"} ${r.name}`}
-                          onClick={() => void toggleRule(r.id, !r.enabled)}
-                        >
-                          <span className={styles.tglTrack}>
-                            <span className={styles.tglKnob} />
-                          </span>
-                        </button>
+            <>
+              {(() => {
+                const next = queue.reduce<number | null>((m, q) => (m === null || q.runAt < m ? q.runAt : m), null);
+                const st = followUpsStatus(rulesOn.length, next, renderedAt);
+                return (
+                  <div className={`${styles.plate} ${styles.fuStatus} ${st.on ? "" : styles.fuOff}`} role="status">
+                    <p className={styles.fuTxt}>
+                      <span className={styles.fuDot} aria-hidden="true" />
+                      <span>
+                        <b>{st.lead}</b>
+                        {st.rest ? ` ${st.rest}` : ""}
                       </span>
-                      <span className={styles.rowFig}>{humanDelay(r.delayMinutes)}</span>
-                    </div>
+                    </p>
+                    {st.on ? null : (
+                      <button className={`${styles.btn} ${styles.btnPrimary}`} type="button" disabled={busyId === "fu-defaults"} onClick={() => void commit("fu-defaults", () => turnOnDefaultFollowUps())}>
+                        Turn on defaults
+                      </button>
+                    )}
                   </div>
-                ))}
-              </div>
-            )
-          )}
+                );
+              })()}
 
-          {/* ---- what the client receives ----
-              Below the rules rather than beside them: at 390px there is no
-              "right of". Same render the dispatcher sends, driven by the
-              trigger picked here or in the rule sheet. */}
-          {ready && tab === "rules" && (
-            <div className={styles.prevCard} ref={previewRef}>
-              <div className={styles.prevHead}>
-                <div className={styles.prevTitles}>
-                  <div className={styles.prevTitle}>What they receive</div>
-                  <div className={styles.prevSub}>
-                    {channelLabel(prev.channel)} · {delayLabel(prev.days * 60 * 24)} after{" "}
-                    {triggerLabel(prev.trigger).toLowerCase()}
-                  </div>
+              <section className={styles.plate}>
+                <div className={styles.plateHead}>
+                  <h2 className={styles.plateT}>Follow-up rules</h2>
+                  <button className={`${styles.btn} ${styles.btnPrimary}`} type="button" onClick={() => openRule(null)}>
+                    <Icon id="i-plus" />New rule
+                  </button>
                 </div>
-                <span className={styles.pselBox}>
-                  <select
-                    className={styles.psel}
-                    aria-label="Preview moment"
-                    value={prev.trigger}
-                    onChange={(e) => {
-                      prevSeeded.current = true;
-                      setPrev((p) => ({ ...p, trigger: e.target.value }));
-                    }}
-                  >
-                    {TRIGGERS.map((t) => (
-                      <option value={t.value} key={t.value}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </select>
-                  <Icon id="i-chev" className={`${styles.ic} ${styles.pselCaret}`} />
-                </span>
-              </div>
-              <MessagePreview
-                trigger={prev.trigger}
-                channel={prev.channel}
-                delayMinutes={prev.days * 60 * 24}
-                org={org}
-                smsEnabled={smsEnabled}
-              />
-            </div>
+                {rules.length === 0 ? (
+                  <p className={styles.none}>No rules yet. A rule writes to the client by itself when a proposal is sent, viewed, accepted, paid or declined.</p>
+                ) : (
+                  rules.map((r) => (
+                    <div key={r.id} className={`${styles.row} ${styles.rowRule} ${landedId === r.id ? styles.landed : ""}`}>
+                      <div className={styles.rowTxt}>
+                        <div className={styles.rowName}>
+                          {r.name}
+                          {r.isDefault ? <span className={styles.ruleDef}>Default</span> : null}
+                        </div>
+                        {/* One sentence, the way a person would say the rule (the desktop's). */}
+                        <div className={styles.ruleSays}>
+                          <b>{delayLabel(r.delayMinutes)}</b> after the proposal is <b>{triggerLabel(r.triggerStatus).replace(/^proposal\s+/i, "").toLowerCase()}</b>, by <b>{channelLabel(r.channel).toLowerCase()}</b>
+                        </div>
+                        <div className={styles.rowSub}>
+                          {r.enabled ? null : "Off · "}
+                          <span data-rule-mode={r.mode ?? "AUTO"}>{modeLabel(r.mode ?? "AUTO")}</span>
+                          {agentChoices && r.words === "AI" && r.mode !== "SUGGEST" ? " · Written for each client" : ""}
+                        </div>
+                      </div>
+                      {/* A drawn switch: the native control carries neither
+                          the ink frame nor a 44px tap height. */}
+                      <button className={styles.tgl} type="button" aria-pressed={r.enabled} disabled={busyId === r.id} aria-label={`${r.enabled ? "Disable" : "Enable"} ${r.name}`} onClick={() => void toggleRule(r.id, !r.enabled)}>
+                        <span className={styles.tglTrack}>
+                          <span className={styles.tglKnob} />
+                        </span>
+                      </button>
+                      <button className={styles.rowOpen} type="button" aria-label={`Actions for ${r.name}`} onClick={() => setSheet({ kind: "rule", id: r.id })}>
+                        <Icon id="i-dots" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </section>
+
+              {/* ---- what the client receives ----
+                  Below the rules rather than beside them: at 390px there is no
+                  "right of". Same render the dispatcher sends, driven by the
+                  trigger picked here or in the rule sheet. */}
+              <section className={styles.plate} ref={previewRef}>
+                <div className={styles.prevHead}>
+                  <h2 className={styles.plateT}>What they receive</h2>
+                  <div className={styles.rowSub}>
+                    {channelLabel(prev.channel)} · {delayLabel(prev.days * 60 * 24)} after {triggerLabel(prev.trigger).toLowerCase()}
+                  </div>
+                  <span className={styles.pselBox}>
+                    <select
+                      className={styles.psel}
+                      aria-label="Preview moment"
+                      value={prev.trigger}
+                      onChange={(e) => {
+                        prevSeeded.current = true;
+                        setPrev((p) => ({ ...p, trigger: e.target.value }));
+                      }}
+                    >
+                      {TRIGGERS.map((t) => (
+                        <option value={t.value} key={t.value}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                    <Icon id="i-chev" className={`${styles.ic} ${styles.pselCaret}`} />
+                  </span>
+                </div>
+                <MessagePreview trigger={prev.trigger} channel={prev.channel} delayMinutes={prev.days * 60 * 24} org={org} smsEnabled={smsEnabled} />
+              </section>
+            </>
           )}
 
           {/* ============ TAB: FOLLOW-UP QUEUE ============ */}
-          {ready && tab === "queue" && queue.length > 0 && (
-            <div className={`${styles.dd} ${filterOpen ? styles.open : ""}`} ref={filterRef}>
-              <button
-                className={styles.ddBtn}
-                type="button"
-                aria-haspopup="listbox"
-                aria-expanded={filterOpen}
-                onClick={() => setFilterOpen((v) => !v)}
-              >
-                <Icon id="i-filter" />
-                Filter
-                <span className={styles.ddValue} data-f={qFilter}>
-                  {QUEUE_FILTERS.find((f) => f.key === qFilter)?.label ?? "All"} · {qCounts[qFilter]}
-                </span>
-                <Icon id="i-chev" className={`${styles.ic} ${styles.ddCaret}`} />
-              </button>
-              <div className={styles.ddMenu} role="listbox">
-                {QUEUE_FILTERS.map((f) => (
-                  <button
-                    key={f.key}
-                    className={`${styles.ddItem} ${qFilter === f.key ? styles.active : ""}`}
-                    type="button"
-                    role="option"
-                    aria-selected={qFilter === f.key}
-                    onClick={() => {
-                      setQFilter(f.key);
-                      setQPage(1);
-                      setFilterOpen(false);
-                    }}
-                  >
-                    {f.label}
-                    <span className={styles.ddCount}>{qCounts[f.key]}</span>
-                    {qFilter === f.key ? <Icon id="i-check" /> : null}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
           {ready && tab === "queue" && (
-            qVisible.length === 0 ? (
-              <div className={styles.empty}>
+            <>
+              {queue.length > 0 ? (
+                <Segments
+                  label="Filter follow-ups"
+                  options={QUEUE_FILTERS.map((f) => ({ ...f, n: qCounts[f.key] }))}
+                  value={qFilter}
+                  onPick={(k) => {
+                    setQFilter(k);
+                    setQPage(1);
+                  }}
+                />
+              ) : null}
+
+              <div className={styles.plate}>
                 {queue.length === 0 ? (
-                  <>
-                    <div className={styles.emptyT}>Queue is clear</div>
-                    <div className={styles.emptyS}>
-                      Follow-ups are scheduled by your workflow rules. When proposals trigger them,
-                      they land here.
-                    </div>
-                    <button className={styles.emptyA} type="button" onClick={() => openRule(null)}>
-                      <Icon id="i-plus" />New rule
+                  <div className={styles.empty}>
+                    <div className={styles.emptyT}>Nothing waiting</div>
+                    <div className={styles.emptyS}>Your follow-up rules put messages here when a proposal is sent, viewed or signed.</div>
+                    <button className={`${styles.btn} ${styles.btnGhost}`} type="button" onClick={() => goTab("rules")}>
+                      See the rules
                     </button>
-                  </>
-                ) : (
-                  <>
-                    <div className={styles.emptyT}>No matches</div>
-                    <div className={styles.emptyS}>
-                      Nothing in the queue is {qFilter === "DUE" ? "overdue" : "scheduled ahead"}{" "}
-                      right now.
-                    </div>
+                  </div>
+                ) : qVisible.length === 0 ? (
+                  <div className={styles.empty}>
+                    <div className={styles.emptyT}>{qFilter === "DUE" ? "Nothing due now" : "Nothing scheduled"}</div>
                     <button
-                      className={styles.emptyA}
+                      className={`${styles.btn} ${styles.btnGhost}`}
                       type="button"
                       onClick={() => {
                         setQFilter("ALL");
                         setQPage(1);
                       }}
                     >
-                      <Icon id="i-x" />Clear filter
+                      Show all
                     </button>
-                  </>
+                  </div>
+                ) : (
+                  qSlice.map((q) => {
+                    const sev = severity(q);
+                    return (
+                      <div key={q.id} className={`${styles.row} ${gone.includes(q.id) ? styles.gone : ""} ${landedId === q.id ? styles.landed : ""}`}>
+                        <div className={styles.rowTxt}>
+                          <div className={styles.rowName}>{q.client}</div>
+                          <div className={styles.rowSub}>{q.title ?? "Follow-up"}</div>
+                          {q.reason && !q.waiting ? (
+                            <div className={styles.rowSub} data-q-reason>
+                              {q.reason}
+                            </div>
+                          ) : null}
+                        </div>
+                        <button className={styles.rowOpen} type="button" aria-label={`Actions for the ${q.client} follow-up`} onClick={() => setSheet({ kind: "queue", id: q.id })}>
+                          <Icon id="i-dots" />
+                        </button>
+                        <div className={styles.rowFoot}>
+                          <span className={styles.rowWhen}>
+                            <span className={`${styles.pstatus} ${styles[sev.cls]}`}>{sev.label}</span>
+                            <span className={styles.age}>{q.date}</span>
+                          </span>
+                          <button className={`${styles.btn} ${q.overdue || q.waiting ? styles.btnPrimary : styles.btnGhost}`} type="button" disabled={busyId === q.id} aria-label={`Send the ${q.client} follow-up`} onClick={() => void sendFollowUp(q.id)}>
+                            <Icon id="i-send" />Send
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
                 )}
               </div>
-            ) : (
-              <div className={styles.list}>
-                {qSlice.map((q, i) => {
-                  const sev = severity(q);
-                  return (
-                    <div
-                      key={q.id}
-                      className={`${styles.row} ${styles.rowB} ${styles.rowIn} ${gone.includes(q.id) ? styles.gone : ""} ${landedId === q.id ? styles.landed : ""}`}
-                      style={{ animationDelay: `${i * 45}ms` }}
-                    >
-                      <div className={styles.qwho}>{q.client}</div>
-                      <button
-                        className={styles.rowOpen}
-                        type="button"
-                        aria-label={`Actions for the ${q.client} follow-up`}
-                        onClick={() => setSheet({ kind: "queue", id: q.id })}
-                      >
-                        <Icon id="i-dots" />
-                      </button>
-                      <div className={styles.qtitle}>
-                        {q.title ?? "Follow-up"}
-                        {/* Why it's waiting sits under the job's name, in the same cell — never a second thing in that row. */}
-                        {q.reason && !q.waiting ? (
-                          <span className={styles.qreason} data-q-reason>
-                            {q.reason}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className={styles.rowFoot}>
-                        <span className={styles.rowMeta}>
-                          <span className={`${styles.sev} ${styles[sev.cls]}`}>{sev.label}</span>
-                          <span className={styles.rowMono}>{q.date}</span>
-                        </span>
-                        <button
-                          className={styles.qsend}
-                          type="button"
-                          disabled={busyId === q.id}
-                          onClick={() => void sendFollowUp(q.id)}
-                        >
-                          <Icon id="i-send" />Send
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )
-          )}
 
-          {ready && tab === "queue" && (
-            <Pager page={qSafe} total={qVisible.length} per={PAGE_QUEUE} onGo={setQPage} />
+              <Pager page={qSafe} total={qVisible.length} per={PAGE_QUEUE} onGo={setQPage} />
+            </>
           )}
         </div>
       </main>
-
-      {/* No floating action button: the page's one create action lives in the
-          head, so nothing needs to hover over the content. */}
 
       {/* ============ SHEET SCRIM (shared by both sheets) ============ */}
       <div
@@ -1800,8 +1375,8 @@ export function MobileCrm() {
       >
         <div className={styles.sheetGrab} {...actionsDrag.handleProps} />
         <div className={styles.sheetHead} {...actionsDrag.handleProps}>
-          <div className={styles.sheetKicker}>{sheetView?.kicker ?? "CRM · —"}</div>
           <div className={styles.sheetTitle}>{sheetView?.title ?? "Actions"}</div>
+          <div className={styles.sheetSub}>{sheetView?.sub ?? ""}</div>
         </div>
         <div className={styles.sheetBody}>
           {(sheetView?.rows ?? []).map((r) => (
@@ -1812,9 +1387,7 @@ export function MobileCrm() {
               className={`${styles.cmenuItem} ${r.danger ? styles.cmenuItemDanger : ""}`}
               onClick={() => runSheet(r.act)}
             >
-              <span className={`${styles.mIc} ${r.tone ?? ""}`}>
-                <Icon id={r.icon} />
-              </span>
+              <Icon id={r.icon} />
               <span>
                 <span className={styles.cmenuItemT}>{r.title}</span>
                 <span className={styles.cmenuItemS}>{r.sub}</span>
@@ -1838,9 +1411,6 @@ export function MobileCrm() {
       >
         <div className={styles.sheetGrab} {...ruleDrag.handleProps} />
         <div className={styles.sheetHead} {...ruleDrag.handleProps}>
-          <div className={styles.sheetKicker}>
-            {editingId ? "Workflows / edit rule" : "Workflows / new rule"}
-          </div>
           <div className={styles.sheetTitle} id="mcrRuleTitle">
             {editingId ? "Edit rule" : "New rule"}
           </div>
