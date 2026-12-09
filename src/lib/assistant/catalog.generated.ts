@@ -546,6 +546,39 @@ export const CATALOG: Catalog = {
     "scheduled": false,
     "version": 1
   },
+  "send_message": {
+    "label": "Message to a client or lead",
+    "group": "people",
+    "effect": "message",
+    "kind": "write",
+    "build": false,
+    "steps": null,
+    "pin": false,
+    "scheduled": false,
+    "version": 1
+  },
+  "desk_calls": {
+    "label": "AI desk calls",
+    "group": "people",
+    "effect": "read",
+    "kind": "read",
+    "build": false,
+    "steps": null,
+    "pin": false,
+    "scheduled": false,
+    "version": 1
+  },
+  "desk_call": {
+    "label": "AI desk call",
+    "group": "people",
+    "effect": "message",
+    "kind": "write",
+    "build": false,
+    "steps": null,
+    "pin": false,
+    "scheduled": false,
+    "version": 1
+  },
   "pipeline": {
     "label": "Pipeline",
     "group": "proposals",
@@ -636,6 +669,17 @@ export const CATALOG: Catalog = {
   },
   "company_pulse": {
     "label": "Company pulse",
+    "group": "lookups",
+    "effect": "read",
+    "kind": "read",
+    "build": false,
+    "steps": null,
+    "pin": false,
+    "scheduled": false,
+    "version": 1
+  },
+  "business_overview": {
+    "label": "Business overview",
     "group": "lookups",
     "effect": "read",
     "kind": "read",

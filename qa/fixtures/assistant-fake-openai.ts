@@ -26,6 +26,11 @@
 //   The Deck Studio's reader (json_object, "They said: …"): "from anywhere / every side" → box steps on four sides;
 //      anything else → no commands — 2026-12-07
 //   "send it"                                      → send_proposal on the newest built
+//   "give me a quick overview of my business" / "brief me" → business_overview → said as the card asks (2026-12-08)
+//   "have|use the (AI) desk … call [the lead|client] <Name> [and tell her <words>]" → desk_call
+//   "what calls did the desk make today" / "any calls"  → desk_calls
+//   "send an SMS|email to [the lead|client] <Name> that <words>" / "email <Name> that <words>" → send_message
+//   POST …/2010-04-01/Accounts/<sid>/Calls.json (TWILIO_API_BASE) → a call id, nothing dialled; GET /__fake/calls → what was asked
 //   "roof … at <address> [<n> sq ft, two-story, <material>]" → build_roof; "hvac|furnace|heat pump … at <address> <n> sq ft" → build_hvac
 //   "the yard at <address>" → lawn_site; "price … mowing|fertilizer … at <address> | <n> sq ft" → build_lawn (2026-11-05)
 //   "what's left to choose on <project>" → selections; "<they> picked <item> for <project> from <vendor> for $N" → choose_selection;
@@ -244,6 +249,38 @@ function answer(body: { messages: Msg[] }) {
   // A numbered row the Operator has no tool for (Project Overview part 3): "What can I do about this: <row> on <project>".
   const aboutQ = /^What can I do about this: (.+?) on (.+?)\.?$/i.exec(user);
   if (aboutQ) return reply(`"${aboutQ[1]}" needs someone there — I can't fix it from here. Open ${aboutQ[2]} to see who flagged it, or tell me what to send them.`);
+
+  // VOICE CONTROL, PART 1 (2026-12-08): the business in one breath, the AI desk's calls — placed and read — and a
+  // text or an email to a client or a lead. Before every other rule: "call", "text", "email" and "today" are words
+  // the older rules below read their own way.
+  if (/\b(overview|rundown|brief me|where do we stand|how'?s (?:my|the|our) (?:business|company))\b/.test(text) && !/\bprojects?\b/.test(text)) {
+    const o = done.get("business_overview") as { inOneBreath: string; moved?: { better?: string[]; worse?: string[] }; first: string | null; waitingOnYou?: string[] } | undefined;
+    if (!o) return call("business_overview", {});
+    const moved = o.moved?.better?.[0] ?? o.moved?.worse?.[0] ?? null;
+    return reply([o.inOneBreath, moved ? `${moved}.` : null, o.first ? `First: ${o.first}` : "Nothing is waiting on you right now.", o.waitingOnYou?.length ? `Also waiting on you: ${o.waitingOnYou.join("; ")}.` : null].filter(Boolean).join(" "));
+  }
+  const said = user.trim().replace(/[.?!]+$/, "");
+  const deskCall = /\b(?:[Hh]ave|[Uu]se|[Gg]et|[Aa]sk)\b.*\b[Dd]esk\b.*?\bcall\s+(?:the\s+)?(?:(lead|client)\s+)?([A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)(?:\s+(?:and|to)\s+(?:tell|ask|say)\s*(?:her|him|them)?\s*(?:that\s+)?(.+))?$/.exec(said);
+  if (deskCall) {
+    const what = deskCall[3]?.trim() ?? "";
+    return call("desk_call", { name: deskCall[2], who: deskCall[1] ?? null, id: null, ask: what ? `${what[0].toUpperCase()}${what.slice(1)}.` : null });
+  }
+  if (/\bcalls?\b/.test(text) && /\bdesk\b|\bany (?:new |missed )?calls\b/.test(text)) {
+    const d = done.get("desk_calls") as { canCallNow: string; count: number; calls: string[] } | undefined;
+    if (!d) return call("desk_calls", { which: /\btoday\b/.test(text) ? "today" : "recent", name: null });
+    // (each line is "when · who · how long · what" — said as a sentence, the way the model would)
+    const told = d.calls.map((l) => {
+      const [when, who, ...rest] = l.split(" · ");
+      return `${who[0].toUpperCase()}${who.slice(1)} (${when})${rest.length ? ` — ${rest.join(", ")}` : ""}.`;
+    });
+    return reply(d.count ? `${d.count} desk call${d.count === 1 ? "" : "s"}. ${told.join(" ")}` : "The desk has no calls on record yet.");
+  }
+  const msgTo = /^(?:[Pp]lease\s+)?(?:[Ss]end\s+an?\s+(SMS|sms|text|e-?mail)(?:\s+message)?\s+to|([Ee]-?mail))\s+(?:the\s+)?(?:(lead|client)\s+)?([A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)\s*(?:\s+that\s+|:\s*|\s+and\s+(?:say|tell\s+(?:her|him|them))\s+(?:that\s+)?)(.+)$/.exec(said);
+  if (msgTo) {
+    const channel = /mail/i.test(msgTo[1] ?? msgTo[2] ?? "") ? "email" : "text";
+    const first = msgTo[4].split(/\s+/)[0];
+    return call("send_message", { name: msgTo[4], who: msgTo[3] ?? null, id: null, channel, subject: null, message: `Hi ${first} — ${msgTo[5].trim()}.` });
+  }
 
   // The company pulse (Smart CRM part 7, 2026-11-10): "how was last week", "how fast do we answer new leads",
   // "what's our win rate" — before the money rule, which would answer "how did we do" with the month's totals.
@@ -1389,6 +1426,9 @@ function fakePlaces(body: { textQuery?: string }) {
   };
 }
 
+/** The desk calls the app asked the phone company to place (voice control, 2026-12-08). */
+const fakeCalls: Array<{ To: string; From: string; Url: string; sid: string }> = [];
+
 /** The live voice line's keys: what was asked for, and whether to refuse. */
 const realtime: { refuse: number; sessions: Array<Record<string, unknown>> } = { refuse: 0, sessions: [] };
 
@@ -1411,6 +1451,21 @@ http
         return;
       }
       res.setHeader("content-type", "application/json");
+      // THE PHONE COMPANY, FOR A DESK CALL (2026-12-08; TWILIO_API_BASE on the stand points here): "place a call" is
+      // answered with a call id and nothing is dialled; /__fake/calls lists what was asked for (DELETE forgets it).
+      if (/\/2010-04-01\/Accounts\/[^/]+\/Calls\.json/.test(req.url ?? "") && (req.method ?? "GET").toUpperCase() === "POST") {
+        const p = new URLSearchParams(raw);
+        const sid = `CAstand${Date.now().toString(36)}${fakeCalls.length + 1}`;
+        fakeCalls.push({ To: p.get("To") ?? "", From: p.get("From") ?? "", Url: p.get("Url") ?? "", sid });
+        res.statusCode = 201;
+        res.end(JSON.stringify({ sid }));
+        return;
+      }
+      if (req.url?.startsWith("/__fake/calls")) {
+        if ((req.method ?? "GET").toUpperCase() === "DELETE") fakeCalls.length = 0;
+        res.end(JSON.stringify(fakeCalls));
+        return;
+      }
       // The Operator's new engine (2026-11-13): the control and the read-back, the ears, and "is this model there".
       if (req.url?.startsWith("/__fake/ears")) {
         if ((req.method ?? "GET").toUpperCase() === "POST") {
@@ -1592,6 +1647,13 @@ http
             // composite/cedar, Thanksgiving, "pay Friday" and "broken"/"crack" are the words it answers to.
             // The Deck Studio's reader, asked by the Operator for a sentence no rule read (lib/assistant/build
             // deckReader, 2026-12-07): the studio's own commands, or none.
+            // A desk call's transcript, summarized (lib/aiPhoneCalls summarize, 2026-12-08): one sentence from the
+            // caller's own last line, and never a lead — until now it answered with the fake estimate's summary.
+            if (prompt.includes("You summarize contractor phone-call transcripts")) {
+              const caller = [...prompt.matchAll(/^Caller: (.+)$/gm)].map((m) => m[1].trim()).filter(Boolean);
+              res.end(JSON.stringify(reply(JSON.stringify({ summary: caller.length ? `The caller said: "${caller[caller.length - 1].replace(/"/g, "'").slice(0, 160)}"` : "Nobody spoke on the call.", shouldCreateLead: false }))));
+              return;
+            }
             if (prompt.includes("They said:") && prompt.includes("The design now:")) {
               const they = (/They said: "([^"]*)"/.exec(prompt)?.[1] ?? "").toLowerCase();
               const cmds = /\bfrom (?:anywhere|any side|every side)\b|\bevery side\b/.test(they) ? [{ do: "stairs", op: "add", wrap: true, wrapSides: 4 }] : [];

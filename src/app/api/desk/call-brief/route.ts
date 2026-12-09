@@ -1,5 +1,6 @@
 // The voice server asks what the desk needs for this call (lib/aiDesk/liveCall callBrief).
 import { callBrief } from "@/lib/aiDesk/liveCall";
+import { clientCallBrief } from "@/lib/aiDesk/clientCalls";
 import { leadCallBrief } from "@/lib/aiDesk/leadCalls";
 import { outreachBrief } from "@/lib/outreach/server";
 import { deskRequest, json } from "../route-helpers";
@@ -17,6 +18,9 @@ export async function POST(req: Request) {
       ? await outreachBrief(r.token)
       : r.token.kind === "lead"
         ? await leadCallBrief(r.token)
-        : await callBrief({ callSid: r.token.callSid, organizationId: r.token.organizationId, from: r.token.from });
+        : r.token.kind === "client"
+          ? // The desk calling one of the company's CLIENTS because somebody on the team asked it to (lib/aiDesk/clientCalls).
+            await clientCallBrief(r.token)
+          : await callBrief({ callSid: r.token.callSid, organizationId: r.token.organizationId, from: r.token.from });
   return json(brief, brief.ok ? 200 : 404);
 }

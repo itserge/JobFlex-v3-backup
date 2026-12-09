@@ -23,7 +23,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { answerTap, feedNow, serverBuildSeen } from "@/components/v3/assistant/wire";
-import { boardFrom, type Board, type BoardLive } from "@/lib/assistant/board";
+import { CALLING_CHIP, boardFrom, type Board, type BoardLive } from "@/lib/assistant/board";
 import { MANY_AT_ONCE, fresherFeed, standsAlone } from "@/lib/assistant/many";
 import { EMPTY_TURN, readLines, takeEvent, type LiveTurn, type TurnEvent } from "@/lib/assistant/stream";
 import type { AssistantFeed } from "@/lib/assistant/shared";
@@ -60,6 +60,9 @@ const LIVE_EVENTS = new Set(["step", "stepDone", "stepGone", "words", "clear", "
 // (1.5 s since 2026-12-07 — it was 2.5: a build that lands is on the screen a second sooner; one small read, and only
 //  while something is being worked on behind the page)
 const POLL_MS = 1500;
+/** A desk call that was placed (2026-12-08): how often the conversation is read for its news, and for how long. */
+const CALL_POLL_MS = 4000;
+const CALL_WATCH_MS = 20 * 60_000;
 /** The page's own times for a request go to its trace this long after the answer (its voice has started by then). */
 const TIMES_WAIT_MS = 4000;
 
@@ -369,6 +372,48 @@ export function useOperatorMany(state: AssistantState, build: string | null = nu
     }
     building.current = now;
   }, [behind, board.tasks]);
+
+  // A DESK CALL THAT WAS PLACED (2026-12-08, board CALLING_CHIP): its card is done the moment the phone rings, and how
+  // it went is written to the conversation minutes later (lib/aiDesk/askedCall). So while such a card is young the
+  // conversation is read every few seconds, and when its news comes it is said aloud — like a build that landed.
+  const callingCards = useMemo(
+    () =>
+      board.tasks
+        .filter((t) => t.chip === CALLING_CHIP && t.action)
+        .map((t) => `${t.action!.id}@${t.at}`)
+        .join(","),
+    [board.tasks],
+  );
+  const calling = useRef(new Set<string>());
+  useEffect(() => {
+    const now = new Set(callingCards ? callingCards.split(",").map((x) => x.slice(0, x.lastIndexOf("@"))) : []);
+    for (const id of calling.current) {
+      if (now.has(id)) continue;
+      const t = board.tasks.find((x) => x.action?.id === id);
+      if (t && t.state === "done" && t.chip !== CALLING_CHIP && t.text) setLanded({ uid: t.uid, text: t.text, ok: true });
+    }
+    calling.current = now;
+  }, [callingCards, board.tasks]);
+  useEffect(() => {
+    if (!callingCards) return;
+    // (a card whose news never came — a call from yesterday — is not waited on for ever)
+    const placed = callingCards.split(",").map((x) => Date.parse(x.slice(x.lastIndexOf("@") + 1)));
+    const young = () => placed.some((at) => Date.now() - at < CALL_WATCH_MS);
+    if (!young()) return;
+    let reading = false;
+    const id = setInterval(() => {
+      if (!young()) return clearInterval(id);
+      if (reading || document.hidden) return;
+      reading = true;
+      feedNow()
+        .then(take)
+        .catch(() => undefined)
+        .finally(() => {
+          reading = false;
+        });
+    }, CALL_POLL_MS);
+    return () => clearInterval(id);
+  }, [callingCards, take]);
 
   return { board, request, drop, answer, answering, landed, error, clearError: () => setError(null), stale };
 }
