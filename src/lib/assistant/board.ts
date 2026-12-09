@@ -17,7 +17,7 @@
 //    They are requests like any other: a change is still read back and waits for a yes.
 
 import { CATALOG } from "@/lib/assistant/catalog.generated";
-import { BUILD_STEPS, SCHEDULED_TOOLS, TOOL_LABEL, isBuild, quickReply, stepIndex, type AssistantFeed, type FeedAction, type FeedMessage, type WorkItem, type WorkKind } from "@/lib/assistant/shared";
+import { BUILD_STEPS, SCHEDULED_TOOLS, TOOL_LABEL, isBuild, isSetForLater, quickReply, stepIndex, type AssistantFeed, type FeedAction, type FeedMessage, type WorkItem, type WorkKind } from "@/lib/assistant/shared";
 import type { LiveTurn } from "@/lib/assistant/stream";
 import { OUT_FOR_MS } from "@/lib/assistant/many";
 
@@ -429,7 +429,8 @@ function stateOf(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardS
   const a = d.action;
   if (a) {
     if (a.status === "AWAITING") return waiting.has(a.id) ? "needs" : "off";
-    if (a.status === "QUEUED") return SCHEDULED_TOOLS.includes(a.tool) ? "done" : "working";
+    // A reminder, or a call or a message set for its own time (lib/assistant/later): set is as far as it goes for now.
+    if (a.status === "QUEUED") return SCHEDULED_TOOLS.includes(a.tool) || isSetForLater(a) ? "done" : "working";
     if (a.status === "RUNNING") return "working";
     if (a.status === "DONE") return "done";
     if (a.status === "FAILED") return "failed";
@@ -446,7 +447,7 @@ function chipOf(state: BoardState, kind: BoardKind, a: FeedAction | null, one = 
   if (state === "failed") return "Didn't go";
   if (state === "off") return a?.status === "CANCELED" ? "Cancelled" : "Expired";
   if (state === "working") return a && !isBuild(a.tool) && a.status === "QUEUED" ? "Going out soon" : "Working";
-  if (a) return isBuild(a.tool) ? "Ready" : SCHEDULED_TOOLS.includes(a.tool) ? "Set" : "Done";
+  if (a) return isBuild(a.tool) ? "Ready" : SCHEDULED_TOOLS.includes(a.tool) || isSetForLater(a) ? "Set" : "Done";
   return (one ? FOUND_CHIP[kind] : undefined) ?? DONE_CHIP[kind];
 }
 
@@ -487,7 +488,8 @@ export function laterNews(a: FeedAction | null, outs: readonly FeedMessage[]): s
   if (!newest) return null;
   const going = a.result.trim().slice(0, 40);
   const asked = a.readback.trim().slice(0, 40);
-  return newest.startsWith(going) || (asked && newest.includes(asked)) ? null : newest;
+  // (nor the "Set — …" said when a call set for later was approved: lib/assistant/later)
+  return newest.startsWith(going) || (asked && newest.includes(asked)) || newest.startsWith("Set — ") ? null : newest;
 }
 
 function finish(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardTask {
@@ -530,7 +532,8 @@ function finish(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardTa
     state,
     kind,
     // (a call that was placed and has not been heard of yet is still being made)
-    chip: state === "done" && a && LATER_NEWS_TOOLS.includes(a.tool) && !news ? CALLING_CHIP : chipOf(state, kind, a, opens.some((o) => o.about)),
+    // (a call set for later is "Set" until it is placed — then "Calling" until its news comes)
+    chip: state === "done" && a && LATER_NEWS_TOOLS.includes(a.tool) && a.status === "DONE" && !news ? CALLING_CHIP : chipOf(state, kind, a, opens.some((o) => o.about)),
     text,
     line: text ? firstLine(text) : null,
     action: a,

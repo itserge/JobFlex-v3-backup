@@ -113,8 +113,9 @@ function percentOf(t: BoardTask): number | null {
 /** A finished card's one word: "Sent" for what went out to somebody (the owner, 2026-12-08: "just confirm it's been
  *  sent"), "Completed" for everything else. Only when the change's OWN words say it was sent: a text that found no
  *  number to go from ends "done" too, and says "No text went out" — never "Sent" over that. */
-// (2026-12-08: a desk call that was placed and has not reported yet is "Calling", never "Completed")
-const doneWord = (t: BoardTask) => (t.chip === CALLING_CHIP ? "Calling" : t.action && t.action.status === "DONE" && SEND_TOOLS.includes(t.action.tool) && /^sent\b/i.test((t.text ?? "").trim()) ? "Sent" : "Completed");
+// (2026-12-08: a desk call that was placed and has not reported yet is "Calling", never "Completed"; 2026-12-09: a
+//  reminder, or a call or a message set for its own time, is "Set" until it goes — lib/assistant/later)
+const doneWord = (t: BoardTask) => (t.chip === CALLING_CHIP ? "Calling" : t.chip === "Set" ? "Set" : t.action && t.action.status === "DONE" && SEND_TOOLS.includes(t.action.tool) && /^sent\b/i.test((t.text ?? "").trim()) ? "Sent" : "Completed");
 
 function doingWords(t: BoardTask): string {
   if (t.state === "needs") return "On it";

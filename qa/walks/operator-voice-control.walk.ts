@@ -184,7 +184,7 @@ async function main() {
   await sms.locator(".opb-card-t").click().catch(() => {});
   await page.locator(`${ROOT} [data-opb-sheet]`).waitFor({ timeout: 10_000 }).catch(() => {});
   const smsWords = flat(await page.locator(`${ROOT} [data-opb-sheet]`).innerText().catch(() => ""));
-  check("…and the whole answer offers the email instead", /I can email them at olga\.petrova@example\.test instead — want me to\?/.test(smsWords), smsWords);
+  check("…and the whole answer offers the email instead — and (part 2) the one-tap question for her yes", /I can email them at olga\.petrova@example\.test instead, or email them a one-tap question asking if you may text them — want me to\?/.test(smsWords), smsWords);
   await shot(page, "04-text-refused");
   await page.locator(`${ROOT} [data-opb-close]`).click().catch(() => {});
   await page.locator(`${ROOT} [data-opb-sheet]`).waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});

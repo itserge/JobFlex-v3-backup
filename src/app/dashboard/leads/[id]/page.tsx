@@ -92,7 +92,7 @@ async function visitsFor(input: {
   // The calendar's own rule (actions/appointments): owners, managers and sales reps book; estimators and crew read.
   const canAct = !isWorkerRole(role) && !isEstimatorRole(role);
   const now = new Date();
-  const [org, appts, calls, deskCall, callBack, calendarLocked, crewRows] = await Promise.all([
+  const [org, appts, calls, deskCall, callBack, calendarLocked, crewRows, noteRows] = await Promise.all([
     db.organization.findUnique({ where: { id: organizationId }, select: { timezone: true } }),
     db.appointment.findMany({
       where: { organizationId, leadId: lead.id },
@@ -119,6 +119,13 @@ async function visitsFor(input: {
           take: 40,
         })
       : Promise.resolve([] as Array<{ id: string; displayName: string }>),
+    // The team's notes on this lead (the AI Operator's add_note, 2026-12-09: "note on Dana: she wants composite").
+    db.activityEvent.findMany({
+      where: { organizationId, leadId: lead.id, kind: "NOTE", actorId: { not: null } },
+      orderBy: { createdAt: "desc" },
+      take: 10,
+      select: { id: true, summary: true, createdAt: true, actor: { select: { name: true } } },
+    }).catch(() => [] as Array<{ id: string; summary: string; createdAt: Date; actor: { name: string | null } | null }>),
   ]);
   // The viewer's zone, as the calendar reads it (the `tz` cookie, else the company's) — the sheet books in it too.
   const tz = await viewerTimeZone(org?.timezone);
@@ -174,6 +181,11 @@ async function visitsFor(input: {
       })() : null,
     },
     calls: callRows,
+    teamNotes: noteRows.map((n) => ({
+      id: n.id,
+      text: n.summary.replace(/^Note:\s*/, ""),
+      when: `${fmt(n.createdAt, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}${n.actor?.name ? ` · ${n.actor.name.split(/\s+/)[0]}` : ""}`,
+    })),
   };
 }
 

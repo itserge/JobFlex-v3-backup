@@ -40,6 +40,7 @@ import { currentTraceId, span, startSpan, traceFacts, traceMark, traceTool, with
 import type { TraceKind } from "@/lib/assistant/traceShape";
 import { forgetPicks, readPicks } from "@/lib/assistant/projectsBrief";
 import { askText, numbersWords, type BriefPick } from "@/lib/projectOverview/brief";
+import { laterAtOf, laterSetWords } from "@/lib/assistant/later";
 import { APPROVAL_TTL_MS, type ActionStatus, type AssistantFeed, BUILD_STEPS, DEFAULT_SPEECH_LANG, type Fact, type FeedAction, RUNNING_STALE_MS, TOOL_LABEL, confirmPrompt, dayOf, factsOf, needsPin, nowWords, quickReply, stillAwaiting, undoWindowMs, workItemsFrom, worksetPrompt, mergeWorkItems, metaOf, packMeta, type WorkItem } from "@/lib/assistant/shared";
 
 const MAX_ROUNDS = 4;
@@ -265,9 +266,11 @@ function feedAction(a: { id: string; tool: string; status: string; readback: str
   }
   let facts: Fact[] = [];
   let records: WorkItem[] = [];
+  let dueAt: string | null = null;
   try {
     const args: unknown = JSON.parse(a.argsJson);
     facts = factsOf(a.tool, args);
+    dueAt = laterAtOf(args);
     // What it is about, for the screen's "Open" (2026-12-03): what the change made or sent first, then what it was given.
     let made: unknown = null;
     try {
@@ -291,6 +294,7 @@ function feedAction(a: { id: string; tool: string; status: string; readback: str
     progress: a.status === "RUNNING" ? progress : null,
     link,
     records,
+    ...(dueAt ? { dueAt } : {}),
   };
 }
 
@@ -387,22 +391,42 @@ export async function approve(actor: AssistantActor, actionId: string, now = new
     if (r === "wrong") return actor.channel === "app" ? "That PIN isn't right. Try again." : "That PIN isn't right. Reply YES and your PIN.";
   }
   const due = new Date(now.getTime() + undoWindowMs(actor.channel));
+  // A call or a message set for a time (lib/assistant/later) keeps its time: the yes queues it for then.
+  const setRows = await db.assistantAction.findMany({ where: { id: { in: ids }, organizationId: actor.organizationId, userId: actor.userId, status: "AWAITING" }, select: { id: true, tool: true, argsJson: true, executeAfter: true } });
+  const setFor = new Map(setRows.filter((r) => r.executeAfter && r.executeAfter.getTime() > due.getTime() + 60_000).map((r) => [r.id, r]));
   // In order: each a second after the one before, so the minute job keeps the order they were asked in.
   const moved: string[] = [];
+  const later: string[] = [];
   for (const [i, id] of ids.entries()) {
+    const own = setFor.get(id);
     const r = await db.assistantAction.updateMany({
       where: { id, organizationId: actor.organizationId, userId: actor.userId, status: "AWAITING", createdAt: { gte: new Date(now.getTime() - APPROVAL_TTL_MS) } },
-      data: { status: "QUEUED", approvedAt: now, executeAfter: new Date(due.getTime() + i * 1000) },
+      data: { status: "QUEUED", approvedAt: now, executeAfter: own?.executeAfter ?? new Date(due.getTime() + i * 1000) },
     });
-    if (r.count === 1) moved.push(id);
+    if (r.count !== 1) continue;
+    if (!own?.executeAfter) {
+      moved.push(id);
+      continue;
+    }
+    // Set, not done: the card says so, with its time, until the minute job runs it.
+    let payload: unknown = null;
+    try {
+      payload = JSON.parse(own.argsJson);
+    } catch {
+      payload = null;
+    }
+    const say = laterSetWords(own.tool, payload, own.executeAfter, now, actor.timezone);
+    await db.assistantAction.update({ where: { id }, data: { resultJson: JSON.stringify({ say, later: true }) } });
+    later.push(say);
   }
   if (ids.length > 1) await clearChain(actor, actionId);
-  if (!moved.length) return "That's no longer waiting — it was already answered or it expired. Ask me again.";
+  if (!moved.length && !later.length) return "That's no longer waiting — it was already answered or it expired. Ask me again.";
   const several = moved.length > 1;
-  if (due.getTime() > now.getTime()) return `OK — doing ${several ? `all ${moved.length}` : "it"} in ${Math.round(undoWindowMs(actor.channel) / 60_000)} minutes. Reply UNDO to stop ${several ? "them" : "it"}.`;
+  if (moved.length && due.getTime() > now.getTime()) return [`OK — doing ${several ? `all ${moved.length}` : "it"} in ${Math.round(undoWindowMs(actor.channel) / 60_000)} minutes. Reply UNDO to stop ${several ? "them" : "it"}.`, ...later].join("\n");
   const says: string[] = [];
   for (const id of moved) says.push((await runAction(id, new Date(), { many: opts.many }))?.say ?? "It's already being done.");
-  return several ? says.map((t, i) => `${i + 1}) ${t}`).join("\n") : says[0];
+  says.push(...later);
+  return says.length > 1 ? says.map((t, i) => `${i + 1}) ${t}`).join("\n") : says[0];
 }
 
 /** NO, Cancel or UNDO: a read-back not answered yet, or one approved and still in its undo window. */
@@ -1245,6 +1269,9 @@ export async function callTool(
     const instant = tool.instant ?? null;
     // A reminder to oneself (a `scheduled` tool) runs at its own time with no yes: queued now, due then (the minute job).
     const runAt = tool.scheduled ? (plan.runAt ?? null) : null;
+    // A call or a message set for a time (lib/assistant/later): read back and waiting for its yes like any other; the
+    // time it was asked for is kept on the row now, and the yes queues it for then (approve).
+    const setFor = !tool.scheduled && !instant ? (plan.runAt ?? null) : null;
     const a = await db.assistantAction.create({
       data: {
         organizationId: ctx.actor.organizationId,
@@ -1254,7 +1281,7 @@ export async function callTool(
         argsJson: JSON.stringify(plan.payload),
         readback: plan.readback,
         status: instant || runAt ? "QUEUED" : "AWAITING",
-        ...(instant ? { approvedAt: ctx.now, executeAfter: new Date(ctx.now.getTime() + BUILD_GRACE_MS) } : runAt ? { approvedAt: ctx.now, executeAfter: runAt } : {}),
+        ...(instant ? { approvedAt: ctx.now, executeAfter: new Date(ctx.now.getTime() + BUILD_GRACE_MS) } : runAt ? { approvedAt: ctx.now, executeAfter: runAt } : setFor ? { executeAfter: setFor } : {}),
       },
     });
     void noteWorkset(ctx.actor, workItemsFrom(plan.payload, ctx.now.toISOString()));

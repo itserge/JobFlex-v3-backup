@@ -79,8 +79,9 @@ export function callNewsWords(i: { name: string; end: AskedCallEnd; result: Aske
 }
 
 /** The read-back's sentence for a call about to be placed. */
-export function callReadback(i: { name: string; what: "lead" | "client"; phone: string; ask: string }): string {
+export function callReadback(i: { name: string; what: "lead" | "client"; phone: string; ask: string; when?: string | null }): string {
   const a = cleanAsk(i.ask);
-  // (a lead called with no reason of the team's own gets the desk's usual call: about what they sent, to set a visit)
-  return `Have the AI desk call ${i.name} (${i.what}) at ${i.phone} now${a ? ` — to: "${a}"` : i.what === "lead" ? " — about the request they sent, to set up a visit" : ""}. It says it is an AI assistant on a recorded line.`;
+  // (a lead called with no reason of the team's own gets the desk's usual call: about what they sent, to set a visit;
+  //  `when`: a call set for a time — "tomorrow at 10:00 AM", lib/assistant/later)
+  return `Have the AI desk call ${i.name} (${i.what}) at ${i.phone} ${i.when?.trim() || "now"}${a ? ` — to: "${a}"` : i.what === "lead" ? " — about the request they sent, to set up a visit" : ""}. It says it is an AI assistant on a recorded line.`;
 }

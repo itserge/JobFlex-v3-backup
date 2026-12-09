@@ -252,7 +252,7 @@ export const HEAVY_GROUPS = ["people", "estimates", "projects"] as const satisfi
  *  a group missing costs a round. */
 const HINTS: Record<(typeof HEAVY_GROUPS)[number], RegExp> = {
   // (2026-12-08: "use AI desk and call this lead", "send SMS to the client" — a call, a text and the desk are this group's)
-  people: /\b(?:clients?|customers?|leads?|inbox|repl(?:y|ies|ied)|wrote|write|writes|e-?mails?|messages?|calls?|called|calling|ring|dial|desk|texts?|texting|sms|voicemail|reach out|get in touch|follow[- ]?ups?|promis\w*|campaigns?|merge|duplicates?|page|link|heard from|bring back|phone|address|was built|built in|house facts|waiting for an answer|unanswered|haven't answered)\b/,
+  people: /\b(?:clients?|customers?|leads?|inbox|repl(?:y|ies|ied)|wrote|write|writes|e-?mails?|messages?|calls?|called|calling|ring|dial|desk|texts?|texting|sms|voicemail|reach out|get in touch|follow[- ]?ups?|promis\w*|campaigns?|merge|duplicates?|page|link|heard from|bring back|phone|address|was built|built in|house facts|waiting for an answer|unanswered|haven't answered|notes?|remember that|assign\w*|give (?:\w+ )?(?:the )?lead|hand (?:it |the lead )?(?:over|to)|i'll take|claim\w*|won|lost|archive\w*|contacted|urgent|(?:close|reopen)\b[^.?!]{0,30}\b(?:conversations?|threads?|messages?)|reopen|smart ?book|offer (?:\w+ )?times|pause|paused|turn (?:on|off|back on)|switch\w*|call backs?|callbacks?|ring first|answer every call|permission|agree\w* to texts?|okay to text|ok to text|can we text)\b/,
   // (2026-12-07: "Can you do a proposal?" and "Let's do smart proposal" each cost a round asking for this group —
   //  a proposal somebody wants MADE is an estimate; one they want sent or found is not, and stays out)
   estimates: /\b(?:estimates?|price|pricing|quote|bid|build|deck|pergola|gazebo|roof\w*|shingles?|metal|fence|fencing|gate|hvac|furnace|heat pump|air condition\w*|lawn|yard|mow\w*|fertiliz\w*|paint\w*|floor\w*|siding|gutters?|concrete|driveway|patio|insulation|drywall|square f(?:ee|oo)t|sq\.? ?ft|\d+ ?(?:by|x) ?\d+|make it|change it|cheaper|wider|taller|longer|composite|cedar|the best one|smart proposal|new proposal|another proposal|stairs?|(?<!next )steps|box steps|rail(?:ing)?s?|handrails?|decking|boards?|joists?|hot tub|bench(?:es)?|skirt(?:ing)?|pavilion|porch|ice (?:and|&) water|underlayment|plywood|sheathing|tear[- ]?off|drip edge|fascia|chimneys?|skylights?|waste)\b|\b(?:do|make|create|write|prepare|draft|start|generate|put together|work up|need|want)\b[^.?!]{0,24}\bproposals?\b|\b\d{2,6} [a-z0-9 ]{2,30} (?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|way)\b/,
@@ -299,13 +299,13 @@ export function fitGroups(text: string, ctx: FitContext = {}): Group[] {
 /** What each group is for, in a line — the directory the model reads to know what more_tools can bring in. */
 export const GROUP_ABOUT: Record<Group, string> = {
   lookups: "today's list, the business overview, the schedule, find any record, money for a month, jobs' profit, spending, the crew, a client's story, lead sources, the company's pulse, my reminders",
-  people: "add or update a client or a lead, merge duplicates, the inbox, text or email a client or a lead, have the AI desk phone a lead or a client and the desk's calls, follow-ups, promises made to clients, campaigns, a client's page, a house's facts",
+  people: "add or update a client or a lead, a note on a lead or a client, give a lead to someone or take it, mark a lead contacted / won / lost, merge duplicates, the inbox (read it; close, urgent, mine), text or email a client or a lead (now or at a time), ask someone's OK to text them, have the AI desk phone a lead or a client (now or at a time) and the desk's calls, the AI desk's switches (pause, answer first, call new leads, call backs), SmartBook for a lead (offer times, pause), follow-ups, promises made to clients, campaigns, a client's page, a house's facts",
   visits: "book, move or cancel a visit with a client or a lead",
   schedule: "put a job on the calendar with its crew, open times, book a repair",
   crew: "text the crew, who is on site, come-backs",
   proposals: "send a proposal, the pipeline of deals, move a deal",
   money: "send an invoice, payment reminders, a financing link, commissions, pay a sub's invoice",
-  reminders: "remind me at a time, cancel a reminder",
+  reminders: "remind me at a time, cancel a reminder — or a call or a message set for later",
   estimates: "build or change an estimate — a deck, a roof, a fence, HVAC, a lawn or yard, or any other job",
   projects: "remodel and new-construction projects — status, stages, tasks, selections, inspections, punch list, draws and the lender, materials, subs with their quotes and invoices, site problems, client updates, files",
 };

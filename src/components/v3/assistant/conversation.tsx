@@ -20,7 +20,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowUp, AudioLines, Mic, Square } from "lucide-react";
 import { unlockVoice, useDeckSpeech } from "@/components/v3/deck-voice/use-deck-speech";
 import { useOperatorCall } from "./use-operator-call";
-import { isBuild, PIN_TOOLS, SCHEDULED_TOOLS, TOOL_LABEL, type ActionStatus, type FeedAction, type FeedMessage } from "@/lib/assistant/shared";
+import { isBuild, isSetForLater, PIN_TOOLS, SCHEDULED_TOOLS, TOOL_LABEL, type ActionStatus, type FeedAction, type FeedMessage } from "@/lib/assistant/shared";
 import { forSpeech, shownBody, type AssistantState } from "./use-assistant";
 import { speedLine } from "@/lib/assistant/words";
 import { wantsAck } from "@/lib/assistant/stream";
@@ -50,7 +50,7 @@ const EXAMPLES: Array<{ label: string; text: string; fill?: boolean }> = [
 function stamp(a: FeedAction, waiting: boolean): { label: string; tone: "warn" | "ok" | "bad" | "quiet" | "info" } {
   const st: ActionStatus = a.status;
   if (st === "AWAITING") return waiting ? { label: "Needs you", tone: "warn" } : { label: "Expired", tone: "quiet" };
-  if (st === "QUEUED") return isBuild(a.tool) ? { label: "Working", tone: "info" } : SCHEDULED_TOOLS.includes(a.tool) ? { label: "Set", tone: "info" } : { label: "In 2 min", tone: "info" };
+  if (st === "QUEUED") return isBuild(a.tool) ? { label: "Working", tone: "info" } : SCHEDULED_TOOLS.includes(a.tool) || isSetForLater(a) ? { label: "Set", tone: "info" } : { label: "In 2 min", tone: "info" };
   if (st === "RUNNING") return { label: "Working", tone: "info" };
   if (st === "DONE") return { label: "Done", tone: "ok" };
   if (st === "FAILED") return { label: "Didn't go", tone: "bad" };
