@@ -11,6 +11,7 @@
 // on the new engine while it is tested, unless they switched it off). Anyone else is answered `fallback`, and the
 // page talks the way it did before. {ended: seconds} is the page saying the conversation is over: its minutes are
 // noted. It carries its own auth — the middleware does not match /api.
+import { modelOnTheDay } from "@/lib/sdk/openaiModels";
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { actorForSession, refusal } from "@/lib/assistant/actor";
@@ -30,7 +31,8 @@ export const maxDuration = 30;
 const openAIBase = () => (process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/+$/, "");
 const liveApi = (): LiveApi => (process.env.REALTIME_API === "beta" ? "beta" : "ga");
 /** Its own variable first, then the desk's (the same one the voice server reads on Fly). */
-const liveModel = () => process.env.OPERATOR_VOICE_MODEL?.trim() || process.env.VOICE_MODEL?.trim() || DEFAULT_LIVE_MODEL;
+// (from 2027-01-20 the model OpenAI names in its place: gpt-realtime-mini → gpt-realtime-2.1-mini, lib/sdk/openaiModels)
+const liveModel = () => modelOnTheDay(process.env.OPERATOR_VOICE_MODEL?.trim() || process.env.VOICE_MODEL?.trim() || DEFAULT_LIVE_MODEL, new Date());
 
 /** A page of this site asked (as api/assistant/turn). */
 function sameSite(req: Request): boolean {

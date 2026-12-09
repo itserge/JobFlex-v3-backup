@@ -15,6 +15,7 @@ import { DEFAULT_VOICE_MODEL } from "@/lib/aiDesk/testCall";
 import { DEFAULT_LIVE_MODEL } from "@/lib/assistant/liveCall";
 import { NEW_BRAIN_MODEL, NEW_EARS_MODEL } from "@/lib/assistant/words";
 import { readVoiceSwitch } from "./speech";
+import { readVoiceServerModels } from "@/lib/aiDesk/readiness";
 import { CHAT_SPEECH_MODEL, OLD_SPEECH_MODEL, REALTIME_SPEECH_MODEL, type VoiceSwitch } from "./speechShared";
 
 export type Access = "yes" | "no" | "unknown";
@@ -82,7 +83,7 @@ const pictureRow = (what: string, model: string): UseRow => {
 };
 
 export async function buildAiModelsView(now = new Date()): Promise<AiModelsView> {
-  const [sw, voice] = await Promise.all([readModelSwitch(true), readVoiceSwitch(true)]);
+  const [sw, voice, phone] = await Promise.all([readModelSwitch(true), readVoiceSwitch(true), readVoiceServerModels()]);
   const oldVoiceGone = daysLeft(GROUP_DATE.voice, now) < 0;
   const base = getOpenAIModel();
   const basePictures = getVisionModel();
@@ -107,7 +108,8 @@ export async function buildAiModelsView(now = new Date()): Promise<AiModelsView>
     ],
     calls: [
       // The phone server is its own machine with its own settings; this page cannot read them.
-      row("The AI desk on the phone (the voice server; its own setting, this is the default)", "gpt-realtime-mini"),
+      // (build 6 says which model answers and whether its own key may call the replacement; an older build cannot)
+      row(phone ? "The AI desk on the phone (said by the voice server now)" : "The AI desk on the phone (the voice server did not say — its default)", phone?.model ?? "gpt-realtime-mini"),
       row("The AI desk's test call in the browser", deskTest),
       row("The AI Operator's live voice", operatorLive),
     ],
@@ -128,13 +130,20 @@ export async function buildAiModelsView(now = new Date()): Promise<AiModelsView>
         ? { tone: "ok", text: `Moved — everyone hears ${REALTIME_SPEECH_MODEL}` }
         : { tone: "bp", text: `Being tried — platform admins hear ${REALTIME_SPEECH_MODEL}, everyone else the old voice` },
     main: mainState,
-    calls: { tone: "wait", text: "Not moved yet" },
+    calls:
+      phone && !retirementFor(phone.model)
+        ? { tone: "ok", text: `Moved — the phone is answered by ${phone.model}` }
+        : phone?.access === "yes"
+          ? { tone: "bp", text: "Ready to try — the phone server's key may call the new model" }
+          : { tone: "wait", text: phone?.access === "no" ? "Waiting for access — the phone server's key may not call the new model yet" : "Not moved yet" },
     ears: { tone: "wait", text: "Partly moved — the Operator's new engine only" },
   };
   const notes: Record<ModelGroupId, string | null> = {
     voice: "OpenAI gives no replacement at the same address. Both new ways are AI models told to read the words — what they said comes back written and is compared with what was asked (the server log says \"[speech] off-script\" when it differs). On Jan 6 everyone moves by itself.",
     main: `With the new model, pictures are read by ${pictureModelFor(sw.model)}.`,
-    calls: "The voice server has its own OpenAI key, checked apart from this page. On Nov 22, 2026 that key could not use gpt-realtime-2.1-mini — it needs access before the move.",
+    calls: phone
+      ? `The phone server has its own OpenAI key. It asks OpenAI every 10 minutes whether that key may call ${phone.next || "gpt-realtime-2.1-mini"}: ${phone.access === "yes" ? "yes" : phone.access === "no" ? "not yet — give its project access to the model in OpenAI's dashboard (Limits → model usage)" : "no answer yet"}${phone.askedAt ? ` (asked ${new Date(phone.askedAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Los_Angeles" })} Pacific)` : ""}. The move is made after practice calls on it; on Jan 20 it moves by itself.`
+      : "The phone server has its own OpenAI key, checked apart from this page. On Nov 22 and Dec 9, 2026 that key could not use gpt-realtime-2.1-mini — it needs access before the move.",
     ears: "The new model returns the words without their times; the video estimator already spreads them over the clip when that happens.",
   };
 
