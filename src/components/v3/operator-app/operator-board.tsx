@@ -54,10 +54,10 @@ import {
 import { useAssistant } from "@/components/v3/assistant/use-assistant";
 import { forgetClips } from "@/components/v3/assistant/ack";
 import { unlockVoice } from "@/components/v3/deck-voice/use-deck-speech";
-import { setOperatorSay } from "@/actions/assistant";
+import { keepVoice, serverBuildSeen } from "@/components/v3/assistant/wire";
 import { VOICES, VOICE_WORDS, type DeskVoice } from "@/lib/aiDesk/shared";
 import { CLASSIC_HREF } from "@/components/v3/assistant/events";
-import { APPROVAL_TTL_MS, BUILD_STEPS, PIN_TOOLS, SPEECH_LANGS, TOOL_LABEL, isBuild, type FeedAction } from "@/lib/assistant/shared";
+import { APPROVAL_TTL_MS, BUILD_STEPS, PIN_TOOLS, SEND_TOOLS, SPEECH_LANGS, TOOL_LABEL, isBuild, type FeedAction } from "@/lib/assistant/shared";
 import { TRY_SAYING, buildingNow, cardText, firstLine, isAnswerLine, spokenResult, tookWords, type BoardKind, type BoardMade, type BoardTask } from "@/lib/assistant/board";
 import { useOperatorMany } from "./use-operator-many";
 import { useBoardVoice } from "./use-board-voice";
@@ -110,6 +110,11 @@ function percentOf(t: BoardTask): number | null {
 }
 
 /** What a running card says it is doing right now. */
+/** A finished card's one word: "Sent" for what went out to somebody (the owner, 2026-12-08: "just confirm it's been
+ *  sent"), "Completed" for everything else. Only when the change's OWN words say it was sent: a text that found no
+ *  number to go from ends "done" too, and says "No text went out" — never "Sent" over that. */
+const doneWord = (t: BoardTask) => (t.action && t.action.status === "DONE" && SEND_TOOLS.includes(t.action.tool) && /^sent\b/i.test((t.text ?? "").trim()) ? "Sent" : "Completed");
+
 function doingWords(t: BoardTask): string {
   if (t.state === "needs") return "On it";
   if (t.progress) return t.progress.label;
@@ -117,6 +122,8 @@ function doingWords(t: BoardTask): string {
   if (!now) return t.chip === "Going out soon" ? "Going out in a moment" : t.text ? "Writing the answer" : "Thinking";
   const label = /^[A-Z][a-z']/.test(now.label) ? now.label.charAt(0).toLowerCase() + now.label.slice(1) : now.label;
   if (label.toLowerCase() === "find") return now.done ? "Found it" : "Finding it";
+  // (a send said outright is done in its own request — lib/assistant/direct: the card says so while the email goes)
+  if (label.toLowerCase() === "sending it") return now.done ? "Sent" : "Sending it";
   return `${now.done ? "Checked" : "Checking"} ${label}`;
 }
 
@@ -192,9 +199,14 @@ function writeAway(m: ReadonlyMap<string, number>) {
  *  moves with the finger and comes back — a request cannot be paused or lost by a gesture.) */
 const canPutAway = (t: BoardTask) => t.state === "done" || t.state === "failed" || t.state === "next";
 
-export function OperatorBoard() {
+/** How long the board is at rest before it opens itself again on the newer version of the app. */
+const UPDATE_AT_REST_MS = 8000;
+const UPDATED_KEY = "jf-opb-updated";
+
+/** `build`: the version of the app this page came from (the server's name for it; null on a stand). */
+export function OperatorBoard({ build = null }: { build?: string | null }) {
   const state = useAssistant();
-  const many = useOperatorMany(state);
+  const many = useOperatorMany(state, build);
   const { board, request, drop, answer, answering } = many;
   const { feed, error, muted, setMuted, lang, load, warm, tasks: changes, loadTasks } = state;
   const [page, setPage] = useState<Page>("tasks");
@@ -265,7 +277,7 @@ export function OperatorBoard() {
     unlockVoice();
     setSayPick(v);
     setTrying(v);
-    void setOperatorSay({ say: v })
+    void keepVoice(v)
       .then(() => {
         forgetClips();
         voice.preview(VOICE_SAMPLE);
@@ -501,6 +513,26 @@ export function OperatorBoard() {
     downAt.current = null;
     voice.release();
   };
+
+  // A NEWER VERSION OF THE APP IS LIVE (2026-12-08, lib/assistant/tap): this screen is a home-screen app that stays
+  // open for days, so it would go on running the version it was opened with. Told by the server's own answers
+  // (use-operator-many `stale`), it opens itself again — only when nothing is going on: no sheet, nothing being said
+  // or heard, nothing being worked on — and once for a version, so a page that cannot be brought up never spins.
+  const atRest = !sheet && voice.phase === "off" && !running && !answering.size;
+  useEffect(() => {
+    if (!many.stale || !atRest) return;
+    const id = setTimeout(() => {
+      const to = serverBuildSeen();
+      try {
+        if (!to || sessionStorage.getItem(UPDATED_KEY) === to) return;
+        sessionStorage.setItem(UPDATED_KEY, to);
+      } catch {
+        return;
+      }
+      window.location.reload();
+    }, UPDATE_AT_REST_MS);
+    return () => clearTimeout(id);
+  }, [many.stale, atRest]);
 
   const note = voice.note ?? (many.error ? { text: many.error, bad: true } : error ? { text: error, bad: true } : null);
   const clearNote = () => {
@@ -1068,7 +1100,7 @@ function Card({ t, spot = false, onOpen, onDrop, onRetry, onAway, onSay }: { t: 
         <div className="opb-card-foot">
           <span className="opb-st" data-tone={tone}>
             {tone === "done" ? <CircleCheck aria-hidden /> : tone === "next" ? <Clock aria-hidden /> : <CircleAlert aria-hidden />}
-            {tone === "done" ? "Completed" : tone === "need" ? (t.action && PIN_TOOLS.includes(t.action.tool) ? "Needs your PIN" : "Needs approval") : tone === "next" ? "Next" : "Didn't go"}
+            {tone === "done" ? doneWord(t) : tone === "need" ? (t.action && PIN_TOOLS.includes(t.action.tool) ? "Needs your PIN" : "Needs approval") : tone === "next" ? "Next" : "Didn't go"}
           </span>
           {tone === "need" ? (
             <button type="button" className="opb-pill" data-tone="need" onClick={onOpen} data-opb-review>
@@ -1304,7 +1336,7 @@ function TaskSheet({ t, onClose, onSay, onReview, onDrop, onAway }: { t: BoardTa
       onClose={onClose}
       eyebrow={
         <span className="opb-st" data-tone={tone}>
-          {tone === "run" ? "Working" : tone === "done" ? "Completed" : tone === "need" ? "Needs approval" : tone === "next" ? "Next" : "Didn't go"}
+          {tone === "run" ? "Working" : tone === "done" ? doneWord(t) : tone === "need" ? "Needs approval" : tone === "next" ? "Next" : "Didn't go"}
           {tone === "done" && took ? ` · ${took}` : ""}
         </span>
       }

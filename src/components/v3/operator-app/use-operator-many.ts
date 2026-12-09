@@ -8,14 +8,21 @@
 // tells a turn as it happens (/api/assistant/turn, `many`), each with its own look-ups and words as they come:
 //  · SIDE BY SIDE, up to MANY_AT_ONCE. One that leans on what is still out ("send it", "to Smith", a yes) waits for
 //    it — lib/assistant/many standsAlone decides; in doubt it waits, which is always right, only slower.
-//  · A YES OR A NO goes at once, for the card it was tapped on: several read-backs may wait together.
+//  · A YES OR A NO goes at once, for the card it was tapped on: several read-backs may wait together. It goes to an
+//    ADDRESS (/api/assistant/answer, 2026-12-08 — the owner's Confirm that "still did not send" was a server action,
+//    which a page of an older version can lose and which waits behind this page's other ones; ../assistant/wire),
+//    and so does every reading of the conversation. When the server cannot be
+//    reached the conversation is read once to see where the change stands — a yes is never sent twice on a guess —
+//    and what went wrong is handed back to the sheet the tap was made on.
+//  · A NEWER VERSION IS LIVE (`stale`): every answer names the version that gave it; a board that came from another
+//    one says so, and the screen opens itself again when nothing is going on (operator-board).
 //  · A BUILD runs behind its request (/api/assistant/run), as ever — several may; the conversation is read every few
 //    seconds while anything is still being worked on that this page is not being told about as it happens.
 //  · The conversation itself stays where it is (../assistant/use-assistant): what comes back is handed to it, the
 //    later read winning when two arrive out of order.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { answerAssistant, loadAssistantFeed } from "@/actions/assistant";
+import { answerTap, feedNow, serverBuildSeen } from "@/components/v3/assistant/wire";
 import { boardFrom, type Board, type BoardLive } from "@/lib/assistant/board";
 import { MANY_AT_ONCE, fresherFeed, standsAlone } from "@/lib/assistant/many";
 import { EMPTY_TURN, readLines, takeEvent, type LiveTurn, type TurnEvent } from "@/lib/assistant/stream";
@@ -64,8 +71,11 @@ export interface ManyBoard {
   request: (text: string, opts?: ManyAsk) => Promise<string | null>;
   /** Take a request out of the line, or one that didn't go off the board. */
   drop: (key: string) => void;
-  /** Do it / Cancel on a read-back; the reply's words, or null. */
+  /** Do it / Cancel on a read-back; the reply's words — or, when it did not go through, why (the change still
+   *  waits) — or null when another tap on it is already on its way. */
   answer: (actionId: string, yes: boolean, pin?: string) => Promise<string | null>;
+  /** The server answering is a newer version of the app than the one this page came from. */
+  stale: boolean;
   /** The changes a yes or a no is on its way for. */
   answering: ReadonlySet<string>;
   /** Something worked on behind a request has landed (a build): its card and its words. A new object each time. */
@@ -75,7 +85,8 @@ export interface ManyBoard {
   clearError: () => void;
 }
 
-export function useOperatorMany(state: AssistantState): ManyBoard {
+export function useOperatorMany(state: AssistantState, build: string | null = null): ManyBoard {
+  const [stale, setStale] = useState(false);
   const [snap, setSnap] = useState<{ lives: BoardLive[]; alias: ReadonlyMap<string, string> }>({ lives: [], alias: new Map() });
   const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set());
   const [landed, setLanded] = useState<{ uid: string; text: string; ok: boolean } | null>(null);
@@ -87,12 +98,12 @@ export function useOperatorMany(state: AssistantState): ManyBoard {
   const behindNow = useRef(0);
   const serial = useRef(0);
   const alive = useRef(true);
-  const feedNow = useRef<AssistantFeed | null>(null);
+  const latest = useRef<AssistantFeed | null>(null);
   const takeRef = useRef(state.takeFeed);
   useEffect(() => {
     takeRef.current = state.takeFeed;
     // (the conversation as the page first read it comes through the state itself)
-    if (state.feed && fresherFeed(feedNow.current, state.feed)) feedNow.current = state.feed;
+    if (state.feed && fresherFeed(latest.current, state.feed)) latest.current = state.feed;
   });
 
   useEffect(() => {
@@ -114,11 +125,18 @@ export function useOperatorMany(state: AssistantState): ManyBoard {
   }, []);
 
   /** A conversation that came back: shown unless a later read is already on the screen. */
-  const take = useCallback((f: AssistantFeed) => {
-    if (!alive.current || !fresherFeed(feedNow.current, f)) return;
-    feedNow.current = f;
-    takeRef.current(f);
-  }, []);
+  const take = useCallback(
+    (f: AssistantFeed) => {
+      if (!alive.current) return;
+      // (whoever answered named its version: another one than this page's own means a newer one is live)
+      const seen = serverBuildSeen();
+      if (build && seen && seen !== build) setStale(true);
+      if (!fresherFeed(latest.current, f)) return;
+      latest.current = f;
+      takeRef.current(f);
+    },
+    [build],
+  );
 
   const pumpRef = useRef<() => void>(() => {});
 
@@ -144,7 +162,7 @@ export function useOperatorMany(state: AssistantState): ManyBoard {
       /** The line dropped: never asked twice (a change could be planned twice) — the conversation says where it stands. */
       const unsure = async () => {
         await sleep(1500);
-        const after = await loadAssistantFeed().catch(() => null);
+        const after = await feedNow().catch(() => null);
         if (after) take(after);
         const mine = e.inId ? after?.messages.filter((m) => m.re === e.inId) ?? [] : [];
         if (mine.length) return over(mine[mine.length - 1].body);
@@ -221,7 +239,7 @@ export function useOperatorMany(state: AssistantState): ManyBoard {
       //  2026-12-07, up to two and a half seconds of a finished estimate nobody could see)
       if (end.running)
         void fetch("/api/assistant/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: end.running, many: true }) })
-          .then(() => (alive.current ? loadAssistantFeed().then(take) : undefined))
+          .then(() => (alive.current ? feedNow().then(take) : undefined))
           .catch(() => undefined);
       over(end.reply);
     },
@@ -279,13 +297,20 @@ export function useOperatorMany(state: AssistantState): ManyBoard {
       setAnswering(new Set(answeringNow.current));
       setError(null);
       try {
-        const r = await answerAssistant({ actionId, answer: yes ? "yes" : "no", ...(pin ? { pin } : {}), many: true });
+        const r = await answerTap({ actionId, answer: yes ? "yes" : "no", ...(pin ? { pin } : {}), many: true });
         if (r.ok) take(r.feed);
         else setError(r.error);
-        return r.ok ? r.reply : null;
+        return r.ok ? r.reply : r.error;
       } catch {
+        // The server was not reached, or its answer was lost on the way back. Never sent again on a guess (a yes
+        // that did arrive would be answered "no longer waiting"): the conversation says where the change stands.
+        await sleep(1200);
+        const after = await feedNow().catch(() => null);
+        if (after) take(after);
+        const still = after ? (after.waiting ?? (after.awaiting ? [after.awaiting] : [])).some((a) => a.id === actionId) : true;
+        if (!still) return null;
         setError(FAILED);
-        return null;
+        return FAILED;
       } finally {
         answeringNow.current.delete(actionId);
         if (alive.current) setAnswering(new Set(answeringNow.current));
@@ -313,7 +338,7 @@ export function useOperatorMany(state: AssistantState): ManyBoard {
     const id = setInterval(() => {
       if (reading || document.hidden) return;
       reading = true;
-      loadAssistantFeed()
+      feedNow()
         .then(take)
         .catch(() => undefined)
         .finally(() => {
@@ -326,7 +351,7 @@ export function useOperatorMany(state: AssistantState): ManyBoard {
   // Back on the page (a phone comes back from another app): the conversation as it is now.
   useEffect(() => {
     const onShow = () => {
-      if (!document.hidden) void loadAssistantFeed().then(take).catch(() => undefined);
+      if (!document.hidden) void feedNow().then(take).catch(() => undefined);
     };
     document.addEventListener("visibilitychange", onShow);
     return () => document.removeEventListener("visibilitychange", onShow);
@@ -345,5 +370,5 @@ export function useOperatorMany(state: AssistantState): ManyBoard {
     building.current = now;
   }, [behind, board.tasks]);
 
-  return { board, request, drop, answer, answering, landed, error, clearError: () => setError(null) };
+  return { board, request, drop, answer, answering, landed, error, clearError: () => setError(null), stale };
 }

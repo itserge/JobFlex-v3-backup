@@ -9,7 +9,11 @@
 // out TOGETHER — three running cards, each saying what it is checking, each landing its own answer; one that leans on
 // another ("and text him") waits as Next and can be taken out of the line. Two changes wait for an OK at once, each
 // on its own card: a bare "yes" is asked which; Confirm on one sends it and leaves the other waiting; "Don't do it"
-// calls the other off; Change replaces the one changed and no other. Opened again, what waits is still there. A build
+// calls the other off; Change replaces the one changed and no other. Opened again, what waits is still there.
+// SAID = DONE (2026-12-08; owner: "If I said send it, just show it you send it and just confirm it's been sent"): a
+// send ordered in so many words is sent, with no question, and its card says to whom; a yes with two waiting answers
+// the one asked last; Confirm works from a page of the version before the one now live (no server action is asked
+// for), and such a page opens itself again when it is at rest. A build
 // counts its real steps as a percentage. The microphone tapped listens and sends what was said; held, it says "Let go
 // to send" and a slide off cancels. The pages follow a swipe; Results and Activity keep what was done; the menu turns
 // the voice off and on. On a phone it is their AI Operator: the handheld page, the phone menu's row and the dial
@@ -19,9 +23,11 @@
 // replacement" proposal and a worker named Mike, the fake model (qa/fixtures/assistant-fake-openai.ts) behind
 // OPENAI_BASE_URL — its address here as QA_FAKE_OPENAI — and, for the spoken part, QA_VOICE_WAV (a sentence as a
 // 48 kHz mono WAV for the fake microphone). The Operator's conversation cleared first. QA_WALK_SHOTS = a folder for
-// the pictures.
+// the pictures. EMAIL_DEV_OUTBOX = the stand's folder of sent emails; OPERATOR_BUILD_ID = the stand's own name for
+// its version (the last part is skipped without it).
+import { readdirSync } from "node:fs";
 import path from "node:path";
-import { chromium, type Page, type Request } from "@playwright/test";
+import { chromium, type Page, type Request, type Route } from "@playwright/test";
 import { baseUrl } from "../lib/env";
 import { authFile, signInRole } from "../lib/roles";
 
@@ -39,6 +45,9 @@ const FAKE = (process.env.QA_FAKE_OPENAI || "http://127.0.0.1:4601").replace(/\/
 const NAV = { waitUntil: "domcontentloaded" as const, timeout: 180_000 };
 const SHOTS = process.env.QA_WALK_SHOTS || "";
 const WAV = process.env.QA_VOICE_WAV || "";
+const OUTBOX = process.env.EMAIL_DEV_OUTBOX || "";
+const STAND_BUILD = process.env.OPERATOR_BUILD_ID || "";
+const mails = () => (OUTBOX ? readdirSync(OUTBOX).filter((f) => /proposal/i.test(f)).length : -1);
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
 const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, userAgent: IPHONE, hasTouch: true, isMobile: true };
 const shot = async (page: Page, name: string, rest = 450) => {
@@ -276,10 +285,23 @@ async function main() {
   check("money opens the financials, the day opens the calendar or a job", (await money.locator("a[data-opb-open-record]").first().getAttribute("href")) === "/dashboard/financials" && /^\/dashboard\/(jobs\/|calendar)/.test((await tomorrow.locator("a[data-opb-open-record]").first().getAttribute("href")) ?? ""), await tomorrow.locator("a[data-opb-open-record]").first().getAttribute("href"));
   check("the count line counts what is complete", /7\s*complete/.test(await words(page, `${ROOT} [data-opb-count]`)), await words(page, `${ROOT} [data-opb-count]`));
 
-  // ── two changes wait for an OK at once, each on its own card ──
+  // ── a send said outright is sent: no question (2026-12-08; owner: "when I tell him to send proposal. It asking me
+  //    say yes or no … keep it simple. If I said send it, just show it you send it and just confirm it's been sent") ──
+  const mailsBefore = mails();
   await type(page, "Send the Smith proposal");
+  const sentNow = await settled(page, "Send the Smith proposal");
+  check("“Send the Smith proposal”: it is sent — no yes is asked for, nothing is left waiting", (await sentNow.getAttribute("data-state")) === "done" && (await count(page, "needs")) === 0, await states(page));
+  check("…its card confirms it: the word is Sent, and the line begins with who it went to", /Sent to John Smith/.test((await sentNow.innerText()).replace(/\s+/g, " ")) && (await words(page, `${ROOT} [data-opb-task]:has(.opb-card-t:text-is("Send the Smith proposal")) .opb-card-foot .opb-st`)) === "Sent", await sentNow.innerText());
+  await sentNow.scrollIntoViewIfNeeded().catch(() => {});
+  check("…the email did go out", OUTBOX ? mails() === mailsBefore + 1 : true, { before: mailsBefore, after: mails() });
+  check("…and the card opens the proposal itself", /^\/dashboard\/proposals\/[A-Za-z0-9_-]+$/.test((await sentNow.locator("a[data-opb-open-record='proposal']").first().getAttribute("href").catch(() => null)) ?? ""));
+  await shot(page, "03b-sent-at-once");
+
+  // ── two changes wait for an OK at once, each on its own card ──
+  // (a send that is not an order to send NOW — "after the visit" — is read back, as every change was)
+  await type(page, "Send the Smith proposal after the visit");
   await type(page, "Text Mike we start at seven");
-  const send = card(page, "Send the Smith proposal");
+  const send = card(page, "after the visit");
   const text = card(page, "Text Mike we start at seven");
   await page.waitForFunction(() => document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task][data-state='needs']").length >= 2, undefined, { timeout: 120_000 }).catch(() => {});
   check("two changes are read back and wait at once — the second did not expire the first", (await send.getAttribute("data-state")) === "needs" && (await text.getAttribute("data-state")) === "needs" && (await send.locator("[data-opb-review]").count()) === 1 && (await text.locator("[data-opb-review]").count()) === 1, await states(page));
@@ -299,7 +321,7 @@ async function main() {
   await page.reload(NAV);
   await page.locator(`${ROOT} [data-opb-mic]`).waitFor({ timeout: 120_000 });
   await page.waitForFunction(() => document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task][data-state='needs']").length >= 2, undefined, { timeout: 60_000 }).catch(() => {});
-  check("opened again, both still wait, and today's results are still on the board", (await count(page, "needs")) === 2 && (await count(page, "done")) >= 7, await states(page));
+  check("opened again, both still wait, and today's results are still on the board", (await count(page, "needs")) === 2 && (await count(page, "done")) >= 8, await states(page));
 
   // Confirm one: it is sent, the other still waits.
   await send.locator("[data-opb-review]").click();
@@ -313,9 +335,27 @@ async function main() {
   check("Later closes it and changes nothing", (await send.getAttribute("data-state")) === "needs");
   await send.locator("[data-opb-review]").click();
   await review.waitFor({ timeout: 10_000 });
+  // A PAGE OF THE VERSION BEFORE (2026-12-08; owner: "I'm just manually confirming, and it's still not sending" — a
+  // new version had gone live seven minutes earlier, and a page from the one before loses its server actions): every
+  // server action this page asks for is answered as a newer server would — not found. Confirm goes through all the same.
+  const lostActions: string[] = [];
+  const answers: string[] = [];
+  const olderPage = async (route: Route) => {
+    const r = route.request();
+    if (r.method() === "POST" && r.headers()["next-action"]) {
+      lostActions.push(r.headers()["next-action"]);
+      return route.fulfill({ status: 404, headers: { "x-nextjs-action-not-found": "1", "content-type": "text/plain" }, body: "Server action not found." });
+    }
+    if (r.method() === "POST" && new URL(r.url()).pathname === "/api/assistant/answer") answers.push(r.postData() ?? "");
+    return route.fallback();
+  };
+  await page.route("**/*", olderPage);
   await review.locator("[data-opb-do]").click();
-  await page.waitForFunction(() => [...document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task]")].some((e) => (e.querySelector(".opb-card-t")?.textContent ?? "").includes("Send the Smith proposal") && e.getAttribute("data-state") === "done"), undefined, { timeout: 120_000 }).catch(() => {});
+  await page.waitForFunction(() => [...document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task]")].some((e) => (e.querySelector(".opb-card-t")?.textContent ?? "").includes("after the visit") && e.getAttribute("data-state") === "done"), undefined, { timeout: 120_000 }).catch(() => {});
   check("Confirm: it is sent, and its card says so", (await send.getAttribute("data-state")) === "done", await states(page));
+  check("…from a page of the version before, too: the tap went to an address (one yes, once) and no server action was asked for", answers.length === 1 && /"answer":"yes"/.test(answers[0]) && lostActions.length === 0, { answers, lostActions });
+  check("…the sheet it was tapped on says it was sent", !(await review.count()) || /Sent to John Smith: .?Smith roof replacement/.test((await review.innerText()).replace(/\s+/g, " ")), await review.innerText().catch(() => ""));
+  await page.unroute("**/*", olderPage);
   check("…the other is untouched: it still waits for its own OK", (await text.getAttribute("data-state")) === "needs" && /1\s*needs you/.test(await words(page, `${ROOT} [data-opb-count]`)), await words(page, `${ROOT} [data-opb-count]`));
   if (await review.count()) await closeSheet(page);
   const sentOpen = send.locator("a[data-opb-open-record='proposal']").first();
@@ -323,9 +363,9 @@ async function main() {
   await shot(page, "07-sent");
 
   // Change: the one changed is replaced, no other.
-  await type(page, "Send the Smith proposal");
+  await type(page, "Send the Smith proposal after the visit");
   await page.waitForFunction(() => document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task][data-state='needs']").length >= 2, undefined, { timeout: 120_000 }).catch(() => {});
-  await page.locator(`${ROOT} [data-opb-task][data-state='needs']`).filter({ has: page.locator(".opb-card-t", { hasText: "Send the Smith proposal" }) }).first().locator("[data-opb-review]").click();
+  await page.locator(`${ROOT} [data-opb-task][data-state='needs']`).filter({ has: page.locator(".opb-card-t", { hasText: "after the visit" }) }).first().locator("[data-opb-review]").click();
   await review.waitFor({ timeout: 10_000 });
   await review.locator("[data-opb-change]").click();
   const changeBox = review.locator("[data-opb-change-box]");
@@ -335,6 +375,8 @@ async function main() {
   await review.locator("[data-opb-change-send]").click();
   await review.waitFor({ state: "detached", timeout: 10_000 });
   const changed = await settled(page, "dana@example.test");
+  // (a change made to a read-back already waiting is read back again, though its words say "send": the sheet's
+  //  button is "Update it", not "Send")
   check("Change: the new read-back takes the place of the one changed — and of no other", (await changed.getAttribute("data-state")) === "needs" && /dana@example\.test/.test(await changed.locator(".opb-card-f").innerText()) && (await count(page, "needs")) === 2 && (await text.getAttribute("data-state")) === "needs", await states(page));
 
   // Don't do it.
@@ -350,6 +392,63 @@ async function main() {
   await review.waitFor({ state: "detached", timeout: 30_000 });
   await page.waitForFunction(() => !document.querySelector(".jf-opb [data-opb-cards] [data-opb-task][data-state='needs']"), undefined, { timeout: 30_000 }).catch(() => {});
   check("…and with nothing left to decide, the badge is gone", (await count(page, "needs")) === 0 && (await page.locator(`${ROOT} [data-opb-badge]`).count()) === 0, await states(page));
+
+  // ── a yes answers the question asked last (2026-12-08; owner: "I'm saying yes, and it's not sending it" — an
+  //    estimate's own "send it?" from a minute before was still waiting beside the one he was answering) ──
+  await type(page, "Text Mike the gate code is 4421");
+  const older = await settled(page, "Text Mike the gate code is 4421");
+  // (asked clearly before the next one: lib/assistant/direct LAST_ASKED_GAP_MS)
+  await page.waitForTimeout(11_000);
+  await type(page, "Send the Smith proposal after the visit");
+  await page.waitForFunction(() => document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task][data-state='needs']").length >= 2, undefined, { timeout: 120_000 }).catch(() => {});
+  const asked = page.locator(`${ROOT} [data-opb-task]`).filter({ has: page.locator(".opb-card-t", { hasText: "after the visit" }) }).first();
+  const mailsThen = mails();
+  await type(page, "yes");
+  await page.waitForFunction(() => document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task][data-state='needs']").length === 1, undefined, { timeout: 60_000 }).catch(() => {});
+  check("two wait, one asked well after the other: “yes” answers the one asked last — it is sent, not asked “which one?”", (await asked.getAttribute("data-state")) === "done" && (OUTBOX ? mails() === mailsThen + 1 : true) && !/things are waiting/.test(await toast.innerText().catch(() => "")), [await states(page), await toast.innerText().catch(() => "")]);
+  check("…the older one is untouched: it still waits for its own answer", (await older.getAttribute("data-state")) === "needs" && (await count(page, "needs")) === 1, await states(page));
+  await shot(page, "08b-yes-last-asked", 200);
+  await older.locator("[data-opb-review]").click();
+  await review.waitFor({ timeout: 10_000 });
+  await review.locator("[data-opb-cancel-it]").click();
+  await review.waitFor({ state: "detached", timeout: 30_000 });
+  await page.waitForFunction(() => !document.querySelector(".jf-opb [data-opb-cards] [data-opb-task][data-state='needs']"), undefined, { timeout: 30_000 }).catch(() => {});
+
+  // ── a newer version of the app is live: the board opens itself again — at rest, and once (2026-12-08; this screen
+  //    is a home-screen app that stays open for days, so it would go on running the version it was opened with) ──
+  if (STAND_BUILD) {
+    await quiet(page);
+    type Marked = { __opbSamePage?: boolean };
+    const mark = () => page.evaluate(() => void ((window as unknown as Marked).__opbSamePage = true));
+    const samePage = () => page.evaluate(() => (window as unknown as Marked).__opbSamePage === true).catch(() => false);
+    // Whoever reads the conversation is told a newer version answered.
+    const newer = async (route: Route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const res = await route.fetch();
+      const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      return route.fulfill({ response: res, json: body ? { ...body, build: `${STAND_BUILD}-newer` } : body });
+    };
+    await page.route("**/api/assistant/feed", newer);
+    await mark();
+    // Something is open: not now.
+    await page.locator(`${ROOT} [data-opb-open='type']`).click();
+    await page.locator(`${ROOT} [data-opb-box]`).waitFor({ timeout: 30_000 });
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.waitForTimeout(11_000);
+    check("a newer version is live, but a sheet is open: the screen stays as it is", await samePage());
+    await closeSheet(page);
+    await page.waitForFunction(() => (window as unknown as Marked).__opbSamePage !== true, undefined, { timeout: 30_000 }).catch(() => {});
+    await page.locator(`${ROOT} [data-opb-mic]`).waitFor({ timeout: 120_000 });
+    check("…at rest, the board opens itself again on the newer version", !(await samePage()));
+    await page.waitForFunction(() => document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task][data-state='done']").length >= 8, undefined, { timeout: 60_000 }).catch(() => {});
+    check("…and what was done is still on the board", (await count(page, "done")) >= 8, await states(page));
+    // Still told "newer" (a page that could not be brought up): it does not open itself a second time.
+    await mark();
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.waitForTimeout(12_000);
+    check("…once for a version: it never spins", await samePage());
+    await page.unroute("**/api/assistant/feed", newer);
+  }
 
   // ── a build counts its real steps ──
   await fake({ reset: true, pieceMs: 30 });

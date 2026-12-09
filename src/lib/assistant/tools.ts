@@ -555,7 +555,9 @@ const sendProposal: WriteTool<{ proposalId: string; email: string | null; client
     );
     const title = p?.title ?? "the proposal";
     return {
-      say: r.to ? `Sent "${title}" to ${r.client ?? r.to} (${r.to}). Ask me any time whether they've opened it.` : `Marked "${title}" as sent, but no email went out: there's no email on file.`,
+      // (who it went to comes first — the owner, 2026-12-08: "just show it you send it and just confirm it's been
+      //  sent": a card shows the line's first words, and the voice says them first)
+      say: r.to ? `Sent to ${r.client ? `${r.client}: "${title}". It went to ${r.to}.` : `${r.to}: "${title}".`} Ask me any time whether they've opened it.` : `Marked "${title}" as sent, but no email went out: there's no email on file.`,
       result: r,
     };
   },

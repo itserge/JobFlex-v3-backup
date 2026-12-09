@@ -132,6 +132,8 @@ function dayFrom(text: string, today: Date): string {
 }
 function subject(text: string): string {
   return text
+    // ("send the Smith proposal after the visit": what follows the "after" is not in any title)
+    .replace(/\b(after|before|once|when)\b.*$/i, " ")
     .replace(/\b(send|put|move|schedule|remind|the|a|an|proposal|on|to|for|with \w+|about|payment|please|it|job)\b/gi, " ")
     .replace(new RegExp(`\\b(${DAYS.join("|")}|tomorrow|today)\\b`, "gi"), " ")
     .replace(/\S+@\S+/g, " ")
