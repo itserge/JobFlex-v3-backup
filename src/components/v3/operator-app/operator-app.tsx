@@ -11,6 +11,12 @@
 //    answer that looked nothing up has no card: only the message;
 //  · the deck: Type · the button · Messages. No live voice for now ("for now remove the live voice feature").
 //
+// ON A DESK IT ALSO SLIDES OUT (owner, 2026-12-08: "the way I want the AI operator appear on laptop is slide out like
+// the AI helper, but on mobile it will be screen appearing on the website"): the same screen, given `panel`, is the
+// panel on the right that the sidebar row and the corner plate open (../assistant/assistant-panel), where SmartHelp
+// stands — the page they are on stays beside it, a record it offers opens THAT page there and the panel stays open, ✕
+// and Esc close it. Each opening is a visit: it opens empty, as the page does. A phone keeps the full screen (/operator).
+//
 // Nothing here is a second Operator: the same conversation, engine, ears and voice as the sheet (../assistant) —
 // read as a board (lib/assistant/board). No button stops a request half way: a request cannot be stopped, so none
 // pretends to; one still waiting its turn can be taken out of the line.
@@ -46,6 +52,19 @@ import { useOperatorVoice } from "./use-operator-voice";
 import "./operator-app.css";
 
 type Sheet = null | "type" | "change" | "menu";
+
+/** The screen as the desk's slide-out panel (../assistant/assistant-panel): how it closes, where a record it offers
+ *  opens (the page beside it), a question handed to it to start with (`at` tells one hand-over from the next), and
+ *  whether the page stands beside it (≥1024px) or under it. */
+export type OperatorPanel = {
+  close: () => void;
+  go: (href: string) => void;
+  prefill: { text: string; at: number } | null;
+  beside: boolean;
+};
+
+/** A link's own click, kept for a new tab (⌘/Ctrl/Shift/the middle button); otherwise the panel takes it. */
+const ownClick = (e: ReactMouseEvent<HTMLAnchorElement>) => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0;
 type Tone = "info" | "warn" | "ok" | "bad" | "";
 
 const HISTORY_PAGE = 30;
@@ -163,7 +182,7 @@ function workingLine(t: BoardTask): string {
   return t.chip === "Going out soon" ? "It goes out in a moment." : "";
 }
 
-export function OperatorApp() {
+export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
   const state = useAssistant();
   const { board, request, drop, answer, answering } = useOperatorBoard(state);
   const { feed, error, muted, setMuted, lang, load, warm } = state;
@@ -171,6 +190,14 @@ export function OperatorApp() {
   /** Messages: everything asked, this visit and before it. */
   const [all, setAll] = useState(false);
   const [sheet, setSheet] = useState<Sheet>(null);
+  // A question handed to the panel to start with (a project card's ask chip, the Advisor's note): in the typing sheet,
+  // for them to send — never sent by itself.
+  const [handed, setHanded] = useState<{ text: string; at: number } | null>(null);
+  const pre = panel?.prefill ?? null;
+  if (pre && pre.at !== handed?.at) {
+    setHanded(pre);
+    setSheet("type");
+  }
   const [shownEarlier, setShownEarlier] = useState(HISTORY_PAGE);
   const scroller = useRef<HTMLElement>(null);
   const stick = useRef(true);
@@ -283,19 +310,58 @@ export function OperatorApp() {
     else if (voice.holdStart()) toEnd();
   };
 
+  // The panel takes the focus as it slides out, so Esc and the keyboard work in it at once.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (panel && root.current && !root.current.contains(document.activeElement)) root.current.focus();
+    // (once, as it opens)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  /** A JobFlex page it offers: in the panel, the page beside it goes there and the panel stays. */
+  const go = panel
+    ? (href: string) => (e: ReactMouseEvent<HTMLAnchorElement>) => {
+        if (ownClick(e)) return;
+        e.preventDefault();
+        panel.go(href);
+      }
+    : undefined;
+
   const note = voice.note ?? (error ? { text: error, bad: true } : null);
-  const turn = (t: BoardTask, last: boolean) => <Turn t={t} last={last} busy={answering !== null} onAnswer={onAnswer} onChange={() => setSheet("change")} onSay={say} onDrop={drop} />;
+  const turn = (t: BoardTask, last: boolean) => <Turn t={t} last={last} busy={answering !== null} onAnswer={onAnswer} onChange={() => setSheet("change")} onSay={say} onDrop={drop} go={go} />;
   const history = board.tasks.slice(0, shownEarlier).reverse();
 
   return (
-    <div className="jf-opx" data-opx-phase={voice.phase} data-opx-view={all ? "all" : "now"} data-opx-held={voice.holding ? "" : undefined}>
+    <div
+      ref={root}
+      className={panel ? `jf-opx opx-panel${panel.beside ? "" : " over"}` : "jf-opx"}
+      data-nest={panel ? "" : undefined}
+      role={panel ? "dialog" : undefined}
+      aria-modal={panel ? !panel.beside : undefined}
+      aria-label={panel ? "AI Operator" : undefined}
+      tabIndex={panel ? -1 : undefined}
+      onKeyDown={
+        panel
+          ? (e) => {
+              // (a sheet that is open closes itself on Esc; a held button lets go of what it was recording)
+              if (e.key !== "Escape" || sheet) return;
+              e.stopPropagation();
+              if (voice.holding) voice.holdCancel();
+              else panel.close();
+            }
+          : undefined
+      }
+      data-opx-phase={voice.phase}
+      data-opx-view={all ? "all" : "now"}
+      data-opx-held={voice.holding ? "" : undefined}
+      data-opx-panel={panel ? "" : undefined}
+    >
       <div className="opx-phone">
         <header className="opx-hd">
           {all ? (
             <button type="button" className="opx-ib" aria-label="Back to the Operator" onClick={toEnd} data-opx-back>
               <ArrowLeft aria-hidden />
             </button>
-          ) : (
+          ) : panel ? null : (
             <a className="opx-ib" href="/dashboard" aria-label="Back to JobFlex">
               <X aria-hidden />
             </a>
@@ -304,6 +370,11 @@ export function OperatorApp() {
           <button type="button" className="opx-ib" aria-label="Menu" onClick={() => setSheet("menu")} data-opx-open="menu">
             <SlidersHorizontal aria-hidden />
           </button>
+          {panel ? (
+            <button type="button" className="opx-ib" aria-label="Close the AI Operator" title="Close" onClick={panel.close} data-opx-close>
+              <X aria-hidden />
+            </button>
+          ) : null}
         </header>
 
         <main className="opx-body" ref={scroller} onScroll={onScroll}>
@@ -401,8 +472,27 @@ export function OperatorApp() {
           )}
         </footer>
 
-        {sheet === "type" || sheet === "change" ? <TypeSheet change={sheet === "change"} lang={lang} onClose={() => setSheet(null)} onSend={say} /> : null}
-        {sheet === "menu" ? <MenuSheet muted={muted} setMuted={setMuted} lang={lang} usage={feed?.usage ?? null} onClose={() => setSheet(null)} /> : null}
+        {sheet === "type" || sheet === "change" ? (
+          <TypeSheet
+            key={sheet === "type" ? (handed?.at ?? 0) : "change"}
+            change={sheet === "change"}
+            start={sheet === "type" ? (handed?.text ?? "") : ""}
+            lang={lang}
+            onClose={() => setSheet(null)}
+            onSend={say}
+          />
+        ) : null}
+        {sheet === "menu" ? (
+          <MenuSheet
+            muted={muted}
+            setMuted={setMuted}
+            lang={lang}
+            usage={feed?.usage ?? null}
+            onClose={() => setSheet(null)}
+            go={go}
+            leave={panel?.close}
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -419,9 +509,11 @@ type TurnProps = {
   onChange: () => void;
   onSay: (text: string) => void;
   onDrop: (id: string) => void;
+  /** In the panel: a record opens on the page beside it (OperatorApp `go`). */
+  go?: (href: string) => (e: ReactMouseEvent<HTMLAnchorElement>) => void;
 };
 
-function Turn({ t, last, busy, onAnswer, onChange, onSay, onDrop }: TurnProps) {
+function Turn({ t, last, busy, onAnswer, onChange, onSay, onDrop, go }: TurnProps) {
   const a = t.action;
   // The card stands over the words for as long as it works on them. An answer that turned out to need nothing (no
   // look-up, no change) keeps only the words.
@@ -446,7 +538,7 @@ function Turn({ t, last, busy, onAnswer, onChange, onSay, onDrop }: TurnProps) {
             </button>
           ))}
           {t.opens.slice(0, 4).map((o, i) => (
-            <a key={o.href} className="opx-tbtn" href={o.href} target="_blank" rel="noopener noreferrer" data-opx-open-record={o.kind}>
+            <a key={o.href} className="opx-tbtn" href={o.href} target="_blank" rel="noopener noreferrer" onClick={go?.(o.href)} data-opx-open-record={o.kind}>
               {i === 0 ? o.label : o.name || o.label}
               <ArrowUpRight aria-hidden />
             </a>
@@ -629,8 +721,8 @@ function SheetFrame({ title, onClose, children, name }: { title: string; onClose
   );
 }
 
-function TypeSheet({ change, lang, onClose, onSend }: { change: boolean; lang: string; onClose: () => void; onSend: (text: string) => void }) {
-  const [text, setText] = useState("");
+function TypeSheet({ change, start, lang, onClose, onSend }: { change: boolean; start: string; lang: string; onClose: () => void; onSend: (text: string) => void }) {
+  const [text, setText] = useState(start);
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     box.current?.focus();
@@ -676,7 +768,18 @@ function TypeSheet({ change, lang, onClose, onSend }: { change: boolean; lang: s
   );
 }
 
-function MenuSheet({ muted, setMuted, lang, usage, onClose }: { muted: boolean; setMuted: (m: boolean) => void; lang: string; usage: { used: number; limit: number | null } | null; onClose: () => void }) {
+type MenuProps = {
+  muted: boolean;
+  setMuted: (m: boolean) => void;
+  lang: string;
+  usage: { used: number; limit: number | null } | null;
+  onClose: () => void;
+  /** In the panel: Settings opens on the page beside it, and "Back to JobFlex" is closing the panel. */
+  go?: (href: string) => (e: ReactMouseEvent<HTMLAnchorElement>) => void;
+  leave?: () => void;
+};
+
+function MenuSheet({ muted, setMuted, lang, usage, onClose, go, leave }: MenuProps) {
   return (
     <SheetFrame name="menu" title="AI Operator" onClose={onClose}>
       <div className="opx-frame">
@@ -689,7 +792,7 @@ function MenuSheet({ muted, setMuted, lang, usage, onClose }: { muted: boolean; 
             <i />
           </button>
         </div>
-        <a className="opx-set tap" href="/dashboard/settings" target="_blank" rel="noopener noreferrer">
+        <a className="opx-set tap" href="/dashboard/settings" target="_blank" rel="noopener noreferrer" onClick={go?.("/dashboard/settings")}>
           <span className="opx-g">
             <span className="opx-st">You speak {SPEECH_LANGS.find((l) => l.code === lang)?.label ?? "English"}</span>
             <span className="opx-ss">Language, voice, PIN and alerts: Settings → AI Operator</span>
@@ -703,10 +806,17 @@ function MenuSheet({ muted, setMuted, lang, usage, onClose }: { muted: boolean; 
           </span>
           <ChevronRight aria-hidden />
         </a>
-        <a className="opx-set tap" href="/dashboard">
-          <span className="opx-g opx-st">Back to JobFlex</span>
-          <ChevronRight aria-hidden />
-        </a>
+        {leave ? (
+          <button type="button" className="opx-set tap" onClick={leave} data-opx-leave>
+            <span className="opx-g opx-st">Close the Operator</span>
+            <X aria-hidden />
+          </button>
+        ) : (
+          <a className="opx-set tap" href="/dashboard">
+            <span className="opx-g opx-st">Back to JobFlex</span>
+            <ChevronRight aria-hidden />
+          </a>
+        )}
       </div>
       {usage ? (
         <div className="opx-frame">

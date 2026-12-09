@@ -4,8 +4,8 @@
 // ink frame — a blue square holding Lucide AudioLines in white, ink "Assistant",
 // a square "NEW" tag framed in blue. Flat, square, no shadow at rest.
 //   desk / blueprint → opens the desk panel; the folded rail draws the square alone. For those whose Operator is the
-//                      new screen (`app`) it is a link to /operator in a new tab instead (owner, 2026-12-06: "make
-//                      sure the desktop version has our version of ai assistant") — the page they are on stays.
+//                      new screen (`app`) that panel slides it out (owner, 2026-12-08: "slide out like the AI
+//                      helper" — before, a new tab to /operator; ./assistant-panel) — the page they are on stays.
 //   drawer / more    → goes to the Operator's page on a phone (the host closes itself
 //                      first): the new screen (/operator) for those who have it, the
 //                      handheld page for everyone else (./events operatorHref).
@@ -19,7 +19,7 @@ import type { Route } from "next";
 import { AudioLines } from "lucide-react";
 import { assistantDoor } from "@/actions/assistant";
 import { useNavRole } from "@/components/v3/blueprint-shell/nav-role";
-import { APP_HREF, openAssistant, operatorHref } from "./events";
+import { openAssistant, operatorHref } from "./events";
 import styles from "./assistant-row.module.css";
 
 type Variant = "desk" | "blueprint" | "drawer" | "more";
@@ -76,6 +76,7 @@ export function useAssistantVisible(): boolean {
 export function AssistantRow({ variant, onBeforeOpen, role }: { variant: Variant; onBeforeOpen?: () => void; role?: string | null }) {
   const navRole = useNavRole();
   const { visible, app } = useAssistantDoor();
+  // (`app` matters only on a phone, where the row is a link: on a desk the panel slides out theirs)
   if (!visible || (role ?? navRole) === "INSTALLER") return null;
   const inner = (
     <>
@@ -95,12 +96,8 @@ export function AssistantRow({ variant, onBeforeOpen, role }: { variant: Variant
         <Link className={styles.row} href={operatorHref(app) as Route} aria-label={label} onClick={() => onBeforeOpen?.()}>
           {inner}
         </Link>
-      ) : app ? (
-        <a className={styles.row} href={APP_HREF} target="_blank" rel="noopener noreferrer" aria-label={label} title="AI Operator" data-opx-door>
-          {inner}
-        </a>
       ) : (
-        <button type="button" className={styles.row} aria-label={label} title="AI Operator" onClick={(e) => openAssistant(e.currentTarget)}>
+        <button type="button" className={styles.row} aria-label={label} title="AI Operator" onClick={(e) => openAssistant(e.currentTarget)} data-opx-door={app ? "" : undefined}>
           {inner}
         </button>
       )}
