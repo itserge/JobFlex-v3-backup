@@ -531,7 +531,7 @@ export const GUIDES: Guide[] = [
         open: "/dashboard/deck-estimator",
       },
       {
-        text: "Under Deck size & house placement (Size & placement for a gazebo or pergola without a deck), set the size — on a deck, Along the house and Out from the house.",
+        text: "Under Deck size & house placement (Size & placement for a gazebo or pergola without a deck), set the size — on a deck, Along the house and Out from the house, each 4 to 120 ft, 4,800 sq ft in all (a long path or boardwalk is drawn the same way).",
       },
       {
         text: "Under House & ground, at Build the house from a photo, press Upload a photo or Take a photo of the back wall where the deck goes.",

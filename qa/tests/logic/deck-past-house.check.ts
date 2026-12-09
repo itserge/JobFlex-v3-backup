@@ -48,7 +48,7 @@ const squeezed = normalizeHouse(H({ leftFt: -14, rightFt: -14 }), rect(20, 12));
 check("…and the two ends leave the wall 4 ft of the deck", -squeezed.leftFt - squeezed.rightFt === 16 && squeezed.leftFt === -14, JSON.stringify([squeezed.leftFt, squeezed.rightFt]));
 const wraps = normalizeHouse({ ...H({ leftFt: 4, rightFt: -6 }), wrapLeftFt: 9, wrapRightFt: 10.2 }, rect(20, 12));
 check("how far back along the side is kept only where the deck is past that corner, to the half foot", wraps.wrapLeftFt === undefined && wraps.wrapRightFt === 10, JSON.stringify(wraps));
-check("…24 ft at the most, and never deeper than a deck goes (40 ft in all)", normalizeHouse({ ...H({ rightFt: -6 }), wrapRightFt: 99 }, rect(20, 12)).wrapRightFt === 24 && normalizeHouse({ ...H({ rightFt: -6 }), wrapRightFt: 99 }, rect(20, 30)).wrapRightFt === 10);
+check("…24 ft at the most, and never deeper than a deck goes (120 ft in all)", normalizeHouse({ ...H({ rightFt: -6 }), wrapRightFt: 99 }, rect(20, 12)).wrapRightFt === 24 && normalizeHouse({ ...H({ rightFt: -6 }), wrapRightFt: 99 }, rect(20, 110)).wrapRightFt === 10);
 check("a house with the wall behind the whole deck reads back exactly as it always did", JSON.stringify(normalizeHouse(H(), rect(20, 12))) === JSON.stringify(H()));
 
 console.log("── the deck's shape: the part past the corner is an open one");
@@ -92,8 +92,8 @@ check("\"not past\" said of an end that is not past changes nothing — the deck
 const back0 = setDeckPast(r6.house, r6.shape, "right", 0, 0, LIM);
 check("…said of an end that is past, the deck comes back to the corner", back0.shape.widthFt === 24 && back0.house.rightFt === 0);
 check("under 2 ft is asked up to 2 ft", setDeckPast(base.house, base.shape, "right", 1, 0, LIM).house.rightFt === -2);
-const wide = mk({ shape: rect(58, 12) });
-check("a deck is 60 ft at the widest: the rest is not taken", setDeckPast(wide.house, wide.shape, "right", 10, 0, LIM).shape.widthFt === 60);
+const wide = mk({ shape: rect(118, 12) });
+check("a deck is 120 ft at the widest: the rest is not taken", setDeckPast(wide.house, wide.shape, "right", 10, 0, LIM).shape.widthFt === 120);
 check("slid along the wall, an end past its corner goes farther past or comes back; one on the wall stays on it", slideDeck(r6.house, 2).rightFt === -8 && slideDeck(r6.house, -99).leftFt === 0);
 check("the left end pulled in: the deck's reach past that corner shrinks by as much", resizeDeckLeft(l6.house, l6.shape, 28, 4, 60).house.leftFt === -4);
 

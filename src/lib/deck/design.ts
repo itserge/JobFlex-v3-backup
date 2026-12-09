@@ -808,8 +808,14 @@ export interface DeckDesign {
 
 /** The rails every number is held inside. */
 export const DECK_LIMITS = {
-  widthFt: { min: 4, max: 60 },
-  depthFt: { min: 4, max: 40 },
+  // 120 ft each way, 4,800 sq ft in all (2026-12-09; it was 60 along the house and 40 out). A contractor could not
+  // enter a 5 x 65 ft path — a boardwalk, a long porch, a walkway round a pool. The frame takes it: the middle beams
+  // grow with the joists' run (frame.ts maxMiddleBeams), and boards and lumber are cut to stock lengths at any size.
+  // The area is what the 3D picture can hold whole: the heaviest deck of 4,800 sq ft (two floors, joists at 12 in.,
+  // a baluster rail) is some 9,400 pieces of its 12,000 (scene SCENE_MAX_BOXES). See deckSideMaxFt.
+  widthFt: { min: 4, max: 120 },
+  depthFt: { min: 4, max: 120 },
+  areaSqFt: { max: 4800 },
   notchFt: { min: 2 },
   /** The least a leg of an L keeps after the notch, ft. */
   legFt: { min: 3 },
@@ -895,9 +901,9 @@ export interface DeckBeamLine {
   zones: string[];
 }
 /** No two beams closer than a foot, centre to centre: each stands on footings of its own. */
-export const DECK_BEAM_LIMITS = { lines: 12, atFt: { min: -60, max: 60 }, gapIn: 12 } as const;
+export const DECK_BEAM_LIMITS = { lines: 12, atFt: { min: -120, max: 120 }, gapIn: 12 } as const;
 export const DECK_BEAM_LABEL: Record<DeckPostPin["beam"], string> = { front: "Front beam", middle: "Middle beam", back: "Back beam" };
-export const DECK_POST_LIMITS = { pins: 48, atFt: { min: 0, max: 60 }, spacingFt: { min: 3, max: 14 } } as const;
+export const DECK_POST_LIMITS = { pins: 48, atFt: { min: 0, max: 120 }, spacingFt: { min: 3, max: 14 } } as const;
 
 /** The railing a deck starts with: none chosen — the checks ask for one where the height requires it. */
 export function defaultRailDesign(): RailDesign {
@@ -1004,10 +1010,22 @@ function backBowOnlyFree(shape: DeckShape, placement: Placement): DeckShape {
   return { ...shape, front };
 }
 
+/**
+ * The most one side of a deck may be while the other is `otherFt`: 120 ft, and no more than keeps the whole deck
+ * inside its largest area (to the half foot, down). 120 ft where the other side is 40 ft or less.
+ */
+export function deckSideMaxFt(side: "width" | "depth", otherFt: number): number {
+  const lim = side === "width" ? DECK_LIMITS.widthFt : DECK_LIMITS.depthFt;
+  const byArea = Math.floor((DECK_LIMITS.areaSqFt.max / Math.max(otherFt, 1)) * 2 + 1e-9) / 2;
+  return Math.max(lim.min, Math.min(lim.max, byArea));
+}
+
 function normalizeShape(raw: unknown, fallback: DeckShape): DeckShape {
   const r = obj(raw);
   const widthFt = toInch(clamp(num(r.widthFt, fallback.widthFt), DECK_LIMITS.widthFt.min, DECK_LIMITS.widthFt.max));
-  const depthFt = toInch(clamp(num(r.depthFt, fallback.depthFt), DECK_LIMITS.depthFt.min, DECK_LIMITS.depthFt.max));
+  // (Past the largest area the depth gives way here; where it is known which side was changed — checks
+  // applyDeckPatch, the size boxes' own limits — that side is the one held.)
+  const depthFt = Math.min(toInch(clamp(num(r.depthFt, fallback.depthFt), DECK_LIMITS.depthFt.min, DECK_LIMITS.depthFt.max)), deckSideMaxFt("depth", widthFt));
   if (r.kind === "wall") {
     // (The deck's depth changed over a front in parts — the size box, the 3D's knob, "make it 16 deep": the parts that
     // stood farthest out go to the new depth; the others stay where they are, no farther out than it.)
@@ -1962,9 +1980,9 @@ function offerOf(raw: unknown): JogOffer | null {
   const o = obj(raw);
   if (typeof o.text !== "string" || typeof o.widthFt !== "number" || !Number.isFinite(o.widthFt)) return null;
   const text = o.text.slice(0, 240);
-  if (o.kind === "recess") return { kind: "recess", widthFt: clamp(o.widthFt, 0, 60), text };
+  if (o.kind === "recess") return { kind: "recess", widthFt: clamp(o.widthFt, 0, DECK_LIMITS.widthFt.max), text };
   if (o.kind === "notch" && (o.corner === "back-left" || o.corner === "back-right") && typeof o.depthFt === "number" && Number.isFinite(o.depthFt)) {
-    return { kind: "notch", corner: o.corner, widthFt: clamp(o.widthFt, 0, 60), depthFt: clamp(o.depthFt, 0, 40), text };
+    return { kind: "notch", corner: o.corner, widthFt: clamp(o.widthFt, 0, DECK_LIMITS.widthFt.max), depthFt: clamp(o.depthFt, 0, DECK_LIMITS.depthFt.max), text };
   }
   return null;
 }

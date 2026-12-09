@@ -40,7 +40,7 @@ import {
 } from "./codeTables";
 import { OC_BLOCKING_MAX_FT, OC_GUIDE_MAX_POSTS, OC_POST_MAX_HEIGHT_IN, OC_RULE, OC_SOURCES, ocPostCapacityLb } from "./ocLumber";
 import { GROUND_CONTACT_WITHIN_IN, MIN_FRAME_CLEAR_IN, PIER_BLOCK, footingDepthIn, type DeckFrame } from "./frame";
-import { DOUBLE_DECK_HEADROOM_IN, DOUBLE_DECK_STOREY_IN, FIXTURE_LABEL, GUTTER_LABEL, LOWER_LIMITS, ROOFING_LABEL, STAIR_LIMITS, WALL_FILL_LABEL, defaultStair, bowSideRadiusFt, normalizeDeckDesign, joistTurn, type BowSide, type DeckDesign, spaRectIn } from "./design";
+import { deckSideMaxFt, DOUBLE_DECK_HEADROOM_IN, DOUBLE_DECK_STOREY_IN, FIXTURE_LABEL, GUTTER_LABEL, LOWER_LIMITS, ROOFING_LABEL, STAIR_LIMITS, WALL_FILL_LABEL, defaultStair, bowSideRadiusFt, normalizeDeckDesign, joistTurn, type BowSide, type DeckDesign, spaRectIn } from "./design";
 import { STAIR_POST_CLEAR_IN, type RoofFrame } from "./roof";
 import { RULE_HIP, RULE_RAFTER, RULE_RIDGE, RULE_ROOF_LOAD, RULE_TIES } from "./roofTables";
 import { BETWEEN_LEVELS_STAIR_ID, betweenLevelsStair, type DeckStructure } from "./structure";
@@ -72,6 +72,12 @@ export function applyDeckPatch(design: DeckDesign, patch: DeckPatch): DeckDesign
     const current = (design as unknown as Record<string, unknown>)[key];
     // The shape is replaced whole (a rectangle has no notch to keep), a list (the stairs, the fixtures) too; every other part is merged.
     out[key] = key !== "shape" && !Array.isArray(value) && value && typeof value === "object" && current && typeof current === "object" ? { ...(current as object), ...(value as object) } : value;
+  }
+  // A deck made wider past its largest area (design DECK_LIMITS.areaSqFt): the side that was changed is the one
+  // held — the depth stays as it was. (Any other way round, the design's own rails bring the depth in.)
+  const sized = patch.shape as { widthFt?: unknown; depthFt?: unknown } | undefined;
+  if (sized && typeof sized.widthFt === "number" && typeof sized.depthFt === "number" && sized.depthFt === design.shape.depthFt && sized.widthFt > design.shape.widthFt) {
+    out.shape = { ...(out.shape as object), widthFt: Math.min(sized.widthFt, Math.max(design.shape.widthFt, deckSideMaxFt("width", sized.depthFt))) };
   }
   // A manual storey change replaces the photo's measured wall height. A new
   // photo supplies both fields together and must retain its own vertical scale.

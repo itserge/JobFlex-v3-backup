@@ -35,6 +35,7 @@ import {
   CUSTOM_LIMITS,
   OWN_UNITS,
   DECK_LIMITS,
+  deckSideMaxFt,
   DOUBLE_DECK_STOREY_IN,
   ELECTRICAL_LIMITS,
   FASCIA_FINISH_LABEL,
@@ -1969,11 +1970,11 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
           ]}
         />
         <div className="v1-grid2">
-          <Stepper label="Along the house" unit="ft" value={design.shape.widthFt} step={1} parse={parseFeet} format={feetText} min={DECK_LIMITS.widthFt.min} max={DECK_LIMITS.widthFt.max} onCommit={(n2) => patch({ shape: { ...design.shape, widthFt: n2 } })} />
-          <Stepper label="Out from the house" unit="ft" value={design.shape.depthFt} step={1} parse={parseFeet} format={feetText} min={DECK_LIMITS.depthFt.min} max={DECK_LIMITS.depthFt.max} onCommit={(n2) => patch({ shape: { ...design.shape, depthFt: n2 } })} />
+          <Stepper label="Along the house" unit="ft" value={design.shape.widthFt} step={1} parse={parseFeet} format={feetText} min={DECK_LIMITS.widthFt.min} max={deckSideMaxFt("width", design.shape.depthFt)} onCommit={(n2) => patch({ shape: { ...design.shape, widthFt: n2 } })} />
+          <Stepper label="Out from the house" unit="ft" value={design.shape.depthFt} step={1} parse={parseFeet} format={feetText} min={DECK_LIMITS.depthFt.min} max={deckSideMaxFt("depth", design.shape.widthFt)} onCommit={(n2) => patch({ shape: { ...design.shape, depthFt: n2 } })} />
         </div>
-        <p className="v1-readout">
-          <b>{Math.round(pkg.areaSqFt)}</b> sq ft of deck
+        <p className="v1-readout" data-deck-size-range>
+          <b>{Math.round(pkg.areaSqFt)}</b> sq ft of deck · each side {DECK_LIMITS.widthFt.min} to {DECK_LIMITS.widthFt.max} ft, {DECK_LIMITS.areaSqFt.max.toLocaleString("en-US")} sq ft at the most
         </p>
         {design.shape.kind === "L" ? (
           <div className="v1-sub">

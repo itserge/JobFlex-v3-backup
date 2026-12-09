@@ -530,7 +530,7 @@ console.log("── the runner holds the engine's rails");
 {
   const d = base();
   const huge = runCommand(d, { do: "size", width: { to: 200 }, depth: { to: 90 } });
-  check("a size past the rails is held to them and said", huge.design.shape.widthFt === 60 && huge.design.shape.depthFt === 40 && /60 ft/.test(huge.said.join(" ")), huge.said.join(" "));
+  check("a size past the rails is held to them and said: 120 ft along the house, and no farther out than 4,800 sq ft leaves", huge.design.shape.widthFt === 120 && huge.design.shape.depthFt === 40 && /120 ft/.test(huge.said.join(" ")) && /4,800 sq ft/.test(huge.said.join(" ")), huge.said.join(" "));
   const brick = runCommand(runCommand(d, { do: "wall", to: "brick-veneer" }).design, { do: "placement", to: "attached" });
   check("a ledger on brick veneer is refused, with the code's reason", brick.design.placement !== "attached" && /veneer/.test(brick.said.join(" ")), brick.said.join(" "));
   const fan = runCommand(d, { do: "fixture", op: "add", kind: "fan" });

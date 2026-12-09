@@ -11,6 +11,7 @@ import { JOIST_SIZES } from "../codeTables";
 import { applyDeckPatch, deckChecks, type DeckPatch } from "../checks";
 import {
   DECK_LIMITS,
+  deckSideMaxFt,
   ELECTRICAL_LIMITS,
   FIXTURE_LABEL,
   DOUBLE_DECK_STOREY_IN,
@@ -340,6 +341,11 @@ export function runCommand(d0: DeckDesign, cmd: DeckCommand, env: RunEnv = {}): 
       if (asked.w > DECK_LIMITS.widthFt.max + 0.01) said.push(`The studio goes up to ${DECK_LIMITS.widthFt.max} ft along the house, so it's ${DECK_LIMITS.widthFt.max}.`);
       if (asked.dp > DECK_LIMITS.depthFt.max + 0.01) said.push(`It reaches out ${DECK_LIMITS.depthFt.max} ft at most, so it's ${DECK_LIMITS.depthFt.max}.`);
       if (asked.w < DECK_LIMITS.widthFt.min - 0.01 || asked.dp < DECK_LIMITS.depthFt.min - 0.01) said.push(`A deck is at least ${DECK_LIMITS.widthFt.min} ft each way.`);
+      // (…and 4,800 sq ft in all: a deck that wide reaches out no farther than that leaves.)
+      if (dp > deckSideMaxFt("depth", w) + 0.01) {
+        dp = deckSideMaxFt("depth", w);
+        said.push(`A deck is ${DECK_LIMITS.areaSqFt.max.toLocaleString("en-US")} sq ft at the most, so it reaches out ${ftWords(dp)}.`);
+      }
       let next: DeckDesign;
       if (cmd.from === "left" && w !== s.widthFt) {
         const moved = resizeDeckLeft(d.house, s, w, DECK_LIMITS.widthFt.min, DECK_LIMITS.widthFt.max);
