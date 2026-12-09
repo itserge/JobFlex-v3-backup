@@ -53,6 +53,8 @@ import { PULSE_TOOLS } from "@/lib/assistant/pulse";
 // Voice control, part 1 (2026-12-08): the business in one breath, and the AI desk's calls — placed and read.
 import { BUSINESS_OVERVIEW_TOOLS } from "@/lib/assistant/businessOverview";
 import { DESK_CALL_TOOLS } from "@/lib/assistant/deskCalls";
+import { DESK_SETTINGS_TOOLS } from "@/lib/assistant/deskSettings";
+import { CRM_TOOLS } from "@/lib/assistant/crm";
 // The follow-up agent and the promise tracker (Smart CRM part 4, 2026-11-10).
 import { FOLLOW_UP_TOOLS } from "@/lib/assistant/followups";
 import { OPEN_TIME_TOOLS } from "@/lib/assistant/openTimes";
@@ -1025,7 +1027,7 @@ export const TOOLS: readonly AnyTool[] = [
   textCrewEach,
   paymentReminder,
   remindOverdue,
-  ...PEOPLE_TOOLS, ...CLIENT_360_TOOLS, ...INBOX_TOOLS, ...DESK_CALL_TOOLS, ...PIPELINE_TOOLS, ...FOLLOW_UP_TOOLS, ...PULSE_TOOLS, ...BUSINESS_OVERVIEW_TOOLS,
+  ...PEOPLE_TOOLS, ...CLIENT_360_TOOLS, ...INBOX_TOOLS, ...DESK_CALL_TOOLS, ...DESK_SETTINGS_TOOLS, ...CRM_TOOLS, ...PIPELINE_TOOLS, ...FOLLOW_UP_TOOLS, ...PULSE_TOOLS, ...BUSINESS_OVERVIEW_TOOLS,
   ...VISIT_TOOLS,
   ...OPEN_TIME_TOOLS,
   ...REPAIR_TOOLS,

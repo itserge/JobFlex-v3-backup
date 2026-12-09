@@ -31,6 +31,11 @@
 //   "what calls did the desk make today" / "any calls"  → desk_calls
 //   "send an SMS|email to [the lead|client] <Name> that <words>" / "email <Name> that <words>" → send_message
 //   POST …/2010-04-01/Accounts/<sid>/Calls.json (TWILIO_API_BASE) → a call id, nothing dialled; GET /__fake/calls → what was asked
+//   (2026-12-09, part 2) "have the desk call <Name> tomorrow at 10 and tell her …" / "text <Name> tomorrow at 9 that …" → the
+//   same, set for then; "note on <Name>: …" → add_note; "give <Name>'s lead to <Person>" / "I'll take <Name>" → lead_owner;
+//   "mark <Name> won|lost|…" → lead_status; "close|reopen <Name>'s conversation" / "mark <Name>'s message urgent" →
+//   inbox_mark; "have SmartBook offer <Name> times" / "pause SmartBook for <Name>" → smartbook; "pause the desk" … →
+//   desk_switch; "ask <Name> if we can text her" → ask_text_ok; "what have I set for later" / "cancel the call to <Name>"
 //   "roof … at <address> [<n> sq ft, two-story, <material>]" → build_roof; "hvac|furnace|heat pump … at <address> <n> sq ft" → build_hvac
 //   "the yard at <address>" → lawn_site; "price … mowing|fertilizer … at <address> | <n> sq ft" → build_lawn (2026-11-05)
 //   "what's left to choose on <project>" → selections; "<they> picked <item> for <project> from <vendor> for $N" → choose_selection;
@@ -250,6 +255,67 @@ function answer(body: { messages: Msg[] }) {
   const aboutQ = /^What can I do about this: (.+?) on (.+?)\.?$/i.exec(user);
   if (aboutQ) return reply(`"${aboutQ[1]}" needs someone there — I can't fix it from here. Open ${aboutQ[2]} to see who flagged it, or tell me what to send them.`);
 
+  // VOICE CONTROL, PART 2 (2026-12-09): a call or a message at its own time, notes, a lead given or moved, the Inbox's
+  // buttons, SmartBook, the desk's switches, "can we text you?", what is set for later. Before part 1's rules: "call
+  // Olga tomorrow at 10" would not match its "call <Name> [and tell her …]" to the end.
+  const said2 = user.trim().replace(/[.?!]+$/, "");
+  const at2 = (t: string): string | null => {
+    const h = /\bat (\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i.exec(t);
+    if (!h) return null;
+    const hour = +h[1] % 12 + (h[3]?.toLowerCase() === "pm" || (!h[3] && +h[1] < 8) ? 12 : 0);
+    return `${String(hour).padStart(2, "0")}:${h[2] ?? "00"}`;
+  };
+  const NAME2 = "([A-Z][\\w'-]*(?:\\s+[A-Z][\\w'-]*)?)";
+  const laterCall = new RegExp(`\\b(?:[Hh]ave|[Uu]se)\\b.*\\b[Dd]esk\\b.*?\\bcall\\s+(?:the\\s+)?(?:(lead|client)\\s+)?${NAME2}\\s+((?:tomorrow|today|on \\w+day|\\w+day)\\s+at\\s+[\\d:]+\\s*(?:am|pm)?)(?:\\s+(?:and|to)\\s+(?:tell|ask|say|remind)\\s*(?:her|him|them)?\\s*(?:that\\s+|about\\s+)?(.+))?$`, "i").exec(said2);
+  if (laterCall) {
+    const what = laterCall[4]?.trim() ?? "";
+    return call("desk_call", { name: laterCall[2], who: laterCall[1]?.toLowerCase() ?? null, id: null, ask: what ? `${what[0].toUpperCase()}${what.slice(1)}.` : null, date: dayFrom(laterCall[3].toLowerCase(), today), time: at2(laterCall[3]) ?? "10:00" });
+  }
+  const laterText = new RegExp(`^(?:[Tt]ext|[Ee]-?mail)\\s+(?:the\\s+)?(?:(lead|client)\\s+)?${NAME2}\\s+((?:tomorrow|today|on \\w+day|\\w+day)\\s+at\\s+[\\d:]+\\s*(?:am|pm)?)\\s+(?:that\\s+)?(.+)$`).exec(said2);
+  if (laterText) {
+    const first = laterText[2].split(/\s+/)[0];
+    return call("send_message", { name: laterText[2], who: laterText[1] ?? null, id: null, channel: /^e/i.test(said2) ? "email" : "text", subject: null, message: `Hi ${first} — ${laterText[4].trim()}.`, date: dayFrom(laterText[3].toLowerCase(), today), time: at2(laterText[3]) ?? "09:00" });
+  }
+  const note2 = new RegExp(`^(?:[Aa]dd a |[Pp]ut a )?[Nn]ote (?:on|to|for) (?:the\\s+)?(?:(lead|client)\\s+)?${NAME2}(?:'s (?:lead|record))?(?::\\s*|\\s+that\\s+|\\s+—\\s*)(.+)$`).exec(said2);
+  if (note2) return call("add_note", { name: note2[2], who: note2[1] ?? null, id: null, note: `${note2[3][0].toUpperCase()}${note2[3].slice(1)}.` });
+  const give2 = new RegExp(`^(?:[Gg]ive|[Aa]ssign|[Hh]and)\\s+(?:the\\s+)?${NAME2}(?:'s)?\\s+lead\\s+(?:over\\s+)?to\\s+${NAME2}$`).exec(said2);
+  const own2 = (x: string) => x.replace(/'s$/i, "");
+  if (give2) return call("lead_owner", { name: own2(give2[1]), id: null, to: give2[2] });
+  const take2 = new RegExp(`^I'?ll take (?:the\\s+)?${NAME2}(?:'s)?(?: lead)?$`).exec(said2);
+  if (take2) return call("lead_owner", { name: own2(take2[1]), id: null, to: "me" });
+  const status2 = new RegExp(`^[Mm]ark (?:the\\s+)?${NAME2}(?:'s)?(?: lead)? (contacted|quoted|won|lost|archived)$`).exec(said2);
+  if (status2) return call("lead_status", { name: own2(status2[1]), id: null, status: status2[2] });
+  const mark2 = new RegExp(`^(?:([Cc]lose|[Rr]eopen)\\s+${NAME2}'s (?:conversation|thread|messages?)|[Mm]ark\\s+${NAME2}'s (?:conversation|thread|message) (urgent|not urgent))$`).exec(said2);
+  if (mark2) {
+    const m = done.get("inbox_mark") as { say?: string } | undefined;
+    if (m?.say) return reply(m.say);
+    const mark = mark2[1] ? mark2[1].toLowerCase() : mark2[4] === "urgent" ? "urgent" : "not_urgent";
+    return call("inbox_mark", { name: mark2[2] ?? mark2[3], who: null, id: null, mark });
+  }
+  const book2 = new RegExp(`^(?:[Hh]ave SmartBook offer (?:the\\s+)?${NAME2} times|[Pp]ause SmartBook for (?:the\\s+)?${NAME2})$`).exec(said2);
+  if (book2) return call("smartbook", { name: book2[1] ?? book2[2], id: null, step: book2[1] ? "offer" : "pause" });
+  if (/^(?:pause the (?:ai )?desk|turn the (?:ai )?desk back on|turn (?:on|off) call ?backs|have the desk call new leads after \d+ minutes|stop the desk calling new leads)$/i.test(said2)) {
+    const n = /after (\d+) minutes/i.exec(said2);
+    const which = /call ?backs/i.test(said2) ? "call_backs" : /new leads/i.test(said2) ? "lead_calls" : "desk";
+    const on = which === "desk" ? /back on/i.test(said2) : which === "call_backs" ? /turn on/i.test(said2) : !/^stop/i.test(said2);
+    return call("desk_switch", { which, on, minutes: n ? Number(n[1]) : null });
+  }
+  const ask2 = new RegExp(`^[Aa]sk (?:the\\s+)?(?:(lead|client)\\s+)?${NAME2} if we (?:can|may) text (?:her|him|them)$`).exec(said2);
+  if (ask2) return call("ask_text_ok", { name: ask2[2], who: ask2[1] ?? null, id: null });
+  if (/\bset for later\b|^cancel the (?:call|message|text) to /i.test(said2)) {
+    const r = done.get("reminders") as { reminders: Array<{ id: string; what: string; when: string | null }>; later?: Array<{ id: string; what: string; when: string | null }> } | undefined;
+    if (!r) return call("reminders", {});
+    const later = r.later ?? [];
+    if (/^cancel/i.test(said2)) {
+      if (done.get("cancel_reminder")) return reply("Called off — nothing went.");
+      const who = /to (\w+)/i.exec(said2)?.[1]?.toLowerCase() ?? "";
+      const hit = later.find((x) => x.what.toLowerCase().includes(who));
+      if (!hit) return reply("Nothing like that is set for later.");
+      return call("cancel_reminder", { reminderId: hit.id });
+    }
+    return reply(later.length ? later.map((x) => `${x.when}: ${x.what}`).join("; ") : "Nothing is set for later.");
+  }
+
   // VOICE CONTROL, PART 1 (2026-12-08): the business in one breath, the AI desk's calls — placed and read — and a
   // text or an email to a client or a lead. Before every other rule: "call", "text", "email" and "today" are words
   // the older rules below read their own way.
@@ -263,7 +329,7 @@ function answer(body: { messages: Msg[] }) {
   const deskCall = /\b(?:[Hh]ave|[Uu]se|[Gg]et|[Aa]sk)\b.*\b[Dd]esk\b.*?\bcall\s+(?:the\s+)?(?:(lead|client)\s+)?([A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)(?:\s+(?:and|to)\s+(?:tell|ask|say)\s*(?:her|him|them)?\s*(?:that\s+)?(.+))?$/.exec(said);
   if (deskCall) {
     const what = deskCall[3]?.trim() ?? "";
-    return call("desk_call", { name: deskCall[2], who: deskCall[1] ?? null, id: null, ask: what ? `${what[0].toUpperCase()}${what.slice(1)}.` : null });
+    return call("desk_call", { name: deskCall[2], who: deskCall[1] ?? null, id: null, ask: what ? `${what[0].toUpperCase()}${what.slice(1)}.` : null, date: null, time: null });
   }
   if (/\bcalls?\b/.test(text) && /\bdesk\b|\bany (?:new |missed )?calls\b/.test(text)) {
     const d = done.get("desk_calls") as { canCallNow: string; count: number; calls: string[] } | undefined;
@@ -279,7 +345,7 @@ function answer(body: { messages: Msg[] }) {
   if (msgTo) {
     const channel = /mail/i.test(msgTo[1] ?? msgTo[2] ?? "") ? "email" : "text";
     const first = msgTo[4].split(/\s+/)[0];
-    return call("send_message", { name: msgTo[4], who: msgTo[3] ?? null, id: null, channel, subject: null, message: `Hi ${first} — ${msgTo[5].trim()}.` });
+    return call("send_message", { name: msgTo[4], who: msgTo[3] ?? null, id: null, channel, subject: null, message: `Hi ${first} — ${msgTo[5].trim()}.`, date: null, time: null });
   }
 
   // The company pulse (Smart CRM part 7, 2026-11-10): "how was last week", "how fast do we answer new leads",

@@ -131,7 +131,7 @@ async function main() {
     check("the people are who the check thinks", !!me && !!sales && me.role === "OWNER" && sales.role === "SALES", { me: me?.role, sales: sales?.role });
 
     // ── 1. A lead, called about their own request ──
-    const r1 = await ask("desk_call", { name: "Dana Lee", who: null, id: null, ask: null });
+    const r1 = await ask("desk_call", { name: "Dana Lee", who: null, id: null, ask: null, date: null, time: null });
     check("\"use the AI desk to call the lead Dana\": read back — who, a lead, the number, what the call is for", r1.proposed?.tool === "desk_call" && r1.proposed.readback === "Have the AI desk call Dana Lee (lead) at (206) 555-0142 now — about the request they sent, to set up a visit. It says it is an AI assistant on a recorded line.", r1.proposed?.readback ?? r1.data);
     check("…and nothing is dialled before the yes", placed.length === 0);
     const a1 = r1.proposed?.id ?? "";
@@ -149,12 +149,12 @@ async function main() {
     check("…once, however often the phone company repeats itself", (await lines(a1)).length === 1);
 
     // ── 2. A client needs a reason ──
-    const r2 = await ask("desk_call", { name: "Olga", who: "client", id: null, ask: null });
+    const r2 = await ask("desk_call", { name: "Olga", who: "client", id: null, ask: null, date: null, time: null });
     check("a client is never called without a reason: the Operator is told to ask for it", !r2.proposed && /What should the desk tell or ask Olga Petrova\?/.test(notDone(r2)), r2.data);
 
     // ── 3. A client, called with the team's words ──
     const words = "We're running about an hour late today — is 3 PM still OK?";
-    const r3 = await ask("desk_call", { name: "Olga Petrova", who: null, id: null, ask: words });
+    const r3 = await ask("desk_call", { name: "Olga Petrova", who: null, id: null, ask: words, date: null, time: null });
     check("\"have the desk call Olga and tell her we're an hour late\": read back with the words", r3.proposed?.readback === `Have the AI desk call Olga Petrova (client) at (206) 555-0143 now — to: "${words}". It says it is an AI assistant on a recorded line.`, r3.proposed?.readback ?? r3.data);
     const a3 = r3.proposed?.id ?? "";
     const before = await leadCount();
@@ -202,33 +202,33 @@ async function main() {
     check("…one person's calls by name, and a plain \"none on record\" for somebody never called", dcOlga.count === 1 && dcNone.count === 0 && dcNone.note === "No desk call with Zed on record.", { dcOlga, dcNone });
 
     // ── 5. Refused BEFORE the read-back, in words ──
-    const night = await ask("desk_call", { name: "Olga Petrova", who: null, id: null, ask: "Call us back." }, NIGHT);
+    const night = await ask("desk_call", { name: "Olga Petrova", who: null, id: null, ask: "Call us back.", date: null, time: null }, NIGHT);
     check("at 5 AM: no read-back — the desk calls 8 AM to 8 PM", !night.proposed && /The AI desk can't call Olga Petrova right now: The desk calls between 8 AM and 8 PM your time/.test(notDone(night)) && /I can email them instead/.test(notDone(night)), night.data);
     // "Don't call me again."
-    const r5 = await ask("desk_call", { name: "Olga Petrova", who: null, id: null, ask: "Checking in." }, plus(3600));
+    const r5 = await ask("desk_call", { name: "Olga Petrova", who: null, id: null, ask: "Checking in.", date: null, time: null }, plus(3600));
     await yes(r5.proposed?.id ?? "", plus(3600));
     const p5 = placed[2];
     const xml5 = await clientCallAnswered(id, olga.id, { CallSid: p5?.sid ?? "", AnsweredBy: "human", To: P.olga }, BASE);
     const token5 = verifyCallToken(/<Parameter name="token" value="([^"]+)"/.exec(xml5)?.[1] ?? "");
     const dnc = token5 ? await clientCallTool(token5, "do_not_call", { reason: "stop calling" }) : null;
     check("\"don't call me\": noted on the call", dnc?.ok === true && (await readClientCall(olga.id))?.dnc === true);
-    const again = await ask("desk_call", { name: "Olga Petrova", who: null, id: null, ask: "One more thing." }, plus(7200));
+    const again = await ask("desk_call", { name: "Olga Petrova", who: null, id: null, ask: "One more thing.", date: null, time: null }, plus(7200));
     check("…and the next request to call her is refused, with the reason", !again.proposed && /They asked the desk not to call them again\./.test(notDone(again)), again.data);
     // STOP.
     await db.smsOptOut.create({ data: { phone: P.john } });
-    const stopped = await ask("desk_call", { name: "John Park", who: "lead", id: null, ask: null });
+    const stopped = await ask("desk_call", { name: "John Park", who: "lead", id: null, ask: null, date: null, time: null });
     check("a person who texted STOP is not called", !stopped.proposed && /texted STOP/.test(notDone(stopped)), stopped.data);
     await db.smsOptOut.deleteMany({ where: { phone: P.john } });
 
     // ── 6. Who is meant ──
-    const mikeCall = await ask("desk_call", { name: "Mike Stone", who: null, id: null, ask: "Your fence estimate is ready." });
+    const mikeCall = await ask("desk_call", { name: "Mike Stone", who: null, id: null, ask: "Your fence estimate is ready.", date: null, time: null });
     check("one person with a lead AND a client record is one choice — an open lead is called as a lead", mikeCall.proposed?.readback.startsWith("Have the AI desk call Mike Stone (lead) at (206) 555-0144 now") === true, mikeCall.proposed?.readback ?? mikeCall.data);
-    const several = await ask("desk_call", { name: "John", who: null, id: null, ask: "Call us." });
+    const several = await ask("desk_call", { name: "John", who: null, id: null, ask: "Call us.", date: null, time: null });
     const sv = notDone(several);
     check("several people: none is guessed — they are listed, numbered, each with its id for the next call", !several.proposed && /^Several match "John"/.test(sv) && sv.includes(`(id ${johnClient.id})`) && sv.includes(`(id ${johnLead.id})`) && /John Parker — client, Kent/.test(sv) && /John Park — lead/.test(sv) && /never the ids/.test(sv), sv);
-    const byId = await ask("desk_call", { name: "John", who: "client", id: johnClient.id, ask: "Call us." });
+    const byId = await ask("desk_call", { name: "John", who: "client", id: johnClient.id, ask: "Call us.", date: null, time: null });
     check("…and the id then names exactly one", byId.proposed?.readback.startsWith("Have the AI desk call John Parker (client) at (206) 555-0146 now") === true, byId.proposed?.readback ?? byId.data);
-    const none = await ask("desk_call", { name: "Zed Nobody", who: null, id: null, ask: "Hello." });
+    const none = await ask("desk_call", { name: "Zed Nobody", who: null, id: null, ask: "Hello.", date: null, time: null });
     check("a name on no record is not called: say so", !none.proposed && notDone(none) === "I can't find a client or a lead named Zed Nobody.", none.data);
     const others = await contactNamed(sales, { name: "Sam Rivers", who: "lead", id: null }, { prefer: "open-lead" });
     check("a sales rep does not reach another rep's lead", !others.ok && others.say === "Sam Rivers is another rep's lead — only they or a manager can reach them.", others);
@@ -240,24 +240,24 @@ async function main() {
 
     // ── 7. A text needs the person's own yes ──
     const text = "Hi Olga — we're running about an hour late today. Sorry for the wait.";
-    const t1 = await ask("send_message", { name: "Olga Petrova", who: null, id: null, channel: "text", subject: null, message: text });
-    check("\"send SMS to the client\" who never agreed to texts: no read-back — the reason, and the email offered", !t1.proposed && notDone(t1) === "Olga Petrova hasn't agreed to get texts from your number yet, so a text can't go to them. I can email them at olga@example.com instead — want me to?", t1.data);
+    const t1 = await ask("send_message", { name: "Olga Petrova", who: null, id: null, channel: "text", subject: null, message: text, date: null, time: null });
+    check("\"send SMS to the client\" who never agreed to texts: no read-back — the reason, the email offered, and (part 2) the one-tap question for their yes", !t1.proposed && notDone(t1) === "Olga Petrova hasn't agreed to get texts from your number yet, so a text can't go to them. I can email them at olga@example.com instead, or email them a one-tap question asking if you may text them — want me to?", t1.data);
     await recordTextConsent(id, P.olga, { source: "booking", name: "Olga Petrova", clientId: olga.id });
-    const t2 = await ask("send_message", { name: "Olga Petrova", who: null, id: null, channel: "text", subject: null, message: text });
+    const t2 = await ask("send_message", { name: "Olga Petrova", who: null, id: null, channel: "text", subject: null, message: text, date: null, time: null });
     check("after her yes to texts: read back word for word", t2.proposed?.tool === "send_message" && t2.proposed.readback === `Text Olga Petrova (client): "${text}"`, t2.proposed?.readback ?? t2.data);
     await db.smsOptOut.create({ data: { phone: P.olga } });
-    const t3 = await ask("send_message", { name: "Olga Petrova", who: null, id: null, channel: "text", subject: null, message: text });
+    const t3 = await ask("send_message", { name: "Olga Petrova", who: null, id: null, channel: "text", subject: null, message: text, date: null, time: null });
     check("after STOP: never again, whatever she agreed to before", !t3.proposed && /Olga Petrova texted STOP to your number, so no text can go to them\./.test(notDone(t3)), t3.data);
     await db.smsOptOut.deleteMany({ where: { phone: P.olga } });
-    const t4 = await ask("send_message", { name: "Mike Stone", who: null, id: null, channel: "email", subject: null, message: "Hi Mike." });
+    const t4 = await ask("send_message", { name: "Mike Stone", who: null, id: null, channel: "email", subject: null, message: "Hi Mike.", date: null, time: null });
     check("an email to somebody with no email on file is refused in words — and Mike Stone is one person here too (the client)", !t4.proposed && notDone(t4) === "Mike Stone has no email on file — text them, or add an email first.", t4.data);
-    const t5 = await ask("send_message", { name: "Mike Stone", who: null, id: null, channel: "text", subject: null, message: "Hi Mike." });
+    const t5 = await ask("send_message", { name: "Mike Stone", who: null, id: null, channel: "text", subject: null, message: "Hi Mike.", date: null, time: null });
     check("…a text to somebody with neither their yes nor an email says a call is the way", !t5.proposed && /hasn't agreed to get texts[\s\S]*They have no email on file either — a call is the way to reach them\./.test(notDone(t5)), t5.data);
     check("every way a text can fail has its own plain words", textResultWords({ ok: false, reason: "opted-out" }, "Dana") === "No text went out: Dana texted STOP, so no text can go to that number." && /hasn't agreed to get texts/.test(textResultWords({ ok: true, id: "x", status: "SKIPPED", why: "no-consent" }, "Dana")) && /no texting number yet/.test(textResultWords({ ok: true, id: "x", status: "SKIPPED", why: "no-number" }, "Dana")) && textResultWords({ ok: true, id: "x", status: "SENT" }, "Dana") === "Sent — the text went to Dana." && /this month's texts are used up/.test(textResultWords({ ok: false, reason: "allowance" }, "Dana")));
 
     // ── 8. An email to a LEAD ──
     const body = "Hi Dana — just checking in on the cedar deck estimate. Any questions I can answer?";
-    const e1 = await ask("send_message", { name: "Dana", who: "lead", id: null, channel: "email", subject: "Your deck estimate", message: body });
+    const e1 = await ask("send_message", { name: "Dana", who: "lead", id: null, channel: "email", subject: "Your deck estimate", message: body, date: null, time: null });
     check("\"email the lead Dana and follow up on her estimate\": read back with its subject", e1.proposed?.readback === `Email Dana Lee (lead) — subject "Your deck estimate": "${body}"`, e1.proposed?.readback ?? e1.data);
     const thread = await db.clientThread.findFirst({ where: { organizationId: id, leadId: dana.id } });
     check("…on a conversation of her own (a lead's, no client)", !!thread && thread.clientId === null && thread.email === "dana@example.com");

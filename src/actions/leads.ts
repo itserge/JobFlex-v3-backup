@@ -15,7 +15,7 @@ import { requirePage } from "@/lib/customPageAccess";
 import { callLead } from "@/lib/aiDesk/leadCalls";
 import { cancelCallBack } from "@/lib/aiDesk/callBack";
 import { salesCanTouchLead } from "@/lib/leads/salesAccess";
-import { markLeadContacted } from "@/lib/leads/contacted";
+import { setLeadStatusAs } from "@/lib/leads/status";
 import { editLeadAs } from "@/lib/leads/edit";
 import { splitLeadAddress } from "@/lib/leads/details";
 
@@ -30,32 +30,16 @@ const statusSchema = z.enum([
   LeadStatus.ARCHIVED,
 ]);
 
-/** The statuses that mean somebody at the company has spoken with the lead. */
-const REACHED = new Set<string>([LeadStatus.CONTACTED, LeadStatus.QUOTED, LeadStatus.WON]);
-
 export async function updateLeadStatus(id: string, next: string) {
   const { organizationId, user, role } = await requireSalesOrManager();
   const status = statusSchema.parse(next);
-  const lead = await db.lead.findUnique({ where: { id } });
-  if (!lead || lead.organizationId !== organizationId) throw new Error("Not found");
-  if (isSalesRole(role) && !salesCanTouchLead(lead, user.id)) {
-    throw new UnauthorizedError("You can only update your own leads");
+  // One way for the page and the AI Operator (lib/leads/status): the rep's own leads, the first "contacted", the trail.
+  const r = await setLeadStatusAs({ organizationId, userId: user.id, role }, id, status);
+  if (!r.ok) {
+    if (r.reason === "not-yours") throw new UnauthorizedError("You can only update your own leads");
+    throw new Error("Not found");
   }
-  if (lead.status === status) return { ok: true, unchanged: true };
-  await db.lead.update({ where: { id }, data: { status } });
-  // Moved on by hand to "contacted" (or straight to quoted / won): that is the first reply, so the clock stops here
-  // — before 2026-11-10 only a booked visit or a desk call set the time, and a lead a person phoned and marked
-  // contacted counted as "still waiting" in the speed-to-lead numbers for good. The time only, and never moved once
-  // set (lib/leads/contacted).
-  if (REACHED.has(status) && !lead.contactedAt) await markLeadContacted(organizationId, id).catch(() => {});
-  await db.activityEvent.create({
-    data: {
-      organizationId,
-      actorId: user.id,
-      kind: "UPDATED",
-      summary: `${lead.name} → ${status.toLowerCase()}`,
-    },
-  });
+  if (r.unchanged) return { ok: true, unchanged: true };
   revalidatePath("/dashboard/leads");
   revalidatePath("/dashboard/leads/kanban");
   return { ok: true };

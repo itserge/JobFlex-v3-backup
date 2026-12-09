@@ -14,17 +14,25 @@ import { pruneTraces } from "@/lib/assistant/trace";
 import { sendAssistantText } from "@/lib/assistant/sms";
 import { runBriefings } from "@/lib/assistant/briefing";
 import { APPROVAL_TTL_MS, RUNNING_STALE_MS } from "@/lib/assistant/shared";
+import { laterAtOf } from "@/lib/assistant/later";
 
 /** Run one queued action and say what happened where it was asked: the conversation, and a text for a text.
  *  False when another run already has it. `early`: a build run by the turn or the panel that started it, before
  *  the minute job's grace is up. */
 export async function runAndReport(actionId: string, now = new Date(), opts: { early?: boolean; many?: boolean } = {}): Promise<boolean> {
-  const a = await db.assistantAction.findUnique({ where: { id: actionId }, select: { organizationId: true, userId: true, channel: true } });
+  const a = await db.assistantAction.findUnique({ where: { id: actionId }, select: { organizationId: true, userId: true, channel: true, argsJson: true } });
   if (!a) return false;
   const r = await runAction(actionId, now, opts);
   if (r === null) return false;
-  // The card it belongs to: the send it offers (Do it / Cancel), else the build itself; an approved change already has its own.
-  const card = r.proposed?.id ?? (r.instant ? actionId : null);
+  // The card it belongs to: the send it offers (Do it / Cancel), else the build itself; an approved change already has its
+  // own — except one set for its own time (lib/assistant/later): what it said when it went is that card's next line.
+  let setForLater = false;
+  try {
+    setForLater = laterAtOf(JSON.parse(a.argsJson)) !== null;
+  } catch {
+    setForLater = false;
+  }
+  const card = r.proposed?.id ?? (r.instant || setForLater ? actionId : null);
   await db.assistantMessage.create({ data: { organizationId: a.organizationId, userId: a.userId, channel: a.channel, direction: "OUT", body: r.say.slice(0, 4000), actionId: card } }).catch(() => null);
   // A text for a text — and (2026-11-05) for a build asked in the app that nobody waited for: the minute job ran it,
   // so the person closed JobFlex; the linked phone hears it is ready.

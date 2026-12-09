@@ -23,6 +23,9 @@ import { toE164 } from "@/lib/phone";
 import { hasTextConsent, isTeamPhone } from "@/lib/sms/consent";
 import { TEXTING_NOT_ON_PLAN_MESSAGE, TRIAL_TEXT_MESSAGE, type SendTextResult } from "@/lib/sms/send";
 import { houseLineFor } from "@/lib/sms/houseLine";
+import { laterWhen, whenSaid } from "@/lib/assistant/later";
+import { askTextConsent } from "@/lib/sms/askConsent";
+import { prettyPhone } from "@/lib/aiDesk/shared";
 
 const dayWords = (d: Date, tz: string) => {
   try {
@@ -190,9 +193,12 @@ const sendArgs = z.object({
   channel: z.enum(["text", "email"]).describe("text (SMS) or email — what they asked for; when they didn't say: text for a line or two, email for anything longer"),
   subject: z.string().max(160).nullable().describe("an email's subject line; null for a text, or to answer under the conversation's own subject"),
   message: z.string().min(2).max(1200).describe("the words to send, exactly as they should read, in first person as the company"),
+  date: z.string().max(10).nullable().describe("to send it at a later time: the day, YYYY-MM-DD on the company's clock; null to send now"),
+  time: z.string().max(5).nullable().describe("to send it at a later time: the time, HH:MM 24-hour on the company's clock; null to send now"),
 });
 type SendArgs = z.infer<typeof sendArgs>;
-const sendPayload = z.object({ what: z.enum(["client", "lead"]), id: z.string(), name: z.string(), threadId: z.string(), channel: z.enum(["text", "email"]), subject: z.string().nullable(), message: z.string() });
+// `at`: a message set for a time (lib/assistant/later) — approved, it waits in the queue until then; absent = now.
+const sendPayload = z.object({ what: z.enum(["client", "lead"]), id: z.string(), name: z.string(), threadId: z.string(), channel: z.enum(["text", "email"]), subject: z.string().nullable(), message: z.string(), at: z.string().nullable().optional() });
 
 const sendMessage: WriteTool<SendArgs, z.infer<typeof sendPayload>> = {
   kind: "write",
@@ -201,22 +207,26 @@ const sendMessage: WriteTool<SendArgs, z.infer<typeof sendPayload>> = {
   card: {
     label: "Message to a client or lead",
     purpose: "Send one client or one lead a text message or an email from the company — a reply, a follow-up, a heads-up — read back word for word, sent on a yes, filed on their conversation.",
-    when: "'Text John we're running an hour late', 'send an SMS to the lead Dana', 'email Olga the new price is coming today', 'follow up with Mike about his estimate', 'write to the lead from yesterday': send_message(name, who, id, channel, subject, message). YOU write the message from what they said — short, friendly, first person as the company, signed with nothing — and never promise a price or a date they didn't give. A follow-up says what it follows up on and asks one easy question. If a text can't go to that person the answer says why: offer the email or a desk call.",
+    when: "'Text John we're running an hour late', 'send an SMS to the lead Dana', 'email Olga the new price is coming today', 'follow up with Mike about his estimate', 'write to the lead from yesterday': send_message(name, who, id, channel, subject, message, date, time). 'Text Dana tomorrow at 9 that…', 'follow up with Mike on Friday' = the same message set for that time (date + time on the company's clock; both null = now). YOU write the message from what they said — short, friendly, first person as the company, signed with nothing — and never promise a price or a date they didn't give. A follow-up says what it follows up on and asks one easy question. If a text can't go to that person the answer says why: offer the email or a desk call.",
     objects: ["client", "lead"],
     effect: "message",
     group: "people",
     version: 1,
     since: "2026-12-08",
     samples: [
-      { say: "text John Smith that we're running an hour late", args: { name: "John Smith", who: null, id: null, channel: "text", subject: null, message: "Hi John — we're running about an hour late today. Sorry for the wait, see you soon." } },
-      { say: "email the lead Dana and follow up on her fence estimate", args: { name: "Dana", who: "lead", id: null, channel: "email", subject: "Your fence estimate", message: "Hi Dana — just checking in on the fence estimate we sent. Any questions I can answer, or a good time to talk it through?" } },
+      { say: "text John Smith that we're running an hour late", args: { name: "John Smith", who: null, id: null, channel: "text", subject: null, message: "Hi John — we're running about an hour late today. Sorry for the wait, see you soon.", date: null, time: null } },
+      { say: "email the lead Dana and follow up on her fence estimate", args: { name: "Dana", who: "lead", id: null, channel: "email", subject: "Your fence estimate", message: "Hi Dana — just checking in on the fence estimate we sent. Any questions I can answer, or a good time to talk it through?", date: null, time: null } },
+      { say: "text Mike Friday at 9 to follow up on his deck quote", args: { name: "Mike", who: null, id: null, channel: "text", subject: null, message: "Hi Mike — following up on the deck quote we sent. Any questions, or a good time to go over it?", date: "2026-12-11", time: "09:00" } },
     ],
   },
   description:
-    "Send ONE client or ONE lead a message from the company, by text (SMS, from the company's own number) or by email, on their inbox conversation so the answer comes back to the Inbox. The message is read back word for word and goes only on a yes. A text needs the company's texting number and the person's own agreement to texts, and never goes to someone who replied STOP — when it can't go the reason comes back at once, before any read-back. Use for a reply, a follow-up with a lead or a client, a heads-up about timing. Not for the crew (text_crew), a proposal (send_proposal), an invoice or a payment reminder.",
+    "Send ONE client or ONE lead a message from the company, by text (SMS, from the company's own number) or by email, on their inbox conversation so the answer comes back to the Inbox. The message is read back word for word and goes only on a yes. A text needs the company's texting number and the person's own agreement to texts, and never goes to someone who replied STOP — when it can't go the reason comes back at once, before any read-back. Use for a reply, a follow-up with a lead or a client, a heads-up about timing. With a date and a time it is set for then (up to 30 days ahead): read back with its time, approved with the same one yes, sent at that time. Not for the crew (text_crew), a proposal (send_proposal), an invoice or a payment reminder.",
   params: sendArgs,
   payload: sendPayload,
-  async plan({ actor }, a) {
+  async plan({ actor, now }, a) {
+    const when = laterWhen({ date: a.date, time: a.time }, now, actor.timezone, "message");
+    if (!when.ok) return { ok: false, say: when.say };
+    const at = when.at;
     const got = await contactNamed(actor, { name: a.name, who: a.who, id: a.id }, { prefer: "client" });
     if (!got.ok) return got;
     const c = got.c;
@@ -225,7 +235,11 @@ const sendMessage: WriteTool<SendArgs, z.infer<typeof sendPayload>> = {
     if (a.channel === "email" && !canEmail) return { ok: false, say: `${c.name} has no email on file — text them, or add an email first.` };
     if (a.channel === "text") {
       const no = await textBlock(org, c.name, c.phone);
-      if (no) return { ok: false, say: `${no} ${canEmail ? `I can email them at ${c.email} instead — want me to?` : "They have no email on file either — a call is the way to reach them."}` };
+      if (no) {
+        // Their yes is what's missing: it can be asked of them (ask_text_ok), by the same email.
+        const askable = canEmail && no.includes("hasn't agreed");
+        return { ok: false, say: `${no} ${canEmail ? `I can email them at ${c.email} instead${askable ? ", or email them a one-tap question asking if you may text them" : ""} — want me to?` : "They have no email on file either — a call is the way to reach them."}` };
+      }
     }
     // A lead who is already a client keeps ONE conversation: the client's.
     const asClient = c.what === "lead" ? await findClientForLead(org, { email: c.email, phone: c.phone }).catch(() => null) : null;
@@ -233,8 +247,9 @@ const sendMessage: WriteTool<SendArgs, z.infer<typeof sendPayload>> = {
     const subject = a.channel === "email" ? a.subject?.trim() || null : null;
     return {
       ok: true,
-      payload: { what: c.what, id: c.id, name: c.name, threadId: t.id, channel: a.channel, subject, message: a.message.trim() },
-      readback: `${a.channel === "email" ? "Email" : "Text"} ${c.name} (${c.what})${subject ? ` — subject "${subject}"` : ""}: "${a.message.trim()}"`,
+      payload: { what: c.what, id: c.id, name: c.name, threadId: t.id, channel: a.channel, subject, message: a.message.trim(), at: at ? at.toISOString() : null },
+      readback: `${a.channel === "email" ? "Email" : "Text"} ${c.name} (${c.what})${at ? ` ${whenSaid(at, now, actor.timezone)}` : ""}${subject ? ` — subject "${subject}"` : ""}: "${a.message.trim()}"`,
+      ...(at ? { runAt: at } : {}),
     };
   },
   async execute({ actor }, p) {
@@ -251,4 +266,71 @@ const sendMessage: WriteTool<SendArgs, z.infer<typeof sendPayload>> = {
   },
 };
 
-export const INBOX_TOOLS = [inbox, replyClient, sendMessage] as const;
+// ── ask_text_ok: "can we text you?" — the person's own yes, asked by email ───
+
+const askArgs = z.object({
+  name: z.string().min(1).max(120).describe("the person's name as said"),
+  who: z.enum(["client", "lead"]).nullable().describe("what they said the person is; null when they didn't say — both are searched"),
+  id: z.string().min(1).max(64).nullable().describe("the client's or the lead's id when a look-up in this conversation gave it; null otherwise"),
+});
+type AskArgs = z.infer<typeof askArgs>;
+const askPayload = z.object({ what: z.enum(["client", "lead"]), id: z.string(), name: z.string(), phone: z.string(), email: z.string(), threadId: z.string(), clientId: z.string().nullable() });
+
+/** VOICE CONTROL, PART 2 (owner, 2026-12-08: "a way for a client to agree to texts"): texts to someone off the team
+ *  need THEIR yes (lib/sms/consent), and a client typed in by hand had no way to give it. This emails them one short
+ *  note with a link; on that page they tick "Text me" themselves (lib/sms/askConsent). Nobody can say yes for them. */
+const askTextOk: WriteTool<AskArgs, z.infer<typeof askPayload>> = {
+  kind: "write",
+  name: "ask_text_ok",
+  need: "clients.write",
+  card: {
+    label: "Ask to text them",
+    purpose: "Email one client or lead a short note asking if the company may text them — they say yes themselves with one tap, and texts to them open.",
+    when: "'Ask Dana if we can text her', 'get Olga's OK for texts', 'send John the texting permission', and after a text was refused because they haven't agreed to texts: ask_text_ok(name, who, id). Nobody can agree for them — not the office, not you.",
+    objects: ["client", "lead"],
+    effect: "message",
+    group: "people",
+    version: 1,
+    since: "2026-12-09",
+    samples: [{ say: "ask Dana Lee if we can text her", args: { name: "Dana Lee", who: null, id: null } }],
+  },
+  description:
+    "Email ONE client or lead a short note from the company asking whether it may text them, with a link to a page where they tick \"Text me\" and press the button themselves (the same words as SmartBook's). Their yes is kept like any other and texts to them open; they get one thank-you text that says how to stop. Read back first, sent on a yes. Needs their email and a mobile number on file, and the company's texting number. Nobody — not the office, not the Operator — can agree for them.",
+  params: askArgs,
+  payload: askPayload,
+  async plan({ actor }, a) {
+    const got = await contactNamed(actor, { name: a.name, who: a.who, id: a.id }, { prefer: "client" });
+    if (!got.ok) return got;
+    const c = got.c;
+    const org = actor.organizationId;
+    const phone = toE164(c.phone ?? "");
+    if (!phone) return { ok: false, say: `${c.name} has no mobile number on file — add one first.` };
+    const [company, stopped, team, agreed] = await Promise.all([
+      db.organization.findUnique({ where: { id: org }, select: { smsFromNumber: true } }),
+      db.smsOptOut.findUnique({ where: { phone }, select: { phone: true } }).catch(() => null),
+      isTeamPhone(org, phone).catch(() => false),
+      hasTextConsent(org, phone).catch(() => false),
+    ]);
+    if (team || agreed) return { ok: false, say: `${c.name} can already get texts from your number — just say what to text them.` };
+    if (stopped) return { ok: false, say: `${c.name} texted STOP to your number. Only their own START to it turns texts back on — no email can.` };
+    if (!company?.smsFromNumber && !(await houseLineFor(org).catch(() => null))) return { ok: false, say: NO_NUMBER };
+    const email = c.email?.trim();
+    if (!email) return { ok: false, say: `${c.name} has no email on file, so I can't send them the question. Add their email, or ask them yourself next time you talk — their yes is kept when they tick the box on SmartBook's page or tell the AI desk on a call.` };
+    const asClient = c.what === "lead" ? await findClientForLead(org, { email: c.email, phone: c.phone }).catch(() => null) : null;
+    const t = await ensureThread(org, c.what === "client" ? { clientId: c.id, name: c.name, email: c.email, phone: c.phone } : { ...(asClient ? { clientId: asClient.id } : {}), leadId: c.id, name: c.name, email: c.email, phone: c.phone });
+    return {
+      ok: true,
+      payload: { what: c.what, id: c.id, name: c.name, phone, email, threadId: t.id, clientId: c.what === "client" ? c.id : (asClient?.id ?? null) },
+      readback: `Email ${c.name} (${c.what}) at ${email}, asking if you may text them at ${prettyPhone(phone)}. They say yes themselves with one tap — then texts to them open.`,
+    };
+  },
+  async execute({ actor }, p) {
+    const ask = await askTextConsent({ organizationId: actor.organizationId, phone: p.phone, name: p.name, leadId: p.what === "lead" ? p.id : null, clientId: p.clientId, threadId: p.threadId, by: actor.userId });
+    if (!ask) throw new Error(`${p.name}'s phone number can't get texts.`);
+    const r = await replyByEmail(p.threadId, actor.organizationId, actor.userId, { body: ask.body, subject: ask.subject });
+    if (!r.ok) throw new Error(`That email didn't go: ${r.error ?? "it was refused."}`);
+    return { say: `Sent — ${p.name} got an email asking if you may text them. When they tap yes, texts to them open.`, result: p.what === "lead" ? { leadId: p.id } : { clientId: p.id } };
+  },
+};
+
+export const INBOX_TOOLS = [inbox, replyClient, sendMessage, askTextOk] as const;
