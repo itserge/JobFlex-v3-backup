@@ -3,10 +3,18 @@
 // range, and what Stripe bills). Pure, so the Figures page, the shared link, the deck and the PDF read the same, and
 // the page's budget slider recomputes it in the browser.
 //
-// TODAY, counted. MRR is the MRR rule (components/v3/admin-subscribers/billing-metrics, the same as Admin → Revenue):
-// active paid plans, a standing coupon taken off, no trials, no grants, test accounts out. ARR = MRR × 12. Back to the
-// start day, a day at a time: the customers paying that day, each at what it is billed. The last 30 days: the MRR that
-// started and the MRR that left.
+// TODAY, counted. MRR is the MRR rule (components/v3/admin-subscribers/billing-metrics) over the very subscriptions
+// Admin → Revenue adds up — every one Stripe bills: active paid plans, a standing coupon taken off, no trials, no
+// grants. ARR = MRR × 12. Back to the start day, a day at a time: the customers paying that day, each at what it is
+// billed. The last 30 days: the MRR that started and the MRR that left.
+//
+// ONE FIGURE WITH ADMIN → REVENUE (owner, 2026-12-08: "it doesn't match with the revenue page … if the revenue page
+// is correct, fix it in the investors"). Until then the MRR here summed only the accounts on this page's sign-up
+// list, so a subscription whose account an admin had left out of the statistics, or that no JobFlex account claims,
+// was billed by Stripe, shown on Revenue and missing here. Being left out of the sign-up figures says nothing about
+// the money: those subscriptions are in no sign-up, trial, conversion or cost figure — and they are in the MRR
+// (billedOutside), each from its first payment. The customers are counted as customers (payingCustomers), not as
+// subscriptions.
 //
 // AHEAD, at today's pace, a day at a time: the signups of the last full week a day — in proportion to the daily ad
 // budget when the slider moves it — converting at the measured trial-to-paid share once their trial is over, each
@@ -37,7 +45,8 @@ export interface RecurringInput {
    *  prices, no coupons), with why. */
   basis: "stripe" | "record";
   error: string | null;
-  /** Today, the MRR rule: what is billed a month, and how many subscriptions it is the sum of. */
+  /** Today, the MRR rule over every subscription Stripe bills (Admin → Revenue's figure): what is billed a month, and
+   *  how many customers are billed it (payingCustomers). */
   mrrCents: number;
   customers: number;
   /** From the start day to today. */
@@ -93,6 +102,61 @@ export interface RecurringAhead {
   /** Where MRR levels off at this pace, losing the measured churn; null = no churn measured. */
   plateauCents: number | null;
   milestones: RecurringMilestone[];
+}
+
+/** One subscription of the subscribers read, cut to what the MRR reads (lib/subscribersRead's row fits). */
+export interface BilledSub {
+  id: string;
+  organizationId: string | null;
+  stripeCustomerId: string | null;
+  countsTowardMrr: boolean;
+  amountCents: number;
+  createdAt: Date;
+}
+/** Who is billed: the account, else Stripe's customer, else the subscription alone. */
+const payerOf = (x: BilledSub) => x.organizationId ?? x.stripeCustomerId ?? x.id;
+
+/** HOW MANY CUSTOMERS THE MRR IS THE SUM OF: each one billed more than nothing, once. Two subscriptions of one
+ *  customer are one customer; a plan a coupon brings to $0 is under the MRR rule and adds nothing — it is no paying
+ *  customer. (The count of subscriptions said "paying" of both.) */
+export function payingCustomers(rows: readonly BilledSub[]): number {
+  return new Set(rows.filter((x) => x.countsTowardMrr && x.amountCents > 0).map(payerOf)).size;
+}
+
+/** A customer billed today whose account is not on the page's sign-up list, with what it is billed a month. */
+export interface OutsideBilled {
+  key: string;
+  /** Stripe's customer, to find its payments by; null when the row names none. */
+  customer: string | null;
+  cents: number;
+  /** When its (earliest) subscription was made. */
+  createdAt: Date;
+}
+
+/** THE SUBSCRIPTIONS STRIPE BILLS TODAY FROM OUTSIDE THE PAGE'S SIGN-UP LIST (`listed`: the accounts it counts) — an
+ *  account an admin left out of the statistics, a subscription no JobFlex account claims — one entry a customer. With
+ *  the listed accounts' own they add up to the MRR of every row, which is Admin → Revenue's. */
+export function billedOutside(rows: readonly BilledSub[], listed: ReadonlySet<string>): OutsideBilled[] {
+  const out = new Map<string, OutsideBilled>();
+  for (const x of rows) {
+    if (!x.countsTowardMrr || x.amountCents <= 0) continue;
+    if (x.organizationId !== null && listed.has(x.organizationId)) continue;
+    const key = payerOf(x);
+    const e = out.get(key);
+    out.set(key, e
+      ? { ...e, customer: e.customer ?? x.stripeCustomerId, cents: e.cents + x.amountCents, createdAt: x.createdAt < e.createdAt ? x.createdAt : e.createdAt }
+      : { key, customer: x.stripeCustomerId, cents: x.amountCents, createdAt: x.createdAt });
+  }
+  return [...out.values()];
+}
+
+/** The day one of them starts to count in the MRR's history: a subscription from before the start day counts from the
+ *  first day; one made since counts from its first payment kept (a trial pays at its end) — a payment from before the
+ *  subscription was made belongs to an earlier one, and with no payment read it is the day the subscription was made.
+ *  Never past today. */
+export function outsideStart(made: string, firstPaid: string | undefined, since: string, today: string): string {
+  const start = made >= since && firstPaid && firstPaid >= made ? firstPaid : made;
+  return start < today ? start : today;
 }
 
 export const RECURRING_AHEAD_DAYS = 365;

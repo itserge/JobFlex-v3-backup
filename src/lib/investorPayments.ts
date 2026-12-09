@@ -1,8 +1,10 @@
 import "server-only";
 // WHAT CUSTOMERS HAVE PAID (owner, 2026-10-17; back 2026-10-24: "show the current paying stats against what was
 // spent") — the money Stripe took for JobFlex subscriptions since the investors' start day: paid subscription
-// invoices on the platform's own account, for the accounts the page counts (hidden and test accounts out), by the
-// day each was paid. Shown beside the list-price revenue as what actually came in. Read at most every ten minutes
+// invoices on the platform's own account, for the customers the caller names, by the day each was paid: the accounts
+// the page counts (hidden and test accounts out), whose payments are shown beside the list-price revenue as what
+// actually came in — and, since 2026-12-08, the customers Stripe bills from outside that list, read only for the day
+// each began to pay (lib/investors sums "what came in" over the counted ones alone). Read at most every ten minutes
 // per instance; a failure or a slow answer is "not read", said so on the page — never a guess.
 //
 // WHAT WENT BACK (owner, 2026-11-02: "they got paid, and after a week they got refunded — do you track those from

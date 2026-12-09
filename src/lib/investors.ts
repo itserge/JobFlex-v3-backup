@@ -32,7 +32,7 @@ import { readTrialPolicyHistory, signupTrialState } from "@/lib/trialPolicyServe
 import { readSubscriptionPayments } from "@/lib/investorPayments";
 import { readSubscribersData, type SubscribersData } from "@/lib/subscribersRead";
 import { computeMetrics } from "@/components/v3/admin-subscribers/billing-metrics";
-import type { RecurringInput } from "@/lib/investorRecurring";
+import { billedOutside, outsideStart, payingCustomers, type RecurringInput } from "@/lib/investorRecurring";
 import { isYearly, yearlySummary } from "@/lib/yearlyPlans";
 import { readInvestorUsage, type InvestorUsage } from "@/lib/investorUsage";
 import { oneTimeFromReports, type OneTimeSales } from "@/lib/investorOneTime";
@@ -339,7 +339,8 @@ export interface InvestorReport {
    *  here — all of them, and the part from the customers the period brought (signed up since the start day).
    *  read false = Stripe not read, with why; never a guess. */
   collected: { read: boolean; error: string | null; cents: number; invoices: number; wonCents: number; /** Of those payments, refunded or lost to a chargeback since — already out of `cents` and `wonCents` (2026-11-02). */ refundedCents: number; /** When Stripe was read for them (2026-12-03: from the bills Admin → Revenue keeps each hour — lib/investorPayments); null = not known. */ readAt: string | null };
-  /** RECURRING REVENUE — MRR AND ARR (2026-11-02, lib/investorRecurring): what Stripe bills today by the MRR rule,
+  /** RECURRING REVENUE — MRR AND ARR (2026-11-02, lib/investorRecurring): what Stripe bills today by the MRR rule —
+   *  every subscription it bills, the figure Admin → Revenue shows (2026-12-08) —
    *  a day at a time back to the start day, and the pace ahead's inputs. null = neither Stripe nor the record read. */
   recurring: RecurringInput | null;
   /** WHAT THE ADS' CUSTOMERS PAY A MONTH, ON AVERAGE (owner, 2026-12-03: "find out the average per subscription we
@@ -462,8 +463,14 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   // WHAT CAME IN: Stripe's payments from every account of the period and the ones paying from before it, net of what
   // went back — read once (beside the prices), for the money, for who has left already and for how each trial ended.
   const customers = new Set([...listed, ...listedBefore].map((r) => r.customer).filter((c): c is string => !!c));
-  const paidRead = readSubscriptionPayments(sinceMs, customers, (ms) => dayIn(new Date(ms)));
   const subsRead = subscribersFresh();
+  // THE SUBSCRIPTIONS STRIPE BILLS FROM OUTSIDE THIS LIST (owner, 2026-12-08: "it doesn't match with the revenue page …
+  // fix it in the investors"; lib/investorRecurring billedOutside): an account an admin left out of the statistics, a
+  // subscription no JobFlex account claims. They stay out of every sign-up, trial and cost figure below — and they
+  // are in the MRR, which is what Stripe bills. Their payments are read with the rest, only for the day each began.
+  const listedIds = new Set([...listed, ...listedBefore].map((r) => r.orgId));
+  const outsideRead = subsRead.then((subs) => billedOutside(subs?.rows ?? [], listedIds));
+  const paidRead = outsideRead.then((outside) => readSubscriptionPayments(sinceMs, new Set([...customers, ...outside.map((o) => o.customer).filter((c): c is string => !!c)]), (ms) => dayIn(new Date(ms))));
   let values = new Map<string, { monthlyCents: number | null; chance?: number }>();
   try {
     values = (await valueSignups([...listed, ...listedBefore].map((r) => ({ orgId: r.orgId, createdAt: r.createdAt, state: r.state, sub: r.sub })), Date.now())).values;
@@ -653,19 +660,21 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
     date: p.date, spendCents: p.spendDayCents, source: p.spendSource === "projected" ? ("none" as const) : p.spendSource, clicks: clicksByDay.has(p.date) ? (clicksByDay.get(p.date) ?? 0) : null, signups: signupsByDay.get(p.date) ?? 0,
   }));
   // RECURRING REVENUE — MRR AND ARR (owner, 2026-11-02; lib/investorRecurring): what Stripe bills, by the MRR rule
-  // (billing-metrics, as Admin → Revenue reads it), over every account counted here — hidden and test accounts out,
-  // both kinds of trial in, a subscription no account claims out — and a day at a time back to the start day: each
-  // account from the day it started paying (payRowOf) to the end of its last paid period. Ahead: the card days' pace.
+  // (billing-metrics) over every subscription of the read — the rows Admin → Revenue adds up, so the two pages show
+  // one figure (2026-12-08) — and a day at a time back to the start day: each account counted here from the day it
+  // started paying (payRowOf) to the end of its last paid period, each customer billed from outside this list from
+  // its first payment. Ahead: the card days' pace, the measured rates of the accounts counted here.
   const subs = await subsRead;
   let recurring: RecurringInput | null = null;
   let billedByOrg: Map<string, number> | null = null;
   if (subs) {
-    const countedOrgs = new Set([...listed, ...listedBefore].map((r) => r.orgId));
-    const mine = subs.rows.filter((x) => x.organizationId !== null && countedOrgs.has(x.organizationId));
-    const metrics = computeMetrics(mine, subs.metrics.currency);
-    // YEARLY PLANS, PAID UP FRONT (owner, 2026-12-02; lib/yearlyPlans): of these same rows — how many, what they paid,
-    // their part of the MRR (each a twelfth of its year's bill), the day each one's year ends. No name in it.
-    const yearly = yearlySummary(mine, new Date(), metrics.mrrCents, dayIn);
+    // The accounts counted here, for what each is billed; every row, for the MRR and who pays it.
+    const mine = subs.rows.filter((x) => x.organizationId !== null && listedIds.has(x.organizationId));
+    const metrics = computeMetrics(subs.rows, subs.metrics.currency);
+    const payers = payingCustomers(subs.rows);
+    // YEARLY PLANS, PAID UP FRONT (owner, 2026-12-02; lib/yearlyPlans): of the MRR's own rows — how many, what they
+    // paid, their part of the MRR (each a twelfth of its year's bill), the day each one's year ends. No name in it.
+    const yearly = yearlySummary(subs.rows, new Date(), metrics.mrrCents, dayIn);
     const yearEnds = new Map<string, string>();
     for (const x of mine) if (x.countsTowardMrr && isYearly(x.term) && x.currentPeriodEnd) yearEnds.set(x.organizationId!, dayIn(x.currentPeriodEnd));
     const billedNow = new Map<string, number>();
@@ -688,6 +697,8 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
         if (end > start && end <= today) streams.push({ start, end, cents: billOf(r) });
       }
     }
+    // …and the customers billed from outside this list, so the last day of the history is the MRR itself.
+    for (const o of await outsideRead) streams.push({ start: outsideStart(dayIn(o.createdAt), o.customer ? firstPaid.get(o.customer) : undefined, since, today), end: null, cents: o.cents });
     const on = (d: string) => streams.filter((x) => x.start <= d && (x.end === null || x.end > d));
     const history: RecurringInput["history"] = [];
     for (let d = since; d <= today; d = addDays(d, 1)) { const live = on(d); history.push({ date: d, mrrCents: live.reduce((a, x) => a + x.cents, 0), customers: live.length }); }
@@ -717,14 +728,14 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
       basis: subs.stripeLive ? "stripe" : "record",
       error: subs.stripeError,
       mrrCents: metrics.mrrCents,
-      customers: metrics.mrrSubCount,
+      customers: payers,
       history,
       moved: { from, days: daysBetween(from, today) + 1, startCents: on(addDays(from, -1)).reduce((a, x) => a + x.cents, 0), newCents: began.reduce((a, x) => a + x.cents, 0), newCount: began.length, lostCents: left.reduce((a, x) => a + x.cents, 0), lostCount: left.length },
       trialsEnding,
       signupsPerDay: figures.unit.signupsPerDay,
       spendPerDayCents: figures.spend.perDayProjectedCents,
       trialDays: figures.trials.lengthDays,
-      newCustomerCents: trialCount > 0 && trialCents > 0 ? Math.round(trialCents / trialCount) : metrics.mrrSubCount > 0 ? Math.round(metrics.mrrCents / metrics.mrrSubCount) : figures.trials.avgMonthlyCents,
+      newCustomerCents: trialCount > 0 && trialCents > 0 ? Math.round(trialCents / trialCount) : payers > 0 ? Math.round(metrics.mrrCents / payers) : figures.trials.avgMonthlyCents,
       converted: figures.rate.paid,
       ended: figures.rate.ended,
       churn: { left: due.filter((x) => (billedNow.get(x.r.orgId) ?? 0) === 0).length, due: due.length, firstRenewal: renewals[0] ?? null },
