@@ -1613,6 +1613,38 @@ monthly" is one 12px line (weight 600) under the price.
   quote page "Text me about this job" is a tick under everything else, the
   number masked, the STOP words in the line.
 
+### The CRM: one bar, one plate (2026-12-08)
+
+Nine pages read as one place: Today, Inbox, Pipeline, Customers, Office, Win
+back, Overview, Workflows and the Follow-up queue. A new CRM screen is one more
+tab built from the parts below, not a page of its own style.
+
+- **One tab bar** ([crm-nav](src/components/v3/crm-blueprint/crm-nav.tsx)) on
+  all nine, desk and phone: white, ink frame, the page you are on filled ink.
+  The Inbox and the Pipeline are their own routes and wear the same bar. Only
+  the title stands over it on a phone, so it never moves between tabs; there it
+  runs edge to edge, slides, and fades on the side that holds more. The phone
+  says "Rules" and "Due" for Workflows and the Follow-up queue.
+- **The plate** is the only container: white, 2px ink frame, 2px radius, no
+  shadow. Its title is inside, 15px 800 capitals, over a 1px ink rule; its rows
+  are split by `--ink-line` hairlines and wash `--accent-soft` under a pointer.
+  No card inside a card, no coloured edge, no label line over a title.
+- **Figures** are one plate ruled into cells — label 14px, value 26–30px 900
+  tabular, a short note 14px — two cells to a row on a phone. They do not count
+  up. A colour on a figure means good or bad, never decoration.
+- **A choice of views** is one framed strip: the picked one in `--accent-soft`
+  with blueprint words and a 2px foot bar. Counts stand in the strip, and it is
+  never a dropdown.
+- **One blue button per task.** Send is blue when its time has come and white
+  before it. A change that can wait sits behind a plain line ("Move or set a
+  date"), and a reason is asked for in the card, never in a browser prompt.
+- **The Inbox** is one plate: filters on top, then list, talk and what it means.
+  A phone shows the list or one talk (`?t=`), with "All conversations" to go back.
+- **The Pipeline** keeps all its stages in one strip. A phone shows one stage at
+  a time and the strip picks it.
+- Nothing lifts, fades in or waits for an animation. Words are 15–16px, the
+  quiet ones 14px, and a thing to tap on a phone is at least 44px.
+
 ## Mobile and motion
 
 Use the existing viewport switch at **≤768px** and its dynamically imported

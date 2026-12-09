@@ -25,12 +25,12 @@ function subscribe(onStoreChange: () => void) {
 const getSnapshot = () => window.matchMedia(HANDHELD).matches;
 const getServerSnapshot = () => false;
 
-export function InboxViewportSwitch({ view }: { view: InboxView }) {
+export function InboxViewportSwitch({ view, office }: { view: InboxView; office: boolean }) {
   const isHandheld = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  return isHandheld ? <HandheldInbox view={view} /> : <InboxContent view={view} />;
+  return isHandheld ? <HandheldInbox view={view} office={office} /> : <InboxContent view={view} office={office} />;
 }
 
-function HandheldInbox({ view }: { view: InboxView }) {
+function HandheldInbox({ view, office }: { view: InboxView; office: boolean }) {
   useEffect(() => {
     const apply = () => {
       const h = window.visualViewport?.height ?? window.innerHeight;
@@ -52,7 +52,7 @@ function HandheldInbox({ view }: { view: InboxView }) {
       <div className={cx(proposalStyles.bp, dashboardStyles.bp, shell.mshellBody)}>
         <div className={cx("main", shell.mshellScroll)}>
           <div className="content">
-            <InboxContent view={view} />
+            <InboxContent view={view} office={office} phone />
           </div>
         </div>
       </div>

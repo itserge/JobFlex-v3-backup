@@ -1,7 +1,8 @@
 "use client";
 
 // THE INBOX — THE PAGE (Smart CRM part 2, 2026-11-08; the approved design "JobFlex Smart CRM — design", Inbox
-// artboard). Three columns on a desk, stacked on a phone:
+// artboard). One plate under the CRM's tabs (./../crm-blueprint/crm-nav, 2026-12-08): three panes on a desk; on a phone
+// the list, or one conversation with the way back:
 //
 //   THREADS   one row per client, newest first: name, the last line, when, the channel and the stamps (urgent,
 //             unread, needs answer, waiting on them). Filter chips across the top — the plan's words — with counts.
@@ -13,14 +14,15 @@
 //
 // Writes go through src/actions/inbox; after each the server view is refreshed.
 
-import { useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import type { Route } from "next";
 import { INBOX_FILTERS, textMissed } from "@/lib/inbox/shared";
 import { inboxDrafts, sendInboxReply, setInboxStatus, setInboxUrgent, takeInboxThread } from "@/actions/inbox";
 import type { InboxOpen, InboxView } from "./inbox-load";
 import styles from "./inbox.module.css";
 import { ContactStops } from "@/components/v3/contact-stops/contact-stops";
+import { CrmNav } from "@/components/v3/crm-blueprint/crm-nav";
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(" ");
 
@@ -32,71 +34,107 @@ const dayWord = (iso: string) => {
   return m ? `${MONTHS[Number(m[2]) - 1] ?? ""} ${Number(m[3])}` : iso;
 };
 
-export function InboxContent({ view }: { view: InboxView }) {
+/**
+ * @param office whether Office and Win back are this person's tabs (lib/crm/brief ViewerKind).
+ * @param phone the handheld edition: the list OR one conversation, never both stacked. `?t=` says which.
+ */
+export function InboxContent({ view, office, phone = false }: { view: InboxView; office: boolean; phone?: boolean }) {
   const router = useRouter();
+  const asked = useSearchParams().get("t");
   const go = (f: string, t?: string | null) => router.push(`/dashboard/inbox?f=${f}${t ? `&t=${t}` : ""}` as Route);
-  return (
-    <div className={styles.page} data-inbox="">
-      <div className={cx("page-head", styles.head)}>
-        <div>
-          <div className="kicker">Customer inbox</div>
-          <h1 className="page-title">Inbox</h1>
-          {/* Who it's for (audit brief 09): clients. The team's own chat is Messages. */}
-          <p className={styles.who} data-inbox-who>
-            Conversations with clients. To chat with your crew and office, use <a href="/dashboard/messages">Messages</a>.
-          </p>
+
+  // The phone, inside one conversation: the conversation and the way back.
+  if (phone && asked && view.open) {
+    return (
+      <div className={cx(styles.page, styles.phone)} data-inbox="">
+        <button type="button" className={styles.back} onClick={() => go(view.filter)} data-inbox-back>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M15 18 9 12l6-6" />
+          </svg>
+          All conversations
+        </button>
+        <div className={styles.plate}>
+          <Thread key={view.open.id} open={view.open} />
+          <Meaning open={view.open} />
         </div>
-        <div className={styles.headNote}>One thread per client — texts, email, calls and portal messages</div>
       </div>
+    );
+  }
+
+  // Who it's for (audit brief 09): clients. The team's own chat is Messages.
+  const who = (
+    <p className={styles.who} data-inbox-who>
+      Conversations with clients. Your team&apos;s chat is in <a href="/dashboard/messages">Messages</a>.
+    </p>
+  );
+  return (
+    <div className={cx(styles.page, phone && styles.phone)} data-inbox="">
+      <div className={cx("page-head", styles.head)}>
+        <h1 className="page-title">Inbox</h1>
+        {phone ? null : who}
+      </div>
+
+      <CrmNav here="inbox" office={office} phone={phone} />
+      {/* On a phone only the title stands over the tabs, so the bar is where the last tab left it. */}
+      {phone ? who : null}
 
       {!view.receiving ? (
         <div className={styles.notice} role="note">
-          Email replies arrive here once receiving is switched on (one DNS record and one Resend setting). Texts and calls already do.
+          Texts and calls arrive here now. Email replies will too, once receiving is switched on (one DNS record and one Resend setting).
         </div>
       ) : null}
 
-      <div className={styles.filters} role="group" aria-label="Filter threads">
-        {INBOX_FILTERS.map((f) => (
-          <button key={f.key} type="button" aria-pressed={view.filter === f.key} className={cx(styles.filter, view.filter === f.key && styles.filterOn, f.key === "urgent" && view.counts.urgent > 0 && styles.filterHot)} onClick={() => go(f.key)} data-inbox-filter={f.key}>
-            {f.label}
-            <span className={styles.filterN}>{view.counts[f.key]}</span>
-          </button>
-        ))}
-      </div>
+      <div className={styles.plate}>
+        <div className={styles.filters} role="group" aria-label="Filter threads">
+          {INBOX_FILTERS.map((f) => (
+            <button key={f.key} type="button" aria-pressed={view.filter === f.key} className={cx(styles.filter, view.filter === f.key && styles.filterOn, f.key === "urgent" && view.counts.urgent > 0 && styles.filterHot)} onClick={() => go(f.key)} data-inbox-filter={f.key}>
+              {f.label}
+              <span className={styles.filterN}>{view.counts[f.key]}</span>
+            </button>
+          ))}
+        </div>
 
-      <div className={styles.cols}>
-        <section className={cx(styles.card, styles.list)} aria-label="Threads">
-          {view.threads.length === 0 ? (
-            <p className={styles.empty}>{view.filter === "all" ? "No conversations yet. Client texts, email replies and calls land here." : "Nothing in this filter."}</p>
+        <div className={styles.cols}>
+          <section className={styles.list} aria-label="Threads">
+            {view.threads.length === 0 ? (
+              <p className={styles.empty}>{view.filter === "all" ? "No conversations yet. Client texts, email replies and calls land here." : "Nothing in this filter."}</p>
+            ) : (
+              view.threads.map((t) => (
+                <button key={t.id} type="button" className={cx(styles.row, !phone && view.open?.id === t.id && styles.rowOn, t.unread > 0 && styles.rowNew)} onClick={() => go(view.filter, t.id)} data-thread-row={t.id}>
+                  <span className={styles.rowTop}>
+                    <b className={styles.rowName}>
+                      {t.unread > 0 ? <i className={styles.dot} role="img" aria-label={`${t.unread} unread`} /> : null}
+                      {t.name}
+                    </b>
+                    <span className={styles.rowWhen}>{t.when}</span>
+                  </span>
+                  <span className={styles.rowPrev}>{t.preview || "—"}</span>
+                  <span className={styles.stamps}>
+                    {t.urgent ? <span className={cx(styles.stamp, styles.bad)}>Urgent</span> : null}
+                    {t.textMissed ? (
+                      <span className={cx(styles.stamp, styles.bad)} title="Our last text to them was not sent or failed — open the thread to see why" data-inbox-row-missed>
+                        Text not sent
+                      </span>
+                    ) : null}
+                    {t.status === "NEEDS_REPLY" ? <span className={cx(styles.stamp, styles.warn)}>Needs answer</span> : null}
+                    <span className={styles.rowFacts}>{[t.channel ? (CHANNEL_WORD[t.channel] ?? t.channel) : null, t.status === "WAITING" ? "Waiting on them" : null, t.mine ? "Mine" : null].filter(Boolean).join(" · ")}</span>
+                  </span>
+                </button>
+              ))
+            )}
+          </section>
+
+          {phone ? null : view.open ? (
+            <>
+              <Thread key={view.open.id} open={view.open} />
+              <Meaning open={view.open} />
+            </>
           ) : (
-            view.threads.map((t) => (
-              <button key={t.id} type="button" className={cx(styles.row, view.open?.id === t.id && styles.rowOn)} onClick={() => go(view.filter, t.id)} data-thread-row={t.id}>
-                <span className={styles.rowTop}>
-                  <b className={styles.rowName}>{t.name}</b>
-                  <span className={styles.rowWhen}>{t.when}</span>
-                </span>
-                <span className={styles.rowPrev}>{t.preview || "—"}</span>
-                <span className={styles.stamps}>
-                  {t.urgent ? <span className={cx(styles.stamp, styles.bad)}>Urgent</span> : null}
-                  {t.textMissed ? (
-                    <span className={cx(styles.stamp, styles.bad)} title="Our last text to them was not sent or failed — open the thread to see why" data-inbox-row-missed>
-                      Text not sent
-                    </span>
-                  ) : null}
-                  {t.channel ? <span className={styles.stamp}>{CHANNEL_WORD[t.channel] ?? t.channel}</span> : null}
-                  {t.status === "NEEDS_REPLY" ? <span className={cx(styles.stamp, styles.warn)}>Needs answer</span> : null}
-                  {t.status === "WAITING" ? <span className={cx(styles.stamp, styles.good)}>Waiting on them</span> : null}
-                  {t.mine ? <span className={cx(styles.stamp, styles.accent)}>Mine</span> : null}
-                </span>
-                {t.unread > 0 ? <span className={styles.dot} aria-label={`${t.unread} unread`} /> : null}
-              </button>
-            ))
+            <section className={styles.thread}>
+              <p className={styles.empty}>{view.threads.length ? "Pick a conversation." : ""}</p>
+            </section>
           )}
-        </section>
-
-        {view.open ? <Thread key={view.open.id} open={view.open} /> : <section className={cx(styles.card, styles.thread)}><p className={styles.empty}>Pick a conversation.</p></section>}
-
-        {view.open ? <Meaning open={view.open} /> : null}
+        </div>
       </div>
     </div>
   );
@@ -110,6 +148,13 @@ function Thread({ open }: { open: InboxOpen }) {
   const [drafts, setDrafts] = useState<Array<{ label: string; text: string }> | null>(null);
   const [drafting, setDrafting] = useState(false);
   const [note, setNote] = useState<{ tone: "ok" | "bad"; words: string } | null>(null);
+  // A conversation opens on its newest words, like every other one a person has.
+  const talkRef = useRef<HTMLDivElement>(null);
+  const said = open.messages.length;
+  useEffect(() => {
+    const el = talkRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [said]);
 
   const send = () => {
     const body = text.trim();
@@ -139,7 +184,7 @@ function Thread({ open }: { open: InboxOpen }) {
     });
 
   return (
-    <section className={cx(styles.card, styles.thread)} aria-label={`Conversation with ${open.name}`}>
+    <section className={styles.thread} aria-label={`Conversation with ${open.name}`}>
       <div className={styles.threadHead}>
         <div className={styles.threadWho}>
           <div className={styles.threadName}>{open.name}</div>
@@ -147,25 +192,23 @@ function Thread({ open }: { open: InboxOpen }) {
         </div>
         <div className={styles.threadActs}>
           {open.clientId ? (
-            <button type="button" className="btn btn-ghost btn--sm" onClick={() => router.push(`/dashboard/client-detail?client=${open.clientId}` as Route)}>
+            <button type="button" className={styles.act} onClick={() => router.push(`/dashboard/client-detail?client=${open.clientId}` as Route)}>
               Open client
             </button>
           ) : null}
           {!open.mine ? (
-            <button type="button" className="btn btn-ghost btn--sm" disabled={busy} onClick={() => lever(() => takeInboxThread(open.id))}>
+            <button type="button" className={styles.act} disabled={busy} onClick={() => lever(() => takeInboxThread(open.id))}>
               Take it
             </button>
           ) : null}
-          <button type="button" className="btn btn-ghost btn--sm" disabled={busy} onClick={() => lever(() => setInboxUrgent(open.id, !open.urgent))} data-thread-urgent>
+          <button type="button" className={styles.act} disabled={busy} onClick={() => lever(() => setInboxUrgent(open.id, !open.urgent))} data-thread-urgent>
             {open.urgent ? "Not urgent" : "Urgent"}
           </button>
-          <button type="button" className="btn btn-ghost btn--sm" disabled={busy} onClick={() => lever(() => setInboxStatus(open.id, open.status === "CLOSED" ? "OPEN" : "CLOSED"))} data-thread-close>
+          <button type="button" className={styles.act} disabled={busy} onClick={() => lever(() => setInboxStatus(open.id, open.status === "CLOSED" ? "OPEN" : "CLOSED"))} data-thread-close>
             {open.status === "CLOSED" ? "Reopen" : "Close"}
           </button>
         </div>
       </div>
-      {/* "Don't email" · "Don't text" for the client behind the thread (2026-11-11). */}
-      {open.clientId ? <ContactStops key={open.clientId} clientId={open.clientId} variant="strip" /> : null}
       {/* Texts that never reached them, said above the conversation whatever its status (audit brief 09, 2026-11-30):
           a thread read "Waiting on client" after a text that was never sent. */}
       {(() => {
@@ -177,7 +220,7 @@ function Thread({ open }: { open: InboxOpen }) {
         ) : null;
       })()}
 
-      <div className={styles.talk} data-thread-talk="">
+      <div className={styles.talk} data-thread-talk="" ref={talkRef}>
         {open.messages.length === 0 ? (
           <p className={styles.empty}>Nothing said yet.</p>
         ) : (
@@ -213,8 +256,8 @@ function Thread({ open }: { open: InboxOpen }) {
               Text
             </button>
           </div>
-          <button type="button" className="btn btn-ghost btn--sm" onClick={askDrafts} disabled={drafting} data-inbox-drafts>
-            {drafting ? "Writing drafts…" : "3 drafts"}
+          <button type="button" className={styles.act} onClick={askDrafts} disabled={drafting} data-inbox-drafts>
+            {drafting ? "Writing drafts…" : "Write 3 drafts"}
           </button>
         </div>
         {/* Why Text is greyed out — the one thing in the way and where to fix it (audit brief 09, 2026-11-30); it said
@@ -240,16 +283,16 @@ function Thread({ open }: { open: InboxOpen }) {
                 <span>{d.text}</span>
               </button>
             ))}
-            <div className={styles.draftNote}>AI drafts from their history — pick one, edit it, then send.</div>
+            <div className={styles.draftNote}>Written by AI from their history. Pick one, edit it, then send.</div>
           </div>
         ) : null}
         <label className={styles.srOnly} htmlFor="inboxAnswer">
           Your answer
         </label>
-        <textarea id="inboxAnswer" className={styles.box} rows={4} value={text} onChange={(e) => setText(e.target.value)} placeholder={open.canEmail || open.canText ? `Answer ${open.name.split(" ")[0]} by ${channel === "EMAIL" ? "email" : "text"}…` : "No email or phone on file — add one on the client's page."} data-inbox-box />
+        <textarea id="inboxAnswer" className={styles.box} rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder={open.canEmail || open.canText ? `Answer ${open.name.split(" ")[0]} by ${channel === "EMAIL" ? "email" : "text"}…` : "No email or phone on file — add one on the client's page."} data-inbox-box />
         <div className={styles.answerFoot}>
           {note ? <span className={note.tone === "ok" ? styles.ok : styles.err} role="status">{note.words}</span> : <span />}
-          <button type="button" className="btn btn-primary btn--sm" onClick={send} disabled={busy || !text.trim() || (channel === "EMAIL" ? !open.canEmail : !open.canText)} data-inbox-send>
+          <button type="button" className={styles.go} onClick={send} disabled={busy || !text.trim() || (channel === "EMAIL" ? !open.canEmail : !open.canText)} data-inbox-send>
             {busy ? "Sending…" : channel === "EMAIL" ? "Send email" : "Send text"}
           </button>
         </div>
@@ -274,10 +317,10 @@ function Meaning({ open }: { open: InboxOpen }) {
     return out;
   }, [r]);
   return (
-    <aside className={cx(styles.card, styles.meaning)} aria-label="What this means" data-inbox-meaning={r ? "read" : "none"}>
+    <aside className={styles.meaning} aria-label="What this means" data-inbox-meaning={r ? "read" : "none"}>
       <div className={styles.meaningHead}>
         <span className={styles.meaningTitle}>What this means</span>
-        <span className={styles.aiStamp}>AI read</span>
+        <span className={styles.ai}>Read by AI</span>
       </div>
       {r ? (
         <>
@@ -296,7 +339,7 @@ function Meaning({ open }: { open: InboxOpen }) {
           ) : null}
           <p className={styles.source}>
             Read from their {(CHANNEL_WORD[r.channel] ?? "message").toLowerCase()}
-            {r.when ? `, ${r.when}` : ""} — an AI reading, not a record. The original stays in the thread.
+            {r.when ? `, ${r.when}` : ""}. An AI reading, not a record.
           </p>
         </>
       ) : (
@@ -304,13 +347,22 @@ function Meaning({ open }: { open: InboxOpen }) {
       )}
       {open.facts.length ? (
         <div className={styles.memory}>
-          <span className={styles.meaningTitle}>Memory</span>
+          <div className={styles.meaningHead}>
+            <span className={styles.meaningTitle}>Memory</span>
+          </div>
           {open.facts.map((f, i) => (
             <div key={i} className={styles.mRow}>
-              <span className={styles.mKey}>{f.category.toLowerCase()}</span>
+              <span className={styles.mKey}>{f.category.charAt(0).toUpperCase() + f.category.slice(1).toLowerCase()}</span>
               <span className={styles.mVal}>{f.fact}</span>
             </div>
           ))}
+        </div>
+      ) : null}
+      {/* "Don't email" · "Don't text" for the client behind the thread (2026-11-11). Set once and rarely again, so it
+          stands beside the conversation and not on top of it. */}
+      {open.clientId ? (
+        <div className={styles.memory}>
+          <ContactStops key={open.clientId} clientId={open.clientId} variant="stack" />
         </div>
       ) : null}
     </aside>

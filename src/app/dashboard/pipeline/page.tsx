@@ -5,6 +5,7 @@
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 import { NoOrgError, UnauthorizedError, requireOrg } from "@/lib/orgContext";
+import { viewerKindOf } from "@/lib/crm/briefServer";
 import { loadPipeline } from "@/components/v3/pipeline-blueprint/pipeline-load";
 import { PipelineViewportSwitch } from "@/components/v3/pipeline-blueprint/pipeline-viewport-switch";
 import { customPageGate } from "@/components/v3/upgrade-gate/custom-page-gate";
@@ -35,5 +36,6 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
     throw err;
   }
   const view = await loadPipeline(organizationId, userId, role, q);
-  return <PipelineViewportSwitch view={view} />;
+  // Office and Win back are the office's tabs (the CRM sheet's own rule), so the shared tab bar shows them to it alone.
+  return <PipelineViewportSwitch view={view} office={viewerKindOf(role) === "office"} />;
 }

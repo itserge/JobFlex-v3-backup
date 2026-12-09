@@ -15,12 +15,12 @@
 // which the donor's reveal cascade (`.content > *`) depends on.
 
 import { useCallback, useRef, useState } from "react";
-import type { Route } from "next";
 import { useRouter } from "next/navigation";
 import { useBlueprintContent } from "@/components/v3/blueprint-shell/use-blueprint-content";
 import { initCrmContent } from "./crm-behavior";
 import type { CrmContentData } from "./crm-data";
 import type { CrmBrief } from "@/lib/crm/brief";
+import { CrmNav } from "./crm-nav";
 import { OfficePanel, TodayPanel } from "./crm-brief";
 import { CompanyPulse } from "./company-pulse";
 import { AgentDesk } from "./crm-agent";
@@ -90,88 +90,16 @@ export function CrmContent({ data, brief, desk }: { data: CrmContentData; brief:
     <>
       {/* PAGE HEAD */}
       <div className="page-head">
-        <div>
-          <div className="kicker">Pipeline</div>
-          <h1 className="page-title">CRM</h1>
-        </div>
+        <h1 className="page-title">CRM</h1>
       </div>
 
-      {/* CRM TABS (Smart CRM part 1, 2026-11-08): the four screens first — Today · Inbox · Pipeline · Customers —
-          then the working panels (Office · Overview · Workflows · Follow-up queue) behind them. Inbox and Pipeline
-          go to their pages: the client Inbox (part 2) and the Pipeline (part 3).  The three landing views say what they are
-          for on hover (audit WORK-004: Today = what to do next, Office = the company, Overview = sales at a glance);
-          the chosen tab rides in the address (lib/crm/sheet) so Back from the Inbox or a client returns to it. */}
-      <nav className="crm-tabs" id="crmTabs">
-        <button className="crm-tab active" type="button" data-tab="today" data-crm-tab="today" title="What needs you today: money, sales, schedule, clients, team">
-          <svg className="ic">
-            <use href="#i-cal" />
-          </svg>
-          Today
-          {brief.today.score.open + deskN > 0 && <span className="crm-tab-n">{brief.today.score.open + deskN}</span>}
-        </button>
-        {/* Smart CRM's two pages. A new-plan shop without it doesn't see them (no locks — its menu leaves them out
-            too); a Classic shop whose plan ended keeps them, leading to the plan-ended page as its menu rows do. */}
-        {smartTabsShown(smart) && (
-          <>
-            <button className="crm-tab" type="button" data-crm-nav="inbox" onClick={() => router.push("/dashboard/inbox" as Route)}>
-              <svg className="ic">
-                <use href="#i-msg" />
-              </svg>
-              Inbox
-            </button>
-            <button className="crm-tab" type="button" data-crm-nav="pipeline" onClick={() => router.push("/dashboard/pipeline" as Route)}>
-              <svg className="ic">
-                <use href="#i-target" />
-              </svg>
-              Pipeline
-            </button>
-          </>
-        )}
-        <button className="crm-tab" type="button" data-tab="customers" title="Everyone with at least one proposal">
-          <svg className="ic">
-            <use href="#i-users" />
-          </svg>
-          Customers
-        </button>
-        {brief.office && (
-          <button className="crm-tab" type="button" data-tab="office" data-crm-tab="office" title="How the company is doing: crews, visits, money, reply speed, lead sources">
-            <svg className="ic">
-              <use href="#i-chart" />
-            </svg>
-            Office
-          </button>
-        )}
-        {/* Bring clients back (Smart CRM part 6): lists, one email, what came of it. The office's, like Office. */}
-        {brief.office && (
-          <button className="crm-tab" type="button" data-tab="winback" data-crm-tab="winback">
-            <svg className="ic">
-              <use href="#i-megaphone" />
-            </svg>
-            Win back
-          </button>
-        )}
-        <button className="crm-tab" type="button" data-tab="overview" title="Sales at a glance: fresh leads, what needs you, recent activity">
-          <svg className="ic">
-            <use href="#i-grid" />
-          </svg>
-          Overview
-        </button>
-        <button className="crm-tab" type="button" data-tab="workflows">
-          <svg className="ic">
-            <use href="#i-crm" />
-          </svg>
-          Workflows
-        </button>
-        <button className="crm-tab" type="button" data-tab="queue">
-          <svg className="ic">
-            <use href="#i-cal" />
-          </svg>
-          Follow-up queue
-          <span className="crm-tab-n" id="queueTabN">
-            0
-          </span>
-        </button>
-      </nav>
+      {/* CRM TABS (Smart CRM part 1, 2026-11-08; one bar with the Inbox and the Pipeline since 2026-12-08 — ./crm-nav).
+          The tabs say what they are for on hover (audit WORK-004: Today = what to do next, Office = the company,
+          Overview = sales at a glance); the chosen tab rides in the address (lib/crm/sheet) so Back from the Inbox or
+          a client returns to it. Inbox and Pipeline: a new-plan shop without Smart CRM doesn't see them (no locks — its
+          menu leaves them out too); a Classic shop whose plan ended keeps them, leading to the plan-ended page. Office
+          and Win back are the office's. */}
+      <CrmNav here="sheet" smart={smartTabsShown(smart)} office={Boolean(brief.office)} todayN={brief.today.score.open + deskN} />
 
       {/* ========== TODAY — what to check ========== */}
       <section className="ppanel" data-panel="today">
@@ -197,35 +125,39 @@ export function CrmContent({ data, brief, desk }: { data: CrmContentData; brief:
         <div className="stat-grid" id="statGrid"></div>
 
         <div className="crm-cols">
-          <div className="card">
-            <div className="card-head">
-              <div className="card-titles">
-                <div className="card-title">Fresh leads</div>
-                <div className="card-sub">Latest five — claim or route.</div>
-              </div>
-            </div>
-            <ul className="fresh" id="freshList"></ul>
-          </div>
-
-          <div className="card">
-            <div className="card-head">
-              <div className="card-titles">
-                <div className="card-title">What needs you</div>
-                <div className="card-sub">Pinch points worth acting on.</div>
-              </div>
+          <section className="plate">
+            <div className="plate-head">
+              <h2 className="plate-t">What needs you</h2>
             </div>
             <ul className="actions" id="actionList"></ul>
-            <div className="recent">
-              <div className="kpi-lbl">Recent activity</div>
-              <ul className="recent-list" id="recentList"></ul>
+          </section>
+
+          <section className="plate">
+            <div className="plate-head">
+              <h2 className="plate-t">Fresh leads</h2>
+              <button type="button" className="plate-link" data-nav="/dashboard/leads">
+                All leads
+              </button>
             </div>
-          </div>
+            <ul className="fresh" id="freshList"></ul>
+          </section>
         </div>
+
+        <section className="plate">
+          <div className="plate-head">
+            <h2 className="plate-t">Recent activity</h2>
+          </div>
+          <ul className="recent-list" id="recentList"></ul>
+        </section>
       </section>
 
       {/* ========== CUSTOMER BOOK ========== */}
       <section className="ppanel is-hidden" data-panel="customers">
         <div className="cb-tiles" id="cbTiles"></div>
+        <div className="cb-filters">
+          <div className="cb-chips" id="cbChips"></div>
+          <span className="cb-caption" id="cbCaption"></span>
+        </div>
         {/* Who is on this list, said where the list is chosen (audit WORK-008): the book is people with a proposal;
             a contact without one is on Clients — one press away, not a second search. The behavior module's
             `[data-nav]` handler takes the button. */}
@@ -235,19 +167,15 @@ export function CrmContent({ data, brief, desk }: { data: CrmContentData; brief:
             Clients
           </button>
         </p>
-        <div className="cb-filters">
-          <div className="cb-chips" id="cbChips"></div>
-          <span className="cb-caption" id="cbCaption"></span>
-        </div>
         <div className="card card--table">
           <table className="ptable cb-table">
             <thead>
               <tr>
                 <th>Customer</th>
-                <th>Top status</th>
-                <th className="num">Quotes</th>
-                <th className="num">Quoted value</th>
-                <th className="num">Lifetime value</th>
+                <th>Status</th>
+                <th className="num">Proposals</th>
+                <th className="num">Quoted</th>
+                <th className="num">Paid to date</th>
                 <th>Last activity</th>
               </tr>
             </thead>
@@ -275,16 +203,10 @@ export function CrmContent({ data, brief, desk }: { data: CrmContentData; brief:
           </button>
         </div>
         <div className="wf-cols">
-          <div className="card">
-            <div className="card-head">
-              <div className="card-titles">
-                <div className="card-title">Follow-up rules</div>
-                <div className="card-sub">
-                  Auto-schedule a follow-up when a proposal hits a status. The wording is written
-                  for that moment and filled in with the client&rsquo;s own details at send.
-                </div>
-              </div>
-              <button className="btn btn-ghost newrule-btn" type="button" id="newRuleBtn">
+          <section className="plate">
+            <div className="plate-head">
+              <h2 className="plate-t">Follow-up rules</h2>
+              <button className="btn btn-primary newrule-btn" type="button" id="newRuleBtn">
                 <svg className="ic">
                   <use href="#i-plus" />
                 </svg>
@@ -302,20 +224,18 @@ export function CrmContent({ data, brief, desk }: { data: CrmContentData; brief:
               <br />
               Create one to start automating reminders.
             </div>
-          </div>
+          </section>
 
-          <div className="card prev-card">
-            <div className="card-head">
-              <div className="card-titles">
-                <div className="card-title">What they receive</div>
-                <div className="card-sub" id="prevSub"></div>
-              </div>
+          <section className="plate prev-card">
+            <div className="plate-head">
+              <h2 className="plate-t">What they receive</h2>
               <span className="bp-sel prev-pick">
                 <select className="bp-sel-in" id="prevTrigger" aria-label="Preview moment"></select>
               </span>
+              <p className="plate-sub" id="prevSub"></p>
             </div>
             <div className="prev-stage" id="prevStage"></div>
-          </div>
+          </section>
         </div>
       </section>
 

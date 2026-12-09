@@ -31,7 +31,6 @@ const ICON = {
   send: "M22 2 11 13M22 2l-7 20-4-9-9-4z",
   pen: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
   bolt: "M13 2 3 14h9l-1 8 10-12h-9z",
-  hand: "M7 11V5a2 2 0 0 1 4 0v5m0-2a2 2 0 0 1 4 0v3m0-1a2 2 0 0 1 4 0v5a7 7 0 0 1-7 7h-1a7 7 0 0 1-6-3.5L3 15a2 2 0 0 1 3.4-2L7 14",
   cal: "M3 5h18v16H3zM3 10h18M8 2v6M16 2v6",
   msg: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
   x: "M18 6 6 18M6 6l12 12",
@@ -52,7 +51,7 @@ function words(err: unknown): string {
 
 const CHASES = new Set(["SENT", "VIEWED", "DECLINED"]);
 
-const WHOSE: Record<string, string> = { ai: "Written for them by AI", rules: "Standard words", person: "Edited by hand" };
+const WHOSE: Record<string, string> = { ai: "written for them by AI", rules: "standard words", person: "edited by hand" };
 
 const SOURCE: Record<string, string> = {
   EMAIL: "caught in an email",
@@ -189,11 +188,9 @@ export function AgentDesk({ initial, onFollowUpClosed, onCount }: { initial?: Cr
       {desk.waiting.length > 0 && (
         <section className={s.sec} data-desk-waiting>
           <h3 className={s.secH}>
-            <Ic id="hand" className={s.icSm} />
             Follow-ups waiting for you
-            <span className={s.secN}>{desk.waiting.length}</span>
+            <span className={s.secN}>Nothing is sent until you press Send</span>
           </h3>
-          <p className={s.secSub}>Prepared, not sent. Nothing goes to the client until you say so.</p>
           <ul className={s.cards}>
             {desk.waiting.map((w) => {
               const isBusy = busy === w.id;
@@ -227,11 +224,6 @@ export function AgentDesk({ initial, onFollowUpClosed, onCount }: { initial?: Cr
                     <div className={s.amt}>{money(w.total)}</div>
                   </div>
 
-                  <div className={s.chips}>
-                    <span className={s.chip}>{reminder ? "Reminder" : w.channel === "TEXT" ? "Text" : "Email"}</span>
-                    {!reminder && w.draftBy && <span className={`${s.chip} ${w.draftBy === "ai" ? s.chipAi : ""}`}>{WHOSE[w.draftBy] ?? "Draft"}</span>}
-                  </div>
-
                   {reminder ? (
                     <p className={s.remind}>Time to follow up. Call them — or have the message written for you to read first.</p>
                   ) : ed ? (
@@ -249,6 +241,10 @@ export function AgentDesk({ initial, onFollowUpClosed, onCount }: { initial?: Cr
                     </div>
                   ) : (
                     <div className={s.draft} data-fu-draft>
+                      <div className={s.how}>
+                        {w.channel === "TEXT" ? "Text" : "Email"}
+                        {w.draftBy ? ` · ${WHOSE[w.draftBy] ?? "draft"}` : ""}
+                      </div>
                       {w.channel === "EMAIL" && w.draftSubject && <div className={s.subj}>{w.draftSubject}</div>}
                       <div className={s.body}>{w.draftBody}</div>
                       {w.channel === "TEXT" && CHASES.has(w.trigger) && <div className={s.fine}>The link to the proposal is added at the end.</div>}
@@ -305,37 +301,27 @@ export function AgentDesk({ initial, onFollowUpClosed, onCount }: { initial?: Cr
       {/* ── the promise tracker ── */}
       <section className={s.sec} data-desk-promises>
         <h3 className={s.secH}>
-          <Ic id="check" className={s.icSm} />
           Promises
-          <span className={s.secN}>{openN} open</span>
+          {p.kept.length > 0 ? (
+            <button type="button" className={s.kept} aria-expanded={showKept} onClick={() => setShowKept((v) => !v)} data-promise-count="kept">
+              {showKept ? "Hide kept" : `${p.kept.length} kept this week`}
+            </button>
+          ) : null}
         </h3>
-        <p className={s.secSub}>{desk.ownOnly ? "What you told your clients you'd do, and what they told you." : "What your team told clients they'd do, and what clients said they'd do."}</p>
-
-        <div className={s.rail} role="list">
-          {groups.map((g) => (
-            <span key={g.key} role="listitem" className={`${s.railChip} ${g.tone} ${g.rows.length ? "" : s.railZero}`} data-promise-count={g.key}>
-              {g.label}
-              <b>{g.rows.length}</b>
-            </span>
-          ))}
-          <button type="button" className={`${s.railChip} ${s.tOk} ${s.railBtn} ${p.kept.length ? "" : s.railZero}`} aria-expanded={showKept} disabled={!p.kept.length} onClick={() => setShowKept((v) => !v)} data-promise-count="kept">
-            Kept
-            <b>{p.kept.length}</b>
-          </button>
-        </div>
 
         {openN === 0 && !showKept && (
-          <div className={s.none} data-promises-none>
-            <b>No open promises.</b>
-            <span>When someone writes a client “I’ll send the revised quote Friday”, it lands here — and they get a nudge before it is late.</span>
-          </div>
+          <p className={s.none} data-promises-none>
+            <b>None open.</b> When someone writes a client “I’ll send the revised quote Friday”, it lands here, and they get a nudge before it is late.
+          </p>
         )}
 
         {groups
           .filter((g) => g.rows.length > 0)
           .map((g) => (
             <div key={g.key} className={s.group} data-promise-group={g.key}>
-              <h4 className={`${s.groupH} ${g.tone}`}>{g.label}</h4>
+              <h4 className={`${s.groupH} ${g.tone}`} data-promise-count={g.key}>
+                {g.label} <b>{g.rows.length}</b>
+              </h4>
               <ul className={s.rows}>
                 {g.rows.map((t) => {
                   const isBusy = busy === t.id;

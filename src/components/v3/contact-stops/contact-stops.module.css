@@ -6,6 +6,11 @@
 .stops[data-nest] { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin: 0; padding: 0; border-top: 1.5px solid var(--ink, #0a0a0a); }
 .stops.band[data-nest] { margin-top: 18px; }
 .stops.strip[data-nest] { border-top: none; border-bottom: 1px solid var(--hair, rgba(10,10,10,.12)); background: #fff; }
+/* One above the other, in a narrow column that draws its own edges (the Inbox's side pane). */
+.stops.stack[data-nest] { grid-template-columns: 1fr; border-top: none; }
+.stops.stack .row + .row { border-left: none; border-top: 1px solid var(--hair, rgba(10,10,10,.12)); }
+.stops.stack .label { font-size: 15px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+.stops.stack .sub, .stops.stack .hint { font-size: 14px; }
 
 .stops .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; margin: 0; padding: 8px 16px; min-width: 0; }
 .stops .row + .row { border-left: 1px solid var(--hair, rgba(10,10,10,.12)); }

@@ -146,28 +146,11 @@ export const FRESH_STATUSES = ['NEW', 'ROUTED', 'CLAIMED'];
 /** Lead stages that still count as in-play (the Active-leads figure). */
 export const ACTIVE_STATUSES = ['NEW', 'ROUTED', 'CLAIMED', 'CONTACTED', 'QUOTED'];
 
-/**
- * The desktop's four panels, one strip. Labels are short on purpose: four
- * columns of a 320px screen leave ~72px each, and "Customer book" /
- * "Workflows" / "Follow-up queue" cannot survive that at 13px. "Due" also
- * carries the desktop's one tab count (overdue follow-ups), which is why it is
- * the shortest of the four.
- */
-export const TABS = [
-  { key: 'today', label: 'Today' },
-  { key: 'office', label: 'Office' },
-  { key: 'back', label: 'Win back' },
-  { key: 'overview', label: 'Overview' },
-  { key: 'book', label: 'Book' },
-  { key: 'rules', label: 'Rules' },
-  { key: 'queue', label: 'Due' },
-] as const;
+/** The panels of the phone CRM. Its tab bar is the CRM's own (components/v3/crm-blueprint/crm-nav); the address carries
+ *  the desk's names for them (lib/crm/sheet phoneTabOf / deskTabOf). */
+export type TabKey = 'today' | 'office' | 'back' | 'overview' | 'book' | 'rules' | 'queue';
 
-export type TabKey = (typeof TABS)[number]['key'];
-
-/** The desktop queue's own All / Due now / Scheduled sub-tabs. Nesting a
- *  second strip inside the first is unreadable on a phone, so they become the
- *  Due tab's filter dropdown — three options, exactly one grid row. */
+/** The desktop queue's own All / Due now / Scheduled. */
 export const QUEUE_FILTERS = [
   { key: 'ALL', label: 'All' },
   { key: 'DUE', label: 'Due now' },
@@ -192,27 +175,6 @@ export function humanDelay(min: number) {
   if (min < 60) return `${min}m`;
   if (min < 60 * 24) return `${Math.round(min / 60)}h`;
   return `${Math.round(min / 60 / 24)}d`;
-}
-
-/**
- * Two letters, so a page of records is scannable: "M. Henderson" → MH,
- * "Cascade PM" → CP, a single word → its first two letters. Punctuation is
- * stripped first, which is what keeps the "M." initial from becoming ".".
- */
-export function initials(name: string): string {
-  const parts = name.replace(/[^A-Za-z ]/g, ' ').split(/\s+/).filter(Boolean);
-  if (!parts.length) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
-
-/**
- * A company account, so its avatar can take the ink plate instead of the
- * outlined one. A private client is written "X. Surname", so anything that
- * does not open with a personal initial is read as a firm.
- */
-export function isCompany(name: string): boolean {
-  return !/^[A-Za-z]\.\s/.test(name);
 }
 
 export function triggerLabel(value: string): string {

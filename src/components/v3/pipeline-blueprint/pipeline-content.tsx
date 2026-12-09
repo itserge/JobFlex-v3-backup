@@ -2,13 +2,16 @@
 
 // THE PIPELINE — THE PAGE (Smart CRM part 3, 2026-11-08; the approved design's Pipeline artboard).
 //
+//   TABS      the CRM's own (../crm-blueprint/crm-nav, 2026-12-08).
 //   FIGURES   open pipeline value, won this month, high-risk value, the average days from first contact to won.
 //   STAGES    a bar over the board with all eight stages, their counts and values — always in view, even when the
 //             board is wider than the screen. Drop a card on a stage there, or click one to scroll the board to it.
-//   BOARD     eight columns, New lead → Won / Lost. Cards drag between columns on a desk; every card also has a
-//             "Move to" menu (the phone's way, and the keyboard's). A card shows the person, the job, the value,
-//             the source, the owner, a risk stamp with its reasons, and one next step. A card a person moved shows
-//             "moved by hand". Won cards carry two more stamps — building and getting paid are not the sale.
+//             On a phone it is the picker: one stage shows at a time.
+//   BOARD     eight columns, New lead → Won / Lost. Cards drag between columns on a desk; every card also opens a
+//             stage menu and the expected close (the phone's way, and the keyboard's). A card shows the person, the
+//             job, the value, a risk stamp with its reasons, one next step, and a line of facts (the source, the
+//             owner, the last contact, "moved by hand"). Won cards carry two more stamps — building and getting paid
+//             are not the sale. Lost asks why on the sheet.
 //   SOURCES   ?view=sources — each lead source from leads to money collected, with the monthly spend the company
 //             types in (cost per job only then).
 //
@@ -20,13 +23,18 @@ import type { Route } from "next";
 import { moveDealCard, setDealCardDetails, setSourceSpend } from "@/actions/pipeline";
 import { STAGES, type Stage } from "@/lib/pipeline/shared";
 import type { CardView, PipelineView } from "./pipeline-load";
+import { CrmNav } from "@/components/v3/crm-blueprint/crm-nav";
 import styles from "./pipeline.module.css";
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(" ");
 const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
 const short = (n: number) => (n >= 1000 ? `$${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : usd(n));
 
-export function PipelineContent({ view }: { view: PipelineView }) {
+/**
+ * @param office whether Office and Win back are this person's tabs (lib/crm/brief ViewerKind).
+ * @param phone the handheld edition: the stages are a picker and one stage shows at a time.
+ */
+export function PipelineContent({ view, office, phone = false }: { view: PipelineView; office: boolean; phone?: boolean }) {
   const router = useRouter();
   const base = (o: { view?: string; mine?: boolean; days?: number }) => {
     const v = o.view ?? view.view;
@@ -34,76 +42,85 @@ export function PipelineContent({ view }: { view: PipelineView }) {
     const days = o.days ?? view.days;
     return `/dashboard/pipeline?view=${v}${mine ? "&mine=1" : ""}${v === "sources" ? `&days=${days}` : ""}` as Route;
   };
+  const toggles = (
+    <div className={styles.toggles}>
+      {view.canSources ? (
+        <div className={styles.seg} role="group" aria-label="View">
+          <button type="button" aria-pressed={view.view === "board"} className={cx(styles.segBtn, view.view === "board" && styles.segOn)} onClick={() => router.push(base({ view: "board" }))}>
+            Board
+          </button>
+          <button type="button" aria-pressed={view.view === "sources"} className={cx(styles.segBtn, view.view === "sources" && styles.segOn)} onClick={() => router.push(base({ view: "sources" }))} data-pipeline-sources>
+            Lead sources
+          </button>
+        </div>
+      ) : null}
+      {view.view === "board" ? (
+        <button type="button" aria-pressed={view.mineOnly} className={cx(styles.chip, view.mineOnly && styles.chipOn)} onClick={() => router.push(base({ mine: !view.mineOnly }))}>
+          Mine only
+        </button>
+      ) : null}
+    </div>
+  );
   return (
-    <div className={styles.page} data-pipeline={view.view}>
+    <div className={cx(styles.page, phone && styles.phone)} data-pipeline={view.view}>
       <div className={cx("page-head", styles.head)}>
-        <div>
-          <div className="kicker">CRM</div>
-          <h1 className="page-title">Pipeline</h1>
-        </div>
-        <div className={styles.toggles}>
-          <div className={styles.seg} role="group" aria-label="View">
-            <button type="button" aria-pressed={view.view === "board"} className={cx(styles.segBtn, view.view === "board" && styles.segOn)} onClick={() => router.push(base({ view: "board" }))}>
-              Board
-            </button>
-            {view.canSources ? (
-              <button type="button" aria-pressed={view.view === "sources"} className={cx(styles.segBtn, view.view === "sources" && styles.segOn)} onClick={() => router.push(base({ view: "sources" }))} data-pipeline-sources>
-                Lead sources
-              </button>
-            ) : null}
-          </div>
-          {view.view === "board" ? (
-            <button type="button" aria-pressed={view.mineOnly} className={cx(styles.chip, view.mineOnly && styles.chipOn)} onClick={() => router.push(base({ mine: !view.mineOnly }))}>
-              Mine only
-            </button>
-          ) : null}
-        </div>
+        <h1 className="page-title">Pipeline</h1>
+        {phone ? null : toggles}
       </div>
 
-      <div className={cx(styles.card, styles.figures)}>
+      <CrmNav here="pipeline" office={office} phone={phone} />
+      {/* On a phone only the title stands over the tabs, so the bar is where the last tab left it. */}
+      {phone ? toggles : null}
+
+      <div className={cx(styles.plate, styles.figures)}>
         <div className={styles.fig}>
-          <div className={styles.kick}>Open pipeline</div>
+          <div className={styles.figLabel}>Open pipeline</div>
           <div className={styles.figVal}>{usd(view.figures.openValue)}</div>
         </div>
         <div className={styles.fig}>
-          <div className={styles.kick}>Won this month</div>
-          <div className={cx(styles.figVal, styles.good)}>{usd(view.figures.wonMonth)}</div>
+          <div className={styles.figLabel}>Won this month</div>
+          <div className={cx(styles.figVal, view.figures.wonMonth > 0 && styles.figGood)}>{usd(view.figures.wonMonth)}</div>
         </div>
         <div className={styles.fig}>
-          <div className={styles.kick}>High risk</div>
-          <div className={cx(styles.figVal, view.figures.atRisk > 0 && styles.bad)}>{usd(view.figures.atRisk)}</div>
+          <div className={styles.figLabel}>High risk</div>
+          <div className={cx(styles.figVal, view.figures.atRisk > 0 && styles.figBad)}>{usd(view.figures.atRisk)}</div>
         </div>
         <div className={styles.fig}>
-          <div className={styles.kick}>Lead to won, average</div>
+          <div className={styles.figLabel}>Lead to won, average</div>
           <div className={styles.figVal}>{view.figures.cycleDays !== null ? `${view.figures.cycleDays} days` : "—"}</div>
         </div>
-        <div className={cx(styles.fig, styles.figNote)}>Cards move on what happens — opened, signed, paid, a visit booked — and by hand. Selling, building and getting paid are tracked apart.</div>
       </div>
 
-      {view.view === "board" ? <Board view={view} /> : <Sources view={view} onDays={(d) => router.push(base({ days: d }))} />}
+      {view.view === "board" ? <Board view={view} phone={phone} /> : <Sources view={view} onDays={(d) => router.push(base({ days: d }))} />}
     </div>
   );
 }
 
-function Board({ view }: { view: PipelineView }) {
+type Moving = { key: string; from: Stage; name: string };
+
+function Board({ view, phone }: { view: PipelineView; phone: boolean }) {
   const router = useRouter();
   const [busy, start] = useTransition();
   const [over, setOver] = useState<Stage | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Lost asks why, here on the sheet: the card waits where it was until it is answered.
+  const [losing, setLosing] = useState<Moving | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
-  const move = (key: string, stage: Stage, from: Stage) => {
-    if (stage === from) return;
-    let reason: string | null = null;
-    if (stage === "LOST") {
-      reason = window.prompt("Why was it lost? (a few words — price, timing, went with someone else…)") ?? null;
-      if (reason === null) return;
-    }
+  // The phone's one stage: the first with a card in it.
+  const [picked, setPicked] = useState<Stage>(() => view.columns.find((c) => c.count > 0)?.key ?? STAGES[0].key);
+
+  const put = (key: string, stage: Stage, lostReason: string | null) =>
     start(async () => {
-      const r = await moveDealCard({ key, stage, lostReason: reason });
+      const r = await moveDealCard({ key, stage, lostReason });
       if (!r.ok) setError(r.error ?? "Not moved.");
       else setError(null);
       router.refresh();
     });
+  const move = (key: string, stage: Stage, from: Stage) => {
+    if (stage === from) return;
+    if (stage !== "LOST") return put(key, stage, null);
+    const card = view.columns.flatMap((c) => c.cards).find((c) => c.key === key);
+    setLosing({ key, from, name: card?.name ?? "this one" });
   };
   // A column and its stage on the bar take the same drop.
   const dropOn = (stage: Stage) => ({
@@ -119,24 +136,24 @@ function Board({ view }: { view: PipelineView }) {
       if (key && from) move(key, stage, from as Stage);
     },
   });
+  const shown = phone ? view.columns.filter((c) => c.key === picked) : view.columns;
   return (
     <>
-      <div className={styles.rail} aria-label="Stages">
+      <div className={cx(styles.plate, styles.rail)} role="group" aria-label="Stages">
         {view.columns.map((col) => (
           <button
             key={col.key}
             type="button"
-            className={cx(styles.railStep, over === col.key && styles.railOver, col.key === "WON" && styles.railWon, col.key === "LOST" && styles.railLost)}
+            className={cx(styles.railStep, over === col.key && styles.railOver, col.count === 0 && styles.railNone, col.key === "WON" && styles.railWon, phone && picked === col.key && styles.railOn)}
             data-rail={col.key}
-            title={`Show ${col.label} — or drop a card here`}
-            onClick={() => boardRef.current?.querySelector(`[data-col="${col.key}"]`)?.scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" })}
+            aria-pressed={phone ? picked === col.key : undefined}
+            title={phone ? undefined : `Show ${col.label} — or drop a card here`}
+            onClick={() => (phone ? setPicked(col.key) : boardRef.current?.querySelector(`[data-col="${col.key}"]`)?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", inline: "start", block: "nearest" }))}
             {...dropOn(col.key)}
           >
             <span className={styles.railLabel}>{col.short}</span>
-            <span className={styles.railNum}>
-              {col.count}
-              {col.value ? ` · ${short(col.value)}` : ""}
-            </span>
+            <span className={styles.railNum}>{col.count}</span>
+            <span className={styles.railVal}>{col.value ? short(col.value) : ""}</span>
           </button>
         ))}
       </div>
@@ -145,41 +162,57 @@ function Board({ view }: { view: PipelineView }) {
           {error}
         </p>
       ) : null}
+      {losing ? (
+        <form
+          key={losing.key}
+          className={cx(styles.plate, styles.lost)}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const why = String(new FormData(e.currentTarget).get("why") ?? "");
+            setLosing(null);
+            put(losing.key, "LOST", why);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setLosing(null);
+          }}
+          data-pipeline-lost
+        >
+          <label className={styles.lostField}>
+            <span>Why was {losing.name} lost?</span>
+            <input name="why" type="text" maxLength={200} placeholder="Price, timing, went with someone else" autoFocus />
+          </label>
+          <div className={styles.lostActs}>
+            <button type="submit" className={styles.go}>
+              Mark as lost
+            </button>
+            <button type="button" className={styles.act} onClick={() => setLosing(null)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : null}
       <div className={styles.board} aria-busy={busy} ref={boardRef}>
-        {view.columns.map((col) => (
-          <section
-            key={col.key}
-            className={cx(styles.col, over === col.key && styles.colOver)}
-            aria-label={`${col.label}: ${col.count}`}
-            data-col={col.key}
-            {...dropOn(col.key)}
-          >
-            <div className={cx(styles.colHead, col.key === "WON" && styles.colWon, col.key === "LOST" && styles.colLost)}>
-              <span>{col.label}</span>
-              <span>
-                {col.count}
-                {col.value ? ` · ${short(col.value)}` : ""}
-              </span>
-            </div>
-            {col.cards.length === 0 ? <p className={styles.colEmpty}>—</p> : col.cards.map((c) => <Card key={c.key} c={c} onMove={move} />)}
+        {shown.map((col) => (
+          <section key={col.key} className={cx(styles.col, over === col.key && styles.colOver)} aria-label={`${col.label}: ${col.count}`} data-col={col.key} {...dropOn(col.key)}>
+            <h2 className={styles.colHead}>
+              {col.label}
+              {col.count ? <span>{col.count}</span> : null}
+            </h2>
+            {col.cards.length === 0 ? <p className={styles.colEmpty}>{phone ? "Nothing in this stage." : ""}</p> : col.cards.map((c) => <Card key={c.key} c={c} onMove={move} onError={setError} />)}
           </section>
         ))}
       </div>
-      <p className={styles.legend}>Drag a card onto a column or a stage in the bar, or use its Move to. Lost asks why. A proposal is never signed or declined by a move — only the card moves.</p>
+      <p className={styles.legend}>Cards move by themselves when a proposal is opened, signed or paid, or a visit is booked. Moving one by hand never signs or declines a proposal.</p>
     </>
   );
 }
 
-function Card({ c, onMove }: { c: CardView; onMove: (key: string, stage: Stage, from: Stage) => void }) {
+function Card({ c, onMove, onError }: { c: CardView; onMove: (key: string, stage: Stage, from: Stage) => void; onError: (words: string | null) => void }) {
   const router = useRouter();
   const [busy, start] = useTransition();
+  const facts = [c.source.short, c.owner, c.touched ? `last contact ${c.touched}` : "no contact yet", c.close ? `closes ${c.close}` : null, c.byHand ? "moved by hand" : null].filter(Boolean).join(" · ");
   return (
-    <article
-      className={cx(styles.deal, c.risk === "HIGH" && styles.dealHigh, c.risk === "MEDIUM" && styles.dealMed)}
-      draggable
-      onDragStart={(e) => e.dataTransfer.setData("text/plain", `${c.key}|${c.stage}`)}
-      data-deal={c.key}
-    >
+    <article className={styles.deal} draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", `${c.key}|${c.stage}`)} data-deal={c.key}>
       <div className={styles.dealTop}>
         <button type="button" className={styles.dealName} onClick={() => router.push(c.href as Route)}>
           {c.name}
@@ -187,52 +220,51 @@ function Card({ c, onMove }: { c: CardView; onMove: (key: string, stage: Stage, 
         {c.value ? <b className={styles.dealVal}>{usd(c.value)}</b> : null}
       </div>
       <div className={styles.dealTitle}>{c.title}</div>
-      <div className={styles.stamps}>
-        <span className={styles.stamp} style={{ color: c.source.tone }} title={c.source.label}>
-          {c.source.short}
-        </span>
-        {c.risk !== "LOW" ? <span className={cx(styles.stamp, c.risk === "HIGH" ? styles.bad : styles.warn)}>{c.risk === "HIGH" ? "High risk" : "Medium risk"}</span> : null}
-        {c.build ? <span className={cx(styles.stamp, c.build === "Built" ? styles.good : styles.accent)}>Build: {c.build}</span> : null}
-        {c.paid ? <span className={cx(styles.stamp, c.paid === "Paid" ? styles.good : styles.warn)}>{c.paid}</span> : null}
-        {c.byHand ? <span className={styles.stamp}>Moved by hand</span> : null}
-      </div>
-      {c.reasons.length ? <div className={styles.why}>Why: {c.reasons.join(" · ")}</div> : null}
-      {c.next ? <div className={styles.next}>Next: {c.next}</div> : null}
+      {c.risk !== "LOW" || c.build || c.paid ? (
+        <div className={styles.stamps}>
+          {c.risk !== "LOW" ? <span className={cx(styles.stamp, c.risk === "HIGH" ? styles.bad : styles.warn)}>{c.risk === "HIGH" ? "High risk" : "Medium risk"}</span> : null}
+          {c.build ? <span className={cx(styles.stamp, c.build === "Built" ? styles.good : styles.accent)}>Build: {c.build}</span> : null}
+          {c.paid ? <span className={cx(styles.stamp, c.paid === "Paid" ? styles.good : styles.warn)}>{c.paid}</span> : null}
+        </div>
+      ) : null}
+      {c.reasons.length ? <div className={styles.why}>{c.reasons.join(" · ")}</div> : null}
       {c.lostReason ? <div className={styles.why}>Lost: {c.lostReason}</div> : null}
-      <div className={styles.dealFoot}>
-        <span className={styles.meta}>
-          {c.owner ? `${c.owner} · ` : ""}
-          {c.touched ? `last ${c.touched}` : "no contact yet"}
-          {c.close ? ` · close by ${c.close}` : ""}
-        </span>
-        <label className={styles.moveLabel}>
-          <span className={styles.srOnly}>Move {c.name} to</span>
-          <select className={styles.move} value={c.stage} onChange={(e) => onMove(c.key, e.target.value as Stage, c.stage)} data-move={c.key}>
-            {STAGES.map((s) => (
-              <option key={s.key} value={s.key}>
-                {s.key === c.stage ? `In ${s.label}` : `Move to ${s.label}`}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={styles.moveLabel}>
-          <span className={styles.srOnly}>Expected close for {c.name}</span>
-          <input
-            type="date"
-            className={styles.date}
-            defaultValue={c.closeIso ?? ""}
-            disabled={busy}
-            onChange={(e) =>
-              start(async () => {
-                const r = await setDealCardDetails({ key: c.key, expectedClose: e.target.value || null });
-                if (!r.ok && r.error) window.alert(r.error);
-                router.refresh();
-              })
-            }
-            title="Expected close"
-          />
-        </label>
-      </div>
+      {c.next ? <div className={styles.next}>Next: {c.next}</div> : null}
+      <div className={styles.meta}>{facts}</div>
+      {/* Moving by menu (the phone's way, and the keyboard's) and the close date: set now and then, so one press away. */}
+      <details className={styles.more}>
+        <summary>
+          Move or set a date<span className={styles.srOnly}> for {c.name}</span>
+        </summary>
+        <div className={styles.moreIn}>
+          <label className={styles.field}>
+            <span>Stage</span>
+            <select value={c.stage} onChange={(e) => onMove(c.key, e.target.value as Stage, c.stage)} data-move={c.key}>
+              {STAGES.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={styles.field}>
+            <span>Expected close</span>
+            <input
+              type="date"
+              defaultValue={c.closeIso ?? ""}
+              disabled={busy}
+              onChange={(e) => {
+                const day = e.target.value || null;
+                start(async () => {
+                  const r = await setDealCardDetails({ key: c.key, expectedClose: day });
+                  onError(!r.ok && r.error ? r.error : null);
+                  router.refresh();
+                });
+              }}
+            />
+          </label>
+        </div>
+      </details>
     </article>
   );
 }
@@ -249,9 +281,9 @@ function Sources({ view, onDays }: { view: PipelineView; onDays: (d: number) => 
     });
   };
   return (
-    <section className={cx(styles.card, styles.sources)} aria-label="Lead sources" aria-busy={busy}>
+    <section className={styles.plate} aria-label="Lead sources" aria-busy={busy}>
       <div className={styles.srcHead}>
-        <span className={styles.srcTitle}>Which sources turn into paid work</span>
+        <h2 className={styles.srcTitle}>Which sources turn into paid work</h2>
         <div className={styles.seg} role="group" aria-label="Period">
           {[30, 90, 365].map((d) => (
             <button key={d} type="button" aria-pressed={view.days === d} className={cx(styles.segBtn, view.days === d && styles.segOn)} onClick={() => onDays(d)}>
@@ -261,7 +293,7 @@ function Sources({ view, onDays }: { view: PipelineView; onDays: (d: number) => 
         </div>
       </div>
       {view.sources.length === 0 ? (
-        <p className={styles.colEmpty}>No leads in this period yet.</p>
+        <p className={styles.srcEmpty}>No leads in this period yet.</p>
       ) : (
         <div className={styles.tableBox}>
           <table className={styles.table}>
@@ -276,7 +308,7 @@ function Sources({ view, onDays }: { view: PipelineView; onDays: (d: number) => 
                 <th className={styles.num}>Won value</th>
                 <th className={styles.num}>Collected</th>
                 <th className={styles.num}>First reply</th>
-                <th className={styles.num}>Spend / month</th>
+                <th className={styles.num}>Spend a month</th>
                 <th className={styles.num}>Per won job</th>
               </tr>
             </thead>
@@ -305,7 +337,7 @@ function Sources({ view, onDays }: { view: PipelineView; onDays: (d: number) => 
           </table>
         </div>
       )}
-      <p className={styles.legend}>Cost per job shows only where you enter what you spend on that source each month — JobFlex never guesses ad cost.</p>
+      <p className={styles.srcNote}>Type what you spend on a source each month to see what a won job costs you.</p>
     </section>
   );
 }
