@@ -10,18 +10,29 @@
 //   ≤768px     no panel: the rows go to the handheld page (/mobile-assistant-v1).
 // The two panels share the right edge, so opening one closes the other. Esc (with
 // focus inside) and ✕ close it; it stays open across pages.
+//
+// THE NEW OPERATOR SLIDES OUT HERE TOO (owner, 2026-12-08: "the way I want the AI operator appear on laptop is slide
+// out like the AI helper, but on mobile it will be screen appearing on the website"): for those whose Operator is the
+// new screen (`app`, ./assistant-row useAssistantDoorAnswer — platform admins while it is tested) this panel IS that
+// screen (operator-app, given `panel`), in this same place, by the same row, plate and event — no new tab. A record
+// it offers opens on the page beside it and the panel stays. On a phone it is still the full screen: /operator.
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
+import dynamic from "next/dynamic";
 import { AudioLines, X } from "lucide-react";
 import { useIsHandheld } from "@/components/v3/responsive-shell/use-handheld";
 import { OPEN_EVENT as SMARTHELP_OPEN } from "@/components/v3/smarthelp/events";
-import { MOBILE_HREF, OPEN_EVENT, type OpenDetail } from "./events";
+import { OPEN_EVENT, operatorHref, type OpenDetail } from "./events";
+import { useAssistantDoorAnswer } from "./assistant-row";
 import { Conversation } from "./conversation";
 import { TaskList } from "./task-list";
 import { useAssistant } from "./use-assistant";
 import s from "./assistant.module.css";
+
+// (the new screen's code is fetched the first time it slides out, not with every page)
+const OperatorApp = dynamic(() => import("@/components/v3/operator-app/operator-app").then((m) => m.OperatorApp), { ssr: false });
 
 const WIDE = "(min-width: 1024px)";
 
@@ -45,27 +56,30 @@ export function AssistantRoot() {
   const state = useAssistant();
   const { load, warm } = state;
   const [open, setOpen] = useState(false);
-  const [prefill, setPrefill] = useState<string | null>(null);
+  // (`at` tells one hand-over from the next, so the same question handed twice still opens the typing sheet)
+  const [prefill, setPrefill] = useState<{ text: string; at: number } | null>(null);
   // Tasks (2026-11-05): the week's changes in place of the conversation, while the button is on.
   const [showTasks, setShowTasks] = useState(false);
   const openerRef = useRef<HTMLElement | null>(null);
   const showing = open && !phone;
+  /** Theirs is the new screen: it is what slides out. */
+  const app = useAssistantDoorAnswer()?.app === true;
 
-  // A row, anywhere: open it — or, on a phone, go to the Assistant's own page.
+  // A row, anywhere: open it — or, on a phone, go to their Operator's own page.
   useEffect(() => {
     const onOpen = (e: Event) => {
       const detail = (e as CustomEvent<OpenDetail>).detail;
       if (window.matchMedia("(max-width: 768px)").matches) {
-        router.push(MOBILE_HREF as Route);
+        router.push(operatorHref(app) as Route);
         return;
       }
       openerRef.current = detail?.opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-      setPrefill(detail?.text ?? null);
+      setPrefill(detail?.text ? { text: detail.text, at: Date.now() } : null);
       setOpen(true);
     };
     document.addEventListener(OPEN_EVENT, onOpen);
     return () => document.removeEventListener(OPEN_EVENT, onOpen);
-  }, [router]);
+  }, [router, app]);
 
   // SmartHelp shares the right edge: it opening closes this.
   useEffect(() => {
@@ -74,17 +88,17 @@ export function AssistantRoot() {
     return () => document.removeEventListener(SMARTHELP_OPEN, onSmartHelp);
   }, []);
 
-  // The conversation, read each time the panel opens (it lives in the database).
+  // The conversation, read each time the panel opens (it lives in the database). The new screen reads its own.
   useEffect(() => {
-    if (!showing) return;
+    if (!showing || app) return;
     load();
     // The first request of a visit was the slow one: the server gets ready while they type or reach for the microphone.
     warm();
-  }, [showing, load, warm]);
+  }, [showing, app, load, warm]);
   const { loadTasks } = state;
   useEffect(() => {
-    if (showing && showTasks) loadTasks();
-  }, [showing, showTasks, loadTasks]);
+    if (showing && showTasks && !app) loadTasks();
+  }, [showing, showTasks, app, loadTasks]);
 
   // The page moves over for the desk panel (globals.css), only while it is drawn.
   useEffect(() => {
@@ -107,6 +121,22 @@ export function AssistantRoot() {
   };
 
   if (!showing) return null;
+  if (app)
+    return (
+      <OperatorApp
+        panel={{
+          close,
+          // A JobFlex page goes beside it; anything else (never expected) in a tab of its own.
+          go: (href) => {
+            const to = new URL(href, window.location.href);
+            if (to.origin === window.location.origin) router.push(`${to.pathname}${to.search}${to.hash}` as Route);
+            else window.open(to.href, "_blank", "noopener,noreferrer");
+          },
+          prefill,
+          beside: wide,
+        }}
+      />
+    );
   return (
     <div className={s.host} data-nest="">
       <aside
@@ -153,7 +183,7 @@ export function AssistantRoot() {
           </div>
         ) : (
           <div className={s.body}>
-            <Conversation state={state} prefill={prefill} autoFocus variant="panel" />
+            <Conversation state={state} prefill={prefill?.text ?? null} autoFocus variant="panel" />
           </div>
         )}
       </aside>

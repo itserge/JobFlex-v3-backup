@@ -682,6 +682,20 @@ monthly" is one 12px line (weight 600) under the price.
   tokens in the stylesheet's first rule, and no rule after it names a literal
   (qa/tests/logic/assistant-board.check.ts holds that). A platform admin's while it
   is tested (CLAUDE.md).
+  ON A LAPTOP IT SLIDES OUT (owner, 2026-12-08: "the way I want the AI operator
+  appear on laptop is slide out like the AI helper, but on mobile it will be
+  screen appearing on the website"): the sidebar's AI Operator row and the corner
+  plate open this same conversation as a panel on the right, where SmartHelp's
+  stands and with its geometry — 380px, full height, a 2px ink rule on its left
+  edge, in from 24px to the right over 200ms (none under Reduce Motion). From
+  1024px the page moves over beside it; 769–1023px it is over the page with a 4px
+  ink offset on its edge. Inside, the column fills the panel unframed; the head is
+  "AI OPERATOR", the menu square, and ✕ to close (Esc closes it too, after an open
+  sheet). Each opening starts empty, as the page does. A page it offers opens in
+  the page beside it, and the panel stays; Settings in its menu the same. A
+  question handed to it (a project card's ask chip) opens Type with the question in
+  the box, for them to send. No new tab. A phone keeps the full screen: the board
+  at `/operator`, in the same tab.
 - The Operator on a phone: THE BOARD (owner, 2026-12-07, with his own design
   "Your business, in motion." — "here is the design how it's supposed to look
   like. Only for the mobile version, and this is the design that will go later

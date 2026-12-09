@@ -986,6 +986,44 @@
   outline-offset: 2px;
 }
 
+/* ── the desk's slide-out panel (owner, 2026-12-08: "slide out like the AI helper") ──
+   The same screen as a panel on the right, where SmartHelp's stands and with its
+   geometry (../smarthelp/smarthelp.module.css): 380px, an ink rule on its left edge,
+   in from the right. ≥1024px the page moves over beside it (globals.css pads <body>
+   while html[data-assistant-open]); 769–1023px it is over the page, so it says
+   where it ends. The phone's column fills it, unframed; its sheets stay inside it. */
+.jf-opx.opx-panel {
+  inset: 0 0 0 auto;
+  z-index: 58;
+  display: block;
+  width: 380px;
+  max-width: 100%;
+  border-left: 2px solid var(--opx-ink);
+  outline: none;
+  animation: opx-slide 0.2s var(--opx-ease) both;
+}
+.jf-opx.opx-panel.over {
+  box-shadow: -4px 0 0 var(--opx-ink);
+}
+.jf-opx.opx-panel .opx-phone {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.jf-opx.opx-panel .opx-hd {
+  padding-top: 12px;
+}
+@keyframes opx-slide {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .jf-opx *,
   .jf-opx *::before,
