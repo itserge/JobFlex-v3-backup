@@ -16,6 +16,7 @@
 //   startDeskTest       "test it here": a one-session key for the browser to call the desk over
 //                       WebRTC (lib/aiDesk/testCall); deskTestTool runs its tools — open times for
 //                       real, booking/messages/transfers only in words; endDeskTest counts the minutes
+import { modelOnTheDay } from "@/lib/sdk/openaiModels";
 import { makeSpeech } from "@/lib/sdk/speech";
 import { speechCents } from "@/lib/sdk/speechShared";
 import { requestIsPlatformAdmin } from "@/lib/sdk/modelSwitch";
@@ -517,7 +518,8 @@ export type DeskTestStart = { key: string; expiresAt: number; callsUrl: string; 
 const openAIBase = () => (process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/+$/, "");
 const realtimeApi = (): RealtimeApi => (process.env.REALTIME_API === "beta" ? "beta" : "ga");
 /** The same variable the voice server reads on Fly — set it in both places to change the model. */
-const voiceModel = () => process.env.VOICE_MODEL?.trim() || DEFAULT_VOICE_MODEL;
+// (from 2027-01-20 the model OpenAI names in its place — as the phone server does, voice/models.mjs)
+const voiceModel = () => modelOnTheDay(process.env.VOICE_MODEL?.trim() || DEFAULT_VOICE_MODEL, new Date());
 
 /** A one-session key for the browser to call the desk over WebRTC, with the desk's instructions and voice on it. */
 export async function startDeskTest(): Promise<DeskActionResult<DeskTestStart>> {

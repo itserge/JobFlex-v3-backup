@@ -55,6 +55,13 @@ export function isGone(model: string | null | undefined, now: Date): boolean {
   return !!r && daysLeft(r.date, now) < 0;
 }
 
+/** The model to ask for: `model` itself, or — from its shut-down day on — the replacement OpenAI names (2026-12-09: the
+ *  AI desk's test call and the Operator's live voice move by themselves on 2027-01-20, as the phone server does). */
+export function modelOnTheDay(model: string, now: Date): string {
+  const r = retirementFor(model);
+  return r && daysLeft(r.date, now) <= 0 ? r.to : model;
+}
+
 /** "Jan 14, 2027" — the date as a person reads it. */
 export function readableDate(date: string): string {
   return new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
