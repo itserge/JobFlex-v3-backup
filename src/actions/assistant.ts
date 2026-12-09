@@ -5,19 +5,18 @@
 // per tool, so a crafted call is never wider than the person's own buttons.
 import { z } from "zod";
 import { actorForSession } from "@/lib/assistant/actor";
-import { approve, callOff, handleTurn, readFeed } from "@/lib/assistant/engine";
-import { SPEECH_LANGS, packMeta, type AssistantFeed, type FeedAction, type SpeechLang } from "@/lib/assistant/shared";
+import { handleTurn, readFeed } from "@/lib/assistant/engine";
+import { SPEECH_LANGS, type AssistantFeed, type FeedAction, type SpeechLang } from "@/lib/assistant/shared";
+import { answerInput, answerTap } from "@/lib/assistant/tap";
 import type { AssistantPrefs } from "@/lib/assistant/prefs";
 import type { OperatorEngine, TurnSpeed } from "@/lib/assistant/words";
-import { span, traceFacts, withTrace } from "@/lib/assistant/trace";
+import { span, withTrace } from "@/lib/assistant/trace";
 import { db } from "@/lib/db";
 
 /** `running`: a build left to run after the reply (a minute's AI estimate) — the panel runs it next (/api/assistant/run). */
 export type AskResult = { ok: true; reply: string; feed: AssistantFeed; running?: string | null; speed?: TurnSpeed | null } | { ok: false; error: string };
 
 const askInput = z.object({ text: z.string().trim().min(1).max(1200), spoken: z.boolean().optional() });
-// `many` (2026-12-07): answered on the Operator's board, where other read-backs may wait beside this one (lib/assistant/many).
-const answerInput = z.object({ actionId: z.string().min(1).max(64), answer: z.enum(["yes", "no"]), pin: z.string().regex(/^\d{4}$/).optional(), many: z.boolean().optional() });
 
 export async function askAssistant(raw: unknown): Promise<AskResult> {
   const parsed = askInput.safeParse(raw);
@@ -31,28 +30,16 @@ export async function askAssistant(raw: unknown): Promise<AskResult> {
   });
 }
 
-/** "Do it" / "Cancel" on a read-back in the panel. The answer is kept in the
- *  conversation as if typed, so the log reads the same on every channel; the
- *  read-back card itself carries the action (its stamp turns Done / Cancelled),
- *  so these two lines are plain ones. */
+/** "Do it" / "Cancel" on a read-back in the panel (lib/assistant/tap answerTap — the board's own taps go to
+ *  /api/assistant/answer, an address that is the same in every version of the app). */
 export async function answerAssistant(raw: unknown): Promise<AskResult> {
   const parsed = answerInput.safeParse(raw);
   if (!parsed.success) return { ok: false, error: "That answer couldn't be read." };
   // Timed too (lib/assistant/trace): a tap on Do it is a request like any other, and what it runs is its `tool` stage.
   return withTrace<AskResult>("answer", async () => {
     const actor = await span("auth", actorForSession());
-    traceFacts({ organizationId: actor.organizationId, userId: actor.userId, channel: actor.channel, kind: "quick" });
-    const { actionId, answer, pin } = parsed.data;
-    const keep = (direction: "IN" | "OUT", body: string, meta: string | null = null) =>
-      db.assistantMessage.create({ data: { organizationId: actor.organizationId, userId: actor.userId, channel: actor.channel, direction, body, ...(meta ? { metaJson: meta } : {}) }, select: { id: true } });
-    // The PIN itself is never kept in the conversation.
-    const [tap, many] = await span("start", Promise.all([keep("IN", answer === "yes" ? (pin ? "Do it (with PIN)" : "Do it") : "Cancel"), parsed.data.many ? import("@/lib/assistant/open").then((m) => m.operatorAppFor(actor.userId)) : false]));
-    const stopped = answer === "yes" ? 0 : await span("tool:cancel", callOff(actor, actionId));
-    const reply = answer === "yes" ? await span("tool:approve", approve(actor, actionId, new Date(), pin ?? null, { many })) : stopped > 1 ? "OK — I won't do any of it." : stopped ? "OK — I won't do it." : "That's no longer waiting.";
-    // The reply names the tap it answers and the change it was on (shared MessageMeta `re`, `about`): other requests
-    // may be answered around it, and other read-backs may wait beside that one.
-    await span("keep", keep("OUT", reply, packMeta({ re: tap.id, about: actionId })));
-    return { ok: true, reply, feed: await span("feed", readFeed(actor)) };
+    const done = await answerTap(actor, parsed.data);
+    return { ok: true, reply: done.reply, feed: done.feed };
   });
 }
 

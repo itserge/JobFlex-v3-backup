@@ -15,7 +15,10 @@
 // there.
 
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
-import { answerAssistant, askAssistant, loadAssistantFeed, loadAssistantTasks } from "@/actions/assistant";
+import { askAssistant } from "@/actions/assistant";
+// (the conversation, the week's changes and a tap's yes or no are asked for by address — ./wire, 2026-12-08: a page
+//  from an older version of the app loses its server actions when a new one goes live)
+import { answerTap, feedNow as feedByAddress, tasksNow } from "@/components/v3/assistant/wire";
 import { DEFAULT_SPEECH_LANG, isSpeechLang, type AssistantFeed, type FeedAction, type FeedMessage, type SpeechLang } from "@/lib/assistant/shared";
 import type { SpeedReadout, TurnSpeed } from "@/lib/assistant/words";
 import { EMPTY_TURN, readLines, takeEvent, type LiveTurn, type TurnEvent } from "@/lib/assistant/stream";
@@ -259,7 +262,7 @@ export function useAssistant(): AssistantState {
   const load = useCallback(() => {
     if (loading.current) return;
     loading.current = true;
-    loadAssistantFeed()
+    feedByAddress()
       .then((f) => {
         takeFeed(f);
         setError(null);
@@ -315,7 +318,7 @@ export function useAssistant(): AssistantState {
   }, []);
 
   const loadTasks = useCallback(() => {
-    loadAssistantTasks()
+    tasksNow()
       .then(setTasks)
       .catch(() => setError("Couldn't read your tasks just now."));
   }, []);
@@ -337,13 +340,13 @@ export function useAssistant(): AssistantState {
     let after: AssistantFeed | null = null;
     for (let i = 0; i < 70 && run === runs.current; i++) {
       await new Promise((res) => setTimeout(res, 2500));
-      after = await loadAssistantFeed().catch(() => null);
+      after = await feedByAddress().catch(() => null);
       if (after) takeFeed(after);
       if (newest(after) !== seen) break;
       if (done) {
         const r = await call;
         if (r?.ran) {
-          after = await loadAssistantFeed().catch(() => after);
+          after = await feedByAddress().catch(() => after);
           if (after) takeFeed(after);
           break;
         }
@@ -387,7 +390,7 @@ export function useAssistant(): AssistantState {
           // It may have reached the server (the line dropped mid-answer): never asked twice — a change could be planned
           // twice. The conversation says whether it was answered.
           await new Promise((res) => setTimeout(res, 1500));
-          const after = await loadAssistantFeed().catch(() => null);
+          const after = await feedByAddress().catch(() => null);
           const last = after?.messages[after.messages.length - 1];
           if (after && last && last.direction === "OUT" && last.id !== before) told = { ok: true, reply: last.body, feed: after, running: null, speed: null, repliedAt: Date.now() };
           else {
@@ -441,7 +444,7 @@ export function useAssistant(): AssistantState {
       setPending(yes ? "Do it" : "Cancel");
       setError(null);
       try {
-        const r = await answerAssistant({ actionId, answer: yes ? "yes" : "no", ...(pin ? { pin } : {}) });
+        const r = await answerTap({ actionId, answer: yes ? "yes" : "no", ...(pin ? { pin } : {}) });
         if (r.ok) takeFeed(r.feed);
         else setError(r.error);
         return r.ok ? r.reply : null;

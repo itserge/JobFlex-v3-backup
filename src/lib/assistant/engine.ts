@@ -32,6 +32,7 @@ import { capabilityPrompt, modelTools, toolOff } from "@/lib/assistant/registry"
 import { chainOf, clearChain, noteWorkset, recallWorkset, setChain } from "@/lib/assistant/workset";
 import { checkPin } from "@/lib/assistant/pin";
 import { readPrefs } from "@/lib/assistant/prefs";
+import { lastAsked, saidOutright } from "@/lib/assistant/direct";
 import { earlyAsk, instantReply, instantSay, instantSayReply, lastQuestion, mayAskMore } from "@/lib/assistant/quickAsks";
 import { reportProgress } from "@/lib/assistant/progress";
 import { newAssembler, type StepKind, type StreamChunk, type TurnEvent } from "@/lib/assistant/stream";
@@ -139,7 +140,11 @@ export function systemPrompt(actor: AssistantActor, now: Date, waiting: string |
     fast ? `THIS CONVERSATION\n${who}\n${when}` : "",
     // What they said was written down by a speech model: their own words settle a name it only came close to.
     fast?.words.length ? `THEIR OWN WORDS (names and terms this person uses — when a word they said sounds like one of these, it is this one): ${fast.words.join(", ")}` : "",
-    waiting ? `WAITING FOR THEIR ANSWER: "${waiting}". If they now say yes in other words, tell them to tap Do it (in the app) or reply YES.` : "",
+    // (2026-12-08, lib/assistant/direct: in the app a send ordered in so many words is done at once — so a yes that
+    //  comes as an order is obeyed, not answered with "reply YES")
+    waiting
+      ? `WAITING FOR THEIR ANSWER: "${waiting}". ${actor.channel === "app" ? 'If what waits is a send and they now order it in their own words ("go ahead and send it to her"), call that send tool again with the same proposal — it is then sent at once. ' : ""}If they now say yes in other words, tell them to tap Do it (in the app) or reply YES.`
+      : "",
     board,
     built.length ? `ESTIMATES BUILT LATELY (newest first):\n${built.map((b, i) => `${i + 1}. ${b}`).join("\n")}` : "",
     records,
@@ -518,7 +523,7 @@ async function planPick(actor: AssistantActor, pick: BriefPick, now: Date): Prom
 // ── one turn ────────────────────────────────────────────────────────────────
 
 const HELP =
-  'Ask me about your day, your schedule, money owed or your proposals — or tell me to build an estimate ("build a 12 by 12 deck with a roof for Sarah"), send a proposal, schedule a job, book a visit, add a client or a lead, text the crew, invoice a client, or remind you ("remind me at 3 to call the inspector"). I read every change back before I do it.';
+  'Ask me about your day, your schedule, money owed or your proposals — or tell me to build an estimate ("build a 12 by 12 deck with a roof for Sarah"), send a proposal, schedule a job, book a visit, add a client or a lead, text the crew, invoice a client, or remind you ("remind me at 3 to call the inspector"). I read a change back before I do it — except a proposal you tell me to send in the app: that goes at once, and I tell you it was sent.';
 
 /** A look-up's data the turn can use: neither refused nor failed. */
 function lookedUp(data: unknown): data is object {
@@ -652,7 +657,7 @@ async function turn(input: TurnInput): Promise<TurnResult> {
     /* nobody is listening any more */
   }
   /** The read-back a yes, a no or a change is about: the one they named (the board's Change), else the newest. */
-  const awaiting = (input.about ? open.find((a) => a.id === input.about) : null) ?? open[0] ?? null;
+  let awaiting = (input.about ? open.find((a) => a.id === input.about) : null) ?? open[0] ?? null;
   // Known from the start, so a turn answered without the model (a yes, a no, an undo) is timed for the readout too.
   engine = way.engine;
   route = way.route;
@@ -663,15 +668,26 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   }
   // Four digits alone are a PIN only when a read-back waits for one; otherwise they answer the model ("2200 sq ft").
   if (quick?.kind === "yes" && quick.bare && !(awaiting && needsPin(awaiting.tool))) quick = null;
-  // MORE THAN ONE WAITS (2026-12-07): a bare yes or no never picks one of them. Changes read back together in one
-  // request are one thing (their chain) and one yes; anything else waiting beside them makes it a question.
+  // A yes or a no of several words ("Yes, send it.", shared quickReply `said`) answers a read-back that waits; with
+  // none waiting it is conversation ("sounds good" after an answer), and the model's.
+  if ((quick?.kind === "yes" || quick?.kind === "no") && quick.said && !awaiting) quick = null;
+  // MORE THAN ONE WAITS (2026-12-07): changes read back together in one request are one thing (their chain) and one
+  // yes; anything else waiting beside them used to make every bare yes or no a question — "2 things are waiting".
+  // THE QUESTION ASKED LAST (2026-12-08, lib/assistant/direct — the owner's "I'm saying yes, and it's not sending
+  // it": an estimate's own "send it?" from a minute before was still waiting beside the one he was answering): a
+  // yes or a no answers the read-back asked last, as in any conversation, when it clearly was the last. Two read
+  // back in the same breath are still a question — and UNDO or STOP, which name nothing, always are.
   if (open.length > 1 && (quick?.kind === "yes" || quick?.kind === "no" || quick?.kind === "undo" || (quick?.kind === "stop" && actor.channel === "app"))) {
     const together = (await chainOf(actor, open[0].id)) ?? [open[0].id];
     const others = open.filter((a) => !together.includes(a.id));
-    if (others.length) return say(whichOneWords([open[0], ...others].map((a) => a.readback), actor.channel === "app"));
+    if (others.length) {
+      const last = !input.about && (quick.kind === "yes" || quick.kind === "no") ? lastAsked(open, together) : null;
+      if (!last) return say(whichOneWords([open[0], ...others].map((a) => a.readback), actor.channel === "app"));
+      awaiting = last;
+    }
   }
   if (quick?.kind === "help") return say(HELP);
-  if (awaiting && quick?.kind === "yes") return say(await approve(actor, awaiting.id, now, quick.pin ?? null));
+  if (awaiting && quick?.kind === "yes") return say(await approve(actor, awaiting.id, now, quick.pin ?? null, { many }));
   if (awaiting && (quick?.kind === "no" || quick?.kind === "undo" || (quick?.kind === "stop" && actor.channel === "app"))) {
     const n = await callOff(actor, awaiting.id);
     return say(n > 1 ? "OK — I won't do any of it." : "OK — I won't do it.");
@@ -1098,6 +1114,24 @@ async function turn(input: TurnInput): Promise<TurnResult> {
       // A reminder set for later: its own words are the reply, with the card that will turn Done when it lands.
       if (result.said) return say(result.said, null, result.actionId ?? null);
       if (result.proposed) {
+        // SAID = DONE (2026-12-08, lib/assistant/direct — the owner: "If I said send it, just show it you send it and
+        // just confirm it's been sent"): a send ordered in so many words is not read back for a yes. Its plan passed
+        // (the proposal found, an email on file), so it is approved as planned and done here; the answer is the
+        // tool's own "Sent … to …". Only in the app, only for the one change of the request, never one that takes a
+        // PIN, never a change made to a read-back already waiting (the board's Change: that is read back again); an
+        // older read-back of the very same send (the estimate's own "send it?") is taken off the board.
+        if (actor.channel === "app" && !picked && !input.about && !chain.length && calls.length === 1 && !needsPin(result.proposed.tool) && saidOutright(result.proposed.tool, ask)) {
+          const sent = result.proposed;
+          const moved = await db.assistantAction.updateMany({ where: { id: sent.id, organizationId: actor.organizationId, userId: actor.userId, status: "AWAITING" }, data: { status: "QUEUED", approvedAt: now, executeAfter: now } });
+          await replaceOpen(actor, [sent], true);
+          // (the card says what it is doing while the email goes: components/v3/operator-app doingWords)
+          const sending = `${stepId(round, idOf(i))}.send`;
+          emit?.({ t: "step", id: sending, tool: sent.tool, label: "Sending it", kind: "write" });
+          const ran = moved.count === 1 ? await span("tool:run", runAction(sent.id, new Date(), { many })) : null;
+          emit?.({ t: "stepDone", id: sending });
+          if (!ran) return say("It's already being done.");
+          return say(ran.say, ran.proposed, sent.id);
+        }
         // Several changes in one request (spec §11): the read-back waits, the model goes on to the next one; at the
         // end the chain is read back as one and one yes does them all, in order.
         chain.push(result.proposed);

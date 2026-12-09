@@ -360,7 +360,7 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   check("…it speaks in the one they picked, else the shop's desk voice as before — and a voice can be heard before it is kept", /const voice = tryVoice \?\? prefs\?\.say \?\? \(desk\?\.voice && \(VOICES as readonly string\[\]\)\.includes\(desk\.voice\) \? desk\.voice : "marin"\);/.test(speak) && /\(VOICES as readonly string\[\]\)\.includes\(body\.voice\) \? body\.voice : null/.test(speak));
   check("…warmer on the Operator's own screen only: everyone else hears what they did", /instructions: own \? HOW_WARM : HOW/.test(speak) && /operatorAppFor\(actor\.userId\)\.catch\(\(\) => false\)/.test(speak));
   const screen = src("src/components/v3/operator-app/operator-board.tsx");
-  check("the voices are in the open on the menu, and a tap keeps one and says a line in it", /data-opb-voices/.test(screen) && /\{VOICES\.map\(\(v\) => \(/.test(screen) && /void setOperatorSay\(\{ say: v \}\)\s+\.then\(\(\) => \{\s+forgetClips\(\);\s+voice\.preview\(VOICE_SAMPLE\);/.test(screen));
+  check("the voices are in the open on the menu, and a tap keeps one and says a line in it", /data-opb-voices/.test(screen) && /\{VOICES\.map\(\(v\) => \(/.test(screen) && /void keepVoice\(v\)\s+\.then\(\(\) => \{\s+forgetClips\(\);\s+voice\.preview\(VOICE_SAMPLE\);/.test(screen));
   check("…the other settings form does not lose it", /say: before\.say,/.test(src("src/actions/assistant.ts")));
 }
 
@@ -487,7 +487,7 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   const voice = src("src/components/v3/operator-app/use-board-voice.ts");
   const many = src("src/components/v3/operator-app/use-operator-many.ts");
   check("a build's result is said short, in its own request and when it lands behind the page", /tell\(spokenResult\(words\)\);/.test(voice) && /tellRef\.current\(firstLine\(spokenResult\(landed\.text\), 260\)\)/.test(screen));
-  check("a build behind the page is read the moment its run is over, and looked for more often", /\.then\(\(\) => \(alive\.current \? loadAssistantFeed\(\)\.then\(take\) : undefined\)\)/.test(many) && /const POLL_MS = 1500;/.test(many));
+  check("a build behind the page is read the moment its run is over, and looked for more often", /\.then\(\(\) => \(alive\.current \? feedNow\(\)\.then\(take\) : undefined\)\)/.test(many) && /const POLL_MS = 1500;/.test(many));
 }
 
 console.log(bad ? `\n${bad} FAILED` : "\nall passed");

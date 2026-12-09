@@ -27,8 +27,10 @@ export function undoWindowMs(channel: AssistantChannel): number {
 export type QuickReply =
   /** `pin`: four digits with the yes ("YES 1234", 2026-11-05); `bare`: the digits alone, which are a PIN only when a
    *  read-back waits for one — otherwise "2200" answers a question about square feet and is the model's. */
-  | { kind: "yes"; pin?: string; bare?: boolean }
-  | { kind: "no" }
+  | { kind: "yes"; pin?: string; bare?: boolean; said?: true }
+  /** `said` (2026-12-08): a yes or a no of several words, as people say one aloud ("Yes, send it.", "no, cancel
+   *  that") — an answer only when a read-back waits for one; with nothing waiting it is conversation, and the model's. */
+  | { kind: "no"; said?: true }
   | { kind: "undo" }
   | { kind: "stop" }
   | { kind: "help" }
@@ -36,6 +38,18 @@ export type QuickReply =
 
 const YES = /^(y|yes|yeah|yep|yup|ok|okay|sure|confirm|confirmed|do it|go|go ahead|send it|send|approve|approved|correct|right|si|sí|да)$/;
 const NO = /^(n|no|nope|nah|cancel|don'?t|do not|never ?mind|no thanks|нет)$/;
+// A YES SAID ALOUD IS RARELY ONE WORD (2026-12-08, the owner: "It asking me say yes or no. I'm saying yes, and it's
+// not sending it"): "Yes, send it.", "Yeah, go ahead", "OK do it" matched nothing above, went to the model, and the
+// model answered "tap Do it or reply YES" — asking again for the yes it had just been given. Several yes-words in a
+// row are one yes; the same for a no. A sentence with anything else in it ("yes but make it Friday", "ok send it to
+// dana@…") is still a request, and the model's. Marked `said`: it answers a read-back that is waiting, and is plain
+// conversation when none is ("sounds good" after an answer is not a yes to nothing).
+const YES_PART = "y|yes|yeah|yep|yup|ok|okay|sure|alright|all right|confirm|confirmed|do it|do that|go|go ahead|go for it|send it|send|approve|approved|correct|right|that'?s right|that'?s correct|sounds good|looks good|perfect|si|sí|да|давай|ага";
+const NO_PART = "n|no|nope|nah|cancel|cancel it|cancel that|don'?t|do not|don'?t do it|don'?t send it|never ?mind|no thanks|нет|не надо";
+const YES_SAID = new RegExp(`^(?:(?:${YES_PART})(?: |$))+$`);
+const NO_SAID = new RegExp(`^(?:(?:${NO_PART})(?: |$))+$`);
+/** Words that carry nothing in a spoken answer. */
+const FILLER = /\b(please|pls|plz|thanks|thank you|thx|now|and|just|then|well|so|uh|um|hey)\b/g;
 
 /** A reply short enough to be answered without the model: YES / NO to a
  *  read-back, UNDO, STOP / HELP (texting's keywords), or a single choice digit.
@@ -51,7 +65,19 @@ export function quickReply(raw: string): QuickReply | null {
     .replace(/\b(please|pls|plz|thanks|thank you|thx|now)\b/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  if (!t || t.length > 24 || (t.includes("?") && t !== "?")) return null;
+  if (!t || (t.includes("?") && t !== "?")) return null;
+  const one = t.length > 24 ? null : quickOne(t);
+  if (one) return one;
+  // A few yes-words, or no-words, in a row — a little longer than one of them may be.
+  if (t.length > 40) return null;
+  const said = t.replace(FILLER, " ").replace(/\s+/g, " ").trim();
+  if (said && YES_SAID.test(said)) return { kind: "yes", said: true };
+  if (said && NO_SAID.test(said)) return { kind: "no", said: true };
+  return null;
+}
+
+/** The one-word answers and the keywords, as they always were. */
+function quickOne(t: string): QuickReply | null {
   const yp = /^(?:(y|yes|yeah|yep|yup|ok|okay|do it|send it|approve|confirm)\s+)?(?:pin\s*)?(\d{4})$/.exec(t);
   if (yp) return { kind: "yes", pin: yp[2], bare: !yp[1] };
   if (YES.test(t)) return { kind: "yes" };
@@ -179,6 +205,9 @@ export const PIN_TOOLS: readonly string[] = TOOL_NAMES.filter((n) => CATALOG[n].
 export function needsPin(tool: string): boolean {
   return PIN_TOOLS.includes(tool);
 }
+/** The changes that send something to somebody (a proposal, a text, a reminder): done, their card says "Sent"
+ *  (2026-12-08, the owner: "just confirm it's been sent"). */
+export const SEND_TOOLS: readonly string[] = TOOL_NAMES.filter((n) => CATALOG[n].effect === "message");
 
 /** The changes that run at their own time with no yes (a reminder to oneself): queued means set, not working. */
 export const SCHEDULED_TOOLS: readonly string[] = TOOL_NAMES.filter((n) => CATALOG[n].scheduled);

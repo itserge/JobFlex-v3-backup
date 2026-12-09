@@ -28,6 +28,7 @@ import { redirect } from "next/navigation";
 import type { Metadata, Viewport } from "next";
 import { NoOrgError, UnauthorizedError, requireOrg } from "@/lib/orgContext";
 import { operatorAppFor } from "@/lib/assistant/open";
+import { serverBuild } from "@/lib/assistant/tap";
 import { operatorLook } from "@/components/v3/operator-app/look";
 import { OperatorBoard } from "@/components/v3/operator-app/operator-board";
 import { OperatorDesk } from "@/components/v3/operator-app/operator-desk";
@@ -72,5 +73,6 @@ export default async function OperatorAppPage({ searchParams }: { searchParams: 
   }
   if (!(await operatorAppFor(userId))) redirect("/mobile-assistant-v1");
   const { look, named } = await lookOf(searchParams);
-  return look === "board" ? <OperatorBoard /> : <OperatorDesk named={named} />;
+  // (the board is told which version of the app it came from: it opens itself again when a newer one is live)
+  return look === "board" ? <OperatorBoard build={serverBuild()} /> : <OperatorDesk named={named} />;
 }

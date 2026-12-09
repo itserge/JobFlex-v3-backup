@@ -157,6 +157,7 @@ const feedOf = (messages: FeedMessage[], waiting: FeedAction[] = [], more: Parti
 {
   const engine = src("src/lib/assistant/engine.ts");
   const actions = src("src/actions/assistant.ts");
+  const tap = src("src/lib/assistant/tap.ts");
   const turnRoute = src("src/app/api/assistant/turn/route.ts");
   const runRoute = src("src/app/api/assistant/run/route.ts");
   const workset = src("src/lib/assistant/workset.ts");
@@ -169,11 +170,12 @@ const feedOf = (messages: FeedMessage[], waiting: FeedAction[] = [], more: Parti
 
   // Side by side is the board's only — by the one access rule, asked on the server.
   check("side by side is honoured only for a person whose Operator is the board, in the app", /input\.many && actor\.channel === "app" \? operatorAppFor\(actor\.userId\) : false/.test(engine) && /const many = board === true;/.test(engine));
-  check("…a tap's yes and a build started from the page ask the same rule", /approve\(actor, actionId, new Date\(\), pin \?\? null, \{ many \}\)/.test(actions) && /parsed\.data\.many \? import\("@\/lib\/assistant\/open"\)\.then\(\(m\) => m\.operatorAppFor\(actor\.userId\)\) : false/.test(actions) && /many: many && \(await operatorAppFor\(actor\.userId\)\)/.test(runRoute) && /many/.test(turnRoute));
+  check("…a tap's yes and a build started from the page ask the same rule", /approve\(actor, actionId, new Date\(\), pin \?\? null, \{ many \}\)/.test(tap) && /input\.many \? import\("@\/lib\/assistant\/open"\)\.then\(\(m\) => m\.operatorAppFor\(actor\.userId\)\) : false/.test(tap) && /answerTap\(actor, parsed\.data\)/.test(actions) && /many: many && \(await operatorAppFor\(actor\.userId\)\)/.test(runRoute) && /many/.test(turnRoute));
   check("everyone else keeps one read-back at a time: a new one expires the rest", /if \(!many\) \{\s+await db\.assistantAction\.updateMany\(\{ where: \{ \.\.\.mine, id: \{ notIn: ids \} \}, data: \{ status: "EXPIRED" \} \}\);\s+return;/.test(engine) && /if \(!many\) await clearChain\(actor\);/.test(engine));
   check("a reply is kept with the message it answers, and the page is told which message is its request's", /re: inboundId/.test(engine) && /\{ t: "kept", id: inbound\.id \}/.test(engine) && /case "kept":/.test(src("src/lib/assistant/stream.ts")));
   check("a request asked beside others is not told of the ones still out", /historyFor\(history\.reverse\(\), \{ dropOpen: many, nowMs: [^}]+, keep: HISTORY \}\)/.test(engine));
-  check("a bare yes with several waiting is asked which, never guessed", /whichOneWords\(/.test(engine) && /about/.test(engine.slice(engine.indexOf("const awaiting ="), engine.indexOf("const awaiting =") + 200)));
+  // (2026-12-08, lib/assistant/direct: it answers the one asked last when that is clear — qa/tests/logic/assistant-direct.check.ts)
+  check("a bare yes with several waiting is asked which unless one was clearly asked last — never guessed", /whichOneWords\(/.test(engine) && /lastAsked\(open, together\)/.test(engine) && /about/.test(engine.slice(engine.indexOf("let awaiting ="), engine.indexOf("let awaiting =") + 200)));
   check("chains of read-backs are kept apart, one for each request", /setChain\(actor, ids, many\)/.test(engine) && /key: \{ startsWith: `\$\{base\}:` \}/.test(workset) && /clearChain\(actor, actionId\)/.test(engine));
 
   // The page of the board.
@@ -184,7 +186,7 @@ const feedOf = (messages: FeedMessage[], waiting: FeedAction[] = [], more: Parti
   // also opens in ONE more place: when the Operator has just asked them something, as lib/assistant/board afterSaid
   // rules; assistant-board.check holds those rules.)
   check("the microphone is given to a tap or a hold — and by itself only where the Operator has just asked them something", (voice.match(/speech\.start\(/g) ?? []).length === 2 && /const begin = \(mode: "tap" \| "hold", opts\?: \{ idleMs\?: number \}\) => \{/.test(voice) && /else if \(d\.began\) speech\.start\(tapWay\(\)\);/.test(voice) && !/useOperatorCall\(|streamEarsUrl/.test(noComments(voice)) && (noComments(voice).match(/beginRef\.current\(/g) ?? []).length === 1 && /\} else if \(what === "listen"\) \{\s+follow\.current = true;\s+setFollowUp\(true\);\s+beginRef\.current\("tap", \{ idleMs: FOLLOW_IDLE_MS \}\);/.test(voice) && /onPointerDown=\{onMicDown\}/.test(board));
-  check("the screen is still a platform admin's, and a phone gets the board", /if \(!\(await operatorAppFor\(userId\)\)\) redirect\("\/mobile-assistant-v1"\);/.test(page) && /look === "board" \? <OperatorBoard \/> : <OperatorDesk named=\{named\} \/>/.test(page) && /themeColor: look === "board"/.test(page));
+  check("the screen is still a platform admin's, and a phone gets the board", /if \(!\(await operatorAppFor\(userId\)\)\) redirect\("\/mobile-assistant-v1"\);/.test(page) && /look === "board" \? <OperatorBoard build=\{serverBuild\(\)\} \/> : <OperatorDesk named=\{named\} \/>/.test(page) && /themeColor: look === "board"/.test(page));
   check("the desk's conversation still answers one request at a time", /while \(alive\.current && line\.current\.length\)/.test(deskHook) && !/many: true/.test(deskHook));
   check("the board never pretends to pause a request", !/pause/i.test(noComments(board)) && !/pause/i.test(noComments(many)) && !/pause/i.test(noComments(voice)));
   check("a change shows what will happen and waits for a yes: Confirm, Change, Later, and the PIN when it is money", /data-opb-do/.test(board) && /data-opb-change/.test(board) && /data-opb-later/.test(board) && /data-opb-cancel-it/.test(board) && /disabled=\{busy \|\| \(needPin && pin\.length !== 4\)\}/.test(board));
