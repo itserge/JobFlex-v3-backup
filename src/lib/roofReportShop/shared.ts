@@ -25,6 +25,10 @@
 export const REPORT_PURPOSE = "roof-report-pack";
 /** Where the report is sold, and a buyer's own page under it. */
 export const REPORT_SHOP_PATH = "/roof-report";
+/** The way back from Stripe, and the page that sends Meta's Purchase on it (the buyer's own page has no Pixel). */
+export const REPORT_PAID_PATH = `${REPORT_SHOP_PATH}/paid`;
+export const REPORT_THANKS_PATH = `${REPORT_SHOP_PATH}/thanks`;
+export const REPORT_PAID_COOKIE = "jf_rr_paid";
 export const walletPath = (token: string): string => `${REPORT_SHOP_PATH}/my/${token}`;
 
 /**
