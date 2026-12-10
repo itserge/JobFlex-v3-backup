@@ -29,13 +29,14 @@ const SELLER_ROLES = ["SALES", "ESTIMATOR", "MANAGER", "OWNER", "ADMIN"];
 const money = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
 
 type MoneyIn = { total: number; taxTotal: number | null; changeOrders: Array<{ status: string; total: number | null; amount: number | null }>; payments: Array<{ amount: number; refundedAmount: number | null }> };
-function moneyOf(p: MoneyIn) {
+/** A deal's contract value, its revenue and what has been collected — also read by the HVAC home's job list (lib/hvac/jobBoardServer). */
+export function moneyOf(p: MoneyIn) {
   const contract = contractTotal(p.total, p.changeOrders);
   const revenue = contractRevenue(p.total, p.taxTotal, p.changeOrders);
   const collected = p.payments.reduce((a, x) => a + Math.max(0, x.amount - (x.refundedAmount ?? 0)), 0);
   return { contract, revenue, collected: Math.round(collected * 100) / 100 };
 }
-const MONEY_SELECT = {
+export const MONEY_SELECT = {
   total: true,
   taxTotal: true,
   changeOrders: { where: { status: "APPROVED" }, select: { status: true, total: true, amount: true } },

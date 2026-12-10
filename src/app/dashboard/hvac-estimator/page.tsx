@@ -20,6 +20,11 @@ import { hvacSeedFromWebLead } from "@/lib/webHandoff";
 import { EstimateSeedStrip } from "@/components/v3/estimate-seed-strip";
 import { leadsWaitingFor } from "@/lib/leadQueue";
 import { customPageGate } from "@/components/v3/upgrade-gate/custom-page-gate";
+import { hasFullAccess } from "@/lib/fullAccess";
+import { HvacHome } from "@/components/v3/hvac-home/hvac-home";
+import { loadHomeClients, loadHvacJobs } from "@/lib/hvac/jobBoardServer";
+import { JOBS, type JobKind } from "@/lib/hvac/jobs";
+import { SERVICE_MENU } from "@/lib/hvac/serviceMenu";
 
 /** The hand-off seed for the signed-in company's HVAC estimator, or null — never an error. */
 async function readHvacSeed(userId: string) {
@@ -59,13 +64,26 @@ export default async function HvacEstimatorPage({
   }
   const params = await searchParams;
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+  const orgId = (await db.user.findUnique({ where: { id: session.user.id }, select: { activeOrgId: true } }))?.activeOrgId;
+  // THE HVAC HOME (2026-12-10; the HVAC workspace, part 1). The people with the new look — a platform admin with a
+  // seat, the rule Deck Studio's new look uses (lib/fullAccess) — land on the home: the nine kinds of work, the
+  // customer, the leads waiting and "My HVAC jobs". A link that names a kind of work (`?job=`, a tile on the home),
+  // a customer, a saved estimate (`?estimate=`, a row of the job list) or `?classic=1` opens the estimator, and so
+  // does a lead handed over from its page. Everyone else keeps the estimator exactly as it was.
+  const newLook = orgId ? await hasFullAccess(orgId, session.user.id).catch(() => false) : false;
+  const jobParam = one(params.job);
+  const initialJob: JobKind | undefined = JOBS.some((j) => j.id === jobParam) ? (jobParam as JobKind) : undefined;
+  const estimateParam = one(params.estimate);
+  const initialEstimateId = estimateParam && /^[a-z0-9]{10,40}$/i.test(estimateParam) ? estimateParam : undefined;
+  const wantsEstimator = !!initialJob || !!initialEstimateId || !!one(params.client) || one(params.classic) === "1";
   // Opened from a client's record (the estimator picker adds `?client=`): the
   // client's address is already in the field. Read from this org only.
   let initialAddress: string | undefined;
+  let forClientId: string | undefined;
   const clientId = one(params.client);
   if (clientId) {
-    const orgId = (await db.user.findUnique({ where: { id: session.user.id }, select: { activeOrgId: true } }))?.activeOrgId;
     const client = orgId ? await db.client.findFirst({ where: { id: clientId, organizationId: orgId, deletedAt: null }, select: { address: true, city: true, state: true, zip: true } }) : null;
+    if (client) forClientId = clientId;
     if (client?.address) initialAddress = [client.address, client.city, [client.state, client.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
   }
   // A lead handed over from its page (lib/estimateSeed) fills the address too.
@@ -73,12 +91,19 @@ export default async function HvacEstimatorPage({
   if (seed?.address) initialAddress = seed.address;
   // The shop's leads still waiting for an HVAC estimate (lib/leadQueue) —
   // the work this page is for, listed under the stepper. Never an error.
-  const orgId = (await db.user.findUnique({ where: { id: session.user.id }, select: { activeOrgId: true } }))?.activeOrgId;
   const leads = orgId ? await leadsWaitingFor(orgId, "hvac").catch(() => []) : [];
+  if (newLook && orgId && !wantsEstimator && !seed) {
+    const [clients, jobs, org] = await Promise.all([
+      loadHomeClients(orgId),
+      loadHvacJobs(orgId),
+      db.organization.findUnique({ where: { id: orgId }, select: { timezone: true } }).catch(() => null),
+    ]);
+    return <HvacHome clients={clients} jobs={jobs} leads={leads} timeZone={org?.timezone ?? undefined} serviceTasks={SERVICE_MENU.length} />;
+  }
   return (
     <>
       <EstimateSeedStrip seed={seed} />
-      <HvacEstimatorContent aiEnabled={isOpenAIEnabled()} initialAddress={initialAddress} leads={leads} webHvac={webHvac} />
+      <HvacEstimatorContent aiEnabled={isOpenAIEnabled()} initialAddress={initialAddress} leads={leads} webHvac={webHvac} initialJob={initialJob} initialEstimateId={initialEstimateId} clientId={forClientId} homeHref={newLook ? "/dashboard/hvac-estimator" : undefined} />
     </>
   );
 }
