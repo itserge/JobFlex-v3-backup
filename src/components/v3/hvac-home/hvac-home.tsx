@@ -116,7 +116,11 @@ function CustomerPick({ clients, value, onChange }: { clients: HomeClient[]; val
 export function HvacHome({ clients, jobs, leads, timeZone, serviceTasks }: { clients: HomeClient[]; jobs: BoardRow[]; leads: WaitingLead[]; /** The company's zone: a job's day reads the same on the server and in the browser. */ timeZone?: string; /** How many repair tasks the service menu holds — said on the last tile. */ serviceTasks: number }) {
   const [client, setClient] = React.useState<HomeClient | null>(null);
   const totals = React.useMemo(() => boardTotals(jobs), [jobs]);
-  const hrefFor = (kind: JobKind) => `/dashboard/hvac-estimator?job=${kind}${client ? `&client=${encodeURIComponent(client.id)}` : ""}`;
+  // A repair starts on its own one-screen page (hvac-quick-repair); the other eight open the estimator on their job.
+  const hrefFor = (kind: JobKind) => {
+    const who = client ? `client=${encodeURIComponent(client.id)}` : "";
+    return kind === "service" ? `/dashboard/hvac-estimator/repair${who ? `?${who}` : ""}` : `/dashboard/hvac-estimator?job=${kind}${who ? `&${who}` : ""}`;
+  };
   const lead = leads[0];
   const day = (iso: string) => shortDate(iso, { timeZone: timeZone || "UTC" });
 

@@ -2368,3 +2368,30 @@ proposal's lines with Subtotal · Discount · Tax · Total. Right: the job
 record (customer, phone, email, address, kind of work, the unit there now)
 and "What has happened", newest first in mono dates. A link that was sent
 never lowers the balance; only a recorded or confirmed payment does.
+
+The quick repair (the same design, 2026-12-10;
+[hvac-quick-repair](src/components/v3/hvac-home/hvac-quick-repair.tsx), styles
+in the home's module; `/dashboard/hvac-estimator/repair`, admins only for
+now — the home's "Service / repair" tile). A service call priced on one
+screen, and the estimator's own "Service / repair" job underneath: the same
+menu, rate card and ledger, so the money is the same to the cent. The title
+"New repair" in the estimators' 900 caps, "Full estimator" and "← HVAC home"
+as ghost buttons. Two columns, as on the job file. Left, three numbered
+cards. 1 · Who and where: the customer, their service plan in one line
+("Comfort Plan · 15% off · no diagnostic fee"), the address in one field (an
+amber line asks for the state when it is missing). 2 · The unit: the units on
+the customer's file as choice tiles — the plate on one line in 800, where it
+stands in grey — then "Another unit" (kind, brand, model, serial, year; it
+goes on the customer's file) and "Not known yet"; the chosen one is outlined
+in blueprint on a blueprint tint. 3 · The work: a search box and a group
+select, then the shop's tasks group by group under mono blueprint headings —
+a row is one button: a small square with a plus, the task in 700 with its
+labor and part in grey under it, the price at the right; picked, the square
+fills green with a tick and the row tints green. Right, sticky: "The price"
+with the 5px blueprint edge of the job file's "What now" — each task's labor
+(said as labor) with its part under it, Before tax in 900 under an ink rule,
+the member's percent and what is left when the customer is on a plan, a
+green line when the plan covers the diagnostic, an amber one when the rule
+says a repair is money into an old unit, and one button, "Make the job",
+the full width of the card. Under it, in grey: what the button does, and
+that nothing is sent to the customer.

@@ -329,7 +329,8 @@ export interface LedgerOptions {
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
-const markup = (cost: number, pct: number) => r2(cost * (1 + pct / 100));
+/** A shop cost with the card's markup on it — also read by the quick repair's task list (lib/hvac/quickRepair), so a task shows the price its line will carry. */
+export const markup = (cost: number, pct: number) => r2(cost * (1 + pct / 100));
 
 /** What a tier costs against the rate card's per-ton default, when the row
  *  carries no shop cost: a two-stage 16 SEER2 unit runs about a third more
