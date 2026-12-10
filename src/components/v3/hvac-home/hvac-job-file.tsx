@@ -23,7 +23,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, BadgeCheck, Banknote, Boxes, CalendarDays, Camera, Check, ClipboardCheck, ClipboardList, ExternalLink, Fan, FileText, History, ImagePlus, Mail, MapPin, Package, PackageCheck, Phone, ScanLine, Send, ShieldCheck, Undo2, User, Wallet, Wrench, Zap } from "lucide-react";
+import { BadgeCheck, Banknote, Boxes, CalendarDays, Camera, Check, ClipboardCheck, ClipboardList, ExternalLink, Fan, FileText, History, ImagePlus, Mail, MapPin, Package, PackageCheck, Phone, ScanLine, Send, ShieldCheck, Undo2, User, Wallet, Wrench, Zap } from "lucide-react";
 import { toast } from "@/components/ui/Toast";
 import { longDate, shortDate } from "@/lib/format";
 import { taxRateLabel } from "@/lib/pricing/totals";
@@ -397,9 +397,6 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
           </div>
         </div>
         <div className={cx("hero-side")}>
-          <div className={cx("hero-acts")}>
-            <Link href={"/dashboard/hvac-estimator" as Route} className={cx("btn", "btn-glass", "btn-sm")} data-hvac-to-home><ArrowLeft />HVAC home</Link>
-          </div>
           {/* eslint-disable-next-line @next/next/no-img-element -- a small drawing of our own, from /public */}
           {row.kindId ? <div className={cx("hero-art")}><img src={`/hvac/jobs/${row.kindId}.svg`} alt="" width={240} height={145} /></div> : null}
         </div>

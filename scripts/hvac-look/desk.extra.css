@@ -1,0 +1,45 @@
+HV .page-lede { color: rgba(255, 255, 255, 0.86); font-size: 14px; }
+HV .btn--danger { color: var(--hv-red); border-color: #efc2c2; }
+HV .btn--danger:hover { background: var(--hv-red-soft); border-color: #e39d9d; }
+
+/* The four set-up steps: one white strip, round marks. */
+HV .steps { overflow: hidden; border-radius: 16px; }
+HV .step--on { background: var(--hv-sky); box-shadow: inset 0 -3px 0 var(--hv-blue); }
+HV .step-n { border-color: var(--hv-line-strong); color: var(--hv-muted); }
+HV .step--done .step-n { background: var(--hv-green); border-color: var(--hv-green); color: #fff; }
+
+/* The tabs: a grey track, the page you are on is its white piece. */
+HV .tabs { display: inline-flex; gap: 2px; padding: 3px; border: 0; border-radius: 12px; background: #e9edf2; }
+HV .tab { height: 36px; border: 0; border-radius: 9px; background: transparent; color: #475467; font-size: 13px; font-weight: 700; }
+HV .tab:hover { background: rgba(255, 255, 255, 0.55); color: var(--hv-ink); }
+HV .tab--on, HV .tab--on:hover { background: #fff; color: var(--hv-blue); box-shadow: 0 1px 3px rgba(16, 24, 40, 0.18); }
+HV .tab-n { background: #dfe4ea; color: #475467; font-size: 11.5px; font-weight: 700; }
+HV .tab-n--hot { background: var(--hv-blue); color: #fff; }
+HV .tab--on .tab-n { background: var(--hv-sky); color: var(--hv-blue); }
+HV .tab--on .tab-n--hot { background: var(--hv-blue); color: #fff; }
+
+/* The four figures: each its own tile. */
+HV .kpis { gap: 10px; border: 0; border-radius: 0; background: none; box-shadow: none; }
+HV .kpi { border: 1px solid var(--hv-line); border-radius: 14px; background: #fff; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04); }
+HV .kpi:last-child { border-right: 1px solid var(--hv-line); }
+HV .kpi-lbl { color: var(--hv-muted); font-weight: 600; }
+HV .kpi-val { font-size: 27px; letter-spacing: -0.02em; }
+
+HV .card { border-radius: 18px; box-shadow: var(--hv-shadow); }
+HV .card-t { font-size: 16.5px; }
+
+/* States as pills. */
+HV .plate { padding: 3px 10px; border-radius: 999px; border-color: transparent; background: #eef1f5; color: #475467; font-size: 12px; font-weight: 700; }
+HV .plate--active, HV .plate--done { color: var(--hv-green-ink); border-color: #cdecd9; background: var(--hv-green-soft); }
+HV .plate--expiring, HV .plate--lapsed, HV .plate--overdue, HV .plate--late { color: var(--hv-amber-ink); border-color: #f5e1ad; background: var(--hv-amber-soft); }
+HV .plate--sent, HV .plate--today, HV .plate--due { color: #fff; border-color: var(--hv-blue); background: var(--hv-blue); }
+HV .plate--soon { color: var(--hv-blue); border-color: #cfe0fb; background: var(--hv-sky); }
+HV .plate--draft, HV .plate--later, HV .plate--ahead { color: #475467; }
+HV .plate--expired, HV .plate--canceled, HV .plate--skipped { color: var(--hv-muted); border-color: transparent; background: #f2f4f7; }
+HV .chip { border-color: var(--hv-line-strong); color: #475467; }
+HV .chip--on, HV .chip--on:hover { background: var(--hv-sky); border-color: var(--hv-blue); color: var(--hv-blue); }
+HV .search:focus, HV .search:focus-visible { outline: none; border-color: var(--hv-blue); box-shadow: 0 0 0 4px rgba(27, 94, 194, 0.15); }
+HV .vdate { border-radius: 12px; background: var(--hv-sky); border-color: #cfe0fb; }
+HV .vdate b { color: var(--hv-blue-deep); }
+HV .bar-track { border-radius: 8px; border-color: var(--hv-line); }
+HV .bar--on .bar-track { box-shadow: 0 0 0 3px rgba(27, 94, 194, 0.16); border-color: var(--hv-blue); }

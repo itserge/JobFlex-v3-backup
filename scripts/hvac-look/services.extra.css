@@ -1,0 +1,23 @@
+/* The figures: each its own tile. */
+HV .kpis { gap: 10px; border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
+HV .kpi { border: 1px solid var(--hv-line); border-radius: 14px; background: #fff; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04); }
+HV .kpi:last-child { border-right: 1px solid var(--hv-line); }
+HV .kpi-lbl { font-weight: 600; }
+HV .kpi-val { font-size: 27px; letter-spacing: -0.02em; }
+
+HV .card { border-radius: 18px; box-shadow: var(--hv-shadow); }
+HV .card-t { font-size: 16.5px; }
+HV .tbl th { font-weight: 600; border-bottom: 1px solid var(--hv-line); }
+HV .in:focus-visible, HV .sel:focus-visible, HV .ta:focus-visible { outline: none; border-color: var(--hv-blue); box-shadow: 0 0 0 4px rgba(27, 94, 194, 0.15); }
+HV .money:focus-within { outline: none; border-color: var(--hv-blue); box-shadow: 0 0 0 4px rgba(27, 94, 194, 0.15); }
+HV .frm-edit { border-radius: 14px; }
+HV .note { border-radius: 11px; }
+HV .note-ok { border-color: #bfe5cd; background: var(--hv-green-soft); color: var(--hv-green-ink); }
+HV .note-err { border-color: #f3c4c4; background: var(--hv-red-soft); color: var(--hv-red-ink); }
+HV .plate { padding: 3px 10px; border-radius: 999px; border-color: transparent; background: #eef1f5; color: #475467; font-weight: 700; }
+HV .plate--active { color: var(--hv-green-ink); border-color: #cdecd9; background: var(--hv-green-soft); }
+HV .plate--expiring, HV .plate--lapsed { color: var(--hv-amber-ink); border-color: #f5e1ad; background: var(--hv-amber-soft); }
+HV .plate--sent { color: var(--hv-blue); border-color: #cfe0fb; background: var(--hv-sky); }
+HV .plate--expired, HV .plate--canceled { color: var(--hv-muted); border-color: transparent; background: #f2f4f7; }
+HV .link { text-decoration: none; }
+HV .link:hover { text-decoration: underline; text-underline-offset: 3px; }

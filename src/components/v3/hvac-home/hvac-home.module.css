@@ -19,32 +19,14 @@
    own hashed name, scoped `:global(.jf-blueprint .content) .cls` (0,3,0) so the
    always-on dashboard reset never strips a control here. The dashboard's own
    tokens for type and motion (--font, --ease) are still read; this workspace's palette
-   is declared once on `.home` as --hv-*.
+   (--hv-*) is declared once on the workspace's frame, in hvac-one-look.css.
    ============================================================ */
 
+/* The frame every HVAC page is drawn in (hvac-shell.tsx): the six buttons, then the page. The palette (--hv-*)
+   is declared on it once, in hvac-one-look.css, for these screens and for the older pages alike. */
+:global(.jf-blueprint .content) .shell { display: block; min-width: 0; }
+
 :global(.jf-blueprint .content) .home {
-  --hv-blue: #1b5ec2;
-  --hv-blue-deep: #0e3d7a;
-  --hv-sky: #e8f1ff;
-  --hv-warm: #f0782a;
-  --hv-warm-soft: #fff0e2;
-  --hv-warm-ink: #a4470c;
-  --hv-green: #1e9457;
-  --hv-green-soft: #e4f6ec;
-  --hv-green-ink: #14693d;
-  --hv-amber: #d99a1c;
-  --hv-amber-soft: #fff3d6;
-  --hv-amber-ink: #8a5a00;
-  --hv-red: #c63b3b;
-  --hv-red-soft: #fdeaea;
-  --hv-violet: #5b3fd1;
-  --hv-violet-soft: #efeafd;
-  --hv-ink: #101828;
-  --hv-text: #344054;
-  --hv-muted: #667085;
-  --hv-line: #e4e7ec;
-  --hv-line-soft: #eef0f3;
-  --hv-shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 10px 26px -16px rgba(16, 24, 40, 0.22);
   display: flex; flex-direction: column; gap: 16px; color: var(--hv-text);
 }
 
@@ -93,6 +75,8 @@
 :global(.jf-blueprint .content) .hero-stat-good b { color: #06371f; }
 :global(.jf-blueprint .content) .hero-side { display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; gap: 14px; flex-shrink: 0; }
 :global(.jf-blueprint .content) .hero-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+/* A band whose side holds the drawing alone: the drawing sits in the middle, not at the top. */
+:global(.jf-blueprint .content) .hero-side > .hero-art:only-child { margin-block: auto; }
 :global(.jf-blueprint .content) .hero-art {
   display: grid; place-items: center; width: 208px; padding: 10px 12px 6px; border-radius: 16px;
   background: linear-gradient(160deg, #ffffff 0%, #eef5ff 100%); box-shadow: 0 14px 28px -16px rgba(4, 22, 54, 0.7);
@@ -136,8 +120,8 @@
 }
 :global(.jf-blueprint .content) .link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
-/* The other HVAC pages, one click away. */
-:global(.jf-blueprint .content) .places { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+/* The six buttons that stand on top of every HVAC page; the one you are on is lit. */
+:global(.jf-blueprint .content) .places { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
 :global(.jf-blueprint .content) .place {
   display: flex; align-items: flex-start; gap: 10px; min-width: 0;
   padding: 11px 12px; background: #fff; border: 1px solid var(--hv-line); border-radius: 14px;

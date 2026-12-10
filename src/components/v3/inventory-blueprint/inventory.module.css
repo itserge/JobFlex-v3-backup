@@ -285,3 +285,224 @@
   :global(.jf-blueprint :is(.content, .inv-layer)) .rowi .more .btn { height: 44px; flex: 1; }
   :global(.jf-blueprint :is(.content, .inv-layer)) .rowi .more .acts2 { display: flex; gap: 8px; }
 }
+
+/* ===== THE MODERN LOOK =====
+   WRITTEN BY scripts/hvac-look/gen.cjs — do not edit this block by hand.
+   Inside the HVAC workspace's frame (hvac-shell.tsx — the people with the new look only) these rules wear the
+   workspace's look: hvac-one-look.css says the dashboard's tokens again in its palette, and this block says the
+   rest — sentence case for caps, the text face for mono, slate lines for ink borders, soft shadows for hard ones.
+   The first part repeats, in the same order, every rule above for those properties only, so inside the frame it
+   replaces them whole and the layout stays the classic one. The second part is this stylesheet's own pieces, from
+   scripts/hvac-look/*.extra.css. Outside the frame nothing here matches.
+   Changed a rule above? Run: node scripts/hvac-look/gen.cjs */
+
+:global(.jf-blueprint .content .hv-one) .kicker, :global(.hv-one-root .jf-blueprint .inv-layer) .kicker { font-family: var(--font); font-size: 12.5px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .kicker::before, :global(.hv-one-root .jf-blueprint .inv-layer) .kicker::before { background: var(--sky); border-radius: 50%; }
+:global(.jf-blueprint .content .hv-one) .page-title, :global(.hv-one-root .jf-blueprint .inv-layer) .page-title { font-size: 46px; font-weight: 800; letter-spacing: -0.012em; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .btn, :global(.hv-one-root .jf-blueprint .inv-layer) .btn { border: var(--border); border-radius: var(--radius); font-size: 13px; font-weight: 700; letter-spacing: 0; text-transform: none; background: #fff; }
+:global(.jf-blueprint .content .hv-one) .btn:hover, :global(.hv-one-root .jf-blueprint .inv-layer) .btn:hover { box-shadow: var(--hv-lift); }
+:global(.jf-blueprint .content .hv-one) .btn:active, :global(.hv-one-root .jf-blueprint .inv-layer) .btn:active { box-shadow: none; }
+:global(.jf-blueprint .content .hv-one) .btn-primary, :global(.hv-one-root .jf-blueprint .inv-layer) .btn-primary { background: var(--blueprint); }
+:global(.jf-blueprint .content .hv-one) .btn-primary:hover, :global(.hv-one-root .jf-blueprint .inv-layer) .btn-primary:hover { background: var(--blueprint-dark); }
+:global(.jf-blueprint .content .hv-one) .btn-ghost, :global(.hv-one-root .jf-blueprint .inv-layer) .btn-ghost { background: #fff; }
+:global(.jf-blueprint .content .hv-one) .btn-ghost:hover, :global(.hv-one-root .jf-blueprint .inv-layer) .btn-ghost:hover { background: var(--paper-deep); }
+:global(.jf-blueprint .content .hv-one) .btn-danger, :global(.hv-one-root .jf-blueprint .inv-layer) .btn-danger { background: #fff; border-color: var(--danger, #a83232); }
+:global(.jf-blueprint .content .hv-one) .btn:disabled:hover, :global(.hv-one-root .jf-blueprint .inv-layer) .btn:disabled:hover { box-shadow: none; }
+:global(.jf-blueprint .content .hv-one) .trade, :global(.hv-one-root .jf-blueprint .inv-layer) .trade { border: 1px solid var(--hv-line-strong); border-radius: var(--radius); background: #fff; }
+:global(.jf-blueprint .content .hv-one) .trade-btn, :global(.hv-one-root .jf-blueprint .inv-layer) .trade-btn { border-left: 1px solid var(--hv-line-strong); background: #fff; font-size: 14px; font-weight: 700; letter-spacing: 0; }
+:global(.jf-blueprint .content .hv-one) .trade-btn:first-child, :global(.hv-one-root .jf-blueprint .inv-layer) .trade-btn:first-child { border-left: 0; }
+:global(.jf-blueprint .content .hv-one) .trade-btn b, :global(.hv-one-root .jf-blueprint .inv-layer) .trade-btn b { font-family: var(--font); font-size: 13px; font-weight: 600; }
+:global(.jf-blueprint .content .hv-one) .trade-btn:hover, :global(.hv-one-root .jf-blueprint .inv-layer) .trade-btn:hover { background: var(--paper-deep); }
+:global(.jf-blueprint .content .hv-one) .trade-btn.on, :global(.hv-one-root .jf-blueprint .inv-layer) .trade-btn.on { background: var(--hv-blue); }
+:global(.jf-blueprint .content .hv-one) .seg-btn, :global(.hv-one-root .jf-blueprint .inv-layer) .seg-btn { border: 1px solid var(--hair-soft); border-radius: var(--radius); background: #fff; font-size: 13px; font-weight: 800; letter-spacing: 0; }
+:global(.jf-blueprint .content .hv-one) .seg-btn:hover, :global(.hv-one-root .jf-blueprint .inv-layer) .seg-btn:hover { border-color: #b6cbee; }
+:global(.jf-blueprint .content .hv-one) .seg-btn.on, :global(.hv-one-root .jf-blueprint .inv-layer) .seg-btn.on { background: var(--hv-blue); border-color: var(--hv-blue); }
+:global(.jf-blueprint .content .hv-one) .kpi-grid, :global(.hv-one-root .jf-blueprint .inv-layer) .kpi-grid { border: var(--border); border-radius: var(--radius); background: #fff; box-shadow: var(--hv-shadow); }
+:global(.jf-blueprint .content .hv-one) .kpi, :global(.hv-one-root .jf-blueprint .inv-layer) .kpi { border: 0; border-right: 1px solid var(--hv-line); background: #fff; }
+:global(.jf-blueprint .content .hv-one) .kpi:last-child, :global(.hv-one-root .jf-blueprint .inv-layer) .kpi:last-child { border-right: none; }
+:global(.jf-blueprint .content .hv-one) a.kpi:hover, :global(.hv-one-root .jf-blueprint .inv-layer) a.kpi:hover, :global(.jf-blueprint .content .hv-one) button.kpi:hover, :global(.hv-one-root .jf-blueprint .inv-layer) button.kpi:hover { background: var(--paper-deep); }
+:global(.jf-blueprint .content .hv-one) .kpi-val, :global(.hv-one-root .jf-blueprint .inv-layer) .kpi-val { font-size: 26px; font-weight: 800; letter-spacing: -0.005em; }
+:global(.jf-blueprint .content .hv-one) .kpi-lbl, :global(.hv-one-root .jf-blueprint .inv-layer) .kpi-lbl { font-family: var(--font); font-size: 12.5px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .card, :global(.hv-one-root .jf-blueprint .inv-layer) .card { background: #fff; border: var(--border); border-radius: 16px; box-shadow: var(--hv-shadow); }
+:global(.jf-blueprint .content .hv-one) .card-head, :global(.hv-one-root .jf-blueprint .inv-layer) .card-head { border-bottom: 1px solid var(--hv-line); }
+:global(.jf-blueprint .content .hv-one) .card-title, :global(.hv-one-root .jf-blueprint .inv-layer) .card-title { font-size: 15px; font-weight: 800; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .card-sub, :global(.hv-one-root .jf-blueprint .inv-layer) .card-sub { font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .seg2 .seg-btn, :global(.hv-one-root .jf-blueprint .inv-layer) .seg2 .seg-btn { font-family: var(--font); font-size: 13px; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .seg2 .seg-btn .n, :global(.hv-one-root .jf-blueprint .inv-layer) .seg2 .seg-btn .n { font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .tools, :global(.hv-one-root .jf-blueprint .inv-layer) .tools { border-bottom: 1px solid var(--hair-soft); }
+:global(.jf-blueprint .content .hv-one) .tools :global(.search), :global(.hv-one-root .jf-blueprint .inv-layer) .tools :global(.search) { background: #fff; }
+:global(.jf-blueprint .content .hv-one) .sel, :global(.hv-one-root .jf-blueprint .inv-layer) .sel { font-size: 13px; border: 1px solid var(--hv-line-strong); border-radius: var(--radius); background: #fff; }
+:global(.jf-blueprint .content .hv-one) .sw, :global(.hv-one-root .jf-blueprint .inv-layer) .sw { border: 1px solid var(--hv-line-strong); }
+:global(.jf-blueprint .content .hv-one) .btn-row, :global(.hv-one-root .jf-blueprint .inv-layer) .btn-row { border: 1px solid var(--hv-line-strong); border-radius: var(--radius); background: #fff; font-family: var(--font); font-size: 12.5px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .btn-row:hover, :global(.hv-one-root .jf-blueprint .inv-layer) .btn-row:hover { box-shadow: var(--hv-lift); }
+:global(.jf-blueprint .content .hv-one) .btn-row:active, :global(.hv-one-root .jf-blueprint .inv-layer) .btn-row:active { box-shadow: none; }
+:global(.jf-blueprint .content .hv-one) .link, :global(.hv-one-root .jf-blueprint .inv-layer) .link { background: none; border: 0; font-size: 13px; font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .cell-edit input, :global(.hv-one-root .jf-blueprint .inv-layer) .cell-edit input { border: 1px solid var(--blueprint); border-radius: var(--radius); font-family: var(--font); font-size: 13px; font-weight: 700; background: #fff; }
+:global(.jf-blueprint .content .hv-one) .cell-btn, :global(.hv-one-root .jf-blueprint .inv-layer) .cell-btn { background: none; border: 0; font-weight: 800; border-radius: var(--radius); }
+:global(.jf-blueprint .content .hv-one) .cell-btn:hover, :global(.hv-one-root .jf-blueprint .inv-layer) .cell-btn:hover { background: rgba(24, 84, 160, 0.08); }
+:global(.jf-blueprint .content .hv-one) .empty, :global(.hv-one-root .jf-blueprint .inv-layer) .empty { border: 1px dashed var(--muted-faint, #b9b4a8); border-radius: 16px; font-size: 14px; font-weight: 500; }
+:global(.jf-blueprint .content .hv-one) .cov-track, :global(.hv-one-root .jf-blueprint .inv-layer) .cov-track { border: 1px solid var(--hv-line-strong); background: repeating-linear-gradient(45deg, var(--paper-deep) 0 3px, #fff 3px 6px); }
+:global(.jf-blueprint .content .hv-one) .cov-fill, :global(.hv-one-root .jf-blueprint .inv-layer) .cov-fill { background: var(--blueprint); }
+:global(.jf-blueprint .content .hv-one) .cov-fill.warn, :global(.hv-one-root .jf-blueprint .inv-layer) .cov-fill.warn { background: var(--warning); }
+:global(.jf-blueprint .content .hv-one) .cov-fill.bad, :global(.hv-one-root .jf-blueprint .inv-layer) .cov-fill.bad { background: var(--danger); }
+:global(.jf-blueprint .content .hv-one) .cov-fill.ok, :global(.hv-one-root .jf-blueprint .inv-layer) .cov-fill.ok { background: var(--success); }
+:global(.jf-blueprint .content .hv-one) .cov-n, :global(.hv-one-root .jf-blueprint .inv-layer) .cov-n { font-family: var(--font); font-size: 13px; font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .job, :global(.hv-one-root .jf-blueprint .inv-layer) .job { border-bottom: 1px solid var(--hair-soft); }
+:global(.jf-blueprint .content .hv-one) .job:last-child, :global(.hv-one-root .jf-blueprint .inv-layer) .job:last-child { border-bottom: none; }
+:global(.jf-blueprint .content .hv-one) .job-h, :global(.hv-one-root .jf-blueprint .inv-layer) .job-h { border: 0; background: #fff; }
+:global(.jf-blueprint .content .hv-one) .job-h:hover, :global(.hv-one-root .jf-blueprint .inv-layer) .job-h:hover { background: rgba(24, 84, 160, 0.05); }
+:global(.jf-blueprint .content .hv-one) .job-t, :global(.hv-one-root .jf-blueprint .inv-layer) .job-t { font-size: 15px; font-weight: 800; }
+:global(.jf-blueprint .content .hv-one) .job-s, :global(.hv-one-root .jf-blueprint .inv-layer) .job-s { font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .job-total, :global(.hv-one-root .jf-blueprint .inv-layer) .job-total { font-family: var(--font); font-size: 14px; font-weight: 800; }
+:global(.jf-blueprint .content .hv-one) .check, :global(.hv-one-root .jf-blueprint .inv-layer) .check { border: 1px solid var(--hv-line); }
+:global(.jf-blueprint .content .hv-one) .check li, :global(.hv-one-root .jf-blueprint .inv-layer) .check li { border-bottom: 1px solid var(--hair-soft); font-size: 14px; }
+:global(.jf-blueprint .content .hv-one) .check li:last-child, :global(.hv-one-root .jf-blueprint .inv-layer) .check li:last-child { border-bottom: none; }
+:global(.jf-blueprint .content .hv-one) .check .box, :global(.hv-one-root .jf-blueprint .inv-layer) .check .box { border: 1px solid var(--hv-line-strong); }
+:global(.jf-blueprint .content .hv-one) .check .box.on, :global(.hv-one-root .jf-blueprint .inv-layer) .check .box.on { background: var(--hv-blue); }
+:global(.jf-blueprint .content .hv-one) .check .q, :global(.hv-one-root .jf-blueprint .inv-layer) .check .q { font-family: var(--font); font-size: 13px; font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .sup, :global(.hv-one-root .jf-blueprint .inv-layer) .sup { border: 1px solid var(--hv-line); border-radius: 16px; background: #fff; }
+:global(.jf-blueprint .content .hv-one) .sup-t, :global(.hv-one-root .jf-blueprint .inv-layer) .sup-t { font-size: 15px; font-weight: 800; }
+:global(.jf-blueprint .content .hv-one) .sup-l, :global(.hv-one-root .jf-blueprint .inv-layer) .sup-l { font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .sup-l span, :global(.hv-one-root .jf-blueprint .inv-layer) .sup-l span { font-family: var(--font); font-size: 12.5px; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .sup-acts, :global(.hv-one-root .jf-blueprint .inv-layer) .sup-acts { border-top: 1px dashed var(--hair); }
+:global(.jf-blueprint .content .hv-one) .feed li, :global(.hv-one-root .jf-blueprint .inv-layer) .feed li { border-bottom: 1px solid var(--hair-soft); }
+:global(.jf-blueprint .content .hv-one) .feed li:last-child, :global(.hv-one-root .jf-blueprint .inv-layer) .feed li:last-child { border-bottom: none; }
+:global(.jf-blueprint .content .hv-one) .feed time, :global(.hv-one-root .jf-blueprint .inv-layer) .feed time { font-family: var(--font); font-size: 12.5px; font-weight: 700; border: 1px solid var(--hv-line); border-radius: var(--radius); }
+:global(.jf-blueprint .content .hv-one) .feed .t, :global(.hv-one-root .jf-blueprint .inv-layer) .feed .t { font-size: 14px; font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .feed .s, :global(.hv-one-root .jf-blueprint .inv-layer) .feed .s { font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .feed .q, :global(.hv-one-root .jf-blueprint .inv-layer) .feed .q { font-family: var(--font); font-size: 14px; font-weight: 800; }
+:global(.jf-blueprint .content .hv-one) .note, :global(.hv-one-root .jf-blueprint .inv-layer) .note { border: 1px solid var(--hv-line); border-left-width: 5px; background: #fff; font-size: 14px; }
+:global(.jf-blueprint .content .hv-one) .note-ok, :global(.hv-one-root .jf-blueprint .inv-layer) .note-ok { border-color: var(--success, #2e7d32); }
+:global(.jf-blueprint .content .hv-one) .note-err, :global(.hv-one-root .jf-blueprint .inv-layer) .note-err { border-color: var(--danger, #a83232); }
+:global(.jf-blueprint .content .hv-one) .note-x, :global(.hv-one-root .jf-blueprint .inv-layer) .note-x { border: 0; background: none; font-size: 18px; }
+:global(.jf-blueprint .content .hv-one) .sh-bg, :global(.hv-one-root .jf-blueprint .inv-layer) .sh-bg { background: rgba(20, 24, 33, 0.42); }
+:global(.jf-blueprint .content .hv-one) .sh, :global(.hv-one-root .jf-blueprint .inv-layer) .sh { background: #fff; border-left: 1px solid var(--hv-line); box-shadow: -6px 0 0 var(--shadow); }
+:global(.jf-blueprint .content .hv-one) .sh-h, :global(.hv-one-root .jf-blueprint .inv-layer) .sh-h { border-bottom: 1px solid var(--hv-line); }
+:global(.jf-blueprint .content .hv-one) .sh-k, :global(.hv-one-root .jf-blueprint .inv-layer) .sh-k { font-family: var(--font); font-size: 12.5px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .sh-t, :global(.hv-one-root .jf-blueprint .inv-layer) .sh-t { font-size: 20px; font-weight: 800; letter-spacing: -0.01em; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .sh-x, :global(.hv-one-root .jf-blueprint .inv-layer) .sh-x { border: 1px solid var(--hv-line-strong); background: #fff; }
+:global(.jf-blueprint .content .hv-one) .sh-f, :global(.hv-one-root .jf-blueprint .inv-layer) .sh-f { border-top: 1px solid var(--hv-line); background: var(--paper); }
+:global(.jf-blueprint .content .hv-one) .lbl, :global(.hv-one-root .jf-blueprint .inv-layer) .lbl { font-family: var(--font); font-size: 12.5px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .hint, :global(.hv-one-root .jf-blueprint .inv-layer) .hint { font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .in, :global(.hv-one-root .jf-blueprint .inv-layer) .in, :global(.jf-blueprint .content .hv-one) .sel-w, :global(.hv-one-root .jf-blueprint .inv-layer) .sel-w { font-size: 14px; border: 1px solid var(--hv-line-strong); border-radius: var(--radius); background: #fff; }
+:global(.jf-blueprint .content .hv-one) .in-mono, :global(.hv-one-root .jf-blueprint .inv-layer) .in-mono { font-family: var(--font); font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .sw-b, :global(.hv-one-root .jf-blueprint .inv-layer) .sw-b { border: 1px solid var(--hv-line-strong); }
+:global(.jf-blueprint .content .hv-one) .money, :global(.hv-one-root .jf-blueprint .inv-layer) .money { border: 1px solid var(--hv-line); border-radius: var(--radius); background: #fff; }
+:global(.jf-blueprint .content .hv-one) .money-sign, :global(.hv-one-root .jf-blueprint .inv-layer) .money-sign { font-family: var(--font); font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .in-money, :global(.hv-one-root .jf-blueprint .inv-layer) .in-money { border: 0; font-family: var(--font); font-size: 14px; font-weight: 700; background: transparent; }
+:global(.jf-blueprint .content .hv-one) .lines, :global(.hv-one-root .jf-blueprint .inv-layer) .lines { border: 1px solid var(--hv-line); }
+:global(.jf-blueprint .content .hv-one) .lines li, :global(.hv-one-root .jf-blueprint .inv-layer) .lines li { border-bottom: 1px solid var(--hair-soft); font-size: 14px; }
+:global(.jf-blueprint .content .hv-one) .lines li:last-child, :global(.hv-one-root .jf-blueprint .inv-layer) .lines li:last-child { border-bottom: none; }
+:global(.jf-blueprint .content .hv-one) .lines .q, :global(.hv-one-root .jf-blueprint .inv-layer) .lines .q { font-family: var(--font); font-weight: 700; }
+@media (max-width: 768px) {
+  :global(.jf-blueprint .content .hv-one) .page-title, :global(.hv-one-root .jf-blueprint .inv-layer) .page-title { font-size: 34px; }
+  :global(.jf-blueprint .content .hv-one) .kpi:nth-child(2n), :global(.hv-one-root .jf-blueprint .inv-layer) .kpi:nth-child(2n) { border-right: none; }
+  :global(.jf-blueprint .content .hv-one) .kpi:nth-child(-n+2), :global(.hv-one-root .jf-blueprint .inv-layer) .kpi:nth-child(-n+2) { border-bottom: 1px solid var(--hv-line); }
+  :global(.jf-blueprint .content .hv-one) .kpi-val, :global(.hv-one-root .jf-blueprint .inv-layer) .kpi-val { font-size: 24px; }
+  :global(.jf-blueprint .content .hv-one) .sh, :global(.hv-one-root .jf-blueprint .inv-layer) .sh, :global(.jf-blueprint .content .hv-one) .sh-wide, :global(.hv-one-root .jf-blueprint .inv-layer) .sh-wide { border-left: 0; border-top: 1px solid var(--hv-line); }
+  :global(.jf-blueprint .content .hv-one) .rowi, :global(.hv-one-root .jf-blueprint .inv-layer) .rowi { border: 0; border-bottom: 1px solid var(--hair-soft, #e3e1da); background: #fff; }
+  :global(.jf-blueprint .content .hv-one) .rowi .t, :global(.hv-one-root .jf-blueprint .inv-layer) .rowi .t { font-size: 15px; font-weight: 700; }
+  :global(.jf-blueprint .content .hv-one) .rowi .p, :global(.hv-one-root .jf-blueprint .inv-layer) .rowi .p { font-family: var(--font); font-size: 15px; font-weight: 800; }
+  :global(.jf-blueprint .content .hv-one) .rowi .l2, :global(.hv-one-root .jf-blueprint .inv-layer) .rowi .l2 { font-family: var(--font); font-size: 13px; }
+  :global(.jf-blueprint .content .hv-one) .rowi[aria-expanded="true"], :global(.hv-one-root .jf-blueprint .inv-layer) .rowi[aria-expanded="true"] { background: var(--paper); }
+  :global(.jf-blueprint .content .hv-one) .rowi .more, :global(.hv-one-root .jf-blueprint .inv-layer) .rowi .more { border-top: 1px dashed var(--hair); font-size: 14px; }
+  :global(.jf-blueprint .content .hv-one) .rowi .more .kv span, :global(.hv-one-root .jf-blueprint .inv-layer) .rowi .more .kv span { font-family: var(--font); font-size: 12.5px; letter-spacing: 0; text-transform: none; }
+}
+
+/* — this page's own pieces — */
+/* The page's head is the workspace's band: the blue sweep with the warm corner, the title in white. */
+:global(.jf-blueprint .content .hv-one) .page-head {
+  position: relative; overflow: hidden; isolation: isolate; align-items: center;
+  margin: 0 0 16px; padding: 22px 24px; border-radius: 20px; color: #fff;
+  background:
+    radial-gradient(420px 250px at 100% 0%, rgba(255, 138, 51, 0.95) 0%, rgba(255, 138, 51, 0.5) 34%, rgba(255, 138, 51, 0) 72%),
+    radial-gradient(380px 260px at -6% 118%, rgba(74, 158, 255, 0.5), transparent 62%),
+    linear-gradient(118deg, #0b2f66 0%, #1654a8 55%, #2a78dc 100%);
+  box-shadow: 0 18px 36px -22px rgba(14, 61, 122, 0.75);
+}
+:global(.jf-blueprint .content .hv-one) .page-head::before, :global(.jf-blueprint .content .hv-one) .page-head::after { content: ''; position: absolute; z-index: -1; border-radius: 50%; pointer-events: none; }
+:global(.jf-blueprint .content .hv-one) .page-head::before { right: 190px; bottom: -190px; width: 340px; height: 340px; border: 38px solid rgba(255, 255, 255, 0.05); }
+:global(.jf-blueprint .content .hv-one) .page-head::after { left: -80px; top: -110px; width: 240px; height: 240px; border: 28px solid rgba(255, 255, 255, 0.045); }
+:global(.jf-blueprint .content .hv-one) .kicker {
+  height: 26px; padding: 0 11px; margin-bottom: 8px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16); border: 1px solid rgba(255, 255, 255, 0.24);
+  font-family: var(--font); font-size: 12px; font-weight: 700; letter-spacing: 0.01em; text-transform: none; color: #fff;
+}
+:global(.jf-blueprint .content .hv-one) .kicker::before { background: #ffbb57; }
+:global(.jf-blueprint .content .hv-one) .page-title { font-size: 34px; font-weight: 800; letter-spacing: -0.012em; text-transform: none; line-height: 1.08; color: #fff; }
+:global(.jf-blueprint .content .hv-one) .page-actions { padding-bottom: 0; }
+
+/* Buttons: sentence case, a slate line, the main one filled. */
+:global(.jf-blueprint .content .hv-one) .btn { border-color: var(--hv-line-strong); box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); transition: transform 0.15s var(--ease), box-shadow 0.15s var(--ease), background 0.15s, border-color 0.15s, color 0.15s; }
+:global(.jf-blueprint .content .hv-one) .btn:hover { background: #f4f8ff; border-color: #b6cbee; box-shadow: var(--hv-lift); }
+:global(.jf-blueprint .content .hv-one) .btn:active { box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); }
+:global(.jf-blueprint .content .hv-one) .btn:focus-visible { outline: 3px solid rgba(27, 94, 194, 0.35); outline-offset: 2px; }
+:global(.jf-blueprint .content .hv-one) .btn-primary { background: linear-gradient(180deg, #2c72da 0%, #1b5ec2 100%); border-color: #17509f; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 18px -10px rgba(27, 94, 194, 0.85); }
+:global(.jf-blueprint .content .hv-one) .btn-primary:hover { background: linear-gradient(180deg, #357ce6 0%, #2067cf 100%); border-color: #17509f; }
+:global(.jf-blueprint .content .hv-one) .btn-ghost:hover { background: #f4f8ff; }
+:global(.jf-blueprint .content .hv-one) .btn[disabled], :global(.jf-blueprint .content .hv-one) .btn:disabled { box-shadow: none; }
+/* On the band a button is glass; the main one is white. */
+:global(.jf-blueprint .content .hv-one) .page-actions .btn { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.3); color: #fff; box-shadow: none; }
+:global(.jf-blueprint .content .hv-one) .page-actions .btn:hover { background: rgba(255, 255, 255, 0.24); border-color: rgba(255, 255, 255, 0.5); box-shadow: none; }
+:global(.jf-blueprint .content .hv-one) .page-actions .btn-primary { background: #fff; border-color: #fff; color: var(--hv-blue-deep); }
+:global(.jf-blueprint .content .hv-one) .page-actions .btn-primary:hover { background: #eaf2ff; border-color: #eaf2ff; }
+@media (max-width: 768px) {
+  :global(.jf-blueprint .content .hv-one) .page-head { align-items: stretch; }
+}
+@media (max-width: 640px) {
+  :global(.jf-blueprint .content .hv-one) .page-head { padding: 18px 16px; border-radius: 18px; }
+  :global(.jf-blueprint .content .hv-one) .page-title { font-size: 27px; }
+}
+
+:global(.jf-blueprint .content .hv-one) .btn-danger { color: var(--hv-red); border-color: #efc2c2; }
+:global(.jf-blueprint .content .hv-one) .btn-danger:hover { background: var(--hv-red-soft); border-color: #e39d9d; }
+
+/* The sections: a grey track, the one you are on is its white piece. */
+:global(.jf-blueprint .content .hv-one) .trade { gap: 2px; padding: 3px; height: 42px; border: 0; border-radius: 12px; background: #e9edf2; overflow: visible; }
+:global(.jf-blueprint .content .hv-one) .trade-btn { border-left: 0; border-radius: 9px; background: transparent; color: #475467; font-size: 13.5px; letter-spacing: 0; }
+:global(.jf-blueprint .content .hv-one) .trade-btn:hover { background: rgba(255, 255, 255, 0.55); color: var(--hv-ink); }
+:global(.jf-blueprint .content .hv-one) .trade-btn.on, :global(.jf-blueprint .content .hv-one) .trade-btn.on:hover { background: #fff; color: var(--hv-blue); box-shadow: 0 1px 3px rgba(16, 24, 40, 0.18); }
+:global(.jf-blueprint .content .hv-one) .trade-btn b { color: #7b8594; }
+:global(.jf-blueprint .content .hv-one) .trade-btn.on b { color: var(--hv-blue); }
+:global(.jf-blueprint .content .hv-one) .seg-btn { height: 38px; border-radius: 999px; font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .seg-btn:hover { border-color: #b6cbee; color: var(--hv-ink); }
+:global(.jf-blueprint .content .hv-one) .seg-btn.on, :global(.jf-blueprint .content .hv-one) .seg-btn.on:hover { background: var(--hv-blue); border-color: var(--hv-blue); color: #fff; }
+:global(.jf-blueprint .content .hv-one) .seg2 .seg-btn { height: 36px; font-size: 13px; }
+
+/* The figures: each its own tile. */
+:global(.jf-blueprint .content .hv-one) .kpi-grid { gap: 10px; border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
+:global(.jf-blueprint .content .hv-one) .kpi { border: 1px solid var(--hv-line); border-radius: 14px; background: #fff; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04); }
+:global(.jf-blueprint .content .hv-one) .kpi:last-child { border-right: 1px solid var(--hv-line); }
+:global(.jf-blueprint .content .hv-one) a.kpi:hover, :global(.jf-blueprint .content .hv-one) button.kpi:hover { background: #f8fafd; border-color: #b6cbee; }
+:global(.jf-blueprint .content .hv-one) .kpi-val.warn { color: var(--hv-amber-ink); }
+:global(.jf-blueprint .content .hv-one) .kpi-lbl { font-weight: 600; }
+
+:global(.jf-blueprint .content .hv-one) .card { border-radius: 18px; box-shadow: var(--hv-shadow); overflow: clip; }
+:global(.jf-blueprint .content .hv-one) .card-title { font-size: 16.5px; }
+:global(.jf-blueprint .content .hv-one) .sel:focus-visible, :global(.jf-blueprint .content .hv-one) .in:focus-visible, :global(.jf-blueprint .content .hv-one) .sel-w:focus-visible, :global(.hv-one-root .jf-blueprint .inv-layer) .in:focus-visible, :global(.hv-one-root .jf-blueprint .inv-layer) .sel-w:focus-visible { outline: none; border-color: var(--hv-blue); box-shadow: 0 0 0 4px rgba(27, 94, 194, 0.15); }
+:global(.jf-blueprint .content .hv-one) .btn-row:hover { border-color: #b6cbee; background: #f4f8ff; box-shadow: none; }
+:global(.jf-blueprint .content .hv-one) .check, :global(.jf-blueprint .content .hv-one) .lines, :global(.hv-one-root .jf-blueprint .inv-layer) .lines, :global(.hv-one-root .jf-blueprint .inv-layer) .check { border-radius: 12px; overflow: hidden; }
+:global(.jf-blueprint .content .hv-one) .sup { border-radius: 14px; }
+:global(.jf-blueprint .content .hv-one) .note { border-radius: 11px; }
+:global(.jf-blueprint .content .hv-one) .note-ok { border-color: #bfe5cd; background: var(--hv-green-soft); color: var(--hv-green-ink); }
+:global(.jf-blueprint .content .hv-one) .note-err { border-color: #f3c4c4; background: var(--hv-red-soft); color: var(--hv-red-ink); }
+:global(.jf-blueprint .content .hv-one) .cov-track { border-radius: 999px; overflow: hidden; }
+:global(.jf-blueprint .content .hv-one) .feed time { border-radius: 9px; background: #f6f8fb; }
+
+/* A sheet from the side: no ink edge, round corners where it meets the page. */
+:global(.hv-one-root .jf-blueprint .inv-layer) .sh { border-left: 0; border-radius: 18px 0 0 18px; box-shadow: -24px 0 48px -24px rgba(16, 24, 40, 0.45); }
+:global(.hv-one-root .jf-blueprint .inv-layer) .sh-h { border-bottom: 1px solid var(--hv-line); }
+:global(.hv-one-root .jf-blueprint .inv-layer) .sh-x { border-radius: 10px; }
+:global(.hv-one-root .jf-blueprint .inv-layer) .sh-x:hover { background: #f4f8ff; border-color: #b6cbee; }
+:global(.hv-one-root .jf-blueprint .inv-layer) .sh-f { border-top: 1px solid var(--hv-line); border-radius: 0 0 0 18px; }
+:global(.hv-one-root .jf-blueprint .inv-layer) .btn { border-color: var(--hv-line-strong); box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); }
+:global(.hv-one-root .jf-blueprint .inv-layer) .btn:hover { background: #f4f8ff; border-color: #b6cbee; box-shadow: var(--hv-lift); }
+:global(.hv-one-root .jf-blueprint .inv-layer) .btn-primary { background: linear-gradient(180deg, #2c72da 0%, #1b5ec2 100%); border-color: #17509f; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 18px -10px rgba(27, 94, 194, 0.85); }
+:global(.hv-one-root .jf-blueprint .inv-layer) .btn-primary:hover { background: linear-gradient(180deg, #357ce6 0%, #2067cf 100%); border-color: #17509f; }
+:global(.hv-one-root .jf-blueprint .inv-layer) .btn-danger { color: var(--hv-red); border-color: #efc2c2; }
+@media (max-width: 768px) {
+  /* on a phone the three sections are one row to swipe, as in the classic look */
+  :global(.jf-blueprint .content .hv-one) .trade { height: auto; overflow-x: auto; }
+  :global(.hv-one-root .jf-blueprint .inv-layer) .sh { border-radius: 18px 18px 0 0; }
+  :global(.hv-one-root .jf-blueprint .inv-layer) .sh-f { border-radius: 0; }
+}

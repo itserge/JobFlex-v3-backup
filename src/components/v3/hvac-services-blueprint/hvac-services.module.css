@@ -211,3 +211,153 @@
   :global(.jf-blueprint .content) .was { white-space: normal; }
   :global(.jf-blueprint .content) .tbl-edit th { width: auto; }
 }
+
+/* ===== THE MODERN LOOK =====
+   WRITTEN BY scripts/hvac-look/gen.cjs — do not edit this block by hand.
+   Inside the HVAC workspace's frame (hvac-shell.tsx — the people with the new look only) these rules wear the
+   workspace's look: hvac-one-look.css says the dashboard's tokens again in its palette, and this block says the
+   rest — sentence case for caps, the text face for mono, slate lines for ink borders, soft shadows for hard ones.
+   The first part repeats, in the same order, every rule above for those properties only, so inside the frame it
+   replaces them whole and the layout stays the classic one. The second part is this stylesheet's own pieces, from
+   scripts/hvac-look/*.extra.css. Outside the frame nothing here matches.
+   Changed a rule above? Run: node scripts/hvac-look/gen.cjs */
+
+:global(.jf-blueprint .content .hv-one) .kicker { font-size: 12.5px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .kicker::before { background: var(--sky); border-radius: 50%; }
+:global(.jf-blueprint .content .hv-one) .page-title { font-size: 46px; font-weight: 800; letter-spacing: -0.012em; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .btn { border: var(--border); border-radius: var(--radius); font-size: 13px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .btn:hover { box-shadow: var(--hv-lift); }
+:global(.jf-blueprint .content .hv-one) .btn:active { box-shadow: none; }
+:global(.jf-blueprint .content .hv-one) .btn-primary { background: var(--blueprint); }
+:global(.jf-blueprint .content .hv-one) .btn-primary:hover { background: var(--blueprint-dark); }
+:global(.jf-blueprint .content .hv-one) .btn-ghost { background: #fff; }
+:global(.jf-blueprint .content .hv-one) .btn-ghost:hover { background: var(--paper-deep); }
+:global(.jf-blueprint .content .hv-one) .btn--sm { font-size: 12.5px; }
+:global(.jf-blueprint .content .hv-one) .btn:disabled:hover { box-shadow: none; background: #fff; }
+:global(.jf-blueprint .content .hv-one) .kpis { border: var(--border); border-radius: 16px; background: #fff; box-shadow: var(--hv-shadow); }
+:global(.jf-blueprint .content .hv-one) .kpi { border-right: 1px solid var(--hv-line); }
+:global(.jf-blueprint .content .hv-one) .kpi:last-child { border-right: none; }
+:global(.jf-blueprint .content .hv-one) .kpi-lbl { font-size: 12.5px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .kpi-val { font-size: 34px; font-weight: 800; letter-spacing: -0.005em; }
+:global(.jf-blueprint .content .hv-one) .kpi-sub { font-family: var(--font); font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .card { background: #fff; border: var(--border); border-radius: 16px; box-shadow: var(--hv-shadow); }
+:global(.jf-blueprint .content .hv-one) .card-t { font-size: 15px; font-weight: 800; letter-spacing: -0.01em; }
+:global(.jf-blueprint .content .hv-one) .card-s { font-family: var(--font); font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .sec-h { font-size: 12.5px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .hint { font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .empty { font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .none { border: 1px dashed var(--muted-faint, #b9b4a8); border-radius: 16px; font-size: 14px; font-weight: 500; }
+:global(.jf-blueprint .content .hv-one) .tbl { font-size: 14px; }
+:global(.jf-blueprint .content .hv-one) .tbl th { font-size: 12.5px; font-weight: 700; letter-spacing: 0; text-transform: none; border-bottom: 1px solid var(--hv-line); }
+:global(.jf-blueprint .content .hv-one) .tbl td { border-bottom: 1px solid var(--hair-soft, #e3e1da); }
+:global(.jf-blueprint .content .hv-one) .tbl tr:last-child td { border-bottom: none; }
+:global(.jf-blueprint .content .hv-one) .tbl .mono { font-family: var(--font); font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .tbl .who { font-weight: 800; }
+:global(.jf-blueprint .content .hv-one) .tbl .sub { font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .plate { border: 1px solid var(--hv-line); border-radius: var(--radius); background: #fff; font-family: var(--font); font-size: 12px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .plate--active { border-color: var(--success, #2e7d32); }
+:global(.jf-blueprint .content .hv-one) .plate--expiring, :global(.jf-blueprint .content .hv-one) .plate--lapsed { border-color: var(--warning, #b88420); }
+:global(.jf-blueprint .content .hv-one) .plate--sent { border-color: var(--blueprint); }
+:global(.jf-blueprint .content .hv-one) .plate--expired, :global(.jf-blueprint .content .hv-one) .plate--canceled { border-color: var(--muted); }
+:global(.jf-blueprint .content .hv-one) .lbl { font-size: 12.5px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .in, :global(.jf-blueprint .content .hv-one) .sel, :global(.jf-blueprint .content .hv-one) .ta { font-size: 13px; border: 1px solid var(--hv-line-strong); border-radius: var(--radius); background: #fff; }
+:global(.jf-blueprint .content .hv-one) .chk { font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .tpl-terms { font-family: var(--font); font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .tpl summary { font-size: 12.5px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .benefits { font-size: 13px; }
+@media (max-width: 900px) {
+  :global(.jf-blueprint .content .hv-one) .kpi:nth-child(2) { border-right: none; }
+  :global(.jf-blueprint .content .hv-one) .kpi:nth-child(-n+2) { border-bottom: 1px solid var(--hv-line); }
+  :global(.jf-blueprint .content .hv-one) .page-title { font-size: 34px; }
+}
+:global(.jf-blueprint .content .hv-one) .tools-row :global(.search) { background: #fff; }
+:global(.jf-blueprint .content .hv-one) .money { border: 1px solid var(--hv-line); border-radius: var(--radius); background: #fff; }
+:global(.jf-blueprint .content .hv-one) .money-sign { font-family: var(--font); font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .in-money { border: 0; font-family: var(--font); font-size: 14px; font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .in-pct { border: 0; font-family: var(--font); font-size: 14px; font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .was { font-family: var(--font); font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .part-name { font-size: 13px; font-weight: 600; }
+:global(.jf-blueprint .content .hv-one) .sub-inline { font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .line-total { font-weight: 800; }
+:global(.jf-blueprint .content .hv-one) .tag { font-size: 12px; }
+:global(.jf-blueprint .content .hv-one) .link { background: none; border: 0; font-size: 13px; font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .frm-edit { border: 1px solid var(--hv-line); background: var(--paper); }
+:global(.jf-blueprint .content .hv-one) .note { border: 1px solid var(--hv-line); border-left-width: 5px; background: #fff; font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .note-ok { border-color: var(--success, #2e7d32); }
+:global(.jf-blueprint .content .hv-one) .note-err { border-color: var(--danger, #a83232); }
+:global(.jf-blueprint .content .hv-one) .note-x { border: 0; background: none; font-size: 18px; }
+@media (max-width: 768px) {
+  :global(.jf-blueprint .content .hv-one) .tbl-edit tr { border-bottom: 1px solid var(--hair, #e3e1da); }
+  :global(.jf-blueprint .content .hv-one) .tbl-edit tr:last-child { border-bottom: none; }
+  :global(.jf-blueprint .content .hv-one) .tbl-edit td { border: 0; }
+  :global(.jf-blueprint .content .hv-one) .tbl-edit td[data-l]:not([data-l=""])::before { font-family: var(--font); font-size: 12.5px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+}
+
+/* — this page's own pieces — */
+/* The page's head is the workspace's band: the blue sweep with the warm corner, the title in white. */
+:global(.jf-blueprint .content .hv-one) .page-head {
+  position: relative; overflow: hidden; isolation: isolate; align-items: center;
+  margin: 0 0 16px; padding: 22px 24px; border-radius: 20px; color: #fff;
+  background:
+    radial-gradient(420px 250px at 100% 0%, rgba(255, 138, 51, 0.95) 0%, rgba(255, 138, 51, 0.5) 34%, rgba(255, 138, 51, 0) 72%),
+    radial-gradient(380px 260px at -6% 118%, rgba(74, 158, 255, 0.5), transparent 62%),
+    linear-gradient(118deg, #0b2f66 0%, #1654a8 55%, #2a78dc 100%);
+  box-shadow: 0 18px 36px -22px rgba(14, 61, 122, 0.75);
+}
+:global(.jf-blueprint .content .hv-one) .page-head::before, :global(.jf-blueprint .content .hv-one) .page-head::after { content: ''; position: absolute; z-index: -1; border-radius: 50%; pointer-events: none; }
+:global(.jf-blueprint .content .hv-one) .page-head::before { right: 190px; bottom: -190px; width: 340px; height: 340px; border: 38px solid rgba(255, 255, 255, 0.05); }
+:global(.jf-blueprint .content .hv-one) .page-head::after { left: -80px; top: -110px; width: 240px; height: 240px; border: 28px solid rgba(255, 255, 255, 0.045); }
+:global(.jf-blueprint .content .hv-one) .kicker {
+  height: 26px; padding: 0 11px; margin-bottom: 8px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16); border: 1px solid rgba(255, 255, 255, 0.24);
+  font-family: var(--font); font-size: 12px; font-weight: 700; letter-spacing: 0.01em; text-transform: none; color: #fff;
+}
+:global(.jf-blueprint .content .hv-one) .kicker::before { background: #ffbb57; }
+:global(.jf-blueprint .content .hv-one) .page-title { font-size: 34px; font-weight: 800; letter-spacing: -0.012em; text-transform: none; line-height: 1.08; color: #fff; }
+:global(.jf-blueprint .content .hv-one) .page-actions { padding-bottom: 0; }
+
+/* Buttons: sentence case, a slate line, the main one filled. */
+:global(.jf-blueprint .content .hv-one) .btn { border-color: var(--hv-line-strong); box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); transition: transform 0.15s var(--ease), box-shadow 0.15s var(--ease), background 0.15s, border-color 0.15s, color 0.15s; }
+:global(.jf-blueprint .content .hv-one) .btn:hover { background: #f4f8ff; border-color: #b6cbee; box-shadow: var(--hv-lift); }
+:global(.jf-blueprint .content .hv-one) .btn:active { box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); }
+:global(.jf-blueprint .content .hv-one) .btn:focus-visible { outline: 3px solid rgba(27, 94, 194, 0.35); outline-offset: 2px; }
+:global(.jf-blueprint .content .hv-one) .btn-primary { background: linear-gradient(180deg, #2c72da 0%, #1b5ec2 100%); border-color: #17509f; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 18px -10px rgba(27, 94, 194, 0.85); }
+:global(.jf-blueprint .content .hv-one) .btn-primary:hover { background: linear-gradient(180deg, #357ce6 0%, #2067cf 100%); border-color: #17509f; }
+:global(.jf-blueprint .content .hv-one) .btn-ghost:hover { background: #f4f8ff; }
+:global(.jf-blueprint .content .hv-one) .btn[disabled], :global(.jf-blueprint .content .hv-one) .btn:disabled { box-shadow: none; }
+/* On the band a button is glass; the main one is white. */
+:global(.jf-blueprint .content .hv-one) .page-actions .btn { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.3); color: #fff; box-shadow: none; }
+:global(.jf-blueprint .content .hv-one) .page-actions .btn:hover { background: rgba(255, 255, 255, 0.24); border-color: rgba(255, 255, 255, 0.5); box-shadow: none; }
+:global(.jf-blueprint .content .hv-one) .page-actions .btn-primary { background: #fff; border-color: #fff; color: var(--hv-blue-deep); }
+:global(.jf-blueprint .content .hv-one) .page-actions .btn-primary:hover { background: #eaf2ff; border-color: #eaf2ff; }
+@media (max-width: 768px) {
+  :global(.jf-blueprint .content .hv-one) .page-head { align-items: stretch; }
+}
+@media (max-width: 640px) {
+  :global(.jf-blueprint .content .hv-one) .page-head { padding: 18px 16px; border-radius: 18px; }
+  :global(.jf-blueprint .content .hv-one) .page-title { font-size: 27px; }
+}
+
+/* The figures: each its own tile. */
+:global(.jf-blueprint .content .hv-one) .kpis { gap: 10px; border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
+:global(.jf-blueprint .content .hv-one) .kpi { border: 1px solid var(--hv-line); border-radius: 14px; background: #fff; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04); }
+:global(.jf-blueprint .content .hv-one) .kpi:last-child { border-right: 1px solid var(--hv-line); }
+:global(.jf-blueprint .content .hv-one) .kpi-lbl { font-weight: 600; }
+:global(.jf-blueprint .content .hv-one) .kpi-val { font-size: 27px; letter-spacing: -0.02em; }
+
+:global(.jf-blueprint .content .hv-one) .card { border-radius: 18px; box-shadow: var(--hv-shadow); }
+:global(.jf-blueprint .content .hv-one) .card-t { font-size: 16.5px; }
+:global(.jf-blueprint .content .hv-one) .tbl th { font-weight: 600; border-bottom: 1px solid var(--hv-line); }
+:global(.jf-blueprint .content .hv-one) .in:focus-visible, :global(.jf-blueprint .content .hv-one) .sel:focus-visible, :global(.jf-blueprint .content .hv-one) .ta:focus-visible { outline: none; border-color: var(--hv-blue); box-shadow: 0 0 0 4px rgba(27, 94, 194, 0.15); }
+:global(.jf-blueprint .content .hv-one) .money:focus-within { outline: none; border-color: var(--hv-blue); box-shadow: 0 0 0 4px rgba(27, 94, 194, 0.15); }
+:global(.jf-blueprint .content .hv-one) .frm-edit { border-radius: 14px; }
+:global(.jf-blueprint .content .hv-one) .note { border-radius: 11px; }
+:global(.jf-blueprint .content .hv-one) .note-ok { border-color: #bfe5cd; background: var(--hv-green-soft); color: var(--hv-green-ink); }
+:global(.jf-blueprint .content .hv-one) .note-err { border-color: #f3c4c4; background: var(--hv-red-soft); color: var(--hv-red-ink); }
+:global(.jf-blueprint .content .hv-one) .plate { padding: 3px 10px; border-radius: 999px; border-color: transparent; background: #eef1f5; color: #475467; font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .plate--active { color: var(--hv-green-ink); border-color: #cdecd9; background: var(--hv-green-soft); }
+:global(.jf-blueprint .content .hv-one) .plate--expiring, :global(.jf-blueprint .content .hv-one) .plate--lapsed { color: var(--hv-amber-ink); border-color: #f5e1ad; background: var(--hv-amber-soft); }
+:global(.jf-blueprint .content .hv-one) .plate--sent { color: var(--hv-blue); border-color: #cfe0fb; background: var(--hv-sky); }
+:global(.jf-blueprint .content .hv-one) .plate--expired, :global(.jf-blueprint .content .hv-one) .plate--canceled { color: var(--hv-muted); border-color: transparent; background: #f2f4f7; }
+:global(.jf-blueprint .content .hv-one) .link { text-decoration: none; }
+:global(.jf-blueprint .content .hv-one) .link:hover { text-decoration: underline; text-underline-offset: 3px; }

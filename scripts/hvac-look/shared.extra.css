@@ -1,0 +1,43 @@
+/* The page's head is the workspace's band: the blue sweep with the warm corner, the title in white. */
+HV .page-head {
+  position: relative; overflow: hidden; isolation: isolate; align-items: center;
+  margin: 0 0 16px; padding: 22px 24px; border-radius: 20px; color: #fff;
+  background:
+    radial-gradient(420px 250px at 100% 0%, rgba(255, 138, 51, 0.95) 0%, rgba(255, 138, 51, 0.5) 34%, rgba(255, 138, 51, 0) 72%),
+    radial-gradient(380px 260px at -6% 118%, rgba(74, 158, 255, 0.5), transparent 62%),
+    linear-gradient(118deg, #0b2f66 0%, #1654a8 55%, #2a78dc 100%);
+  box-shadow: 0 18px 36px -22px rgba(14, 61, 122, 0.75);
+}
+HV .page-head::before, HV .page-head::after { content: ''; position: absolute; z-index: -1; border-radius: 50%; pointer-events: none; }
+HV .page-head::before { right: 190px; bottom: -190px; width: 340px; height: 340px; border: 38px solid rgba(255, 255, 255, 0.05); }
+HV .page-head::after { left: -80px; top: -110px; width: 240px; height: 240px; border: 28px solid rgba(255, 255, 255, 0.045); }
+HV .kicker {
+  height: 26px; padding: 0 11px; margin-bottom: 8px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16); border: 1px solid rgba(255, 255, 255, 0.24);
+  font-family: var(--font); font-size: 12px; font-weight: 700; letter-spacing: 0.01em; text-transform: none; color: #fff;
+}
+HV .kicker::before { background: #ffbb57; }
+HV .page-title { font-size: 34px; font-weight: 800; letter-spacing: -0.012em; text-transform: none; line-height: 1.08; color: #fff; }
+HV .page-actions { padding-bottom: 0; }
+
+/* Buttons: sentence case, a slate line, the main one filled. */
+HV .btn { border-color: var(--hv-line-strong); box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); transition: transform 0.15s var(--ease), box-shadow 0.15s var(--ease), background 0.15s, border-color 0.15s, color 0.15s; }
+HV .btn:hover { background: #f4f8ff; border-color: #b6cbee; box-shadow: var(--hv-lift); }
+HV .btn:active { box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); }
+HV .btn:focus-visible { outline: 3px solid rgba(27, 94, 194, 0.35); outline-offset: 2px; }
+HV .btn-primary { background: linear-gradient(180deg, #2c72da 0%, #1b5ec2 100%); border-color: #17509f; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 18px -10px rgba(27, 94, 194, 0.85); }
+HV .btn-primary:hover { background: linear-gradient(180deg, #357ce6 0%, #2067cf 100%); border-color: #17509f; }
+HV .btn-ghost:hover { background: #f4f8ff; }
+HV .btn[disabled], HV .btn:disabled { box-shadow: none; }
+/* On the band a button is glass; the main one is white. */
+HV .page-actions .btn { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.3); color: #fff; box-shadow: none; }
+HV .page-actions .btn:hover { background: rgba(255, 255, 255, 0.24); border-color: rgba(255, 255, 255, 0.5); box-shadow: none; }
+HV .page-actions .btn-primary { background: #fff; border-color: #fff; color: var(--hv-blue-deep); }
+HV .page-actions .btn-primary:hover { background: #eaf2ff; border-color: #eaf2ff; }
+@media (max-width: 768px) {
+  HV .page-head { align-items: stretch; }
+}
+@media (max-width: 640px) {
+  HV .page-head { padding: 18px 16px; border-radius: 18px; }
+  HV .page-title { font-size: 27px; }
+}

@@ -1,0 +1,172 @@
+/* ============================================================
+   ONE LOOK FOR THE WHOLE HVAC WORKSPACE (owner, 2026-12-10: "when you click a
+   new job or service desk it opens a different page with a different design —
+   everything should match").
+
+   The HVAC home, the job file and the quick repair were drawn new; the
+   estimator, the service desk, the inventory, the service menu and the
+   catalog are older pages drawn as ink on paper. Inside the workspace's
+   frame (hvac-shell.tsx, the people with the new look only) they wear the
+   same look. This file is its root: the palette, and the dashboard's own
+   tokens (--ink, --border, --radius, --font-mono …) said again in that
+   palette, so a page written against the tokens changes without a line of
+   its own. Each page's stylesheet ends with a block "THE MODERN LOOK" for
+   what a token cannot say (caps, hard shadows, ink borders).
+
+   Global on purpose: the frame is a plain class (`hv-one`) that the pages'
+   own modules name, and a panel drawn outside the page (the overlay layer)
+   is reached through `hv-one-root` on the document, set while the frame is
+   on the screen. Nothing here matches outside the frame.
+   ============================================================ */
+
+.jf-blueprint .content .hv-one,
+.hv-one-root .jf-blueprint .inv-layer,
+.hv-one-root .bps {
+  /* the workspace's palette */
+  --hv-blue: #1b5ec2;
+  --hv-blue-deep: #0e3d7a;
+  --hv-sky: #e8f1ff;
+  --hv-warm: #f0782a;
+  --hv-warm-soft: #fff0e2;
+  --hv-warm-ink: #a4470c;
+  --hv-green: #1e9457;
+  --hv-green-soft: #e4f6ec;
+  --hv-green-ink: #14693d;
+  --hv-amber: #d99a1c;
+  --hv-amber-soft: #fff3d6;
+  --hv-amber-ink: #8a5a00;
+  --hv-red: #c63b3b;
+  --hv-red-soft: #fdeaea;
+  --hv-red-ink: #9a2a2a;
+  --hv-violet: #5b3fd1;
+  --hv-violet-soft: #efeafd;
+  --hv-ink: #101828;
+  --hv-text: #344054;
+  --hv-muted: #667085;
+  --hv-line: #e4e7ec;
+  --hv-line-soft: #eef0f3;
+  --hv-line-strong: #d0d5dd;
+  --hv-shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 10px 26px -16px rgba(16, 24, 40, 0.22);
+  --hv-lift: 0 10px 18px -12px rgba(16, 24, 40, 0.4);
+
+  /* the dashboard's tokens, in that palette */
+  --ink: #101828;
+  --ink-soft: #344054;
+  --blueprint: #1b5ec2;
+  --blueprint-dark: #17509f;
+  --sky: #4a9eff;
+  --muted: #667085;
+  --muted-light: #98a2b3;
+  --muted-faint: #b6bdc9;
+  --paper: #f6f8fb;
+  --paper-deep: #eef1f5;
+  --hair: #d0d5dd;
+  --hair-soft: #e4e7ec;
+  --grid-light: rgba(16, 24, 40, 0.04);
+  --success: #1e9457;
+  --success-dark: #14693d;
+  --success-soft: #e4f6ec;
+  --warning: #c98a12;
+  --warning-dark: #8a5a00;
+  --warning-soft: #fff3d6;
+  --danger: #c63b3b;
+  --danger-soft: #fdeaea;
+  --accent-soft: #e8f1ff;
+  --border: 1px solid #e4e7ec;
+  --border-thin: 1px solid #e4e7ec;
+  --radius: 11px;
+  --shadow: rgba(16, 24, 40, 0.07);
+  --font-mono: var(--font);
+  /* the app's own names for the same things (globals.css), which two of the inventory's panels read */
+  --ink-muted: #667085;
+  --ink-line: #d0d5dd;
+  --accent: #1b5ec2;
+  --accent-ink: #0e3d7a;
+  --rose: #c63b3b;
+  --r-sm: 11px;
+}
+
+/* ── The dashboard's shared pieces, as they stand inside the frame ──
+   The older pages borrow a few of the dashboard's own classes (the price table, the filter chips, the search
+   box, the status chips). They are not any page's module, so their look inside the frame is said here. */
+.jf-blueprint .content .hv-one .search { border-color: var(--hv-line-strong); border-radius: 11px; box-shadow: none; }
+.jf-blueprint .content .hv-one .search:focus-within { outline: none; border-color: var(--hv-blue); box-shadow: 0 0 0 4px rgba(27, 94, 194, 0.15); }
+.jf-blueprint .content .hv-one .pinput,
+.jf-blueprint .content .hv-one .bp-sel-in { border-color: var(--hv-line-strong); border-radius: 11px; font-family: var(--font); font-size: 13px; letter-spacing: 0; text-transform: none; }
+.jf-blueprint .content .hv-one .pinput:focus-visible,
+.jf-blueprint .content .hv-one .bp-sel-in:focus-visible { outline: none; border-color: var(--hv-blue); box-shadow: 0 0 0 4px rgba(27, 94, 194, 0.15); }
+
+/* Filter chips: pills; the chosen one is tinted blue. */
+.jf-blueprint .content .hv-one .jtab { border: 1px solid var(--hv-line-strong); border-radius: 999px; background: #fff; color: #475467; font-family: var(--font); font-size: 12.5px; font-weight: 700; letter-spacing: 0; text-transform: none; box-shadow: none; }
+.jf-blueprint .content .hv-one .jtab:hover { border-color: #b6cbee; background: #f4f8ff; color: var(--hv-ink); box-shadow: none; }
+.jf-blueprint .content .hv-one .jtab.on,
+.jf-blueprint .content .hv-one .jtab.on:hover { border-color: var(--hv-blue); background: var(--hv-sky); color: var(--hv-blue); }
+.jf-blueprint .content .hv-one .jtab-n { font-family: var(--font); font-size: 11.5px; font-weight: 700; color: inherit; opacity: 0.72; background: transparent; }
+
+/* The price table: small grey names over the columns, hairlines between rows, figures in the text face. */
+.jf-blueprint .content .hv-one .ptable th { border-bottom: 1px solid var(--hv-line); font-family: var(--font); font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--hv-muted); }
+.jf-blueprint .content .hv-one .ptable td { border-bottom-color: var(--hv-line-soft); }
+.jf-blueprint .content .hv-one .ptable .pt-mono { font-family: var(--font); font-size: 13px; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.jf-blueprint .content .hv-one .ptable .pt-title { font-size: 14px; }
+.jf-blueprint .content .hv-one .pgrp-name { font-size: 14px; font-weight: 800; letter-spacing: 0; text-transform: none; }
+.jf-blueprint .content .hv-one .pgrp-meta { font-family: var(--font); font-size: 12px; letter-spacing: 0; text-transform: none; }
+.jf-blueprint .content .hv-one .pt-open { border: 1px solid var(--hv-line-strong); border-radius: 9px; box-shadow: none; color: #475467; }
+.jf-blueprint .content .hv-one .pt-open:hover { border-color: #b6cbee; background: #f4f8ff; color: var(--hv-blue); box-shadow: none; }
+
+/* A row's state: a pill in the colour of the state. */
+.jf-blueprint .content .hv-one .pstatus { padding: 3px 10px; border-width: 1px; border-radius: 999px; font-family: var(--font); font-size: 12px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+
+/* ── A sheet opened from an HVAC page (components/ui/BlueprintSheet) ──
+   It is drawn outside the page, with tokens of its own (--bps-*): said again here, then the pieces a token
+   cannot say. */
+.hv-one-root .bps {
+  --bps-ink: #101828;
+  --bps-muted: #667085;
+  --bps-muted-faint: #b6bdc9;
+  --bps-paper: #f6f8fb;
+  --bps-hair-soft: #e4e7ec;
+  --bps-blue: #1b5ec2;
+  --bps-blue-dark: #17509f;
+  --bps-success: #1e9457;
+  --bps-warning: #c98a12;
+  --bps-danger: #c63b3b;
+  --bps-radius: 11px;
+  --bps-mono: var(--bps-font);
+}
+.hv-one-root .bps .bps-bg { background: rgba(16, 24, 40, 0.45); }
+.hv-one-root .bps .bps-box { border: 1px solid var(--hv-line); border-radius: 18px; box-shadow: 0 30px 70px -28px rgba(16, 24, 40, 0.6); }
+.hv-one-root .bps .bps-kicker,
+.hv-one-root .bps .bps-lbl,
+.hv-one-root .bps .bps-fld > span:first-child,
+.hv-one-root .bps .bps-body .quiet-caps { font-size: 12.5px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.hv-one-root .bps .bps-title { font-size: 18px; font-weight: 800; letter-spacing: -0.01em; text-transform: none; }
+.hv-one-root .bps .bps-x { border-width: 1px; border-color: var(--hv-line-strong); border-radius: 9px; }
+.hv-one-root .bps .bps-x:hover { border-color: #b6cbee; background: #f4f8ff; color: var(--hv-blue); }
+.hv-one-root .bps .bps-foot { border-top: 1px solid var(--hv-line); border-radius: 0 0 17px 17px; }
+.hv-one-root .bps .bps-in,
+.hv-one-root .bps .bps-body .hairline,
+.hv-one-root .bps .bps-body select.hairline,
+.hv-one-root .bps .bps-body select:not(.bps-in):not(.hairline) { border: 1px solid var(--hv-line-strong); font-size: 14px; }
+.hv-one-root .bps .bps-in:focus,
+.hv-one-root .bps .bps-body .hairline:focus-within,
+.hv-one-root .bps .bps-body select:focus { border-color: var(--hv-blue); box-shadow: 0 0 0 4px rgba(27, 94, 194, 0.15); }
+.hv-one-root .bps .bps-err { border-width: 1px; border-color: #f3c4c4; background: var(--hv-red-soft); color: var(--hv-red-ink); }
+.hv-one-root .bps .bps-btn,
+.hv-one-root .bps button.group { border: 1px solid var(--hv-line-strong); font-size: 13.5px; font-weight: 700; letter-spacing: 0; text-transform: none; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); }
+.hv-one-root .bps .bps-btn:hover,
+.hv-one-root .bps button.group:hover { background: #f4f8ff; border-color: #b6cbee; box-shadow: var(--hv-lift); }
+.hv-one-root .bps .bps-btn:active,
+.hv-one-root .bps .bps-btn:disabled { box-shadow: none; }
+.hv-one-root .bps .bps-btn--primary { background: linear-gradient(180deg, #2c72da 0%, #1b5ec2 100%); border-color: #17509f; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 18px -10px rgba(27, 94, 194, 0.85); }
+.hv-one-root .bps .bps-btn--primary:hover { background: linear-gradient(180deg, #357ce6 0%, #2067cf 100%); border-color: #17509f; }
+.hv-one-root .bps .bps-btn--sm { border-width: 1px; font-size: 12.5px; }
+.hv-one-root .bps .bps-btn--sm:hover { box-shadow: var(--hv-lift); }
+.hv-one-root .bps .bps-chip { border: 1px solid var(--hv-line-strong); border-radius: 999px; font-size: 12.5px; letter-spacing: 0; text-transform: none; color: #475467; }
+.hv-one-root .bps .bps-chip:hover { background: #f4f8ff; border-color: #b6cbee; }
+.hv-one-root .bps .bps-chip.is-on { background: var(--hv-sky); border-color: var(--hv-blue); color: var(--hv-blue); }
+.hv-one-root .bps .bps-seg { gap: 2px; padding: 3px; border: 0; border-radius: 12px; background: #e9edf2; }
+.hv-one-root .bps .bps-seg > button { border-radius: 9px; font-size: 12.5px; letter-spacing: 0; text-transform: none; color: #475467; }
+.hv-one-root .bps .bps-seg > button + button { border-left: 0; }
+.hv-one-root .bps .bps-seg > button.is-on { background: #fff; color: var(--hv-blue); box-shadow: 0 1px 3px rgba(16, 24, 40, 0.18); }
+.hv-one-root .bps .bps-plate { border: 1px solid var(--hv-line); border-radius: 14px; }
+.hv-one-root .bps .bps-badge { padding: 2px 9px; border-width: 1px; border-radius: 999px; font-size: 12px; letter-spacing: 0; text-transform: none; }
