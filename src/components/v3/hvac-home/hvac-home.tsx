@@ -113,7 +113,7 @@ function CustomerPick({ clients, value, onChange }: { clients: HomeClient[]; val
   );
 }
 
-export function HvacHome({ clients, jobs, leads, timeZone, serviceTasks }: { clients: HomeClient[]; jobs: BoardRow[]; leads: WaitingLead[]; /** The company's zone: a job's day reads the same on the server and in the browser. */ timeZone?: string; /** How many repair tasks the service menu holds — said on the last tile. */ serviceTasks: number }) {
+export function HvacHome({ clients, jobs, leads, waiting = [], timeZone, serviceTasks }: { clients: HomeClient[]; jobs: BoardRow[]; leads: WaitingLead[]; /** The sold jobs that still wait for a part (lib/hvac/jobPartsServer). */ waiting?: Array<{ estimateId: string; who: string; words: string }>; /** The company's zone: a job's day reads the same on the server and in the browser. */ timeZone?: string; /** How many repair tasks the service menu holds — said on the last tile. */ serviceTasks: number }) {
   const [client, setClient] = React.useState<HomeClient | null>(null);
   const totals = React.useMemo(() => boardTotals(jobs), [jobs]);
   // A repair starts on its own one-screen page (hvac-quick-repair); the other eight open the estimator on their job.
@@ -194,6 +194,21 @@ export function HvacHome({ clients, jobs, leads, timeZone, serviceTasks }: { cli
           <div className={cx("kpi")}><span>Paid jobs</span><b data-hvac-home-paid>{totals.paid}</b></div>
           <div className={cx("kpi")}><span>Balance due</span><b data-hvac-home-left>{money(totals.left)}</b></div>
         </div>
+        {waiting.length > 0 && (
+          <div className={cx("wait")} data-hvac-home-waiting={waiting.length}>
+            <div className={cx("wait-t")}>Waiting for parts · {waiting.length}</div>
+            <ul className={cx("wait-list")}>
+              {waiting.map((w) => (
+                <li key={w.estimateId}>
+                  <Link href={`/dashboard/hvac-estimator/job/${encodeURIComponent(w.estimateId)}` as Route} className={cx("wait-row")} data-hvac-home-wait-row>
+                    <b>{w.who}</b>
+                    <span>{w.words}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {jobs.length === 0 ? (
           <div className={cx("empty")}>
             <b>No HVAC jobs yet</b>
