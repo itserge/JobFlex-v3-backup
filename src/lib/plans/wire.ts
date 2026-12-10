@@ -107,6 +107,16 @@ export const askPlanInput = z.object({
   items: z.array(takeoffItemSchema).min(1).max(800),
 });
 
+/** One floor-plan sheet looked at for its closets (lib/plans/closets): where each is, never a size. */
+export const closetsSheetInput = z.object({
+  token: z.string().min(1).max(1024),
+  page: z.number().int().min(1).max(500),
+  pages: z.number().int().min(1).max(500),
+  sheetTitle: z.string().max(200).nullish(),
+  textLayer: z.string().max(16_000),
+  images: z.array(z.object({ url: z.string().max(MAX_SHEET_IMAGE_CHARS).regex(IMAGE) })).min(1).max(17),
+});
+
 export const measureSheetInput = z.object({
   token: z.string().min(1).max(1024),
   page: z.number().int().min(1).max(500),
