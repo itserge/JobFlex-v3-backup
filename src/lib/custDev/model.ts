@@ -176,19 +176,87 @@ export interface SegmentRow {
   hoursToFirstValue: number | null;
 }
 
+/* ── a cell of the segment table and the companies behind it (2026-12-09) ──────────────────────────────────────────
+ * Owner: every number of "By trade" opens the companies it is counted from. ONE rule decides, per company and per
+ * column, whether it is in the cell's base (the denominator, or the whole count) and whether it is a hit (the
+ * numerator): `cellPick`. The table's figures are counted from it (segmentRow) and the panel's list is filtered by it
+ * (the page hands each company's two bit sets over, `cellBits`), so a figure and its list cannot disagree. */
+
+export const CELL_KEYS = ["signups", "activation", "sentProposal", "trialToPaid", "payingNow", "left", "firstValue"] as const;
+export type CellKey = (typeof CELL_KEYS)[number];
+export const CELL_LABEL: Record<CellKey, string> = {
+  signups: "Sign-ups",
+  activation: "Week-1 use",
+  sentProposal: "Sent a proposal",
+  trialToPaid: "Trial → paid",
+  payingNow: "Paying",
+  left: "Left",
+  firstValue: "To first estimate",
+};
+/** A rate's cell lists its whole base, each company marked yes / no; a count's cell lists only its hits. */
+export const CELL_IS_RATE: Record<CellKey, boolean> = { signups: false, activation: true, sentProposal: true, trialToPaid: true, payingNow: false, left: false, firstValue: true };
+export const isCellKey = (v: unknown): v is CellKey => typeof v === "string" && (CELL_KEYS as readonly string[]).includes(v);
+
+export function cellPick(o: OrgFact, s: OrgState, cell: CellKey): { base: boolean; hit: boolean } {
+  switch (cell) {
+    case "signups":
+      return { base: true, hit: true };
+    case "activation":
+      return { base: s.weekOld, hit: s.weekOld && s.activatedWeek1 };
+    case "sentProposal":
+      return { base: s.weekOld, hit: s.weekOld && o.sent > 0 };
+    case "trialToPaid":
+      return { base: s.trialDecided, hit: s.trialDecided && s.everPaid };
+    case "payingNow":
+      return { base: s.payingNow, hit: s.payingNow };
+    case "left":
+      return { base: s.left, hit: s.left };
+    case "firstValue":
+      // The median "to first estimate" is taken over the companies that made one; the rest are listed as "not yet".
+      return { base: true, hit: o.firstValueAt !== null };
+  }
+}
+
+/** A company's base and hit sets as two bit masks over CELL_KEYS (bit i = CELL_KEYS[i]). */
+export function cellBits(o: OrgFact, now: number): { b: number; h: number } {
+  const s = orgState(o, now);
+  let b = 0;
+  let h = 0;
+  CELL_KEYS.forEach((k, i) => {
+    const p = cellPick(o, s, k);
+    if (p.base) b |= 1 << i;
+    if (p.hit) h |= 1 << i;
+  });
+  return { b, h };
+}
+export const inBits = (bits: number, cell: CellKey): boolean => (bits & (1 << CELL_KEYS.indexOf(cell))) !== 0;
+
+/** The companies behind one cell: its base, each with whether it is a hit. */
+export function cellMembers(orgs: readonly OrgFact[], now: number, cell: CellKey): Array<{ org: OrgFact; hit: boolean }> {
+  const out: Array<{ org: OrgFact; hit: boolean }> = [];
+  for (const o of orgs) {
+    const p = cellPick(o, orgState(o, now), cell);
+    if (p.base) out.push({ org: o, hit: p.hit });
+  }
+  return out;
+}
+
+/** The figure a cell's list must add up to: a count's hits, or a rate's hits of its base. */
+export function cellCount(members: ReadonlyArray<{ hit: boolean }>): Rate {
+  return rate(members.filter((m) => m.hit).length, members.length);
+}
+
 function segmentRow(key: string, orgs: OrgFact[], now: number): SegmentRow {
-  const st = orgs.map((o) => [o, orgState(o, now)] as const);
-  const old = st.filter(([, s]) => s.weekOld);
-  const decided = st.filter(([, s]) => s.trialDecided);
+  const c = (cell: CellKey) => cellCount(cellMembers(orgs, now, cell));
   return {
     key,
-    signups: orgs.length,
-    activation: rate(old.filter(([, s]) => s.activatedWeek1).length, old.length),
-    sentProposal: rate(old.filter(([o]) => o.sent > 0).length, old.length),
-    trialToPaid: rate(decided.filter(([, s]) => s.everPaid).length, decided.length),
-    payingNow: st.filter(([, s]) => s.payingNow).length,
-    left: st.filter(([, s]) => s.left).length,
-    hoursToFirstValue: median(orgs.filter((o) => o.firstValueAt !== null).map((o) => ((o.firstValueAt as number) - o.createdAt) / 3_600_000)),
+    signups: c("signups").n,
+    activation: c("activation"),
+    sentProposal: c("sentProposal"),
+    trialToPaid: c("trialToPaid"),
+    payingNow: c("payingNow").n,
+    left: c("left").n,
+    hoursToFirstValue: median(cellMembers(orgs, now, "firstValue").filter((m) => m.hit).map((m) => ((m.org.firstValueAt as number) - m.org.createdAt) / 3_600_000)),
   };
 }
 
