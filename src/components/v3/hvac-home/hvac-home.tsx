@@ -199,7 +199,7 @@ export function HvacHome({ clients, jobs, leads, timeZone, serviceTasks }: { cli
           <ul className={cx("rows")}>
             {jobs.map((j) => (
               <li key={j.estimateId} className={cx("row")} data-hvac-home-row={j.step}>
-                <Link href={`/dashboard/hvac-estimator?estimate=${encodeURIComponent(j.estimateId)}` as Route} className={cx("row-main")}>
+                <Link href={`/dashboard/hvac-estimator/job/${encodeURIComponent(j.estimateId)}` as Route} className={cx("row-main")}>
                   <span className={cx("row-who")}>{j.who}</span>
                   <span className={cx("row-meta")}>{[j.kind, j.place, day(j.createdAt)].filter(Boolean).join(" · ")}</span>
                 </Link>
