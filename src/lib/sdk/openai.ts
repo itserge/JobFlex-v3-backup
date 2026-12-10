@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { IntegrationDisabledError } from "./base";
+import { refuseInDemo } from "@/lib/demoLock";
 import { effortFor, isGone, isReasoningModelName as reasoningName, pickModel, pictureModelFor, retirementFor, switchAsksWho, SWITCH_BEFORE, type Effort, type ModelSwitch } from "./openaiModels";
 
 /** What every call runs on when OPENAI_MODEL says nothing — and what an
@@ -43,6 +44,9 @@ export function getOpenAI() {
    records it against the request's organization (lib/trialMeter). The model
    list (`models.retrieve`) is free and is not recorded. */
 const meteredFetch: typeof fetch = async (input, init) => {
+  // A guest of the demo company (lib/demoLock) spends nothing: no paid request leaves. The model list (a GET, free)
+  // still answers, so a guest's request can never be what decides which model this server runs on.
+  if ((init?.method ?? "GET").toUpperCase() !== "GET") await refuseInDemo();
   const res = await fetch(input, init);
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   if (!res.ok) {

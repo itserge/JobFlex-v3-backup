@@ -25,6 +25,7 @@ import { getBlockedCustomPages } from "@/lib/customPageAccess";
 import { isCustomBlockedPath, pageForPath } from "@/lib/customPlan";
 import { HandheldGate } from "@/components/v3/upgrade-gate/handheld-gate";
 import { TrialWatchMount } from "@/components/v3/trial-watch/trial-watch-mount";
+import { DemoPill } from "@/components/v3/investor-demo/demo-pill";
 import "@/components/v3/who/who.css";
 
 /** Handheld URL prefix → the desktop route whose gates apply. */
@@ -95,8 +96,11 @@ export default async function MobileGroupLayout({ children }: { children: ReactN
   let organizationId: string | null = null;
   let email: string | null = null;
   let name: string | null = null;
+  // A reader of the investor link, looking at the demo company (lib/investorDemo): the link to go back to.
+  let demo: { back: string | null } | null = null;
   try {
     const ctx = await requireOrg();
+    if (ctx.user.demo) demo = { back: ctx.user.demoBack ?? null };
     role = ctx.role;
     organizationId = ctx.organizationId;
     email = ctx.user.email ?? null;
@@ -132,6 +136,7 @@ export default async function MobileGroupLayout({ children }: { children: ReactN
   // same watermark (components/v3/trial-watch).
   return (
     <>
+      {demo ? <DemoPill back={demo.back} /> : null}
       {children}
       {organizationId && <TrialWatchMount />}
     </>

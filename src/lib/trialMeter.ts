@@ -35,6 +35,7 @@ import { unitCents, type PaidService } from "@/lib/paidApiCosts";
 import { recordApiSpend, type ApiSpendEntry } from "@/lib/apiSpend";
 
 import { TRIAL_ENDED_MESSAGE as ENDED_MESSAGE } from "@/lib/trialLock";
+import { refuseInDemo } from "@/lib/demoLock";
 
 export type TrialMeter = {
   /** Uses counted against each ceiling. */
@@ -240,6 +241,8 @@ export class TrialCapError extends Error {
 
 /** takeTrialCap that throws TrialCapError on a refusal. */
 export async function enforceTrialCap(orgId: string, key: TrialCapKey, opts: { dedupe?: string } = {}) {
+  // A guest of the demo company (lib/demoLock) spends nothing.
+  await refuseInDemo();
   const gate = await takeTrialCap(orgId, key, opts);
   if (!gate.ok) throw new TrialCapError(key, gate.ended);
   return gate;

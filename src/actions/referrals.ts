@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { requireManager, requirePlatformAdmin } from "@/lib/orgContext";
 import { db } from "@/lib/db";
 import { applyReferralReward } from "@/lib/referralRewards";
+import { demoRequest } from "@/lib/demoLock";
 
 function generateCode(seed: string) {
   // Short, shareable, not cryptographically unique — uniqueness guaranteed by DB constraint + retry loop.
@@ -25,6 +26,9 @@ export async function getOrCreateMyReferralCode() {
     where: { organizationId, userId: user.id },
   });
   if (existing) return existing;
+  // A guest of the demo company (lib/demoLock, 2026-12-10) keeps no code of its own — nothing a guest's request does
+  // is saved: the page shows a sample one, which is nobody's.
+  if (await demoRequest()) return { id: "demo", organizationId, userId: user.id, code: "DEMO-GUEST", rewardAmount: 50, rewardType: "CREDIT", note: null, createdAt: new Date() };
 
   const seed = (user.name ?? user.email ?? "JOB").slice(0, 6);
   let code = generateCode(seed);

@@ -15,6 +15,7 @@
 // lambda picks the row up within the minute.
 
 import { IntegrationDisabledError } from "./base";
+import { demoRequest, refuseInDemo } from "@/lib/demoLock";
 
 export type TwilioSettings = {
   accountSid: string;
@@ -71,6 +72,8 @@ export async function twilioAuthToken(): Promise<string | null> {
 }
 
 export async function twilioClient(settings?: TwilioSettings | null) {
+  // A guest of the demo company (lib/demoLock) places no call, buys no number and sends no text.
+  await refuseInDemo();
   const s = settings ?? (await twilioSettings());
   if (!s) throw new IntegrationDisabledError("Twilio", "TWILIO_ACCOUNT_SID");
   const twilio = (await import("twilio")).default;
@@ -88,6 +91,7 @@ export async function sendSMS(
     bare?: boolean;
   } = {},
 ) {
+  if (await demoRequest()) return { sid: "demo", skipped: true as const };
   const s = await twilioSettings();
   if (!s) {
     // Never log the body: SMS bodies carry worker magic links and quote links,

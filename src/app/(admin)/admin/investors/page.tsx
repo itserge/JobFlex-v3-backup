@@ -15,6 +15,8 @@ import { readInvestorPitch } from "@/lib/investorPitch";
 import { readersOf } from "@/lib/investorGate";
 import { PitchWordsPanel } from "@/components/v3/admin-investors/pitch-words-panel";
 import { pitchLinkRows } from "@/lib/pitchDeckLinks";
+import { investorDemoView } from "@/lib/investorDemo";
+import { LivePlatformPanel } from "@/components/v3/admin-investors/live-platform-panel";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "JobFlex Admin · Investors" };
@@ -30,7 +32,8 @@ export default async function AdminInvestorsPage({ searchParams }: { searchParam
   // Who opened the shared link and the offers sent from it (2026-10-13).
   // …and the pitch deck's own words (2026-10-25).
   // …and the pitch deck's own links, the ones sent to anyone (2026-11-18).
-  const [visitors, offers, pitch, deckLinks] = await Promise.all([readInvestorVisitors(), readInvestorOffers(), readInvestorPitch(), pitchLinkRows().catch(() => [])]);
+  // …and the live platform for readers (2026-12-10): the switch, and the demo company it opens.
+  const [visitors, offers, pitch, deckLinks, demo] = await Promise.all([readInvestorVisitors(), readInvestorOffers(), readInvestorPitch(), pitchLinkRows().catch(() => []), investorDemoView()]);
   const a = report.settings;
   const linkBase = a.linkToken && a.linkEnabled ? `${origin}/investors/${a.linkToken}` : null;
   // How many readers came through each link (several links since 2026-11-04), the admins' own tries left out.
@@ -42,6 +45,7 @@ export default async function AdminInvestorsPage({ searchParams }: { searchParam
       origin={origin}
       readersByLink={readersByLink}
       adjust={adjust === "1"}
+      livePlatform={<LivePlatformPanel key="live-platform" initial={demo} tryUrl={linkBase} />}
       pitch={<PitchWordsPanel key="pitch" initial={pitch} linkBase={linkBase} deckLinks={deckLinks} origin={origin} />}
       audience={<InvestorAudience key="audience" visitors={visitors} offers={offers} liveLinks={report.settings.links.filter((l) => l.enabled).map((l) => l.madeAt)} approveReaders={report.settings.approveReaders} review={typeof review === "string" ? review.slice(0, 40) : undefined} />}
     />
