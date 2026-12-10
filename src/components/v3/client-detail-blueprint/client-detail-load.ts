@@ -25,7 +25,7 @@
 import { db } from "@/lib/db";
 import { appBaseUrl } from "@/lib/appUrl";
 import { money, planPhase, planTermsLine } from "@/lib/servicePlans";
-import { equipmentAdvice, equipmentLine } from "@/lib/equipment";
+import { equipmentAdvice, equipmentLine, warrantyLine } from "@/lib/equipment";
 import { actorsOf, whoOfEvent } from "@/lib/activityLog";
 import type { EquipmentRow } from "./equipment-panel";
 import { readClientTimeline, type ClientRef } from "@/lib/clientTimeline/server";
@@ -278,8 +278,10 @@ export async function loadClientDetail(
     };
   });
   const planTemplates = templateRows.map((t) => ({ id: t.id, name: t.name, terms: planTermsLine(t) }));
-  const equipmentRows = await db.clientEquipment.findMany({ where: { clientId: row.id, organizationId }, orderBy: { createdAt: "asc" } });
-  const equipment: EquipmentRow[] = equipmentRows.map((e) => ({ id: e.id, kind: e.kind, line: equipmentLine(e), advice: equipmentAdvice(e), filterSize: e.filterSize, location: e.location, serial: e.serial, source: e.source }));
+  // The units still in service first; a unit taken out (the HVAC closeout, 2026-12-10) stays under them as history,
+  // said as replaced, with no "this unit is old" advice — it is gone.
+  const equipmentRows = (await db.clientEquipment.findMany({ where: { clientId: row.id, organizationId }, orderBy: { createdAt: "asc" } })).sort((a, b) => Number(!!a.removedAt) - Number(!!b.removedAt));
+  const equipment: EquipmentRow[] = equipmentRows.map((e) => ({ id: e.id, kind: e.kind, line: e.removedAt ? `Replaced ${dayOf(e.removedAt)} — ${equipmentLine(e)}` : equipmentLine(e), advice: e.removedAt ? null : equipmentAdvice(e), filterSize: e.filterSize, location: e.location, serial: e.serial, source: e.source, warranty: e.removedAt ? null : warrantyLine(e), removed: !!e.removedAt }));
 
   // THE 360 (2026-11-08): the timeline, the memory and the look for duplicates ride the same load. The brief is
   // rebuilt INLINE when the timeline holds something newer — rare (a 5-minute floor in briefCurrent), and the page

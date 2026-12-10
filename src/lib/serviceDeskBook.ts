@@ -231,7 +231,8 @@ function deskPlansOf(plans: PlanRead[], now: Date): DeskPlan[] {
 
 async function readUnits(organizationId: string, clientIds: string[], now: Date): Promise<Array<DeskUnit & { advice: string | null }>> {
   if (!clientIds.length) return [];
-  const rows = await db.clientEquipment.findMany({ where: { organizationId, clientId: { in: clientIds } }, orderBy: { createdAt: "asc" }, take: 3000 });
+  // A unit taken out of service (the HVAC closeout, 2026-12-10) is history: the desk reads the ones still running.
+  const rows = await db.clientEquipment.findMany({ where: { organizationId, clientId: { in: clientIds }, removedAt: null }, orderBy: { createdAt: "asc" }, take: 3000 });
   return rows.map((e) => ({ clientId: e.clientId, line: equipmentLine(e, now), advice: equipmentAdvice(e, now), age: equipmentAge(e, now), r22: /R-?22/i.test(e.refrigerant ?? ""), heatPump: e.kind === "split-heat-pump" || e.kind === "ductless" }));
 }
 

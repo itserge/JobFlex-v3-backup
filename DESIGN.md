@@ -2369,6 +2369,31 @@ record (customer, phone, email, address, kind of work, the unit there now)
 and "What has happened", newest first in mono dates. A link that was sent
 never lowers the balance; only a recorded or confirmed payment does.
 
+The install day and the closeout (2026-12-10, part 2 of the same design —
+its "Finish installation"). After the yes the card's first button is "Set
+the install day" ("Set the day" on a repair): one date field in the same
+blueprint-tinted box, no earlier than today, and the job goes on the calendar
+from 9:00 AM to 2:00 PM on the company's clock; "Change the day" moves it and
+keeps the hour it has. The box says which texts go out. A
+job that puts equipment in finishes with "Close out the installation" where
+a repair finishes with "The work is done". The closeout form is the same box,
+three fields across on a desk and one on a phone: kind, brand and model
+(opened with what the proposal named), the serial number, the indoor unit's
+serial, the day installed, the two warranty dates, which unit on the
+customer's file it replaced (or "None — nothing was taken out"), two optional
+start-up readings and a note. An amber line says once when the model typed is
+not the one the proposal named. Under the fields, "Tick what was done": the
+checks as plain tick rows, "Old equipment hauled off" only when a unit was
+taken out. What is missing is said in the rose line on the card, all of it at
+once, and nothing is saved until it is whole. Once saved, the closeout is a
+card of its own under "What now" — "The installation", closed out when and by
+whom, then the record in two columns of mono caps labels: Installed,
+Installed on, Warranty, It replaced, The proposal named (only after a swap),
+Start-up readings, Checked. The new unit is on the customer's file with its
+warranty in green ("Under warranty: parts until … · labor until …"); the old
+one stays under it as "Replaced <day> — …" with no age advice; the quick
+repair offers the new unit only, and says in amber that it is under warranty.
+
 The quick repair (the same design, 2026-12-10;
 [hvac-quick-repair](src/components/v3/hvac-home/hvac-quick-repair.tsx), styles
 in the home's module; `/dashboard/hvac-estimator/repair`, admins only for

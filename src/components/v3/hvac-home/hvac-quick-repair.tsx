@@ -70,6 +70,9 @@ export function HvacQuickRepair({ start }: { start: RepairStart }) {
     return units.find((u) => u.id === unitSel) ?? null;
   }, [unitSel, typed, year, units]);
 
+  // The warranty still running on the unit picked from the file (the HVAC closeout records it).
+  const underWarranty = units.find((u) => u.id === unitSel)?.warranty ?? null;
+
   const ready = !!prices && address.trim().length > 4 && !!state;
   const model = React.useMemo(() => (ready && state ? repairModel({ address, state, unit }) : null), [ready, address, state, unit]);
   const menu = React.useMemo(() => (model && prices ? repairMenu(model, prices.card) : null), [model, prices]);
@@ -199,6 +202,7 @@ export function HvacQuickRepair({ start }: { start: RepairStart }) {
                 <b>Not known yet</b><span>The whole menu is offered</span>
               </button>
             </div>
+            {underWarranty ? <p className={cx("said", "said-warn")} data-hvac-repair-warranty>This unit is under warranty: {underWarranty}. Check what it covers before you charge for the repair.</p> : null}
             {unitSel === "new" && (
               <div className={cx("pay-form", "qr-unit-form")} data-hvac-repair-unit-form>
                 <label className={cx("fld")}><span>Kind</span>

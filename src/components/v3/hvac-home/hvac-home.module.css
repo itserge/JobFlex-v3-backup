@@ -239,6 +239,15 @@
 :global(.jf-blueprint .content) .acts-list li { display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
 :global(.jf-blueprint .content) .acts-list span { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); }
 
+/* The closeout form and card (the job file, part 2). */
+:global(.jf-blueprint .content) .co-form { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 760px; }
+:global(.jf-blueprint .content) .co-form .fld-wide { max-width: none; }
+:global(.jf-blueprint .content) .co-checks { margin: 14px 0 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 8px; }
+:global(.jf-blueprint .content) .co-checks legend { padding: 0; margin-bottom: 6px; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+:global(.jf-blueprint .content) .co-check { display: flex; align-items: flex-start; gap: 10px; font-size: 13.5px; line-height: 1.4; cursor: pointer; }
+:global(.jf-blueprint .content) .co-check input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--blueprint); flex-shrink: 0; }
+:global(.jf-blueprint .content) .co-rec { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; margin-top: 0; }
+
 /* ── The quick repair (hvac-quick-repair.tsx): who and where, the unit, the work, the price. ── */
 :global(.jf-blueprint .content) .said-warn { border: 1px solid var(--warning); background: var(--warning-soft); color: var(--warning-dark); }
 :global(.jf-blueprint .content) .qr-addr { margin-top: 12px; max-width: 560px; }
@@ -290,6 +299,7 @@
   :global(.jf-blueprint .content) .now-acts .btn { width: 100%; white-space: normal; height: auto; min-height: 44px; padding: 8px 14px; }
   :global(.jf-blueprint .content) .pay-form { grid-template-columns: 1fr; }
   :global(.jf-blueprint .content) .qr-unit-form { grid-template-columns: 1fr; }
+  :global(.jf-blueprint .content) .co-form, :global(.jf-blueprint .content) .co-rec { grid-template-columns: 1fr; }
   :global(.jf-blueprint .content) .qr-find { grid-template-columns: 1fr; }
   :global(.jf-blueprint .content) .task-b { grid-template-columns: 26px minmax(0, 1fr); }
   :global(.jf-blueprint .content) .task-price { grid-column: 2; }

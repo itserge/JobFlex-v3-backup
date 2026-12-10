@@ -66,7 +66,7 @@ import { useReveal } from "./use-reveal";
 import { BriefBand, MemoryPanel, MergeBanner, PromisesPanel, StoryPanel } from "./client-360";
 import { SmartCrmOffer } from "@/components/v3/crm-blueprint/smart-crm-offer";
 import { activateServicePlan, cancelServicePlan, enrollClientInPlan, renewServicePlan, sendServicePlan } from "@/actions/servicePlans";
-import { EquipmentPanel } from "./equipment-panel";
+import { EquipmentPanel, equipmentCount } from "./equipment-panel";
 import { openRepairSheet } from "@/components/v3/repairs/repair-sheet";
 import { ClientPageLink } from "./client-page-link";
 import { ContactStops } from "@/components/v3/contact-stops/contact-stops";
@@ -389,7 +389,7 @@ function ClientRecordPage({ view }: { view: ClientDetailRecord }) {
         </Panel>
 
         {/* THE EQUIPMENT (2026-09-23): what is installed at the home. */}
-        <Panel title="Equipment on file" note={view.equipment.length ? `${view.equipment.length} unit${view.equipment.length === 1 ? "" : "s"}` : "Nothing on file"}>
+        <Panel title="Equipment on file" note={view.equipment.length ? equipmentCount(view.equipment) : "Nothing on file"}>
           <EquipmentPanel clientId={clientId} rows={view.equipment} />
         </Panel>
 

@@ -4479,6 +4479,9 @@ model HvacEstimate {
   permitJson        String?
   /// What was actually quoted or installed, JSON {tons, price, model, notes} — the calibration loop.
   actualJson        String?
+  /// The installation's closeout, JSON (2026-12-10, lib/hvac/closeout): what was put in (model, serials, warranty),
+  /// the unit it replaced, the checks ticked and the start-up readings. Written once, from the job file.
+  closeoutJson      String?
   /// The engine's nominal size when saved (tons × systems), for calibration without parsing engineJson.
   sizedTons         Float?
   /// What was priced (src/lib/hvac/jobs.ts): replace-system, water-heater, …
@@ -4711,7 +4714,11 @@ model ClientEquipment {
   filterSize         String?
   location           String?
   notes              String?
-  source             String    @default("typed") // typed | nameplate | estimator | visit
+  source             String    @default("typed") // typed | nameplate | estimator | visit | install
+  /// Taken out of service (2026-12-10, the HVAC job file's closeout): the unit stays on the file as history and is
+  /// no longer offered for new work. `replacedById` is the unit that took its place, when one did.
+  removedAt          DateTime?
+  replacedById       String?
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
