@@ -2241,3 +2241,29 @@ definition list, the schedule and the invoices as its ruled lists (each
 invoice's state in words, a questioned one with the company's reason), the
 payments with the waiver's kind and the page's outlined file button, then "Send
 an invoice" in the same field style as the signature with the black button.
+
+The HVAC home (owner, 2026-12-09, his file JobFlex-HVAC-FINAL.html and its
+roadmap: "modify our HVAC estimator … combine everything";
+[hvac-home](src/components/v3/hvac-home/hvac-home.tsx),
+[styles](src/components/v3/hvac-home/hvac-home.module.css)). Platform admins
+only while it is tried; everyone else opens the HVAC estimator as before. It
+is the first piece of the HVAC workspace and stores nothing of its own: one
+set of records, two doors. The page title in the estimators' 900 caps ("New
+HVAC job") with one grey line, and "Classic estimator" as a ghost button. A
+row of six white tiles for the HVAC pages — New job (blueprint-tinted, the one
+you are on), My HVAC jobs with its count, Service desk, Stock, Service menu,
+Equipment catalog — a bold name over a grey line; on a phone one row to swipe.
+A lead still waiting is a blueprint-tinted band with a 4px blueprint edge and
+"Start its estimate". Then one card: the customer for the new job (an ink
+square with the person icon, a search box that lists name and town, "Change
+customer" once picked) over the nine kinds of work, three to a row — each a
+tile with its number in mono blueprint, the design's own drawing on a pale
+blueprint field (`/public/hvac/jobs/<kind>.svg`), the estimator's name for the
+job in 800 and its one line in grey. A tile is a link: hover lifts it on a
+blueprint shadow. Under it "My HVAC jobs": three counters in one hairline box
+(Open jobs · Paid jobs · Balance due), then a row per job — who, the kind of
+work · town · day in mono, a step chip (neutral for an estimate, amber while
+waiting on the customer or on money, blueprint once accepted, green when
+paid), the amount with "before tax", "with tax" or what is still to collect,
+and "Open the proposal". The step comes from the records
+([jobBoard](src/lib/hvac/jobBoard.ts)); "paid" is the money, never a status.

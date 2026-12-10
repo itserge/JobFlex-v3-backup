@@ -612,12 +612,12 @@ const RATE_WORDS: Record<string, string> = {
 
 // ── the form ────────────────────────────────────────────────────────────────
 
-export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], webHvac = null }: { aiEnabled: boolean; initialAddress?: string; leads?: WaitingLead[]; webHvac?: WebHvacSeed | null }) {
+export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], webHvac = null, initialJob, initialEstimateId, clientId }: { aiEnabled: boolean; initialAddress?: string; leads?: WaitingLead[]; webHvac?: WebHvacSeed | null; /** The kind of work picked on the HVAC home (2026-12-10): the estimator opens past step 1 with it. */ initialJob?: JobKind; /** A saved estimate to reopen on the way in — a row of the home's "My HVAC jobs". */ initialEstimateId?: string; /** The customer the page was opened for (`?client=`): the proposal is theirs, whatever the filing cookie holds. */ clientId?: string }) {
   const router = useRouter();
 
   // The stepper: which step is open. A client's record hands the page an
   // address, so it opens on the house with the address already in the field.
-  const [cur, setCur] = React.useState<StepKey>(initialAddress ? "house" : "job");
+  const [cur, setCur] = React.useState<StepKey>(initialAddress || initialJob ? "house" : "job");
   // Step 3's way in: one of three at a time. Picked by the job when the job
   // changes — the walk where the house must be read, the plates where the
   // equipment must be, typing where there is little to catch.
@@ -652,7 +652,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], webHv
   }, []);
 
   // 0 · the job
-  const [job, setJob] = React.useState<JobKind>(DEFAULT_JOB);
+  const [job, setJob] = React.useState<JobKind>(initialJob ?? DEFAULT_JOB);
   const [jobInput, setJobInput] = React.useState<JobInput>({});
   const def = jobDef(job);
   React.useEffect(() => { setMode((m) => (m === "plans" && def.needs.load ? m : defaultModeFor(def))); }, [def]);
@@ -1518,7 +1518,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], webHv
       const id = savedId && !dirty ? savedId : await save();
       if (!id) return;
       const d = draft();
-      const res = await convertHvacEstimateToProposal({ estimateId: id, title: d.title, scope: d.scope, materials: d.materials, labor: d.labor, inventoryLinked: invLink, permitNote: loadReportNote(reportUrl, permit, def.needs.load) });
+      const res = await convertHvacEstimateToProposal({ estimateId: id, clientId: clientId ?? undefined, title: d.title, scope: d.scope, materials: d.materials, labor: d.labor, inventoryLinked: invLink, permitNote: loadReportNote(reportUrl, permit, def.needs.load) });
       setProposalId(res.id);
       router.push(`/dashboard/manual-blueprint?proposal=${res.id}`);
     } catch (err) {
@@ -1624,6 +1624,14 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], webHv
     if (addrRef.current) addrRef.current.value = facts.address;
     setTimeout(() => go("design"), 60);
   };
+  // Opened from a row of "My HVAC jobs" on the HVAC home (2026-12-10): that estimate reopens once, on the way in.
+  const openedOnArrival = React.useRef(false);
+  React.useEffect(() => {
+    if (!initialEstimateId || openedOnArrival.current) return;
+    openedOnArrival.current = true;
+    void reopen(initialEstimateId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for the estimate the link named
+  }, [initialEstimateId]);
 
   // ── permit-grade report ──────────────────────────────────────────────────
   const requestPermit = async () => {
