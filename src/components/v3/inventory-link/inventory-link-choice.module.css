@@ -37,3 +37,35 @@
   .w.w .pickRow { grid-template-columns: 80px minmax(0, 1fr); }
   .w.w .pickRow i { grid-column: 2; }
 }
+
+/* ===== THE MODERN LOOK =====
+   WRITTEN BY scripts/hvac-look/gen.cjs — do not edit this block by hand.
+   Inside the HVAC workspace's frame (hvac-shell.tsx — the people with the new look only) these rules wear the
+   workspace's look: hvac-one-look.css says the dashboard's tokens again in its palette, and this block says the
+   rest — sentence case for caps, the text face for mono, slate lines for ink borders, soft shadows for hard ones.
+   The first part repeats, in the same order, every rule above for those properties only, so inside the frame it
+   replaces them whole and the layout stays the classic one. The second part is this stylesheet's own pieces, from
+   scripts/hvac-look/*.extra.css. Outside the frame nothing here matches.
+   Changed a rule above? Run: node scripts/hvac-look/gen.cjs */
+
+:global(.jf-blueprint .content .hv-one) .w.w .head { font-family: var(--font); font-size: 12px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .w.w .hint { font-weight: 600; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .w.w .opt { background: #fff; border: 1px solid var(--hair, rgba(10, 10, 10, 0.12)); border-radius: var(--radius, 2px); }
+:global(.jf-blueprint .content .hv-one) .w.w .opt:hover { border-color: #b6cbee; }
+:global(.jf-blueprint .content .hv-one) .w.w .opt.on { border-color: var(--blueprint, #1854a0); box-shadow: inset 0 0 0 1px var(--blueprint, #1854a0); background: rgba(24, 84, 160, 0.05); }
+:global(.jf-blueprint .content .hv-one) .w.w .dot { border: 1px solid var(--hv-line-strong); border-radius: 50%; background: #fff; }
+:global(.jf-blueprint .content .hv-one) .w.w .opt.on .dot { border-color: var(--blueprint, #1854a0); background: radial-gradient(circle, var(--blueprint, #1854a0) 0 4.5px, #fff 5px); }
+:global(.jf-blueprint .content .hv-one) .w.w .body b { font-size: 13.5px; font-weight: 800; }
+:global(.jf-blueprint .content .hv-one) .w.w .body span { font-size: 12px; }
+:global(.jf-blueprint .content .hv-one) .w.w .err { font-size: 12.5px; }
+:global(.jf-blueprint .content .hv-one) .w.w .quiet { font-size: 12.5px; }
+:global(.jf-blueprint .content .hv-one) .w.w .pick { border: 1px solid var(--hv-line); background: #fff; }
+:global(.jf-blueprint .content .hv-one) .w.w .pickHead { border-bottom: 1px solid var(--hv-line); font-family: var(--font); font-size: 12px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .w.w .pickHead em { font-weight: 600; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .w.w .pickRow { border-bottom: 1px dashed var(--hair, rgba(10, 10, 10, 0.12)); font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .w.w .pickRow:last-child { border-bottom: none; }
+:global(.jf-blueprint .content .hv-one) .w.w .pickRow b { font-family: var(--font); font-size: 13px; font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .w.w .pickRow i { font-family: var(--font); font-size: 12px; letter-spacing: 0; text-transform: none; }
+
+/* — this page's own pieces — */
+

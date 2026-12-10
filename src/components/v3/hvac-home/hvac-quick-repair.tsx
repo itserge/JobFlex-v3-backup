@@ -14,7 +14,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, Calculator, Check, Plus, Receipt, ShieldCheck, User, Wrench } from "lucide-react";
+import { ArrowRight, Calculator, Check, Plus, Receipt, ShieldCheck, User, Wrench } from "lucide-react";
 import { toast } from "@/components/ui/Toast";
 import { EQUIPMENT_KINDS, equipmentLabel } from "@/lib/equipment";
 import { resolveStateCode, stateFromAddress } from "@/lib/pricing/salesTax";
@@ -162,7 +162,6 @@ export function HvacQuickRepair({ start }: { start: RepairStart }) {
         <div className={cx("hero-side")}>
           <div className={cx("hero-acts")}>
             <Link href={fullHref as Route} className={cx("btn", "btn-glass", "btn-sm")} data-hvac-repair-full><Calculator />Full estimator</Link>
-            <Link href={"/dashboard/hvac-estimator" as Route} className={cx("btn", "btn-glass", "btn-sm")} data-hvac-to-home><ArrowLeft />HVAC home</Link>
           </div>
           {/* eslint-disable-next-line @next/next/no-img-element -- a small drawing of our own, from /public */}
           <div className={cx("hero-art")}><img src="/hvac/jobs/service.svg" alt="" width={240} height={145} /></div>

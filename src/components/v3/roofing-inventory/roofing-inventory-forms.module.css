@@ -45,3 +45,49 @@
 .form.form.compact .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 12px; }
 .form.form.compact .quantityFields { max-width: none; }
 @media (prefers-reduced-motion: reduce) { .form.form .actions button { transition: none; } }
+
+/* ===== THE MODERN LOOK =====
+   WRITTEN BY scripts/hvac-look/gen.cjs — do not edit this block by hand.
+   Inside the HVAC workspace's frame (hvac-shell.tsx — the people with the new look only) these rules wear the
+   workspace's look: hvac-one-look.css says the dashboard's tokens again in its palette, and this block says the
+   rest — sentence case for caps, the text face for mono, slate lines for ink borders, soft shadows for hard ones.
+   The first part repeats, in the same order, every rule above for those properties only, so inside the frame it
+   replaces them whole and the layout stays the classic one. The second part is this stylesheet's own pieces, from
+   scripts/hvac-look/*.extra.css. Outside the frame nothing here matches.
+   Changed a rule above? Run: node scripts/hvac-look/gen.cjs */
+
+:global(.jf-blueprint .content .hv-one) .form.form, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form { font-family: var(--font-sans); font-size: 14px; }
+:global(.jf-blueprint .content .hv-one) .form.form .field, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .field { font-size: 13px; font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .form.form .field input, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .field input, :global(.jf-blueprint .content .hv-one) .form.form .field select, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .field select { background: var(--paper-deep); border: 1px solid var(--ink-muted); border-radius: var(--r-sm); font-weight: 500; }
+:global(.jf-blueprint .content .hv-one) .form.form .field small, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .field small { font-size: 12px; font-weight: 400; }
+:global(.jf-blueprint .content .hv-one) .form.form .actions button, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .actions button { border: 1px solid var(--hv-line); border-radius: var(--r-sm); font-size: 13px; font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .form.form .primary, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .primary { background: var(--accent); }
+:global(.jf-blueprint .content .hv-one) .form.form .primary:hover:not(:disabled), :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .primary:hover:not(:disabled) { background: var(--accent-ink); }
+:global(.jf-blueprint .content .hv-one) .form.form .secondary, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .secondary { background: var(--paper-deep); }
+:global(.jf-blueprint .content .hv-one) .form.form .secondary:hover:not(:disabled), :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .secondary:hover:not(:disabled) { background: var(--paper); }
+:global(.jf-blueprint .content .hv-one) .form.form .actions .remove, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .actions .remove { background: transparent; border-color: transparent; }
+:global(.jf-blueprint .content .hv-one) .form.form .actions .remove:hover, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .actions .remove:hover { background: var(--paper); }
+:global(.jf-blueprint .content .hv-one) .form.form .danger, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .danger { background: var(--rose); }
+:global(.jf-blueprint .content .hv-one) .form.form .quantityInput > span, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .quantityInput > span { font-size: 13px; font-weight: 500; }
+:global(.jf-blueprint .content .hv-one) .form.form .policy button, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .policy button { border: 1px solid var(--ink-muted); border-radius: var(--r-sm); background: var(--paper-deep); }
+:global(.jf-blueprint .content .hv-one) .form.form .policy button[aria-checked="true"], :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .policy button[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+:global(.jf-blueprint .content .hv-one) .form.form .policy b, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .policy b { font-size: 13px; font-weight: 750; }
+:global(.jf-blueprint .content .hv-one) .form.form .policy small, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .policy small { font-size: 12px; font-weight: 400; }
+:global(.jf-blueprint .content .hv-one) .form.form .facts, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .facts { border-top: 1px solid var(--ink-line); }
+:global(.jf-blueprint .content .hv-one) .form.form .facts dt, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .facts dt { font-size: 12px; }
+:global(.jf-blueprint .content .hv-one) .form.form .facts dd, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .facts dd { font-size: 13px; font-weight: 600; }
+:global(.jf-blueprint .content .hv-one) .form.form .confirm, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .confirm { border: 1px solid var(--rose); }
+:global(.jf-blueprint .content .hv-one) .form.form.compact .field, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form.compact .field { font-size: 14px; }
+:global(.jf-blueprint .content .hv-one) .form.form.compact .field input, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form.compact .field input, :global(.jf-blueprint .content .hv-one) .form.form.compact .field select, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form.compact .field select { font-size: 16px; }
+
+/* — this page's own pieces — */
+:global(.jf-blueprint .content .hv-one) .form.form .field input, :global(.jf-blueprint .content .hv-one) .form.form .field select, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .field input, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .field select { background: #fff; border-color: var(--hv-line-strong); border-radius: 11px; }
+:global(.jf-blueprint .content .hv-one) .form.form .field input:focus-visible, :global(.jf-blueprint .content .hv-one) .form.form .field select:focus-visible, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .field input:focus-visible, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .field select:focus-visible { outline: none; border-color: var(--hv-blue); box-shadow: 0 0 0 4px rgba(27, 94, 194, 0.15); }
+:global(.jf-blueprint .content .hv-one) .form.form .actions button, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .actions button { border-color: var(--hv-line-strong); border-radius: 11px; background: #fff; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); }
+:global(.jf-blueprint .content .hv-one) .form.form .actions button:hover, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .actions button:hover { background: #f4f8ff; border-color: #b6cbee; }
+:global(.jf-blueprint .content .hv-one) .form.form .actions .primary, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .actions .primary { background: linear-gradient(180deg, #2c72da 0%, #1b5ec2 100%); border-color: #17509f; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 18px -10px rgba(27, 94, 194, 0.85); }
+:global(.jf-blueprint .content .hv-one) .form.form .actions .primary:hover, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .actions .primary:hover { background: linear-gradient(180deg, #357ce6 0%, #2067cf 100%); border-color: #17509f; }
+:global(.jf-blueprint .content .hv-one) .form.form .actions .danger, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .actions .danger { background: var(--hv-red); border-color: var(--hv-red); color: #fff; }
+:global(.jf-blueprint .content .hv-one) .form.form .policy button, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .policy button { background: #fff; border-color: var(--hv-line-strong); border-radius: 13px; }
+:global(.jf-blueprint .content .hv-one) .form.form .policy button[aria-checked="true"], :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .policy button[aria-checked="true"] { border-color: var(--hv-blue); background: var(--hv-sky); box-shadow: inset 0 0 0 1px var(--hv-blue); }
+:global(.jf-blueprint .content .hv-one) .form.form .confirm, :global(.hv-one-root .jf-blueprint .inv-layer) .form.form .confirm { border-color: #f3c4c4; border-radius: 13px; background: var(--hv-red-soft); }

@@ -2326,27 +2326,73 @@ look of each kind of work in
 [hvac-look](src/components/v3/hvac-home/hvac-look.tsx); admins only, like the
 screens themselves). These three screens leave the dashboard's ink-on-paper
 drawing: no ink borders, no caps, no mono. Only the look changed — every word,
-button and rule is as it was. The palette is declared once on the screen's root
-as `--hv-*`: blue (`#1b5ec2`) for what is in hand and what can be pressed, a
-warm orange (`#f0782a`) for heat and for a lead, green for done and for money
-in, amber for waiting and for money due, violet for a repair and for photos,
-slate greys for text. Every screen opens with a band: a deep-blue gradient with
-a glow in its top right corner (warm by default; icy blue, green or violet
-after the kind of work), two faint rings, white text, a glass pill that names
-the screen or the kind of work, the figures that matter as small tiles on the
-band (amber for money due, green for money in), glass buttons, and the drawing
-of the work on a white tile (hidden under 900px). Cards are white with 18px
-corners, a 1px slate line and a soft shadow; a card's name is 800 sentence case
-beside a 40px badge with its icon, in the card's tone. Buttons are sentence
-case, 42px high (46px on a phone) with 11px corners: the main one filled blue,
-the others white with a slate line, each with an icon before its words. A state
-is a pill with a dot. Something counted is a bar with its words ("40%
-collected", "1 of 2 on the shelf"). Lists are white boxes with 13px corners and
-hairlines between rows. Icons are lucide's at a 2px stroke. Each kind of work
-has one icon and one colour family — cool blue for cooling, warm for heat, the
-two together for a job that is both, green for air, violet for a repair — used
-by its tile, its row in "My HVAC jobs" and the band of its job file. Motion is
-small and stops under `prefers-reduced-motion`.
+button and rule is as it was. The palette is declared once, on the workspace's
+frame, as `--hv-*`: blue (`#1b5ec2`) for what is in hand and what can be
+pressed, a warm orange (`#f0782a`) for heat and for a lead, green for done and
+for money in, amber for waiting and for money due, violet for a repair and for
+photos, slate greys for text. Every screen opens with a band: a deep-blue
+gradient with a glow in its top right corner (warm by default; icy blue, green
+or violet after the kind of work), two faint rings, white text, a glass pill
+that names the screen or the kind of work, the figures that matter as small
+tiles on the band (amber for money due, green for money in), glass buttons, and
+the drawing of the work on a white tile (hidden under 900px). Cards are white
+with 18px corners, a 1px slate line and a soft shadow; a card's name is 800
+sentence case beside a 40px badge with its icon, in the card's tone. Buttons
+are sentence case, 42px high (46px on a phone) with 11px corners: the main one
+filled blue, the others white with a slate line, each with an icon before its
+words. A state is a pill with a dot. Something counted is a bar with its words
+("40% collected", "1 of 2 on the shelf"). Lists are white boxes with 13px
+corners and hairlines between rows. Icons are lucide's at a 2px stroke. Each
+kind of work has one icon and one colour family — cool blue for cooling, warm
+for heat, the two together for a job that is both, green for air, violet for a
+repair — used by its tile, its row in "My HVAC jobs" and the band of its job
+file. Motion is small and stops under `prefers-reduced-motion`.
+
+The HVAC workspace's frame, and one look for all its pages (owner, 2026-12-10,
+after the first look at the new screens: "when you click a new job or service
+desk it opens a different page with a different design — everything should
+match. And those buttons on the top, they shouldn't disappear. It just opens
+the pages under those buttons. That way you don't have to click go back.";
+[hvac-shell](src/components/v3/hvac-home/hvac-shell.tsx), the segment's
+[layout](src/app/dashboard/hvac-estimator/layout.tsx),
+[hvac-one-look](src/components/v3/hvac-home/hvac-one-look.css); admins only,
+like the workspace itself — everyone else gets every page exactly as it was).
+Every page under `/dashboard/hvac-estimator` is drawn inside the frame. On top
+stand the six buttons — New job · My HVAC jobs · Service desk · Stock · Service
+menu · Equipment catalog — white tiles with an icon badge, a bold name and a
+grey line, the one you are on tinted blue with a filled badge; on a phone they
+are one row to swipe and the lit one is brought into view. Each opens its page
+under them; the page's own band comes next. Which button an address lights is
+one pure function ([workspaceTabs](src/lib/hvac/workspaceTabs.ts)): a tile's
+estimator and the quick repair light "New job"; a job's file and its estimate
+reopened light "My HVAC jobs"; the inventory's price book sits with "Stock". No
+page has an "HVAC home" button — the buttons are the way back. Inside the frame
+the older pages (the estimator's five steps, the service desk, the inventory
+with its stock and its service menu, the equipment catalog, and the sheets they
+open) wear the workspace's look, with no change to their markup: the frame
+carries the class `hv-one`; hvac-one-look.css declares the palette on it and
+says the dashboard's own tokens again in that palette (`--ink`, `--border`,
+`--radius`, `--font-mono` …), so a rule written against a token changes by
+itself; and each of those pages' stylesheets ends with a block "THE MODERN
+LOOK" that repeats, in the same order and under the frame's class, every rule's
+borders, radius, shadow, type and background with what a token cannot say
+turned over — caps to sentence case, mono to the text face, ink borders to
+slate lines, hard offset shadows to soft ones, 900 to 800 — followed by that
+page's own pieces. The page's head becomes the band (the kicker a glass pill,
+the title in white 800 sentence case, its buttons glass, the main one white);
+joined tab buttons become a grey track whose chosen piece is white; a joined
+box of figures becomes separate tiles; chips and plates become pills in the
+colour of their state; the stepper's number is a blue badge for the step in
+hand and green for a done one. A panel drawn outside the page (the inventory's
+side sheet in the overlay layer, a BlueprintSheet) is reached through
+`hv-one-root`, a class the frame puts on the document while it is on the
+screen. Those blocks are written by a tool,
+[gen.cjs](scripts/hvac-look/gen.cjs), from the classic rules above them and
+from each page's own pieces in `scripts/hvac-look/*.extra.css`; nobody edits a
+block by hand. Rule for a change to one of those pages: change the classic rule
+(or the page's `.extra.css`), run `node scripts/hvac-look/gen.cjs`, and look at
+the page inside the frame and outside it; `--check` says whether a block is
+stale.
 
 The HVAC home (owner, 2026-12-09, his file JobFlex-HVAC-FINAL.html and its
 roadmap: "modify our HVAC estimator … combine everything";
@@ -2358,25 +2404,35 @@ records, two doors. It is drawn in the workspace's modern look (above). The
 band: the pill "JobFlex HVAC", the title "New HVAC job" with one line under it,
 the three figures of the work under way as tiles (Open jobs · Paid jobs ·
 Balance due — paid jobs in green once there is one, the balance in amber while
-there is one), "Classic estimator" as a glass button, and the drawing of a full
-system. A row of six white tiles for the HVAC pages — New job (blue-tinted, the
-one you are on), My HVAC jobs with its count, Service desk, Stock, Service
-menu, Equipment catalog — each an icon badge, a bold name and a grey line; on a
-phone one row to swipe. A lead still waiting is a warm band with an orange
-badge and "Start its estimate". Then one card: the customer for the new job (a
-blue badge with the person icon, a search box that lists name and town, "Change
-customer" once picked) over the nine kinds of work, three to a row — each a
-tile with its number in a small pill, the design's own drawing on the colour of
-the work (`/public/hvac/jobs/<kind>.svg`), the estimator's name for the job in
-800 with a round arrow, and its one line in grey. A tile is a link: hover lifts
-it and fills the arrow. Under it "My HVAC jobs": a row per job — the kind's
-icon on its colour, who, the kind of work · town · day, a step pill (grey for
-an estimate, amber while waiting on the customer or on money, blue once
-accepted, green when paid), the amount with "before tax", "with tax" or what is
-still to collect, and "Open the proposal". On a phone a row is a small card:
-the whole name, the pill, then a grey strip with the money and the proposal.
-The step comes from the records ([jobBoard](src/lib/hvac/jobBoard.ts)); "paid"
-is the money, never a status.
+there is one), "Open the estimator" as a glass button (the estimator from its
+own first step, where the kind of work is picked inside it — it was "Classic
+estimator" while the estimator still wore the old look), and the drawing of a
+full system. It is the page under the frame's first button, "New job" (the six
+buttons themselves are the frame's, above). A lead still waiting is a warm band
+with an orange badge and "Start its estimate". Then one card: the customer for
+the new job (a blue badge with the person icon, a search box that lists name
+and town, "Change customer" once picked) over the nine kinds of work, three to
+a row — each a tile with its number in a small pill, the design's own drawing
+on the colour of the work (`/public/hvac/jobs/<kind>.svg`), the estimator's
+name for the job in 800 with a round arrow, and its one line in grey. A tile is
+a link: hover lifts it and fills the arrow. The job list that stood under the
+tiles is its own page now (below).
+
+My HVAC jobs (2026-12-10;
+[hvac-jobs](src/components/v3/hvac-home/hvac-jobs.tsx), styles in the home's
+module; `/dashboard/hvac-estimator/jobs`, admins only for now — the page under
+the frame's second button; it was the lower half of the home until the buttons
+became pages). The band: the pill "JobFlex HVAC", the title "My HVAC jobs" with
+one line under it, the same three figures as the home's band, and "New job" as
+a glass button. Under it, when a sold job still waits for a part, the amber box
+"Waiting for parts · 2", one line a job with what is left. Then one card with a
+row per job — the kind's icon on its colour, who, the kind of work · town ·
+day, a step pill (grey for an estimate, amber while waiting on the customer or
+on money, blue once accepted, green when paid), the amount with "before tax",
+"with tax" or what is still to collect, and "Open the proposal". On a phone a
+row is a small card: the whole name, the pill, then a grey strip with the money
+and the proposal. The step comes from the records
+([jobBoard](src/lib/hvac/jobBoard.ts)); "paid" is the money, never a status.
 
 The HVAC job file (the same design, 2026-12-10;
 [hvac-job-file](src/components/v3/hvac-home/hvac-job-file.tsx), styles in the
@@ -2385,27 +2441,26 @@ now). One job on one page, from its estimate to paid, and again it stores
 nothing of its own. The band carries the kind of work in its pill, the
 customer's name as the title, one line (town · started), the job's figures as
 tiles (Contract — the proposal's or the estimate's figure before the yes — then
-Received, Balance due in amber, and the day once it is on the calendar), "HVAC
-home" as a glass button, and the kind's drawing; its glow takes the kind's
-colour. Under it the six steps in one white strip — Estimate · Proposal ·
-Customer's yes · Work · Payment · Paid — round markers on one line: green with
-a tick when done, blue with a halo that breathes for the one in hand, a grey
-number for what is ahead, struck out on a job that closed unsold. Then two
-columns. Left: the "What now" card, tinted blue — a blue pill "What now", the
-one thing to do in 800 ("Show it to the customer", "Do the work", "Take the
-payment"), one sentence, and its buttons, one filled at most. A button that
-changes something asks once in a blue-tinted box inside the card ("Mark it
-accepted?", "Is the work finished?", the payment form: amount, how it was paid,
-a note), and what it did stays on the card in words — green for done, rose for
-refused — because a toast is gone in seconds. Once the customer has said yes
-the Payments card comes next (Contract · Received · Balance due as three tiles,
-received in green and the balance in amber, a bar that says how much is
-collected, the stages, "Received so far"), then the proposal's lines with
-Subtotal · Discount · Tax and the Total on a blue band. Right: the job record
-(customer, phone, email, address, kind of work, the unit there now — each name
-with a small icon) and "What has happened", newest first, a dot on a line for
-each thing. A link that was sent never lowers the balance; only a recorded or
-confirmed payment does.
+Received, Balance due in amber, and the day once it is on the calendar) and the
+kind's drawing; its glow takes the kind's colour. Under it the six steps in one
+white strip — Estimate · Proposal · Customer's yes · Work · Payment · Paid —
+round markers on one line: green with a tick when done, blue with a halo that
+breathes for the one in hand, a grey number for what is ahead, struck out on a
+job that closed unsold. Then two columns. Left: the "What now" card, tinted
+blue — a blue pill "What now", the one thing to do in 800 ("Show it to the
+customer", "Do the work", "Take the payment"), one sentence, and its buttons,
+one filled at most. A button that changes something asks once in a blue-tinted
+box inside the card ("Mark it accepted?", "Is the work finished?", the payment
+form: amount, how it was paid, a note), and what it did stays on the card in
+words — green for done, rose for refused — because a toast is gone in seconds.
+Once the customer has said yes the Payments card comes next (Contract ·
+Received · Balance due as three tiles, received in green and the balance in
+amber, a bar that says how much is collected, the stages, "Received so far"),
+then the proposal's lines with Subtotal · Discount · Tax and the Total on a
+blue band. Right: the job record (customer, phone, email, address, kind of
+work, the unit there now — each name with a small icon) and "What has
+happened", newest first, a dot on a line for each thing. A link that was sent
+never lowers the balance; only a recorded or confirmed payment does.
 
 The install day and the closeout (2026-12-10, part 2 of the same design — its
 "Finish installation"). After the yes the card's first button is "Set the
@@ -2466,9 +2521,9 @@ say what left the shelf and the one button is "Leftovers back" — a small form,
 one field per part that is out. A company with no HVAC stock list gets the
 plain list and one button, "Add the standard parts to my stock list" — a whole
 stock list in one press, so it asks first, with the number of parts and how it
-is undone. On the HVAC home the jobs that wait are named in an amber box above
-the list — "Waiting for parts · 2", one line a job with what is left ("1 to get
-· 1 on order").
+is undone. On the job list (My HVAC jobs) the jobs that wait are named in an
+amber box above the list — "Waiting for parts · 2", one line a job with what is
+left ("1 to get · 1 on order").
 
 The quick repair (the same design, 2026-12-10;
 [hvac-quick-repair](src/components/v3/hvac-home/hvac-quick-repair.tsx), styles
@@ -2476,24 +2531,23 @@ in the home's module; `/dashboard/hvac-estimator/repair`, admins only for now �
 the home's "Service / repair" tile). A service call priced on one screen, and
 the estimator's own "Service / repair" job underneath: the same menu, rate card
 and ledger, so the money is the same to the cent. The band says "Service /
-repair" in its pill and "New repair" as the title, with "Full estimator" and
-"HVAC home" as glass buttons, the repair's drawing and a violet glow. Two
-columns, as on the job file. Left, three cards, each with its number in a
-filled blue badge. Who and where: the customer, their service plan in one line
-("Comfort Plan · 15% off · no diagnostic fee"), the address in one field (an
-amber line asks for the state when it is missing). The unit: the units on the
-customer's file as choice tiles — the plate on one line in 700, where it stands
-in grey, a round mark in the corner — then "Another unit" (kind, brand, model,
-serial, year; it goes on the customer's file) and "Not known yet"; the chosen
-one is outlined in blue on a blue tint and its mark is filled. The work: a
-search box and a group select, then the shop's tasks group by group under small
-blue headings — a row is one button: a round mark with a plus, the task in 700
-with its labor and part in grey under it, the price at the right; picked, the
-mark fills green with a tick and the row tints green. Right, sticky: "The
-price", tinted like the job file's "What now" — each task's labor (said as
-labor) with its part under it, Before tax on a blue band, the member's percent
-and what is left when the customer is on a plan, a green line when the plan
-covers the diagnostic, an amber one when the rule says a repair is money into
-an old unit, and one filled button, "Make the job", the full width of the card.
-Under it, in grey: what the button does, and that nothing is sent to the
-customer.
+repair" in its pill and "New repair" as the title, with "Full estimator" as a
+glass button, the repair's drawing and a violet glow. Two columns, as on the
+job file. Left, three cards, each with its number in a filled blue badge. Who
+and where: the customer, their service plan in one line ("Comfort Plan · 15%
+off · no diagnostic fee"), the address in one field (an amber line asks for the
+state when it is missing). The unit: the units on the customer's file as choice
+tiles — the plate on one line in 700, where it stands in grey, a round mark in
+the corner — then "Another unit" (kind, brand, model, serial, year; it goes on
+the customer's file) and "Not known yet"; the chosen one is outlined in blue on
+a blue tint and its mark is filled. The work: a search box and a group select,
+then the shop's tasks group by group under small blue headings — a row is one
+button: a round mark with a plus, the task in 700 with its labor and part in
+grey under it, the price at the right; picked, the mark fills green with a tick
+and the row tints green. Right, sticky: "The price", tinted like the job file's
+"What now" — each task's labor (said as labor) with its part under it, Before
+tax on a blue band, the member's percent and what is left when the customer is
+on a plan, a green line when the plan covers the diagnostic, an amber one when
+the rule says a repair is money into an old unit, and one filled button, "Make
+the job", the full width of the card. Under it, in grey: what the button does,
+and that nothing is sent to the customer.

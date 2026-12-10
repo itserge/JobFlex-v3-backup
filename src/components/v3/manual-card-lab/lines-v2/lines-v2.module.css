@@ -1293,3 +1293,73 @@
    overhead or profit is on: the same register as the foot note, stacked
    under the figure it explains. */
 :global(.jf-blueprint) .clientAmt { display: block; margin-top: 2px; font-family: var(--font-mono); font-size: 11px; font-weight: 600; line-height: 1.2; color: var(--blueprint, #1d4ed8); }
+
+/* ===== THE MODERN LOOK =====
+   WRITTEN BY scripts/hvac-look/gen.cjs — do not edit this block by hand.
+   Inside the HVAC workspace's frame (hvac-shell.tsx — the people with the new look only) these rules wear the
+   workspace's look: hvac-one-look.css says the dashboard's tokens again in its palette, and this block says the
+   rest — sentence case for caps, the text face for mono, slate lines for ink borders, soft shadows for hard ones.
+   The first part repeats, in the same order, every rule above for those properties only, so inside the frame it
+   replaces them whole and the layout stays the classic one. The second part is this stylesheet's own pieces, from
+   scripts/hvac-look/*.extra.css. Outside the frame nothing here matches.
+   Changed a rule above? Run: node scripts/hvac-look/gen.cjs */
+
+:global(.jf-blueprint .content .hv-one) .block { font-family: var(--font); background: transparent; }
+:global(.jf-blueprint .content .hv-one) .head { border-bottom: 1px solid var(--hv-line); }
+:global(.jf-blueprint .content .hv-one) .colName { font-family: var(--font); font-size: 12.5px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .line { border-top: 1px solid var(--v2-rule-strong); }
+:global(.jf-blueprint .content .hv-one) .lineFirst { border-top: none; }
+:global(.jf-blueprint .content .hv-one) .f { font-family: var(--font); font-size: 13.5px; font-weight: 600; background: var(--v2-well); border: 1px solid var(--v2-rule); border-radius: var(--radius); }
+:global(.jf-blueprint .content .hv-one) .f::placeholder { font-weight: 500; }
+:global(.jf-blueprint .content .hv-one) .f:hover { border-color: #b6cbee; }
+:global(.jf-blueprint .content .hv-one) .f:focus { border-color: var(--hv-blue); }
+:global(.jf-blueprint .content .hv-one) .fNum { font-family: var(--font); font-size: 13px; font-weight: 600; }
+:global(.jf-blueprint .content .hv-one) .fText { font-size: 13.5px; }
+:global(.jf-blueprint .content .hv-one) .f:disabled { background: transparent; border-style: dashed; border-color: var(--hair, rgba(10, 10, 10, 0.12)); }
+:global(.jf-blueprint .content .hv-one) .f:disabled:hover { border-color: var(--hair, rgba(10, 10, 10, 0.12)); }
+:global(.jf-blueprint .content .hv-one) .block .sel :global(.bp-sel-in) { font-size: 12.5px; background: var(--v2-well); }
+:global(.jf-blueprint .content .hv-one) .total { font-family: var(--font); font-size: 13px; font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .totalOff { font-weight: 500; }
+:global(.jf-blueprint .content .hv-one) .swatchMat { background: var(--blueprint); }
+:global(.jf-blueprint .content .hv-one) .swatchLab { background: var(--sky); }
+:global(.jf-blueprint .content .hv-one) .legendWord { font-size: 12.5px; font-weight: 500; }
+:global(.jf-blueprint .content .hv-one) .legendPct { font-family: var(--font); font-size: 12.5px; font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .flag { font-family: var(--font); font-size: 11.5px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .rail { border: 1px solid var(--hv-line-strong); border-radius: 0; background: var(--sky); }
+:global(.jf-blueprint .content .hv-one) .railMat { border-radius: 0; background: var(--blueprint); }
+:global(.jf-blueprint .content .hv-one) .handle { background: var(--v2-well); border: 1px solid var(--hv-line-strong); border-radius: 0; }
+:global(.jf-blueprint .content .hv-one) .splitOff .rail { background: var(--muted-faint); border-color: var(--muted-faint); }
+:global(.jf-blueprint .content .hv-one) .splitOff .railMat { background: var(--muted-faint); }
+:global(.jf-blueprint .content .hv-one) .splitOff .handle { background: var(--paper); border-color: var(--muted-faint); }
+:global(.jf-blueprint .content .hv-one) .splitOff .swatchMat, :global(.jf-blueprint .content .hv-one) .splitOff .swatchLab { background: var(--muted-faint); }
+:global(.jf-blueprint .content .hv-one) .kill { font-family: var(--font); font-size: 16px; font-weight: 500; background: transparent; border: 1px solid transparent; border-radius: var(--radius); }
+:global(.jf-blueprint .content .hv-one) .kill:hover, :global(.jf-blueprint .content .hv-one) .kill:focus-visible { border-color: var(--danger); }
+:global(.jf-blueprint .content .hv-one) .add { font-family: var(--font); font-size: 12px; font-weight: 600; letter-spacing: 0; background: transparent; border: none; border-top: 1px dashed var(--muted-faint); border-radius: 0; }
+:global(.jf-blueprint .content .hv-one) .addMark { font-family: var(--font); font-size: 14px; font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .add:hover { background: var(--paper); }
+:global(.jf-blueprint .content .hv-one) .foot { border-top: 1px solid var(--hv-line); }
+:global(.jf-blueprint .content .hv-one) .footNote { font-size: 12.5px; font-weight: 500; }
+:global(.jf-blueprint .content .hv-one) .footPartName { font-family: var(--font); font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .footPartAmt { font-family: var(--font); font-size: 13px; font-weight: 700; }
+:global(.jf-blueprint .content .hv-one) .footAmt { font-size: 20px; font-weight: 800; letter-spacing: -0.005em; }
+:global(.jf-blueprint .content .hv-one) .taxLabel { font-size: 12px; font-weight: 500; }
+:global(.jf-blueprint .content .hv-one) .taxSuffix { font-family: var(--font); font-size: 12.5px; font-weight: 600; }
+:global(.jf-blueprint .content .hv-one) .taxHint { font-size: 12.5px; font-weight: 500; }
+@media (max-width: 1180px) {
+  :global(.jf-blueprint .content .hv-one) .legendWord { font-size: 12.5px; }
+}
+:global(.jf-blueprint .content .hv-one) .unitBtn { border: 1px solid var(--v2-rule); border-radius: var(--radius); background: var(--v2-well); font-family: var(--font); font-size: 12.5px; font-weight: 700; letter-spacing: 0; }
+:global(.jf-blueprint .content .hv-one) .unitBtn:hover { border-color: #b6cbee; }
+:global(.jf-blueprint .content .hv-one) .unitBtn[data-open="1"], :global(.jf-blueprint .content .hv-one) .unitBtn:focus-visible { border-color: var(--hv-blue); }
+:global(.jf-blueprint .content .hv-one) .unitBtn[data-empty="1"] .bsel-val { font-weight: 600; }
+:global(.jf-blueprint .content .hv-one) .bsel-caret { border-right: 1px solid var(--muted); border-bottom: 1px solid var(--muted); }
+:global(.jf-blueprint .content .hv-one) .unitBtn:hover .bsel-caret { border-color: #b6cbee; }
+:global(.jf-blueprint .content .hv-one) .unitBtn[data-open="1"] .bsel-caret { border-color: var(--hv-line); }
+:global(.jf-blueprint .content .hv-one) .bsel-list { border: 1px solid var(--hv-line); border-radius: var(--radius); background: #ffffff; box-shadow: 4px 4px 0 rgba(10, 10, 10, 0.12); }
+:global(.jf-blueprint .content .hv-one) .bsel-opt { border-radius: var(--radius); font-family: var(--font); font-size: 12.5px; font-weight: 700; letter-spacing: 0; }
+:global(.jf-blueprint .content .hv-one) .bsel-opt[data-on="1"] { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+:global(.jf-blueprint .content .hv-one) .bsel-opt[data-picked="1"] { font-weight: 800; box-shadow: inset 3px 0 0 var(--ink); }
+:global(.jf-blueprint .content .hv-one) .clientAmt { font-family: var(--font); font-size: 12.5px; font-weight: 600; }
+
+/* — this page's own pieces — */
+
