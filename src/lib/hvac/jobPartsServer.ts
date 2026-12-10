@@ -11,12 +11,15 @@ import { db } from "@/lib/db";
 import { pickList, type StockItem, type StockLine } from "@/lib/inventory";
 import { stockItemsOf } from "@/lib/inventoryPolicy";
 import { inventoryLinkOf } from "@/lib/inventoryPick";
+import { presetItems } from "@/lib/inventoryPresets";
 import { jobCostOf } from "@/lib/jobCost";
 import { needByItem, partLines, partsSummary, waitWords, waitsForParts, type PartLine, type PartOrder } from "./jobParts";
 
 export type JobParts = {
   /** How many HVAC parts the company's stock list holds; 0 = there is no stock list yet. */
   stockItems: number;
+  /** How many parts "Add the standard parts" would put on the list — said in its question; only read when the list is empty. */
+  standardParts: number | null;
   /** The job draws on the stock; false only when its proposal was made "estimate only". */
   linked: boolean;
   /** When the parts were taken from the shelf for this job — once per job. */
@@ -94,6 +97,7 @@ export async function loadJobParts(organizationId: string, input: { proposalId: 
     const orders = input.jobId ? (openOrders(events, (id) => (id && names.get(id)) || "the supplier", new Set([input.jobId])).get(input.jobId) ?? []) : [];
     return {
       stockItems: items.length,
+      standardParts: items.length ? null : presetItems("hvac").length,
       linked: link.get(input.proposalId) !== false,
       takenAt: input.takenAt ? input.takenAt.toISOString() : null,
       lines: partLines(pickList(items, input.materials), items, orders, needByItem(items, claims)),
@@ -102,7 +106,7 @@ export async function loadJobParts(organizationId: string, input: { proposalId: 
       out: (cost?.stockLines ?? []).map((l) => ({ itemId: l.itemId, name: l.name, unit: l.unit, quantity: Math.round((l.taken - l.returned) * 100) / 100 })).filter((l) => l.quantity > 0),
     };
   } catch {
-    return { stockItems: 0, linked: true, takenAt: input.takenAt ? input.takenAt.toISOString() : null, lines: partLines(pickList([] as StockItem[], input.materials), [], []), orders: [], suppliers: [], out: [] };
+    return { stockItems: 0, standardParts: null, linked: true, takenAt: input.takenAt ? input.takenAt.toISOString() : null, lines: partLines(pickList([] as StockItem[], input.materials), [], []), orders: [], suppliers: [], out: [] };
   }
 }
 
