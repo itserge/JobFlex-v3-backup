@@ -259,7 +259,11 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
   };
   const onAnswer = (id: string, yes: boolean, pin?: string) => {
     stick.current = true;
-    void answer(id, yes, pin);
+    // (from the tap itself: a reply that comes seconds later may then play, on an iPhone too)
+    if (!muted) unlockVoice();
+    void answer(id, yes, pin).then((r) => {
+      if (r) voice.tell(r);
+    });
   };
 
   const voice = useOperatorVoice({

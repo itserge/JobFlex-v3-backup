@@ -17,7 +17,7 @@ import { MADE_UP, OTHER_SCRIPT, cleanHeard } from "../../../src/lib/assistant/he
 import { cleanClientTimes } from "../../../src/lib/assistant/traceShape";
 import { speechParts } from "../../../src/components/v3/deck-voice/use-deck-speech";
 import { metaOf, packMeta, type AssistantFeed, type FeedAction, type FeedMessage, type WorkItem } from "../../../src/lib/assistant/shared";
-import { CARDS_KEPT, CARD_TOOLS, RECORD_HREF, cardsFor, cardsFrom, cleanCards, mergeCards, toneOf } from "../../../src/lib/assistant/cards";
+import { CARDS_KEPT, CARD_TOOLS, RECORD_HREF, calledOff, cardsFor, cardsFrom, cleanCards, keepCards, mergeCards, toneOf } from "../../../src/lib/assistant/cards";
 import { EMPTY_TURN, takeEvent, type LiveTurn } from "../../../src/lib/assistant/stream";
 import { APP_HREF, CLASSIC_HREF, MOBILE_HREF, operatorHref } from "../../../src/components/v3/assistant/events";
 
@@ -179,7 +179,7 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   const open = src("src/lib/assistant/open.ts");
   const css = src("src/components/v3/operator-app/operator-app.css");
   // (three places a result comes from, each noted once: a look-up made ahead, the instant lane's, the model's own calls)
-  check("the engine keeps a reply with its notes: every tool result is noted once, for the workset and for the reply", /const noteResult = \(name: string, data: unknown\) => \{[\s\S]{0,400}void noteWorkset\(actor, items\);/.test(engine) && (engine.match(/noteResult\(/g) ?? []).length === 3 && /noteResult\(hit\.tool, data\);\s+return say\(reply\);/.test(engine) &&/meta: packMeta\(\{ records: mergeWorkItems\(\[\], touched, 8\), tools: ran, ms: Date\.now\(\) - t0, re: inboundId, cards: mergeCards\(shownCards\) \}\)/.test(engine) && /shownCards\.push\(\.\.\.cardsFrom\(name, data\)\);/.test(engine));
+  check("the engine keeps a reply with its notes: every tool result is noted once, for the workset and for the reply", /const noteResult = \(name: string, data: unknown\) => \{[\s\S]{0,400}void noteWorkset\(actor, items\);/.test(engine) && (engine.match(/noteResult\(/g) ?? []).length === 3 && /noteResult\(hit\.tool, data\);\s+return say\(reply\);/.test(engine) &&/meta: packMeta\(\{ records: mergeWorkItems\(\[\], touched, 8\), tools: ran, ms: Date\.now\(\) - t0, re: inboundId, cards: keepCards\(shownCards, reply\) \}\)/.test(engine) && /shownCards\.push\(\.\.\.cardsFrom\(name, data\)\);/.test(engine));
   check("…written only when there are any, and read back with the conversation", /\.\.\.\(extra\.meta \? \{ metaJson: extra\.meta \} : \{\}\)/.test(engine) && /metaJson: true/.test(engine) && /metaOf\(r\.metaJson, at\)/.test(engine));
   check("a change's card knows its records: what it made first, then what it was given", /records = mergeWorkItems\(workItemsFrom\(args, at\), workItemsFrom\(made, at\), 6\);/.test(engine));
   check("the screen is a platform admin's, by one rule the page asks", /export async function operatorAppFor\(userId: string\): Promise<boolean>/.test(open) && /isPlatformAdmin: true/.test(open.slice(open.indexOf("operatorAppFor"))) && /if \(!\(await operatorAppFor\(userId\)\)\) redirect\("\/mobile-assistant-v1"\);/.test(page));
@@ -251,6 +251,26 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   const thenSend = boardFrom({ feed: feedOf([msg("IN", "build a deck 12 by 16 for Vincent Leone", 2), msg("OUT", "On it — drawing the deck.", 2, { action: deckBuilt }), msg("OUT", deckWords, 2, { action: offer })], offer), lives: [], now: NOW });
   check("…and still once the build has offered the send: the card is the proposal it made, before the send", thenSend.tasks[0]?.state === "needs" && thenSend.tasks[0].cards.length === 1 && thenSend.tasks[0].cards[0].title === "12 ft × 16 ft deck" && thenSend.tasks[0].cards[0].amount === "$11,989.09" && thenSend.tasks[0].cards[0].href === "/dashboard/proposals/p7", thenSend.tasks[0]?.cards);
   check("…and a change's record with no name takes the one the request knows", cardsFor({ cards: [], records: [rec("client", "c1", "Dana Smith")], action: action("send_text", "DONE", { records: [rec("client", "c1", "")] }), text: null })[0]?.title === "Dana Smith");
+  // (pre-push review, 2026-12-09)
+  const inches = 'Built "12\'-6" × 16 ft deck" for Vincent Leone: $9,400. Open it: https://app.example/dashboard/proposals/p8';
+  const inchCard = cardsFor({ cards: [], records: [], action: action("build_deck", "DONE", { link: "/dashboard/proposals/p8", result: inches, records: [rec("proposal", "p8", "")] }), text: null })[0];
+  check("a build whose title holds its own inches (12'-6\") still has its card", inchCard?.title === "12'-6\" × 16 ft deck" && inchCard.sub === "Vincent Leone" && inchCard.amount === "$9,400", inchCard);
+  const inTurn = boardFrom({ feed: feedOf([msg("IN", "build a deck 12 by 16 for Vincent Leone and send it", 2), msg("OUT", `${deckWords}\nSend it to Vincent Leone?`, 2, { action: offer })], offer), lives: [], now: NOW });
+  check("a build run inside its own turn (the board, a text) has its card too — its words are only in the reply that offers the send", inTurn.tasks[0]?.cards.length === 1 && inTurn.tasks[0].cards[0].id === "p7" && inTurn.tasks[0].cards[0].title === "12 ft × 16 ft deck", inTurn.tasks[0]?.cards);
+  const fifteen = cardsFrom("open_proposals", { proposals: Array.from({ length: 15 }, (_, i) => (i === 11 ? { id: "p12", title: "Roof replacement", client: "John Smith", total: 18400, opened: true } : { id: `p${i + 1}`, title: `Job ${i + 1} remodel`, client: `Client ${i + 1}` })) });
+  const smithSaid = "Yes — John Smith opened the Roof replacement on Dec 1.";
+  const smithKept = keepCards(fifteen, smithSaid);
+  check("fifteen unsigned proposals: the one the answer is about is never cut before the answer is known", fifteen.length === 15 && smithKept.length === CARDS_KEPT && smithKept.some((c) => c.id === "p12") && cardsFor({ cards: smithKept, records: [], action: null, text: smithSaid }).map((c) => c.id).join() === "p12", smithKept.map((c) => c.id));
+  check("…and with nothing named, the look-ups' own order", keepCards(fifteen, "You have fifteen out.").map((c) => c.id).join() === "p1,p2,p3,p4,p5,p6,p7,p8");
+  const decks = cardsFrom("open_proposals", { proposals: [{ id: "p1", title: "Pool deck", client: "Mark Henderson" }, { id: "p2", title: "Deck", client: "Ana Diaz" }, { id: "p3", title: "Roof replacement", client: "Bo Chen" }] });
+  check("a one-word title (\"Deck\") does not outrank the record the answer names by its client", cardsFor({ cards: decks, records: [], action: null, text: "Yes — Mark Henderson opened his deck proposal on Dec 3." }).map((c) => c.id).join() === "p1" && cardsFor({ cards: decks, records: [], action: null, text: "Ana Diaz's Deck is waiting." }).map((c) => c.id).join() === "p2");
+  check("…and a word inside another word names nothing (roofing is not Roof replacement's)", cardsFor({ cards: decks, records: [], action: null, text: "Roofing season is slow." }).length === 3);
+  const leadHit = cardsFrom("find", { leads: [{ id: "L1", name: "Dana Lee", phone: "555-0100" }] });
+  const calling = cardsFor({ cards: leadHit, records: [], action: action("desk_call", "AWAITING", { records: [rec("lead", "L1", "Dana Lee")] }), text: "Have the desk call Dana Lee about her fence request?" });
+  check("a call or a message the desk makes shows the person it reaches", calling.length === 1 && calling[0].kind === "lead" && calling[0].id === "L1", calling);
+  const set = cardsFrom("reminders", { reminders: [{ id: "r1", what: "Order lumber", when: "Fri 9:00 AM" }], later: [{ id: "q1", what: "AI desk call to Dana", when: "Sat 10:00 AM" }] });
+  const off = calledOff(set, { cancelled: true, reminderId: "q1" });
+  check("a call called off is stamped Cancelled on its card — the others stay Set", off.find((c) => c.id === "q1")?.status === "Cancelled" && off.find((c) => c.id === "q1")?.tone === "bad" && off.find((c) => c.id === "r1")?.status === "Set" && calledOff(set, { error: "x" }).every((c) => c.status === "Set"));
 
   const kept = metaOf(packMeta({ cards: props }), at(1));
   check("cards are kept with the reply and read back the same", kept?.cards.length === 2 && kept.cards[0].amount === "$18,400" && kept.cards[0].href === "/dashboard/proposals/p1", kept?.cards);
@@ -289,6 +309,10 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   check("a typed request is answered aloud too, and short, unless the voice is off — the switch is in the corner", /ask: \(text\) => \{[\s\S]{0,160}void talkTurn\(text, true\);/.test(voice) && /spoken: !typed \|\| !mutedRef\.current,/.test(voice) && /<header[\s\S]{0,4000}role="switch"\s+aria-checked=\{!muted\}[\s\S]{0,400}data-opx-mute/.test(app) && !/function MenuSheet[\s\S]*data-opx-mute/.test(app));
   check("an answer is never read out over a button that is held again (it would throw that recording away), nor once the screen is gone", /const quiet = \(\) => !alive\.current \|\| mutedRef\.current \|\| holdingRef\.current;/.test(voice) && /if \(!quiet\(\)\) speakRef\.current/.test(voice) && /alive\.current = true;\s+return \(\) => \{\s+alive\.current = false;\s+endRef\.current\(\);/.test(voice));
   // (review, 2026-12-09: listening the held way never ends by itself — a tap with no second tap kept the microphone on)
+  check("a Do it or Cancel tapped on the desk is answered aloud too, unless the voice is off", /tell: \(reply\) => \{\s+if \(!alive\.current \|\| mutedRef\.current \|\| holdingRef\.current \|\| !reply\) return;\s+speakRef\.current\(forSpeech\(reply\)\);/.test(voice) && /void answer\(id, yes, pin\)\.then\(\(r\) => \{\s+if \(r\) voice\.tell\(r\);/.test(app));
+  check("with the browser's own ears, a tap after an empty tap-tap starts its count over (nothing earlier can land under it)", /if \(speech\.mode === "native"\) sent\.current = 0;\s+holdingRef\.current = true;/.test(voice));
+  const engineSrc = src("src/lib/assistant/engine.ts");
+  check("a call, a text or a note names its person as {what, id, name}: that person is the change's record", /\(p\.what === "client" \|\| p\.what === "lead"\) && typeof p\.id === "string"/.test(engineSrc) && /if \(name === "cancel_reminder"\) shownCards\.splice\(0, shownCards\.length, \.\.\.calledOff\(shownCards, data\)\);/.test(engineSrc) && /\{ cancelled: true, reminderId: a\.reminderId \}/.test(src("src/lib/assistant/remind.ts")));
   check("a tap that is never tapped again ends by itself, and sends nothing", /const TAP_IDLE_MS = 15_000;/.test(voice) && /const TAP_MAX_MS = 40_000;/.test(voice) && /tapRef\.current\.cancel\(\);/.test(voice) && /cancel: holdCancel/.test(voice) && !/TAP_[A-Z]+_MS[\s\S]{0,300}speech\.stop\(\)/.test(voice));
   // (owner, 2026-12-06: "when you come in, there's gonna be empty screen … remove need you working done today … things to say")
   // (owner, 2026-12-08: "if the AI operator is empty, first it will show tap, speak, ask about … but it's supposed to be really short")

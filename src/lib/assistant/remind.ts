@@ -163,7 +163,7 @@ const cancelReminder: ReadTool<{ reminderId: string }> = {
       where: { id: a.reminderId, organizationId: actor.organizationId, userId: actor.userId, tool: { in: [REMIND_TOOL, ...LATER_TOOLS] }, status: "QUEUED" },
       data: { status: "CANCELED" },
     });
-    return r.count ? { cancelled: true } : { error: "That isn't set anymore — it already went, or it was called off." };
+    return r.count ? { cancelled: true, reminderId: a.reminderId } : { error: "That isn't set anymore — it already went, or it was called off." };
   },
 };
 

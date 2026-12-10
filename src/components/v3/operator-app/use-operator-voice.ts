@@ -48,6 +48,8 @@ export interface OperatorVoice {
   cancel: () => void;
   /** A typed request: its answer is spoken too, unless the voice is off. */
   ask: (text: string) => void;
+  /** A reply that came some other way (a tap on Do it / Cancel): said too, unless the voice is off. */
+  tell: (reply: string) => void;
   /** Stop talking now (the voice switched off). */
   hush: () => void;
 }
@@ -200,6 +202,10 @@ export function useOperatorVoice({
     if (!mutedRef.current) prepareAcks();
     setHeard("");
     setSettling(false);
+    // The browser's own ears never report an empty send (deck-voice: off() runs before flush, which then sees no
+    // hold), and starting again ends the session before — so in that mode nothing sent earlier can still land under
+    // this tap: the count starts over. (Not when recording: a take already let go may still be being written down.)
+    if (speech.mode === "native") sent.current = 0;
     holdingRef.current = true;
     setHolding(true);
     speech.start("hold");
@@ -287,6 +293,10 @@ export function useOperatorVoice({
       // (from the Send tap itself: a reply that comes seconds later may then play, on an iPhone too)
       if (!mutedRef.current) unlockVoice();
       void talkTurn(text, true);
+    },
+    tell: (reply) => {
+      if (!alive.current || mutedRef.current || holdingRef.current || !reply) return;
+      speakRef.current(forSpeech(reply));
     },
     hush: () => speech.hush(),
   };

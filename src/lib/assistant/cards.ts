@@ -356,8 +356,7 @@ export function cardsFrom(tool: string, data: unknown): MiniCard[] {
     const found = SEARCH_TOOLS.has(tool);
     return make(d)
       .filter((c): c is MiniCard => c !== null)
-      .map((c) => (found ? { ...c, found: true as const } : c))
-      .slice(0, CARDS_KEPT);
+      .map((c) => (found ? { ...c, found: true as const } : c));
   } catch {
     return [];
   }
@@ -407,9 +406,55 @@ export function recordCard(r: Pick<WorkItem, "kind" | "id" | "label">): MiniCard
 /** The proposal a build made, from the build's own words ("Built \"Pool deck\" for The Brooks Family: $52,300 …"):
  *  no look-up returned it, so without this a change that made a proposal would show nothing to open it by. */
 function builtCard(words: string | null, id: string): MiniCard | null {
-  const m = words ? /^(Built|Changed) "([^"]{1,200})"(?: for ([^:]{1,120}))?: (\$[\d,]+(?:\.\d{2})?)/.exec(words.trim()) : null;
+  // (the title may hold its own inches — 12'-6" × 16 ft deck — so it ends at the quote that " for …" or ": $…" follows)
+  const m = words ? /^(Built|Changed) "(.{1,200}?)"(?: for ([^:]{1,120}))?: (\$[\d,]+(?:\.\d{2})?)/.exec(words.trim()) : null;
   const c = m ? card("proposal", id, text(m[2]), { sub: text(m[3]), amount: m[4], foot: m[1] === "Changed" ? "Changed by the Operator" : "Built by the Operator" }) : null;
   return c ? { ...c, href: RECORD_HREF.proposal(id) } : null;
+}
+
+const PERSON_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(["client", "lead", "worker", "sub"]);
+
+/** How plainly a reply names a card: 0 by its name (a person's, a thing's of more than one word, or a one-word title
+ *  beside who it is for), 1 by who it is for, 2 by a one-word title alone ("Deck", "Roof" — a trade as often as a
+ *  name), 3 not at all. Whole words only: "Roof" is not named by "roofing", "Job 1" not by "Job 12". */
+function rankIn(reply: string | null): (c: MiniCard) => number {
+  const said = (reply ?? "").toLowerCase();
+  const edge = (i: number) => i < 0 || i >= said.length || !/[\p{L}\p{N}]/u.test(said[i]);
+  const hit = (w: string | null) => {
+    const x = w?.trim().toLowerCase() ?? "";
+    if (x.length < 3) return false;
+    for (let i = said.indexOf(x); i >= 0; i = said.indexOf(x, i + 1)) if (edge(i - 1) && edge(i + x.length)) return true;
+    return false;
+  };
+  const named = (c: MiniCard) => PERSON_KINDS.has(c.kind) || /\s/.test(c.title.trim());
+  return (c) => {
+    const t = hit(c.title);
+    const s = hit(c.sub);
+    return t && (s || named(c)) ? 0 : s ? 1 : t ? 2 : 3;
+  };
+}
+
+/** The cards kept with one reply: each once, at most CARDS_KEPT. When the look-ups returned more (fifteen unsigned
+ *  proposals), the ones the reply names are kept first — the one the answer is about must never be cut before the
+ *  answer is known — then the look-ups' own order. */
+export function keepCards(cards: readonly MiniCard[], reply: string): MiniCard[] {
+  const all = mergeCards(cards, Number.POSITIVE_INFINITY);
+  if (all.length <= CARDS_KEPT) return all;
+  const rank = rankIn(reply);
+  return all
+    .map((c, i) => ({ c, i }))
+    .sort((x, y) => rank(x.c) - rank(y.c) || x.i - y.i)
+    .slice(0, CARDS_KEPT)
+    .sort((x, y) => x.i - y.i)
+    .map((x) => x.c);
+}
+
+/** cancel_reminder's result restamps the card of what it called off — `reminders` returned it, "Set", earlier in the
+ *  same request, and a card that still said Set would contradict the answer. */
+export function calledOff(cards: readonly MiniCard[], data: unknown): MiniCard[] {
+  const d = obj(data);
+  const id = d && d.cancelled === true ? idOf(d.reminderId) : null;
+  return id ? cards.map((c) => (c.kind === "reminder" && c.id === id ? { ...c, status: "Cancelled", tone: "bad" as const } : c)) : [...cards];
 }
 
 /** The cards one request shows, a few at most.
@@ -448,11 +493,9 @@ export function cardsFor(t: {
     return mergeCards([...(built ? [built] : []), ...rich, ...plain], 3);
   }
   if (!all.length) return t.records.map(recordCard).filter((c): c is MiniCard => c !== null).slice(0, 4);
-  const said = (t.text ?? "").toLowerCase();
-  const hit = (w: string | null) => w !== null && w.length >= 3 && said.includes(w.toLowerCase());
-  const rank = (c: MiniCard) => (hit(c.title) ? 0 : hit(c.sub) ? 1 : 2);
+  const rank = rankIn(t.text);
   const hits = all.filter((c) => c.found);
-  const best = hits.length ? Math.min(...hits.map(rank)) : 2;
+  const best = hits.length ? Math.min(...hits.map(rank)) : 3;
   const kept = all.filter((c) => !c.found || rank(c) <= best);
   return kept
     .map((c, i) => ({ c, i }))

@@ -39,7 +39,7 @@ import { newAssembler, type StepKind, type StreamChunk, type TurnEvent } from "@
 import { currentTraceId, span, startSpan, traceFacts, traceMark, traceTool, withTrace } from "@/lib/assistant/trace";
 import type { TraceKind } from "@/lib/assistant/traceShape";
 import { forgetPicks, readPicks } from "@/lib/assistant/projectsBrief";
-import { cardsFrom, mergeCards, type MiniCard } from "@/lib/assistant/cards";
+import { calledOff, cardsFrom, keepCards, type MiniCard } from "@/lib/assistant/cards";
 import { askText, numbersWords, type BriefPick } from "@/lib/projectOverview/brief";
 import { laterAtOf, laterSetWords } from "@/lib/assistant/later";
 import { APPROVAL_TTL_MS, type ActionStatus, type AssistantFeed, BUILD_STEPS, DEFAULT_SPEECH_LANG, type Fact, type FeedAction, RUNNING_STALE_MS, TOOL_LABEL, confirmPrompt, dayOf, factsOf, needsPin, nowWords, quickReply, stillAwaiting, undoWindowMs, workItemsFrom, worksetPrompt, mergeWorkItems, metaOf, packMeta, type WorkItem } from "@/lib/assistant/shared";
@@ -281,6 +281,11 @@ function feedAction(a: { id: string; tool: string; status: string; readback: str
     }
     const at = a.createdAt.toISOString();
     records = mergeWorkItems(workItemsFrom(args, at), workItemsFrom(made, at), 6);
+    // (desk_call, send_message, add_note, ask_text_ok name their person as {what, id, name}, not clientId / leadId)
+    const p = args as { what?: unknown; id?: unknown; name?: unknown } | null;
+    if (p && typeof p === "object" && (p.what === "client" || p.what === "lead") && typeof p.id === "string" && p.id && p.id.length <= 64) {
+      records = mergeWorkItems(records, [{ kind: p.what, id: p.id, label: typeof p.name === "string" ? p.name.trim().slice(0, 80) : "", at }], 6);
+    }
   } catch {
     facts = [];
   }
@@ -644,6 +649,7 @@ async function turn(input: TurnInput): Promise<TurnResult> {
     ran.push(name);
     touched.push(...items);
     shownCards.push(...cardsFrom(name, data));
+    if (name === "cancel_reminder") shownCards.splice(0, shownCards.length, ...calledOff(shownCards, data));
     // …and for "him" and "it" next time (lib/assistant/workset), as before.
     void noteWorkset(actor, items);
   };
@@ -652,7 +658,7 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   const say = async (reply: string, proposed: FeedAction | null = null, cardId: string | null = null): Promise<TurnResult> => {
     const kept = startSpan("keep");
     await marked;
-    await keep(actor, "OUT", reply, { actionId: proposed?.id ?? cardId, meta: packMeta({ records: mergeWorkItems([], touched, 8), tools: ran, ms: Date.now() - t0, re: inboundId, cards: mergeCards(shownCards) }) });
+    await keep(actor, "OUT", reply, { actionId: proposed?.id ?? cardId, meta: packMeta({ records: mergeWorkItems([], touched, 8), tools: ran, ms: Date.now() - t0, re: inboundId, cards: keepCards(shownCards, reply) }) });
     kept();
     const turnMs = Date.now() - t0;
     const cachedPct = promptTokens ? Math.round((cachedTokens / promptTokens) * 100) : null;

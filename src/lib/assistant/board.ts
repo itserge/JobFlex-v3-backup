@@ -394,6 +394,13 @@ export function builtOf(outs: readonly FeedMessage[]): { id: string; words: stri
     const id = x && isBuild(x.tool) && x.result && x.link ? (/\/dashboard\/proposals\/([A-Za-z0-9_-]+)/.exec(x.link)?.[1] ?? null) : null;
     if (x && id && x.result) return { id, words: x.result };
   }
+  // A build run inside its own turn (the board, a text): no message carries the build, only its words in the reply
+  // that offers the send — builtWords / landed head it "Built \"…\"" and give its page.
+  for (let i = outs.length - 1; i >= 0; i--) {
+    const body = outs[i].body.trim();
+    const id = /^(?:Built|Changed) "/.test(body) ? (/\/dashboard\/proposals\/([A-Za-z0-9_-]+)/.exec(body)?.[1] ?? null) : null;
+    if (id) return { id, words: body };
+  }
   return null;
 }
 
