@@ -12,7 +12,8 @@ import { collectRevenue } from "@/lib/revenueCollect";
 import { revenuePoints } from "@/lib/revenuePoints";
 import { computeRenewals, type RenewalBill, type RenewalSub } from "@/lib/revenueRenewals";
 import { isYearly, yearlyList, yearlySummary, type YearlyReport } from "@/lib/yearlyPlans";
-import { paymentsBookRows, type BookRow } from "@/lib/stripePaymentsBook";
+import { paymentsBookRows, refundedByBill, type BookRow } from "@/lib/stripePaymentsBook";
+import { computeStay, type StayReport } from "@/lib/revenueStay";
 
 const idOf = (v: string | { id: string } | null | undefined) => typeof v === "string" ? v : v?.id ?? null;
 const CAP = 10000;
@@ -191,12 +192,16 @@ export async function readRevenueReport(hooks: ReadHooks = {}): Promise<RevenueR
   });
   // RENEWALS (2026-11-29): every plan bill of a new period by outcome — paid at once, paid after failing, still being
   // retried, lost after Stripe's last try — from the bills and subscriptions already read (lib/revenueRenewals).
-  const renewals = await timedNow("renewals", () => {
+  // AFTER A PAID MONTH (2026-12-09, lib/revenueStay): the same bills and subscriptions, followed customer by customer —
+  // who paid the next month, who canceled before it, whose card failed. Each bill carries what of it went back, each
+  // subscription when it was made and whether it is yearly. A failure there costs that block, never the report.
+  const { renewals, stay } = await timedNow("renewals", (): { renewals: ReturnType<typeof computeRenewals>; stay: StayReport | undefined } => {
+    const backByBill = refundedByBill(invoices, refunds, disputes);
     const bills: RenewalBill[] = [];
     for (const i of invoiceById.values()) {
       const sub = invoiceSubscriptionId(i); const customer = idOf(i.customer);
       if (!sub || !customer || !i.id) continue;
-      bills.push({ id: i.id, customer, subscription: sub, created: i.created, currency: i.currency, billingReason: i.billing_reason ?? null, status: i.status ?? "", amountDue: i.amount_due, amountPaid: i.amount_paid, attempts: i.attempt_count ?? 0, attempted: Boolean(i.attempted), nextTry: i.next_payment_attempt ?? null, paidAt: i.status_transitions?.paid_at ?? null });
+      bills.push({ id: i.id, customer, subscription: sub, created: i.created, currency: i.currency, billingReason: i.billing_reason ?? null, status: i.status ?? "", amountDue: i.amount_due, amountPaid: i.amount_paid, attempts: i.attempt_count ?? 0, attempted: Boolean(i.attempted), nextTry: i.next_payment_attempt ?? null, paidAt: i.status_transitions?.paid_at ?? null, refundedCents: backByBill.get(i.id) ?? 0 });
     }
     const subs: RenewalSub[] = subscriptions.map(s => ({
       id: s.id, customer: idOf(s.customer)!, status: s.status,
@@ -204,8 +209,12 @@ export async function readRevenueReport(hooks: ReadHooks = {}): Promise<RevenueR
       trialEnd: s.trial_end ?? null, cancelAtPeriodEnd: Boolean(s.cancel_at_period_end), cancelAt: s.cancel_at ?? null,
       endedAt: s.ended_at ?? null, canceledAt: s.canceled_at ?? null, cancelReason: s.cancellation_details?.reason ?? null,
       monthlyCents: facts.get(s.id)?.amountCents ?? 0,
+      created: s.created, yearly: s.items.data.some(i => i.price?.recurring?.interval === "year"),
     }));
-    return computeRenewals({ bills, subs, currency, now, nameOf: c => customerBook.get(c)?.name ?? "Customer" });
+    let stay: StayReport | undefined;
+    try { stay = computeStay({ bills, subs, currency, now }); }
+    catch (error) { console.error("[revenue] who stays after a paid month failed", error instanceof Error ? `${error.name}: ${error.message}` : "UnknownError"); }
+    return { renewals: computeRenewals({ bills, subs, currency, now, nameOf: c => customerBook.get(c)?.name ?? "Customer" }), stay };
   });
   const metrics = computeMetrics(billing.rows, currency), mrr = metrics.mrrCents;
   if (metrics.mrrUnpriced || metrics.mrrPartlyPriced || metrics.mrrRestrictedDiscount) warnings.add("Some recurring prices or restricted discounts are incomplete; MRR is a floor. See Subscribers.");
@@ -227,7 +236,7 @@ export async function readRevenueReport(hooks: ReadHooks = {}): Promise<RevenueR
     const notes = [...warnings, ...extra];
     if (cappedFrom) notes.push(`The chart starts ten years back: a payment is dated ${cappedFrom}, which cannot be right — see it in Stripe.`);
     const last = points.at(-1)!;
-    return { asOf: new Date(now * 1000).toISOString(), currency, live: subscriptions[0]?.livemode ?? !process.env.STRIPE_SECRET_KEY_TEST, mrr, arr: mrr * 12, gross, refunds: refunded, collected, projectedMrr: last.forecastMrr ?? mrr, projectedCollected: last.forecastCollected ?? collected, eligibleTrials, excludedTrials, overdue, fromBills: money.fromBills, outsideStripe: { count: money.outside.count, cents: money.outside.cents }, points, customers: [...customerBook.values()].map(c => ({ ...c, planList: c.planList ? [...c.planList] : c.planList })).sort((a, b) => b.collected - a.collected), warnings: notes, ...(toolPlans ? { toolPlans } : {}), renewals, yearly };
+    return { asOf: new Date(now * 1000).toISOString(), currency, live: subscriptions[0]?.livemode ?? !process.env.STRIPE_SECRET_KEY_TEST, mrr, arr: mrr * 12, gross, refunds: refunded, collected, projectedMrr: last.forecastMrr ?? mrr, projectedCollected: last.forecastCollected ?? collected, eligibleTrials, excludedTrials, overdue, fromBills: money.fromBills, outsideStripe: { count: money.outside.count, cents: money.outside.cents }, points, customers: [...customerBook.values()].map(c => ({ ...c, planList: c.planList ? [...c.planList] : c.planList })).sort((a, b) => b.collected - a.collected), warnings: notes, ...(toolPlans ? { toolPlans } : {}), renewals, ...(stay ? { stay } : {}), yearly };
   };
   // THE FIGURES FIRST: everything but the bill previews, saved before they run.
   if (onFirst) {
