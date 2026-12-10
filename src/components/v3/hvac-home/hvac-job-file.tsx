@@ -8,6 +8,11 @@
 // and its buttons are the actions the Proposals page already uses — "The customer said yes" and "The work is
 // done" are updateProposalStatus, a recorded payment is recordRemainingPayment, the payment link is the payment
 // reminder. Sending the proposal and putting the work on the calendar open the pages that own them.
+//
+// Photos (2026-12-10): the job's own photos — the rows its page and the crew's gallery hold (lib/jobMedia) — are
+// shown and added here through the uploader every job page uses (lib/media/uploadJobMedia). In the closeout form a
+// photo of the new unit's plate is read by the estimator's reader (actions/hvacEstimator readHvacNameplate) into
+// the brand, the model, the serial number and the year, and is kept on the job.
 
 import * as React from "react";
 import Link from "next/link";
@@ -21,9 +26,14 @@ import type { JobFile } from "@/lib/hvac/jobFileServer";
 import { updateProposalStatus } from "@/actions/proposals";
 import { recordRemainingPayment } from "@/actions/installments";
 import { notifyPaymentReminder } from "@/actions/notify";
-import { closeOutHvacInstall, setHvacInstallDay } from "@/actions/hvacJob";
-import { CLOSEOUT_CHECKS, closeoutProblems, requiredChecks, swapNote } from "@/lib/hvac/closeout";
+import { closeOutHvacInstall, ensureHvacJob, setHvacInstallDay } from "@/actions/hvacJob";
+import { readHvacNameplate } from "@/actions/hvacEstimator";
+import { uploadJobPhoto } from "@/actions/jobMedia";
+import { CLOSEOUT_CHECKS, carriedSpecs, closeoutProblems, requiredChecks, swapNote, type PlateRead } from "@/lib/hvac/closeout";
 import { EQUIPMENT_KINDS } from "@/lib/equipment";
+import { PhotoUnreadableError, photoDataUrlForAction } from "@/lib/imageShrink";
+import { IMAGE_ACCEPT, MEDIA_KINDS, type MediaKind } from "@/lib/jobMediaShared";
+import { MediaUploadError, uploadJobMedia } from "@/lib/media/uploadJobMedia";
 import s from "./hvac-home.module.css";
 
 function cx(...names: Array<string | false | null | undefined>): string {
@@ -39,6 +49,11 @@ const SMS_WHY: Record<string, string> = { "no-phone": "there is no phone on file
 const STAGE_WORDS: Record<string, string> = { PAID: "Paid", UNPAID: "To pay", PENDING: "Customer is paying", WAIVED: "Closed" };
 /** Words of ours, meant for the screen whole: a list of what is missing can be long, and it is never cut. */
 class Plain extends Error {}
+const KIND_WORDS: Record<string, string> = { BEFORE: "Before", PROGRESS: "Progress", AFTER: "After" };
+/** Why a photo did not go, in the words the uploader and the photo reader already wrote for a person. */
+const photoWords = (err: unknown): string =>
+  err instanceof Plain || err instanceof MediaUploadError || err instanceof PhotoUnreadableError ? err.message : err instanceof Error && err.message && err.message.length < 200 ? err.message : "The photo could not be added. Try again.";
+const andList = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company's zone: a day reads the same on the server and in the browser. */ timeZone?: string }) {
   const router = useRouter();
@@ -66,8 +81,22 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
     checks: [] as string[],
     staticInWc: "",
     tempSplitF: "",
+    yearMade: "",
     note: "",
   }));
+  // Photos. A photo hangs on a job, so the first one opens the job when the proposal has none yet (ensureHvacJob).
+  const [madeJob, setMadeJob] = React.useState<string | null>(null);
+  const jobId = file.job?.id ?? madeJob;
+  // What a new photo shows: "Before" until the work is done, "After" from then on — unless the person picked.
+  const [pickedKind, setShotKind] = React.useState<MediaKind | null>(null);
+  const shotKind: MediaKind = pickedKind ?? (row.step === "done" || row.step === "paid" ? "AFTER" : "BEFORE");
+  const [sending, setSending] = React.useState<{ done: number; total: number } | null>(null);
+  const [photoSaid, setPhotoSaid] = React.useState<{ ok: boolean; text: string } | null>(null);
+  // What the plate photo printed beside the model: written on the unit only while the model typed is that model.
+  const [plate, setPlate] = React.useState<PlateRead | null>(null);
+  const photoInput = React.useRef<HTMLInputElement>(null);
+  const afterInput = React.useRef<HTMLInputElement>(null);
+  const plateInput = React.useRef<HTMLInputElement>(null);
   // What the last button did, in words that stay on the card until the next press — a toast alone is gone in a
   // few seconds, and "did the payment link go out?" is not a thing to guess.
   const [said, setSaid] = React.useState<{ ok: boolean; text: string } | null>(null);
@@ -92,6 +121,7 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
   const steps = fileSteps(row.step);
   const lines = proposal ? proposal.lines : estimate.lines;
   const showPay = !!proposal && (row.step === "sold" || row.step === "scheduled" || row.step === "done" || row.step === "paid" || proposal.paid > 0);
+  const showPhotos = !!proposal && (row.step === "sold" || row.step === "scheduled" || row.step === "done" || row.step === "paid");
 
   const run = async (what: string, fn: () => Promise<string | null>) => {
     if (busy) return;
@@ -152,7 +182,9 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
   const notNumber = (v: string) => !!v.trim() && !Number.isFinite(Number(v));
   const closeoutInput = () => ({
     kind: co.kind, brand: co.brand, model: co.model, serial: co.serial, indoorSerial: co.indoorSerial || null,
-    tons: install?.proposed?.tons ?? null, refrigerant: install?.proposed?.refrigerant ?? null,
+    // The size and the refrigerant are the installed model's or they are not written (lib/hvac/closeout carriedSpecs).
+    ...carriedSpecs(co.model, install?.proposed ?? null, plate),
+    yearMade: /^\d{4}$/.test(co.yearMade.trim()) ? Number(co.yearMade) : null,
     installedOn: co.installedOn, warrantyPartsUntil: co.warrantyPartsUntil || null, warrantyLaborUntil: co.warrantyLaborUntil || null,
     replacedUnitId: co.replacedUnitId || null, checks: co.checks, staticInWc: num(co.staticInWc), tempSplitF: num(co.tempSplitF), note: co.note || null,
   });
@@ -160,6 +192,7 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
     run("closeout", async () => {
       if (notNumber(co.staticInWc)) throw new Plain("Type the static pressure as a number, for example 0.5 — or leave it empty.");
       if (notNumber(co.tempSplitF)) throw new Plain("Type the temperature split as a number, for example 19 — or leave it empty.");
+      if (co.yearMade.trim() && !/^\d{4}$/.test(co.yearMade.trim())) throw new Plain("Type the year made as four digits, for example 2026 — or leave it empty.");
       const input = closeoutInput();
       // The same rules the action checks (lib/hvac/closeout): said here first, so nothing is sent half-filled.
       const problems = closeoutProblems(input, file.today);
@@ -172,6 +205,70 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
   const edit = (patch: Partial<typeof co>) => { setCo((was) => ({ ...was, ...patch })); if (said && !said.ok) setSaid(null); };
   const checksNeeded = requiredChecks(!!co.replacedUnitId);
   const swap = install && co.model.trim() ? swapNote(install.proposed, co) : null;
+
+  // Photos go up one at a time — a phone on a jobsite does better with one stream — each made small first.
+  const sendPhotos = async (files: File[], kind: MediaKind, caption?: string, onSent?: () => void) => {
+    let id = jobId;
+    if (!id) {
+      const res = await ensureHvacJob({ estimateId: estimate.id });
+      if (!res.ok) throw new Plain(res.error);
+      id = res.jobId;
+      setMadeJob(id);
+    }
+    const job = id;
+    for (let i = 0; i < files.length; i++) {
+      setSending({ done: i, total: files.length });
+      await uploadJobMedia({ jobId: job, door: { session: true }, file: files[i], kind, caption: caption ?? null, inlineUpload: (dataUrl, filename, k) => uploadJobPhoto(job, dataUrl, filename, k) });
+      onSent?.();
+    }
+  };
+  const addPhotos = async (list: FileList | null, kind: MediaKind) => {
+    const files = Array.from(list ?? []);
+    if (!files.length || busy) return;
+    setBusy("photos");
+    setPhotoSaid(null);
+    let sent = 0;
+    try {
+      await sendPhotos(files, kind, undefined, () => { sent++; });
+      setPhotoSaid({ ok: true, text: `${sent} photo${sent === 1 ? "" : "s"} added as “${KIND_WORDS[kind].toLowerCase()}”.` });
+    } catch (err) {
+      setPhotoSaid({ ok: false, text: `${sent ? `${sent} of ${files.length} added. ` : ""}${photoWords(err)}` });
+    } finally {
+      setSending(null);
+      setBusy(null);
+      router.refresh();
+    }
+  };
+  // A photo of the new unit's plate, read into the form. The kind is left as it is — a plate cannot tell an air
+  // conditioner from a heat pump — and nothing typed is wiped by a field the plate did not give.
+  const readPlate = async (list: FileList | null) => {
+    const f = list?.[0];
+    if (!f || busy) return;
+    setBusy("plate");
+    setPhotoSaid(null);
+    try {
+      const dataUrl = await photoDataUrlForAction(f, { maxSide: 1600, maxBytes: 700 * 1024 });
+      const res = await readHvacNameplate({ dataUrl, hint: co.kind === "furnace-only" || co.kind === "boiler" ? "indoor" : co.kind === "water-heater" || co.kind === "other" ? "other" : "outdoor" });
+      if (!res.ok) throw new Plain(res.error);
+      const r = res.read;
+      if (!r.model && !r.serial) throw new Plain("Nothing could be read off that photo. Type it in, or try a closer, straight-on photo of the plate.");
+      // Only what the plate gave is written: a field it did not print keeps whatever is typed in it right now.
+      edit({ ...(r.brand ? { brand: r.brand } : {}), ...(r.model ? { model: r.model } : {}), ...(r.serial ? { serial: r.serial } : {}), ...(r.yearMade ? { yearMade: String(r.yearMade) } : {}) });
+      setPlate(r.model ? { model: r.model, tons: r.tons ?? null, refrigerant: r.refrigerant ?? null } : null);
+      const got = [r.brand ? "the brand" : null, r.model ? "the model" : null, r.serial ? "the serial number" : null, r.yearMade ? "the year" : null].filter((x): x is string => !!x);
+      // The photo itself stays with the job.
+      let kept = true;
+      try { await sendPhotos([f], "AFTER", "New unit plate"); } catch { kept = false; }
+      setPhotoSaid({ ok: true, text: `Read off the plate: ${andList(got)} (${r.confidence} confidence). Check them against the plate.${kept ? " The photo is saved on the job." : " The photo itself could not be saved. Add it with “Add photos of the installation”."}` });
+    } catch (err) {
+      setPhotoSaid({ ok: false, text: photoWords(err) });
+    } finally {
+      setSending(null);
+      setBusy(null);
+      router.refresh();
+    }
+  };
+  const sendingWords = sending ? `Sending ${sending.done + 1} of ${sending.total}…` : "Sending…";
 
   // The closeout once it is made, and its days and readings in words.
   const closed = install?.closeout ?? null;
@@ -284,6 +381,14 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
             {ask === "closeout" && install && (
               <form className={cx("ask")} aria-label="Close out the installation" data-hvac-file-ask="closeout" onSubmit={(e) => { e.preventDefault(); void closeOut(); }}>
                 <p><b>Close out the installation.</b> Type what is on the new unit's plate. It goes on the customer's file with its warranty{proposal?.status === "ACCEPTED" ? ", and the work is marked done. If the customer has an email, they get your review link" : ""}.</p>
+                <div className={cx("co-photo")} data-hvac-co-photos>
+                  <input ref={plateInput} type="file" accept={IMAGE_ACCEPT} capture="environment" hidden onChange={(e) => { void readPlate(e.target.files); e.target.value = ""; }} data-hvac-co-plate-input />
+                  <input ref={afterInput} type="file" accept={IMAGE_ACCEPT} multiple hidden onChange={(e) => { void addPhotos(e.target.files, "AFTER"); e.target.value = ""; }} data-hvac-co-photo-input />
+                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => plateInput.current?.click()} data-hvac-co-plate>{busy === "plate" ? "Reading the plate…" : "Read the plate from a photo"}</button>
+                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => afterInput.current?.click()} data-hvac-co-add-photos>{busy === "photos" ? sendingWords : "Add photos of the installation"}</button>
+                  <span className={cx("co-photo-n")} data-hvac-co-photo-count>{file.photoCount ? `${file.photoCount} photo${file.photoCount === 1 ? "" : "s"} on this job` : "No photos on this job yet"}</span>
+                </div>
+                {photoSaid ? <p className={cx("said", photoSaid.ok ? "said-ok" : "said-bad")} role="status" data-hvac-photo-said={photoSaid.ok ? "ok" : "bad"}>{photoSaid.text}</p> : null}
                 <div className={cx("pay-form", "co-form")}>
                   <label className={cx("fld")}><span>Kind</span>
                     <select id="hvac-co-kind" className={cx("cust-in")} value={co.kind} onChange={(e) => edit({ kind: e.target.value })}>
@@ -297,6 +402,7 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
                   <label className={cx("fld")}><span>Installed on</span><input id="hvac-co-day" className={cx("cust-in")} type="date" max={file.today} value={co.installedOn} onChange={(e) => edit({ installedOn: e.target.value })} /></label>
                   <label className={cx("fld")}><span>Parts warranty until</span><input id="hvac-co-parts" className={cx("cust-in")} type="date" min={co.installedOn || undefined} value={co.warrantyPartsUntil} onChange={(e) => edit({ warrantyPartsUntil: e.target.value })} /></label>
                   <label className={cx("fld")}><span>Labor warranty until</span><input id="hvac-co-labor" className={cx("cust-in")} type="date" min={co.installedOn || undefined} value={co.warrantyLaborUntil} onChange={(e) => edit({ warrantyLaborUntil: e.target.value })} /></label>
+                  <label className={cx("fld")}><span>Year made (optional)</span><input id="hvac-co-year" className={cx("cust-in")} inputMode="numeric" maxLength={4} placeholder="On the plate" value={co.yearMade} onChange={(e) => edit({ yearMade: e.target.value.replace(/[^0-9]/g, "") })} /></label>
                   <label className={cx("fld", "fld-wide")}><span>Which unit did it replace?</span>
                     <select id="hvac-co-replaced" className={cx("cust-in")} value={co.replacedUnitId} onChange={(e) => edit({ replacedUnitId: e.target.value, checks: e.target.value ? co.checks : co.checks.filter((c) => c !== "removed") })}>
                       <option value="">None — nothing was taken out</option>
@@ -345,6 +451,45 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
                 <div><dt>Checked</dt><dd>{CLOSEOUT_CHECKS.filter((c) => closed.checks.includes(c.id)).map((c) => c.label.split(":")[0]).join(" · ")}</dd></div>
                 {closed.note ? <div><dt>Note</dt><dd>{closed.note}</dd></div> : null}
               </dl>
+            </section>
+          )}
+
+          {/* The job's photos, from the customer's yes on. The rows are the job's own (its page and the crew's
+              gallery show the same ones); captions, videos and removing a photo stay on the job's page. */}
+          {showPhotos && (
+            <section className={cx("card")} aria-label="Photos" data-hvac-file-photos={file.photoCount}>
+              <div className={cx("head")}>
+                <div>
+                  <div className={cx("card-title")}>Photos</div>
+                  <div className={cx("card-sub")}>{file.photoCount ? `${file.photoCount} on this job. Photos the crew sends from their phones land here too.` : jobId ? "None yet. Add them here, or the crew sends them from their phones." : "None yet. The first photo opens this job on your Jobs page, with no day set."}</div>
+                </div>
+                {jobId ? <Link href={`/dashboard/jobs/${jobId}` as Route} className={cx("btn", "btn-ghost", "btn-sm")} data-hvac-file-job-page>Open the job's page</Link> : null}
+              </div>
+              <div className={cx("ph-add")}>
+                <div className={cx("ph-kinds")} role="radiogroup" aria-label="What the photos show">
+                  {MEDIA_KINDS.map((k) => (
+                    <button key={k} type="button" role="radio" aria-checked={shotKind === k} className={cx("ph-kind", shotKind === k && "ph-kind-on")} onClick={() => setShotKind(k)} data-hvac-photo-kind={k}>{KIND_WORDS[k]}</button>
+                  ))}
+                </div>
+                <input ref={photoInput} type="file" accept={IMAGE_ACCEPT} multiple hidden onChange={(e) => { void addPhotos(e.target.files, shotKind); e.target.value = ""; }} data-hvac-photo-input />
+                <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => photoInput.current?.click()} data-hvac-photo-add>{busy === "photos" && ask !== "closeout" ? sendingWords : "Add photos"}</button>
+              </div>
+              {photoSaid && ask !== "closeout" ? <p className={cx("said", photoSaid.ok ? "said-ok" : "said-bad")} role="status" data-hvac-photo-said={photoSaid.ok ? "ok" : "bad"}>{photoSaid.text}</p> : null}
+              {file.photos.length ? (
+                <ul className={cx("ph-grid")}>
+                  {file.photos.map((p) => (
+                    <li key={p.id}>
+                      <a href={p.src} target="_blank" rel="noreferrer" className={cx("ph")} title={p.caption ?? undefined} data-hvac-photo={p.kind}>
+                        {/* A signed link to a private file: a plain img, not the image optimizer. */}
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        {p.video ? <span className={cx("ph-video")}>Video</span> : <img src={p.src} alt={p.caption ?? `${KIND_WORDS[p.kind] ?? "Job"} photo`} loading="lazy" />}
+                        <span className={cx("ph-tag")}>{p.caption || KIND_WORDS[p.kind] || "Photo"}</span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {file.photoCount > file.photos.length ? <p className={cx("card-sub")} data-hvac-photo-more>The newest {file.photos.length} are shown. All {file.photoCount} are on the job's page.</p> : null}
             </section>
           )}
 

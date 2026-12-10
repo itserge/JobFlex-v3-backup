@@ -3,7 +3,7 @@
 // A replacement job is closed out with the new unit's serial and install day, its warranty dates when known, the
 // unit it replaced, and the checks ticked (lib/hvac/closeout). The form and the action read these same rules. A
 // repair and duct work have no closeout. What was proposed is kept apart from what went in.
-import { CLOSEOUT_CHECKS, closeoutProblems, fileKindFor, isInstallJob, parseCloseout, proposedUnit, realDay, requiredChecks, swapNote, type CloseoutInput } from "../../../src/lib/hvac/closeout";
+import { CLOSEOUT_CHECKS, carriedSpecs, closeoutProblems, fileKindFor, isInstallJob, parseCloseout, proposedUnit, realDay, requiredChecks, sameModel, swapNote, type CloseoutInput } from "../../../src/lib/hvac/closeout";
 import { JOBS } from "../../../src/lib/hvac/jobs";
 import { equipmentLine, warrantyLine } from "../../../src/lib/equipment";
 
@@ -62,6 +62,24 @@ ok("a temperature split off the range is refused", problems({ tempSplitF: 190 })
 ok("a size off the range is refused", problems({ tons: 0 }).length === 1 && problems({ tons: 400 }).length === 1 && problems({ tons: null }).length === 0);
 ok("several problems are all said, not just the first", problems({ serial: "", installedOn: "", checks: [] }).length === 3);
 
+// ── the year on the plate ──
+ok("a year made is optional", problems({ yearMade: null }).length === 0 && problems({ yearMade: undefined }).length === 0 && problems({ yearMade: 2026 }).length === 0 && problems({ yearMade: 2025 }).length === 0);
+ok("…not after the install year", problems({ yearMade: 2027 }).join() === "The year made cannot be after the install year.", problems({ yearMade: 2027 }).join());
+ok("…and four digits that can be a unit's year", problems({ yearMade: 1975 }).join() === "Check the year made: four digits, as on the plate." && problems({ yearMade: 20266 }).length === 1 && problems({ yearMade: 2025.5 }).length === 1, problems({ yearMade: 1975 }).join());
+
+// ── which size is written on the new unit ──
+{
+  const proposed = { kind: "split-heat-pump", brand: "Goodman", model: "GLZS4BA3610", tons: 3, refrigerant: "R-32" };
+  ok("the same model, however it is typed", sameModel("GLZS4BA3610", "glzs4ba-3610") && sameModel(" GLZS4BA 3610 ", "GLZS4BA3610") && !sameModel("GLZS4BA3610", "GLZS4BA4810"));
+  ok("…and nothing is never a match", !sameModel("", "") && !sameModel(null, "GLZS4BA3610") && !sameModel(" - ", "-") && !sameModel("GLZS4BA3610", undefined));
+  ok("the proposed model went in: its size and refrigerant are written", JSON.stringify(carriedSpecs("glzs4ba-3610", proposed, null)) === JSON.stringify({ tons: 3, refrigerant: "R-32" }));
+  ok("another model went in and no plate was read: the size is not guessed", JSON.stringify(carriedSpecs("GLZS4BA4810", proposed, null)) === JSON.stringify({ tons: null, refrigerant: null }));
+  ok("another model, read off its plate: the plate's size is written", JSON.stringify(carriedSpecs("GLZS4BA4810", proposed, { model: "GLZS4BA4810", tons: 4, refrigerant: "R-32" })) === JSON.stringify({ tons: 4, refrigerant: "R-32" }));
+  ok("the model retyped after the plate was read: the plate's size no longer holds", JSON.stringify(carriedSpecs("GLZS4BA6010", proposed, { model: "GLZS4BA4810", tons: 4, refrigerant: "R-32" })) === JSON.stringify({ tons: null, refrigerant: null }));
+  ok("a plate that printed no size leaves the proposal's, for the proposed model", JSON.stringify(carriedSpecs("GLZS4BA3610", proposed, { model: "GLZS4BA3610", tons: null, refrigerant: null })) === JSON.stringify({ tons: 3, refrigerant: "R-32" }));
+  ok("nothing proposed and nothing read: nothing written", JSON.stringify(carriedSpecs("GLZS4BA3610", null, null)) === JSON.stringify({ tons: null, refrigerant: null }) && JSON.stringify(carriedSpecs("", proposed, null)) === JSON.stringify({ tons: null, refrigerant: null }));
+}
+
 // ── what was proposed ──
 {
   const engine = { selection: { chosen: { item: { id: "x", kind: "heat-pump", brand: "Goodman", model: "GLZS4BA3610", tons: 3, refrigerant: "R-32" } } } };
@@ -82,6 +100,7 @@ ok("several problems are all said, not just the first", problems({ serial: "", i
   const c = parseCloseout(saved);
   ok("it reads back whole", c?.serial === "2411XK7781" && c.indoorSerial === "2410AH5520" && c.installedOn === "2026-12-10" && c.unitId === "unit_new" && c.replacedUnitId === "unit_old" && c.closedBy === "Alex Morgan" && c.checks.length === 4 && c.staticInWc === 0.48 && c.proposed === "Goodman GLZS4BA3610", JSON.stringify(c));
   ok("a save with no word on a swap reads as no swap", c?.swapped === false);
+  ok("a year made is kept when it is a number, dropped when it is not", c?.yearMade === null && parseCloseout(JSON.stringify({ ...JSON.parse(saved), yearMade: 2026 }))?.yearMade === 2026 && parseCloseout(JSON.stringify({ ...JSON.parse(saved), yearMade: "2026" }))?.yearMade === null);
   ok("a swap made on site is kept on the save", parseCloseout(JSON.stringify({ ...JSON.parse(saved), swapped: true }))?.swapped === true && parseCloseout(JSON.stringify({ ...JSON.parse(saved), swapped: "yes" }))?.swapped === false);
   ok("nothing saved, or something unreadable, is no closeout", parseCloseout(null) === null && parseCloseout("") === null && parseCloseout("{not json") === null && parseCloseout(JSON.stringify({ brand: "x" })) === null);
 }
@@ -94,6 +113,7 @@ ok("several problems are all said, not just the first", problems({ serial: "", i
   ok("a unit put in this month reads by its install month, not as '0 years old'", equipmentLine(unit, now) === "Heat pump + air handler · Goodman GLZS4BA3610 · 3 ton · R-32 · installed Dec 2026", equipmentLine(unit, now));
   ok("…a year on it reads by its age", /· 1 year old$/.test(equipmentLine(unit, new Date("2027-12-20T18:00:00.000Z"))) && /· 4 years old$/.test(equipmentLine(unit, new Date("2031-01-05T18:00:00.000Z"))), equipmentLine(unit, new Date("2027-12-20T18:00:00.000Z")));
   ok("…and a year made still wins over the install day", equipmentLine({ ...unit, yearMade: 2025 }, now).endsWith("2025 (1 year)"), equipmentLine({ ...unit, yearMade: 2025 }, now));
+  ok("…a unit made this year reads by its year alone, not '(0 years)'", equipmentLine({ ...unit, yearMade: 2026 }, now).endsWith("· R-32 · 2026"), equipmentLine({ ...unit, yearMade: 2026 }, now));
   ok("both warranties running are said on one line", warrantyLine({ warrantyPartsUntil: at("2036-12-10"), warrantyLaborUntil: at("2028-12-10") }, now) === "parts until Dec 10, 2036 · labor until Dec 10, 2028", String(warrantyLine({ warrantyPartsUntil: at("2036-12-10"), warrantyLaborUntil: at("2028-12-10") }, now)));
   ok("one that ran out is left off", warrantyLine({ warrantyPartsUntil: at("2036-12-10"), warrantyLaborUntil: at("2026-12-01") }, now) === "parts until Dec 10, 2036");
   ok("a warranty runs through its last day", warrantyLine({ warrantyLaborUntil: at("2026-12-10") }, now) === "labor until Dec 10, 2026" && warrantyLine({ warrantyLaborUntil: at("2026-12-09") }, now) === null);

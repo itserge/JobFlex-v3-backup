@@ -48,6 +48,8 @@ export type CloseoutInput = {
   staticInWc?: number | null;
   /** Supply-to-return temperature split, °F. */
   tempSplitF?: number | null;
+  /** The year on the plate, when it was read off a photo or typed. */
+  yearMade?: number | null;
   note?: string | null;
 };
 
@@ -96,6 +98,10 @@ export function closeoutProblems(input: CloseoutInput, today: string): string[] 
     else if (on && until < on) out.push(`The ${label} warranty cannot end before the install day.`);
   }
   if (input.tons !== null && input.tons !== undefined && !(input.tons > 0 && input.tons <= 40)) out.push("The size in tons is out of range.");
+  if (input.yearMade !== null && input.yearMade !== undefined) {
+    if (!(Number.isInteger(input.yearMade) && input.yearMade >= 1990 && input.yearMade <= 2100)) out.push("Check the year made: four digits, as on the plate.");
+    else if (on && input.yearMade > Number(on.slice(0, 4))) out.push("The year made cannot be after the install year.");
+  }
   if (input.staticInWc !== null && input.staticInWc !== undefined && !(input.staticInWc >= 0 && input.staticInWc <= 3)) out.push("Static pressure is between 0 and 3 in. w.c.");
   if (input.tempSplitF !== null && input.tempSplitF !== undefined && !(input.tempSplitF >= 0 && input.tempSplitF <= 80)) out.push("The temperature split is between 0 and 80 °F.");
   const need = requiredChecks(!!input.replacedUnitId);
@@ -144,6 +150,7 @@ export function parseCloseout(json: string | null | undefined): Closeout | null 
       installedOn: c.installedOn, warrantyPartsUntil: c.warrantyPartsUntil ?? null, warrantyLaborUntil: c.warrantyLaborUntil ?? null,
       replacedUnitId: c.replacedUnitId ?? null, checks: Array.isArray(c.checks) ? c.checks.map(String) : [],
       staticInWc: typeof c.staticInWc === "number" ? c.staticInWc : null, tempSplitF: typeof c.tempSplitF === "number" ? c.tempSplitF : null,
+      yearMade: typeof c.yearMade === "number" ? c.yearMade : null,
       note: c.note ?? null, closedAt: c.closedAt, closedBy: c.closedBy ?? null, unitId: c.unitId ?? null, replaced: c.replaced ?? null, proposed: c.proposed ?? null, swapped: c.swapped === true,
     };
   } catch {
@@ -151,10 +158,29 @@ export function parseCloseout(json: string | null | undefined): Closeout | null 
   }
 }
 
+const norm = (s: string) => s.trim().toUpperCase().replace(/[\s-]+/g, "");
+/** Two model numbers that are one model: case, spaces and dashes aside. Nothing is never a match. */
+export function sameModel(a: string | null | undefined, b: string | null | undefined): boolean {
+  return !!a && !!b && norm(a) !== "" && norm(a) === norm(b);
+}
+
+/** What a photo of the plate gave, kept beside the form: its size and refrigerant belong to the model it read. */
+export type PlateRead = { model: string; tons: number | null; refrigerant: string | null };
+
+/**
+ * The size and the refrigerant written on the new unit — never a guess. The plate's, when the plate read is of the
+ * model typed; the proposal's, only when the model typed IS the proposed one; otherwise not known. (Until
+ * 2026-12-10 the proposed unit's size went on the new unit even when another model had been put in.)
+ */
+export function carriedSpecs(typedModel: string, proposed: ProposedUnit | null, plate: PlateRead | null): { tons: number | null; refrigerant: string | null } {
+  const fromPlate = plate && sameModel(plate.model, typedModel) ? plate : null;
+  const fromProposal = proposed && sameModel(proposed.model, typedModel) ? proposed : null;
+  return { tons: fromPlate?.tons ?? fromProposal?.tons ?? null, refrigerant: fromPlate?.refrigerant ?? fromProposal?.refrigerant ?? null };
+}
+
 /** Installed is not what was proposed — said once, plainly, so the office sees a swap made on site. */
 export function swapNote(proposed: ProposedUnit | null, installed: Pick<CloseoutInput, "brand" | "model">): string | null {
   if (!proposed) return null;
-  const norm = (s: string) => s.trim().toUpperCase().replace(/[\s-]+/g, "");
   if (norm(proposed.model) === norm(installed.model) && (!proposed.brand || !installed.brand.trim() || norm(proposed.brand) === norm(installed.brand))) return null;
   return `The proposal named ${[proposed.brand, proposed.model].filter(Boolean).join(" ")}; ${[installed.brand.trim(), installed.model.trim()].filter(Boolean).join(" ")} went in.`;
 }
