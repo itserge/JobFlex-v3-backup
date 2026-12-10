@@ -14,7 +14,7 @@ const ok = (name: string, cond: boolean, detail = "") => {
   if (!cond || process.env.VERBOSE) console.log(`${cond ? "PASS" : "FAIL"}  ${name}${detail ? " — " + detail : ""}`);
 };
 
-const facts = (over: Partial<FileFacts> = {}): FileFacts => ({ sentOn: "Dec 9", viewedOn: null, acceptedOn: "Dec 10", scheduledOn: "Dec 12", contract: "$394.00", collected: "$0.00", left: "$394.00", canReach: true, hasCustomer: true, ...over });
+const facts = (over: Partial<FileFacts> = {}): FileFacts => ({ sentOn: "Dec 9", viewedOn: null, acceptedOn: "Dec 10", scheduledOn: "Dec 12", contract: "$394.00", collected: "$0.00", left: "$394.00", canReach: true, hasCustomer: true, install: false, ...over });
 const acts = (step: JobStep, left = 0, f: Partial<FileFacts> = {}) => whatNow({ step, left }, facts(f)).acts;
 const does = (a: NextAct[]) => a.filter((x): x is Extract<NextAct, { kind: "do" }> => x.kind === "do").map((x) => x.what);
 const links = (a: NextAct[]) => a.filter((x): x is Extract<NextAct, { kind: "link" }> => x.kind === "link").map((x) => x.to);
@@ -39,8 +39,9 @@ ok("a proposal not sent: open it to send, or mark the yes", links(acts("proposal
 ok("…with no customer on it, the words say to add one", /no customer/.test(whatNow({ step: "proposal", left: 0 }, facts({ hasCustomer: false })).words));
 ok("sent: the yes is the main button", acts("sent")[0].kind === "do" && does(acts("sent")).join() === "accept" && acts("sent")[0].primary === true);
 ok("…and says whether it was opened", /not opened yet/.test(whatNow({ step: "sent", left: 0 }, facts()).words) && /opened Dec 10/.test(whatNow({ step: "sent", left: 0 }, facts({ viewedOn: "Dec 10" })).words));
-ok("accepted: put it on the calendar, or say the work is done", links(acts("sold", 394)).join() === "calendar" && does(acts("sold", 394)).includes("workDone"));
+ok("accepted: set the day here, or say the work is done", does(acts("sold", 394)).slice(0, 2).join() === "day,workDone" && acts("sold", 394)[0].primary === true && links(acts("sold", 394)).length === 0, JSON.stringify(acts("sold", 394)));
 ok("scheduled: 'the work is done' is the main button, and it says the day", acts("scheduled", 394)[0].primary === true && does(acts("scheduled", 394))[0] === "workDone" && /Dec 12/.test(whatNow({ step: "scheduled", left: 394 }, facts()).words));
+ok("…and the day can be changed here, or on the calendar", does(acts("scheduled", 394)).includes("day") && links(acts("scheduled", 394)).join() === "calendar");
 ok("work done: the words say what is still to collect", /\$394\.00 of \$394\.00 is still to collect/.test(whatNow({ step: "done", left: 394 }, facts()).words));
 
 // ── the money buttons ──
@@ -50,7 +51,18 @@ ok("…and not when nothing is owed", (["sold", "scheduled", "done", "paid", "lo
 ok("the payment link shows only when the customer can be reached", does(acts("done", 394)).includes("payLink") && !does(acts("done", 394, { canReach: false })).includes("payLink"));
 ok("work done with money owed: recording it is the main button", acts("done", 394)[0].primary === true && does(acts("done", 394))[0] === "payment");
 ok("paid: nothing to mark, a plan to offer", does(acts("paid")).length === 0 && links(acts("paid")).includes("plans") && /Nothing is owed/.test(whatNow({ step: "paid", left: 0 }, facts({ collected: "$394.00" })).words));
-ok("no step offers a button that marks money received without asking", ALL.every((s) => does(acts(s, 394)).every((w) => ["accept", "workDone", "payment", "payLink"].includes(w))));
+ok("no step offers a button that marks money received without asking", ALL.every((s) => [false, true].every((install) => does(acts(s, 394, { install })).every((w) => ["accept", "workDone", "payment", "payLink", "day", "closeout"].includes(w)))));
+
+// ── a job that puts equipment in finishes with the closeout ──
+const inst = { install: true };
+ok("an install, accepted: set the install day first, the closeout beside it", does(acts("sold", 394, inst)).slice(0, 2).join() === "day,closeout" && acts("sold", 394, inst)[0].primary === true && /Set the install day/.test(whatNow({ step: "sold", left: 394 }, facts(inst)).title));
+ok("…it is never finished with a bare 'the work is done'", (["sold", "scheduled", "done", "paid"] as JobStep[]).every((s) => !does(acts(s, 394, inst)).includes("workDone")));
+ok("an install on the calendar: the closeout is the main button", does(acts("scheduled", 394, inst))[0] === "closeout" && acts("scheduled", 394, inst)[0].primary === true && does(acts("scheduled", 394, inst)).includes("day") && /serial number, the warranty and the checks/.test(whatNow({ step: "scheduled", left: 394 }, facts(inst)).words));
+ok("an install marked done elsewhere still offers its closeout, and says why", does(acts("done", 394, inst)).includes("closeout") && does(acts("paid", 0, inst)).join() === "closeout" && /not closed out yet/.test(whatNow({ step: "done", left: 394 }, facts(inst)).words) && /not closed out yet/.test(whatNow({ step: "paid", left: 0 }, facts(inst)).words));
+ok("…once closed out, nothing about it is left", !does(acts("done", 394)).includes("closeout") && !/closed out/.test(whatNow({ step: "paid", left: 0 }, facts()).words));
+ok("a repair never offers a closeout", ALL.every((s) => !does(acts(s, 394)).includes("closeout")));
+ok("no closeout before the customer's yes", (["estimate", "proposal", "sent", "lost"] as JobStep[]).every((s) => !does(acts(s, 394, inst)).includes("closeout") && !does(acts(s, 394, inst)).includes("day")));
+ok("still one main button at most, install or not", ALL.every((s) => [0, 394].every((left) => acts(s, left, inst).filter((a) => a.primary).length <= 1)));
 
 // ── the unit on one line ──
 const label = (k: string) => ({ "split-ac-furnace": "AC + gas furnace" } as Record<string, string>)[k] ?? k;

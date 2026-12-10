@@ -25,6 +25,8 @@ export interface ScheduleInput {
   endsAt: Date;
   /** Workers to put on the job (added; nobody already on it is taken off). */
   workerIds?: string[];
+  /** Where the booking was made, when it was not the Assistant: the calendar entry's note and the trail's tag. */
+  from?: { note: string; via: string };
 }
 
 export interface ScheduleResult {
@@ -140,8 +142,11 @@ export async function scheduleJobAs(actor: JobActor, input: ScheduleInput): Prom
       organizationId,
       actorId: userId,
       kind: TRAIL_KINDS.JOB,
+      // Filed under the job's proposal and customer, as "Scheduled …" below is: a moved day is part of their story.
+      proposalId: job.proposalId ?? undefined,
+      clientId: job.clientId ?? undefined,
       summary: `Moved ${existing.title} from ${when(existing.startsAt, tz)} to ${when(input.startsAt, tz)}`,
-      meta: { jobId: job.id, jobEventId: existing.id, from: existing.startsAt.toISOString(), to: input.startsAt.toISOString(), endsAt: input.endsAt.toISOString(), via: "assistant" },
+      meta: { jobId: job.id, jobEventId: existing.id, from: existing.startsAt.toISOString(), to: input.startsAt.toISOString(), endsAt: input.endsAt.toISOString(), via: input.from?.via ?? "assistant" },
     });
   } else {
     await db.job.update({
@@ -149,7 +154,7 @@ export async function scheduleJobAs(actor: JobActor, input: ScheduleInput): Prom
       data: { startsAt: input.startsAt, endsAt: input.endsAt, status: job.status === "CANCELED" ? "SCHEDULED" : job.status },
     });
     const event = await db.jobEvent.create({
-      data: { organizationId, jobId: job.id, title: job.title, startsAt: input.startsAt, endsAt: input.endsAt, notes: "Scheduled by the JobFlex Assistant." },
+      data: { organizationId, jobId: job.id, title: job.title, startsAt: input.startsAt, endsAt: input.endsAt, notes: input.from?.note ?? "Scheduled by the JobFlex Assistant." },
     });
     eventId = event.id;
     await db.activityEvent.create({
@@ -180,7 +185,7 @@ export async function scheduleJobAs(actor: JobActor, input: ScheduleInput): Prom
       actorId: userId,
       kind: TRAIL_KINDS.JOB,
       summary: `Put ${added.join(", ")} on ${job.title}`,
-      meta: { jobId: job.id, jobEventId: eventId, via: "assistant" },
+      meta: { jobId: job.id, jobEventId: eventId, via: input.from?.via ?? "assistant" },
     });
   }
 

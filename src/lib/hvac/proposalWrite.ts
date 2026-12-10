@@ -118,8 +118,10 @@ export async function writeHvacProposal(ctx: { organizationId: string; userId: s
   // the next service visit and the tune-up report know what is there.
   if (clientId && data.estimateId) {
     try {
-      const row = await db.hvacEstimate.findFirst({ where: { id: data.estimateId, organizationId }, select: { modelJson: true } });
-      const existing = row ? (JSON.parse(row.modelJson) as { existing?: { kind?: string; tons?: number; fuel?: string; refrigerant?: string; yearMade?: number } }).existing : null;
+      const row = await db.hvacEstimate.findFirst({ where: { id: data.estimateId, organizationId }, select: { modelJson: true, closeoutJson: true } });
+      // Once the installation is closed out (lib/hvac/closeout) the estimate's "existing" unit has been taken out:
+      // converting the estimate again must not put it back on the file as a unit in service.
+      const existing = row && !row.closeoutJson ? (JSON.parse(row.modelJson) as { existing?: { kind?: string; tons?: number; fuel?: string; refrigerant?: string; yearMade?: number } }).existing : null;
       await fileEquipmentFromModel(organizationId, clientId, existing);
     } catch {
       /* the proposal stands without the unit on file */

@@ -27,7 +27,7 @@ const equipmentInput = z.object({
   filterSize: z.string().trim().max(40).optional().nullable(),
   location: z.string().trim().max(40).optional().nullable(),
   notes: z.string().trim().max(600).optional().nullable(),
-  source: z.enum(["typed", "nameplate", "estimator", "visit"]).optional(),
+  source: z.enum(["typed", "nameplate", "estimator", "visit", "install"]).optional(),
 });
 
 function fromForm(fd: FormData): Record<string, unknown> {

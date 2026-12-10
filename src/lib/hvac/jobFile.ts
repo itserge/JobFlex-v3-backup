@@ -34,7 +34,7 @@ export function fileSteps(step: JobStep): Array<{ label: string; state: StepStat
 /** The things the "what now" card can offer. A link goes to the page that owns the action; a button does it here. */
 export type NextAct =
   | { kind: "link"; to: "estimate" | "proposal" | "calendar" | "plans"; label: string; primary?: boolean }
-  | { kind: "do"; what: "accept" | "workDone" | "payment" | "payLink"; label: string; primary?: boolean };
+  | { kind: "do"; what: "accept" | "workDone" | "payment" | "payLink" | "day" | "closeout"; label: string; primary?: boolean };
 
 export type FileFacts = {
   /** Day words, already in the company's zone: "Dec 9". */
@@ -48,6 +48,9 @@ export type FileFacts = {
   /** The customer can be reached for a payment link (an email or a phone on file). */
   canReach: boolean;
   hasCustomer: boolean;
+  /** A job that puts equipment in and is not closed out yet (lib/hvac/closeout): it finishes with the closeout —
+   *  the serial, the warranty, the checks — where a repair finishes with "The work is done". */
+  install: boolean;
 };
 
 export type WhatNow = { title: string; words: string; acts: NextAct[] };
@@ -59,6 +62,7 @@ export function whatNow(row: Pick<BoardRow, "step" | "left">, f: FileFacts): Wha
   const pay: NextAct[] = owed
     ? [{ kind: "do", what: "payment", label: "Record cash or a check" }, ...(f.canReach ? [{ kind: "do", what: "payLink", label: "Send the payment link" } as NextAct] : [])]
     : [];
+  const close: NextAct = { kind: "do", what: "closeout", label: "Close out the installation" };
   switch (row.step) {
     case "estimate":
       return { title: "Finish the estimate", words: "The estimate is saved. When the price is right, make its proposal — the button is on the estimate's last step.", acts: [{ kind: "link", to: "estimate", label: "Open the estimate", primary: true }] };
@@ -75,25 +79,43 @@ export function whatNow(row: Pick<BoardRow, "step" | "left">, f: FileFacts): Wha
         acts: [{ kind: "do", what: "accept", label: "The customer said yes", primary: true }, { kind: "link", to: "proposal", label: "Open the proposal" }],
       };
     case "sold":
-      return {
-        title: "Do the work",
-        words: `Accepted${f.acceptedOn ? ` ${f.acceptedOn}` : ""}. It is not on the calendar yet. Put it there — or, if the work is already finished, say so.`,
-        acts: [{ kind: "link", to: "calendar", label: "Put it on the calendar", primary: true }, { kind: "do", what: "workDone", label: "The work is done" }, ...pay],
-      };
+      // The day is set here, in one press (actions/hvacJob setHvacInstallDay — the calendar's own tray booking).
+      return f.install
+        ? {
+            title: "Set the install day",
+            words: `Accepted${f.acceptedOn ? ` ${f.acceptedOn}` : ""}. It has no install day yet. Set it here: the job goes on the calendar at 9:00 AM that day. If the equipment is already in, close out the installation.`,
+            acts: [{ kind: "do", what: "day", label: "Set the install day", primary: true }, close, ...pay],
+          }
+        : {
+            title: "Do the work",
+            words: `Accepted${f.acceptedOn ? ` ${f.acceptedOn}` : ""}. It is not on the calendar yet. Set the day here — or, if the work is already finished, say so.`,
+            acts: [{ kind: "do", what: "day", label: "Set the day", primary: true }, { kind: "do", what: "workDone", label: "The work is done" }, ...pay],
+          };
     case "scheduled":
-      return {
-        title: "The work is on the calendar",
-        words: `${f.scheduledOn ? `Set for ${f.scheduledOn}.` : "It has a day."} When it is finished, say so here.`,
-        acts: [{ kind: "do", what: "workDone", label: "The work is done", primary: true }, { kind: "link", to: "calendar", label: "Open the calendar" }, ...pay],
-      };
+      return f.install
+        ? {
+            title: "The install is on the calendar",
+            words: `${f.scheduledOn ? `Set for ${f.scheduledOn}.` : "It has a day."} When the new equipment is in and running, close out the installation: the serial number, the warranty and the checks.`,
+            acts: [{ ...close, primary: true }, { kind: "do", what: "day", label: "Change the day" }, { kind: "link", to: "calendar", label: "Open the calendar" }, ...pay],
+          }
+        : {
+            title: "The work is on the calendar",
+            words: `${f.scheduledOn ? `Set for ${f.scheduledOn}.` : "It has a day."} When it is finished, say so here.`,
+            acts: [{ kind: "do", what: "workDone", label: "The work is done", primary: true }, { kind: "do", what: "day", label: "Change the day" }, { kind: "link", to: "calendar", label: "Open the calendar" }, ...pay],
+          };
     case "done":
       return {
         title: "Take the payment",
-        words: `The work is done. ${f.left} of ${f.contract} is still to collect.`,
-        acts: pay.length ? pay.map((a, i) => (i === 0 ? { ...a, primary: true } : a)) : [{ kind: "link", to: "proposal", label: "Open the proposal" }],
+        // Work marked done from another page leaves an installation without its unit record: the closeout stays on offer.
+        words: `The work is done. ${f.left} of ${f.contract} is still to collect.${f.install ? " The installation is not closed out yet: the new unit is not on the customer's file." : ""}`,
+        acts: [...(pay.length ? pay.map((a, i) => (i === 0 ? { ...a, primary: true } : a)) : [{ kind: "link", to: "proposal", label: "Open the proposal" } as NextAct]), ...(f.install ? [close] : [])],
       };
     case "paid":
-      return { title: "Paid in full", words: `${f.collected} collected. Nothing is owed.`, acts: [{ kind: "link", to: "plans", label: "Offer a service plan" }, { kind: "link", to: "proposal", label: "Open the proposal" }] };
+      return {
+        title: "Paid in full",
+        words: `${f.collected} collected. Nothing is owed.${f.install ? " The installation is not closed out yet: the new unit is not on the customer's file." : ""}`,
+        acts: [...(f.install ? [{ ...close, primary: true }] : []), { kind: "link", to: "plans", label: "Offer a service plan" }, { kind: "link", to: "proposal", label: "Open the proposal" }],
+      };
     case "lost":
       return { title: "Closed, not sold", words: "This proposal was declined, expired or cancelled. Open it to send a new one.", acts: [{ kind: "link", to: "proposal", label: "Open the proposal", primary: true }] };
   }

@@ -14,13 +14,16 @@ import Link from "next/link";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
 import { toast } from "@/components/ui/Toast";
-import { shortDate } from "@/lib/format";
+import { longDate, shortDate } from "@/lib/format";
 import { taxRateLabel } from "@/lib/pricing/totals";
 import { fileSteps, whatNow, type NextAct } from "@/lib/hvac/jobFile";
 import type { JobFile } from "@/lib/hvac/jobFileServer";
 import { updateProposalStatus } from "@/actions/proposals";
 import { recordRemainingPayment } from "@/actions/installments";
 import { notifyPaymentReminder } from "@/actions/notify";
+import { closeOutHvacInstall, setHvacInstallDay } from "@/actions/hvacJob";
+import { CLOSEOUT_CHECKS, closeoutProblems, requiredChecks, swapNote } from "@/lib/hvac/closeout";
+import { EQUIPMENT_KINDS } from "@/lib/equipment";
 import s from "./hvac-home.module.css";
 
 function cx(...names: Array<string | false | null | undefined>): string {
@@ -34,16 +37,37 @@ const METHODS = [["CASH", "Cash"], ["CHECK", "Check"], ["BANK_TRANSFER", "Bank t
 const EMAIL_WHY: Record<string, string> = { "no-email": "there is no email on file", failed: "the email could not be sent", "opted-out": "the customer asked not to get emails" };
 const SMS_WHY: Record<string, string> = { "no-phone": "there is no phone on file", failed: "the text could not be sent", disabled: "texting is not turned on" };
 const STAGE_WORDS: Record<string, string> = { PAID: "Paid", UNPAID: "To pay", PENDING: "Customer is paying", WAIVED: "Closed" };
+/** Words of ours, meant for the screen whole: a list of what is missing can be long, and it is never cut. */
+class Plain extends Error {}
 
 export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company's zone: a day reads the same on the server and in the browser. */ timeZone?: string }) {
   const router = useRouter();
   const { row, estimate, proposal } = file;
   const day = (iso: string | null | undefined) => (iso ? shortDate(iso, { timeZone: timeZone || "UTC" }) : null);
   const [busy, setBusy] = React.useState<string | null>(null);
-  const [ask, setAsk] = React.useState<"accept" | "workDone" | "payment" | null>(null);
+  const [ask, setAsk] = React.useState<"accept" | "workDone" | "payment" | "day" | "closeout" | null>(null);
   const [amount, setAmount] = React.useState("");
   const [method, setMethod] = React.useState<(typeof METHODS)[number][0]>("CASH");
   const [note, setNote] = React.useState("");
+  // The day the work goes on the calendar, and the installation's closeout (lib/hvac/closeout) — the form opens
+  // with what the proposal named and the unit the file says it replaces; the technician types what the plate says.
+  const install = file.install;
+  const [dayVal, setDayVal] = React.useState(file.scheduledDay && file.scheduledDay >= file.today ? file.scheduledDay : "");
+  const [co, setCo] = React.useState(() => ({
+    kind: install?.proposed?.kind ?? "split-ac-furnace",
+    brand: install?.proposed?.brand ?? "",
+    model: install?.proposed?.model ?? "",
+    serial: "",
+    indoorSerial: "",
+    installedOn: file.scheduledDay && file.scheduledDay <= file.today ? file.scheduledDay : file.today,
+    warrantyPartsUntil: "",
+    warrantyLaborUntil: "",
+    replacedUnitId: install?.replacesId ?? "",
+    checks: [] as string[],
+    staticInWc: "",
+    tempSplitF: "",
+    note: "",
+  }));
   // What the last button did, in words that stay on the card until the next press — a toast alone is gone in a
   // few seconds, and "did the payment link go out?" is not a thing to guess.
   const [said, setSaid] = React.useState<{ ok: boolean; text: string } | null>(null);
@@ -63,6 +87,7 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
     left: money2(row.left),
     canReach: !!(proposal?.client && (proposal.client.email || proposal.client.phone)),
     hasCustomer: !!proposal?.client,
+    install: !!install && !install.closeout,
   });
   const steps = fileSteps(row.step);
   const lines = proposal ? proposal.lines : estimate.lines;
@@ -78,7 +103,7 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
       setAsk(null);
       router.refresh();
     } catch (err) {
-      const text = err instanceof Error && err.message && err.message.length < 200 ? err.message : "Nothing was changed. Try again.";
+      const text = err instanceof Plain ? err.message : err instanceof Error && err.message && err.message.length < 200 ? err.message : "Nothing was changed. Try again.";
       toast.error("That did not go through", text);
       setSaid({ ok: false, text });
     } finally {
@@ -113,6 +138,45 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
       if (!byEmail && !byText) throw new Error(`Nothing went out: ${EMAIL_WHY[res.email] ?? "the email did not go"}, and ${SMS_WHY[res.sms] ?? "the text did not go"}.`);
       return `The payment link went out ${byEmail && byText ? "by email and by text" : byText ? "by text" : "by email"}.`;
     });
+
+  const setDay = () =>
+    run("day", async () => {
+      if (!dayVal) throw new Plain("Pick a day.");
+      const res = await setHvacInstallDay({ estimateId: estimate.id, day: dayVal });
+      if (!res.ok) throw new Plain(res.error);
+      const words = shortDate(`${res.day}T12:00:00.000Z`, { timeZone: "UTC" });
+      const hour = new Date(res.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: timeZone || "UTC" });
+      return res.moved ? `Moved to ${words}, ${hour}. The crew on the job gets a text.` : `On the calendar for ${words}, ${hour}. Move the hour on the Calendar if you need to.`;
+    });
+  const num = (v: string) => (v.trim() && Number.isFinite(Number(v)) ? Number(v) : null);
+  const notNumber = (v: string) => !!v.trim() && !Number.isFinite(Number(v));
+  const closeoutInput = () => ({
+    kind: co.kind, brand: co.brand, model: co.model, serial: co.serial, indoorSerial: co.indoorSerial || null,
+    tons: install?.proposed?.tons ?? null, refrigerant: install?.proposed?.refrigerant ?? null,
+    installedOn: co.installedOn, warrantyPartsUntil: co.warrantyPartsUntil || null, warrantyLaborUntil: co.warrantyLaborUntil || null,
+    replacedUnitId: co.replacedUnitId || null, checks: co.checks, staticInWc: num(co.staticInWc), tempSplitF: num(co.tempSplitF), note: co.note || null,
+  });
+  const closeOut = () =>
+    run("closeout", async () => {
+      if (notNumber(co.staticInWc)) throw new Plain("Type the static pressure as a number, for example 0.5 — or leave it empty.");
+      if (notNumber(co.tempSplitF)) throw new Plain("Type the temperature split as a number, for example 19 — or leave it empty.");
+      const input = closeoutInput();
+      // The same rules the action checks (lib/hvac/closeout): said here first, so nothing is sent half-filled.
+      const problems = closeoutProblems(input, file.today);
+      if (problems.length) throw new Plain(problems.join(" "));
+      const res = await closeOutHvacInstall({ estimateId: estimate.id, ...input });
+      if (!res.ok) throw new Plain(res.error);
+      return `The installation is closed out.${res.unitId ? " The new unit is on the customer's file." : ""}${res.workDone ? " The work is marked done." : ""}`;
+    });
+  // Any change to the form takes a refusal off the card: it was about what the form held then.
+  const edit = (patch: Partial<typeof co>) => { setCo((was) => ({ ...was, ...patch })); if (said && !said.ok) setSaid(null); };
+  const checksNeeded = requiredChecks(!!co.replacedUnitId);
+  const swap = install && co.model.trim() ? swapNote(install.proposed, co) : null;
+
+  // The closeout once it is made, and its days and readings in words.
+  const closed = install?.closeout ?? null;
+  const ymdWords = (ymd: string) => longDate(`${ymd}T12:00:00.000Z`, { timeZone: "UTC" });
+  const readings = closed ? [closed.staticInWc != null ? `static ${closed.staticInWc} in. w.c.` : null, closed.tempSplitF != null ? `split ${closed.tempSplitF} °F` : null].filter(Boolean).join(" · ") : "";
 
   const press = (a: Extract<NextAct, { kind: "do" }>) => {
     if (a.what === "payLink") void sendPayLink();
@@ -201,7 +265,88 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
                 </div>
               </form>
             )}
+            {ask === "day" && (
+              <form className={cx("ask")} aria-label="Set the day" data-hvac-file-ask="day" onSubmit={(e) => { e.preventDefault(); void setDay(); }}>
+                {file.scheduledDay
+                  ? <p><b>Move it to another day.</b> It keeps its hour. The crew on the job gets a text.</p>
+                  : <p><b>Pick the day.</b> The job goes on the calendar from 9:00 AM to 2:00 PM, your company's time. Your “Job scheduled” texts go out, as they do from the Calendar. You can change the hour and add the crew there.</p>}
+                <div className={cx("pay-form")}>
+                  <label className={cx("fld")}><span>{install ? "Install day" : "Day of the work"}</span>
+                    <input id="hvac-file-day" className={cx("cust-in")} type="date" min={file.today} value={dayVal} onChange={(e) => { setDayVal(e.target.value); if (said && !said.ok) setSaid(null); }} />
+                  </label>
+                </div>
+                <div className={cx("now-acts")}>
+                  <button type="submit" className={cx("btn", "btn-primary", "btn-sm")} disabled={!!busy || !dayVal} data-hvac-file-yes>{busy ? "Working…" : file.scheduledDay ? "Move it" : "Put it on the calendar"}</button>
+                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => setAsk(null)}>Cancel</button>
+                </div>
+              </form>
+            )}
+            {ask === "closeout" && install && (
+              <form className={cx("ask")} aria-label="Close out the installation" data-hvac-file-ask="closeout" onSubmit={(e) => { e.preventDefault(); void closeOut(); }}>
+                <p><b>Close out the installation.</b> Type what is on the new unit's plate. It goes on the customer's file with its warranty{proposal?.status === "ACCEPTED" ? ", and the work is marked done. If the customer has an email, they get your review link" : ""}.</p>
+                <div className={cx("pay-form", "co-form")}>
+                  <label className={cx("fld")}><span>Kind</span>
+                    <select id="hvac-co-kind" className={cx("cust-in")} value={co.kind} onChange={(e) => edit({ kind: e.target.value })}>
+                      {EQUIPMENT_KINDS.map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}
+                    </select>
+                  </label>
+                  <label className={cx("fld")}><span>Brand</span><input id="hvac-co-brand" className={cx("cust-in")} maxLength={60} value={co.brand} onChange={(e) => edit({ brand: e.target.value })} /></label>
+                  <label className={cx("fld")}><span>Model installed</span><input id="hvac-co-model" className={cx("cust-in")} maxLength={60} value={co.model} onChange={(e) => edit({ model: e.target.value })} /></label>
+                  <label className={cx("fld")}><span>Serial number</span><input id="hvac-co-serial" className={cx("cust-in")} maxLength={60} placeholder="From the plate" value={co.serial} onChange={(e) => edit({ serial: e.target.value })} /></label>
+                  <label className={cx("fld")}><span>Indoor unit serial (if there is one)</span><input id="hvac-co-indoor" className={cx("cust-in")} maxLength={60} value={co.indoorSerial} onChange={(e) => edit({ indoorSerial: e.target.value })} /></label>
+                  <label className={cx("fld")}><span>Installed on</span><input id="hvac-co-day" className={cx("cust-in")} type="date" max={file.today} value={co.installedOn} onChange={(e) => edit({ installedOn: e.target.value })} /></label>
+                  <label className={cx("fld")}><span>Parts warranty until</span><input id="hvac-co-parts" className={cx("cust-in")} type="date" min={co.installedOn || undefined} value={co.warrantyPartsUntil} onChange={(e) => edit({ warrantyPartsUntil: e.target.value })} /></label>
+                  <label className={cx("fld")}><span>Labor warranty until</span><input id="hvac-co-labor" className={cx("cust-in")} type="date" min={co.installedOn || undefined} value={co.warrantyLaborUntil} onChange={(e) => edit({ warrantyLaborUntil: e.target.value })} /></label>
+                  <label className={cx("fld", "fld-wide")}><span>Which unit did it replace?</span>
+                    <select id="hvac-co-replaced" className={cx("cust-in")} value={co.replacedUnitId} onChange={(e) => edit({ replacedUnitId: e.target.value, checks: e.target.value ? co.checks : co.checks.filter((c) => c !== "removed") })}>
+                      <option value="">None — nothing was taken out</option>
+                      {install.units.map((u) => <option key={u.id} value={u.id}>{u.line}</option>)}
+                    </select>
+                  </label>
+                  <label className={cx("fld")}><span>Static pressure, in. w.c. (optional)</span><input id="hvac-co-static" className={cx("cust-in")} inputMode="decimal" placeholder="0.50" value={co.staticInWc} onChange={(e) => edit({ staticInWc: e.target.value.replace(/[^0-9.]/g, "") })} /></label>
+                  <label className={cx("fld")}><span>Temperature split, °F (optional)</span><input id="hvac-co-split" className={cx("cust-in")} inputMode="decimal" placeholder="19" value={co.tempSplitF} onChange={(e) => edit({ tempSplitF: e.target.value.replace(/[^0-9.]/g, "") })} /></label>
+                  <label className={cx("fld", "fld-wide")}><span>Note (optional)</span><input id="hvac-co-note" className={cx("cust-in")} maxLength={600} placeholder="Anything the next technician should know" value={co.note} onChange={(e) => edit({ note: e.target.value })} /></label>
+                </div>
+                {swap ? <p className={cx("said", "said-warn")} data-hvac-co-swap>{swap} Both are kept on the job.</p> : null}
+                <fieldset className={cx("co-checks")} data-hvac-co-checks>
+                  <legend>Tick what was done</legend>
+                  {CLOSEOUT_CHECKS.filter((c) => checksNeeded.includes(c.id)).map((c) => (
+                    <label key={c.id} className={cx("co-check")}>
+                      <input type="checkbox" checked={co.checks.includes(c.id)} onChange={(e) => edit({ checks: e.target.checked ? [...co.checks, c.id] : co.checks.filter((x) => x !== c.id) })} data-hvac-co-check={c.id} />
+                      <span>{c.label}</span>
+                    </label>
+                  ))}
+                </fieldset>
+                <div className={cx("now-acts")}>
+                  <button type="submit" className={cx("btn", "btn-primary", "btn-sm")} disabled={!!busy} data-hvac-file-yes>{busy ? "Working…" : "Close out the installation"}</button>
+                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => setAsk(null)}>Cancel</button>
+                </div>
+              </form>
+            )}
           </section>
+
+          {closed && install && (
+            <section className={cx("card")} aria-label="The installation" data-hvac-file-closeout>
+              <div className={cx("head")}>
+                <div>
+                  <div className={cx("card-title")}>The installation</div>
+                  <div className={cx("card-sub")}>Closed out {longDate(closed.closedAt, { timeZone: timeZone || "UTC" })}{closed.closedBy ? ` by ${closed.closedBy}` : ""}. {closed.unitId ? "The unit is on the customer's file." : "This job has no customer, so the unit is kept here only."}</div>
+                </div>
+              </div>
+              {/* A record read years later: every day carries its year. */}
+              <dl className={cx("rec", "co-rec")}>
+                <div><dt>Installed</dt><dd>{install.installed}</dd></div>
+                {closed.indoorSerial ? <div><dt>Indoor unit serial</dt><dd>{closed.indoorSerial}</dd></div> : null}
+                <div><dt>Installed on</dt><dd>{ymdWords(closed.installedOn)}</dd></div>
+                <div><dt>Warranty</dt><dd data-hvac-closeout-warranty>{[closed.warrantyPartsUntil ? `parts until ${ymdWords(closed.warrantyPartsUntil)}` : null, closed.warrantyLaborUntil ? `labor until ${ymdWords(closed.warrantyLaborUntil)}` : null].filter(Boolean).join(" · ") || "Not recorded"}</dd></div>
+                {closed.replaced ? <div><dt>It replaced</dt><dd>{closed.replaced}</dd></div> : null}
+                {closed.swapped && closed.proposed ? <div data-hvac-closeout-swapped><dt>The proposal named</dt><dd>{closed.proposed}</dd></div> : null}
+                {readings ? <div><dt>Start-up readings</dt><dd>{readings}</dd></div> : null}
+                <div><dt>Checked</dt><dd>{CLOSEOUT_CHECKS.filter((c) => closed.checks.includes(c.id)).map((c) => c.label.split(":")[0]).join(" · ")}</dd></div>
+                {closed.note ? <div><dt>Note</dt><dd>{closed.note}</dd></div> : null}
+              </dl>
+            </section>
+          )}
 
           {/* Money to track starts with the customer's yes: before it the card would only say "nothing yet". Once it
               is there it sits above the lines, because by then it is what the page is opened for. */}
@@ -286,7 +431,7 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
               {proposal?.client?.email ? <div><dt>Email</dt><dd>{proposal.client.email}</dd></div> : null}
               <div><dt>Address</dt><dd>{proposal?.client?.address || estimate.address || "—"}</dd></div>
               <div><dt>Kind of work</dt><dd>{row.kind}</dd></div>
-              <div><dt>Unit there now</dt><dd>{estimate.unit ?? "Not recorded"}</dd></div>
+              <div><dt>{closed ? "Unit installed" : "Unit there now"}</dt><dd>{install?.installed ?? estimate.unit ?? "Not recorded"}</dd></div>
             </dl>
           </section>
           <section className={cx("card")} aria-label="What has happened" data-hvac-file-activity>
