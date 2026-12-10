@@ -322,12 +322,15 @@ export class Call {
    * @param {"ga"|"beta"} [o.api]  the realtime session shape
    * @param {{firstMs:number,nextMs:number,asks:number}} [o.quiet]  the quiet-line timings
    */
-  constructor({ twilio, openAI, app, log = () => {}, api = "ga", quiet = QUIET }) {
+  /** `model`: the OpenAI model this call's socket was opened for (server.mjs picks it per call, ./models.mjs) — the
+   *  session asks it for what it supports (a 2.x model is given its reasoning setting). */
+  constructor({ twilio, openAI, app, log = () => {}, api = "ga", quiet = QUIET, model = process.env.VOICE_MODEL || "" }) {
     this.twilio = twilio;
     this.openOpenAI = openAI;
     this.app = app;
     this.log = log;
     this.api = api;
+    this.model = model;
     /** The quiet-line timings (QUIET; a test brings its own). */
     this.quietMs = quiet;
     this.ai = null;
@@ -493,7 +496,7 @@ export class Call {
     this.ai.addEventListener("error", () => {
       if (!this.ended) void this.finish("openai-error");
     });
-    this.aiSend(sessionUpdate(this.brief, this.api));
+    this.aiSend(sessionUpdate(this.brief, this.api, { model: this.model }));
     // The desk speaks first — once the API has taken the session (one round trip), so the hello is never said by a
     // session without its instructions, its voice or its way of listening. An API that says nothing is not waited for.
     this.timers.push(setTimeout(() => this.greet(), SESSION_WAIT_MS));
@@ -745,7 +748,7 @@ export class Call {
     if (this.noRetune || !TURN.detailSilenceMs) return;
     const usual = this.fellBack ? SAFE_LISTEN : listenFor(this.brief);
     const listen = on ? { mode: "server", eagerness: usual.eagerness, silenceMs: TURN.detailSilenceMs } : usual;
-    const session = sessionUpdate(this.brief, this.api, { safe: !!this.fellBack }).session;
+    const session = sessionUpdate(this.brief, this.api, { safe: !!this.fellBack, model: this.model }).session;
     this.aiSend({
       type: "session.update",
       event_id: LISTEN_EVENT,
@@ -884,7 +887,7 @@ export class Call {
       if (ev.error?.event_id === SESSION_EVENT && !this.fellBack) {
         this.fellBack = msg;
         this.log(`session refused, falling back to the settings from before: ${msg}`);
-        this.aiSend(sessionUpdate(this.brief, this.api, { safe: true }));
+        this.aiSend(sessionUpdate(this.brief, this.api, { safe: true, model: this.model }));
         return;
       }
       // The way of listening could not be changed mid-call: the call keeps the one it has, and does not ask again.

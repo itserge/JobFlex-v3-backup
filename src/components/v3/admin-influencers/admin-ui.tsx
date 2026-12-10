@@ -177,6 +177,7 @@ export function Sheet({
   children,
   foot,
   error,
+  boxClassName,
 }: {
   mdlRef: React.RefObject<HTMLDivElement | null>;
   title: string;
@@ -186,6 +187,8 @@ export function Sheet({
   children: React.ReactNode;
   foot?: React.ReactNode;
   error?: string | null;
+  /** A page's own class on the box (a wider drawer, a full-screen phone sheet). */
+  boxClassName?: string;
 }) {
   return (
     <div
@@ -202,6 +205,7 @@ export function Sheet({
           styles.box,
           size === "lg" && styles.boxLg,
           size === "drawer" && styles.boxDrawer,
+          boxClassName,
         )}
       >
         <div className={cx("mdl-head mdl-head--row", styles.head)}>

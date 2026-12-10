@@ -4,6 +4,7 @@
 // its /health, a company number's voice webhook as Twilio has it, each plan's included
 // minutes. The steps at the end are what is still to do, in order — the owner's side of
 // going live, written against what is actually missing.
+import { modelOnTheDay } from "@/lib/sdk/openaiModels";
 import { createHmac, randomBytes } from "crypto";
 import { db } from "@/lib/db";
 import { appBaseUrl } from "@/lib/appUrl";
@@ -53,7 +54,8 @@ export async function voiceWebhookBase(): Promise<string> {
   return (process.env.TWILIO_APP_URL ?? (await appBaseUrl())).replace(/\/+$/, "");
 }
 
-const voiceModel = () => process.env.VOICE_MODEL?.trim() || DEFAULT_VOICE_MODEL;
+// (from 2027-01-20 the model OpenAI names in its place — as the phone server does, voice/models.mjs)
+const voiceModel = () => modelOnTheDay(process.env.VOICE_MODEL?.trim() || DEFAULT_VOICE_MODEL, new Date());
 
 /**
  * The voice server build this app is written for (voice/server.mjs BUILD, said on its /health). An older server still
@@ -74,6 +76,25 @@ export const olderBuildWords = (build: number): string =>
       ? "the written record of a call still guesses the caller's language, so an unclear word can come out in a foreign one"
       : "it still answers inside the pauses of an address or a phone number, and throws away a short \"No\" said over it";
 const healthUrlOf = (ws: string) => ws.trim().replace(/^wss:/, "https:").replace(/^ws:/, "http:").replace(/\/+$/, "") + "/health";
+
+/** What the phone server says about its model (build 6, voice/models.mjs): the one answering calls, why, and whether its
+ *  own OpenAI key may call the replacement yet. Null when it cannot be read (not set up, down, or an older build). */
+export type VoiceServerModels = { model: string; why: string; next: string; access: "yes" | "no" | "unknown"; askedAt: string | null; build: number };
+export async function readVoiceServerModels(): Promise<VoiceServerModels | null> {
+  const ws = process.env.VOICE_SERVER_URL?.trim() ?? "";
+  if (!ws) return null;
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 5000);
+    const r = await fetch(healthUrlOf(ws), { signal: ctl.signal, cache: "no-store" }).finally(() => clearTimeout(t));
+    const j = (await r.json().catch(() => null)) as { model?: string; build?: number; models?: { why?: string; next?: string; access?: string; askedAt?: string | null } } | null;
+    if (!r.ok || !j?.model) return null;
+    const access = j.models?.access === "yes" || j.models?.access === "no" ? j.models.access : "unknown";
+    return { model: j.model, why: j.models?.why ?? "", next: j.models?.next ?? "", access, askedAt: j.models?.askedAt ?? null, build: typeof j.build === "number" ? j.build : 1 };
+  } catch {
+    return null;
+  }
+}
 
 async function probeVoiceServer(): Promise<ReadinessItem> {
   const ws = process.env.VOICE_SERVER_URL?.trim() ?? "";

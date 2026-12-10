@@ -46,25 +46,49 @@ type MoneyBack = { id: string; amount: number; status?: string | null; charge?: 
  *  or on the way and a chargeback lost count; a refund that failed and a chargeback won do not. A bill that is not a
  *  plan's (a lead, a minute pack, a roof report) is left out, as its refund is. */
 export function paymentsBookRows(invoices: readonly Stripe.Invoice[], refunds: readonly MoneyBack[], disputes: readonly MoneyBack[]): BookRow[] {
-  // What went back, under each payment it names (its charge, its PaymentIntent) — once per refund or dispute.
-  const back = new Map<string, Map<string, number>>();
-  const wentBack = (id: string, cents: number, ...on: unknown[]) => {
-    for (const k of on.map((v) => refId(v))) if (k) back.set(k, (back.get(k) ?? new Map<string, number>()).set(id, cents));
-  };
-  for (const r of refunds) if (r.status === "succeeded" || r.status === "pending") wentBack(r.id, r.amount, r.charge, r.payment_intent);
-  for (const d of disputes) if (d.status === "lost") wentBack(d.id, d.amount, d.charge, d.payment_intent);
+  const back = moneyBack(refunds, disputes);
   const rows: BookRow[] = [];
   for (const inv of invoices) {
     if (inv.status !== "paid") continue;
     const customer = typeof inv.customer === "string" ? inv.customer : inv.customer?.id;
     if (!customer || !invoiceSubscriptionId(inv)) continue;
     if ((inv.currency ?? "usd").toLowerCase() !== "usd" || !(inv.amount_paid > 0)) continue;
-    const mine = new Map<string, number>();
-    for (const k of invoicePaymentKeys(inv)) for (const [id, cents] of back.get(k) ?? []) mine.set(id, cents);
-    const refunded = Math.min(inv.amount_paid, [...mine.values()].reduce((a, c) => a + c, 0));
-    rows.push({ customer, created: inv.created, paidAt: inv.status_transitions?.paid_at ?? null, cents: inv.amount_paid, refundedCents: refunded });
+    rows.push({ customer, created: inv.created, paidAt: inv.status_transitions?.paid_at ?? null, cents: inv.amount_paid, refundedCents: wentBackOn(inv, back) });
   }
   return rows;
+}
+
+/** What went back, under each payment it names (its charge, its PaymentIntent) — once per refund or dispute. A refund
+ *  done or on the way and a chargeback lost count; a refund that failed and a chargeback won do not. */
+function moneyBack(refunds: readonly MoneyBack[], disputes: readonly MoneyBack[]): Map<string, Map<string, number>> {
+  const back = new Map<string, Map<string, number>>();
+  const wentBack = (id: string, cents: number, ...on: unknown[]) => {
+    for (const k of on.map((v) => refId(v))) if (k) back.set(k, (back.get(k) ?? new Map<string, number>()).set(id, cents));
+  };
+  for (const r of refunds) if (r.status === "succeeded" || r.status === "pending") wentBack(r.id, r.amount, r.charge, r.payment_intent);
+  for (const d of disputes) if (d.status === "lost") wentBack(d.id, d.amount, d.charge, d.payment_intent);
+  return back;
+}
+
+/** What of one paid bill went back — never more than was taken. */
+function wentBackOn(inv: Stripe.Invoice, back: ReadonlyMap<string, Map<string, number>>): number {
+  const mine = new Map<string, number>();
+  for (const k of invoicePaymentKeys(inv)) for (const [id, cents] of back.get(k) ?? []) mine.set(id, cents);
+  return Math.min(inv.amount_paid, [...mine.values()].reduce((a, c) => a + c, 0));
+}
+
+/** The same count bill by bill — a paid bill's id → the cents of it that went back — for a reader that follows the
+ *  bills themselves (lib/revenueStay: a month whose payment was returned in full was not a month paid for). Only the
+ *  bills something went back on are in it; one rule with the rows above. */
+export function refundedByBill(invoices: readonly Stripe.Invoice[], refunds: readonly MoneyBack[], disputes: readonly MoneyBack[]): Map<string, number> {
+  const back = moneyBack(refunds, disputes);
+  const out = new Map<string, number>();
+  for (const inv of invoices) {
+    if (inv.status !== "paid" || !inv.id || !(inv.amount_paid > 0)) continue;
+    const cents = wentBackOn(inv, back);
+    if (cents > 0) out.set(inv.id, cents);
+  }
+  return out;
 }
 
 /** The rows the investors page counts: bills made since its start day, from the accounts it counts, each on the day it

@@ -16,7 +16,10 @@ import { deckStudioAccess } from "@/lib/deck/access";
 import { CLIENT_TOKEN_RE, clientLinkKey, parseClientLink } from "@/lib/deck/clientDesign";
 import { readDeskSettings } from "@/lib/aiDesk/numbers";
 import { VOICES } from "@/lib/aiDesk/shared";
-import { getOpenAI, isOpenAIEnabled } from "@/lib/sdk/openai";
+import { isOpenAIEnabled } from "@/lib/sdk/openai";
+import { makeSpeech } from "@/lib/sdk/speech";
+import { speechCents } from "@/lib/sdk/speechShared";
+import { requestIsPlatformAdmin } from "@/lib/sdk/modelSwitch";
 import { clientIp, rateLimitShared, HOUR } from "@/lib/rateLimit";
 import { notePaidCall } from "@/lib/trialMeter";
 
@@ -69,11 +72,12 @@ export async function POST(req: Request) {
   const desk = await readDeskSettings(caller.org).catch(() => null);
   const voice = desk?.voice && (VOICES as readonly string[]).includes(desk.voice) ? desk.voice : "marin";
   try {
-    const res = await getOpenAI().audio.speech.create({ model: "gpt-4o-mini-tts", voice, input: text, response_format: "mp3", instructions: HOW[caller.audience] });
-    const audio = Buffer.from(await res.arrayBuffer());
-    if (!audio.length) return NextResponse.json({ error: "No audio came back." }, { status: 502 });
-    void notePaidCall("openai", "tts-deck-voice", { orgId: caller.org }).catch(() => null);
-    return new NextResponse(new Uint8Array(audio), { status: 200, headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" } });
+    // (2026-12-09: gpt-4o-mini-tts stops on 2027-01-06 — lib/sdk/speech makes the sound now: the new voice for platform
+    //  admins first, for everyone when Admin → AI models says so or the day comes; a customer's own link is never an admin)
+    const admin = caller.audience === "client" ? false : await requestIsPlatformAdmin().catch(() => false);
+    const out = await makeSpeech({ text, voice, how: HOW[caller.audience], admin });
+    void notePaidCall("openai", "tts-deck-voice", { orgId: caller.org, cents: speechCents(out.way, text) }).catch(() => null);
+    return new NextResponse(out.audio, { status: 200, headers: { "Content-Type": out.type, "Cache-Control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "The voice couldn't be made — the page reads it instead." }, { status: 502 });
   }

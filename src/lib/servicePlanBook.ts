@@ -7,6 +7,7 @@
 // client through the shop's own sender when the client has an address.
 
 import { db } from "@/lib/db";
+import { proposalTotals } from "@/lib/pricing/totals";
 import type { Prisma } from "@prisma/client";
 import { nextInvoiceNumber } from "@/lib/payments/invoiceRecord";
 import { sendOrgEmail } from "@/lib/email/orgSend";
@@ -434,13 +435,11 @@ export async function applyMemberDiscount(proposalId: string): Promise<boolean> 
   if (!p || !p.clientId || p.discounts.length) return false;
   const member = await memberDiscountFor(p.organizationId, p.clientId);
   if (!member) return false;
-  const subtotal = p.subtotal;
-  const discountTotal = Math.min((subtotal * Math.min(member.pct, 100)) / 100, subtotal);
-  const taxable = subtotal - discountTotal;
-  const taxTotal = taxable * p.taxRate;
+  // Whole cents at each step, by the one chain every proposal uses (lib/pricing/totals, 2026-12-09).
+  const t = proposalTotals(p.subtotal, { isPercent: true, amount: member.pct }, p.taxRate);
   await db.$transaction([
     db.discount.create({ data: { proposalId: p.id, label: `Member discount · ${member.planName} (${member.pct}%)`, amount: member.pct, isPercent: true } }),
-    db.proposal.update({ where: { id: p.id }, data: { discountTotal, taxTotal, total: taxable + taxTotal } }),
+    db.proposal.update({ where: { id: p.id }, data: { discountTotal: t.discountTotal, taxTotal: t.taxTotal, total: t.total } }),
   ]);
   return true;
 }

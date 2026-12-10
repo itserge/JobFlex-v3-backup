@@ -36,6 +36,9 @@ export const CAPABILITIES = [
   // Smart CRM part 6 (2026-11-10): lists of past clients and campaigns to them — owners and managers (requireManager),
   // like the CRM's Bring back tab: a campaign writes to the company's whole book in the company's name.
   "clients.campaign",
+  // Voice control part 2 (2026-12-09): the AI desk's own switches — pause, who answers first, calling new leads, call
+  // backs — owners and managers (requireManager), like the AI desk's setup page.
+  "desk.settings",
 ] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 
@@ -88,6 +91,8 @@ export function roleAllows(role: string, need: Capability): boolean {
       return manager && mayOpen(role, "/dashboard/projects");
     case "clients.campaign":
       return manager && mayOpen(role, "/dashboard/crm");
+    case "desk.settings":
+      return manager;
   }
 }
 

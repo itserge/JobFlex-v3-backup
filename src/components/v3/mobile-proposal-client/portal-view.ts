@@ -25,6 +25,7 @@
 // can offer. The pay routes derive every amount server-side again.
 
 import type { PortalPayModel } from "@/lib/payments/portalModel";
+import { taxRateLabel } from "@/lib/pricing/totals";
 import type { UpdateNote } from "@/lib/proposals/sendChange";
 import { clientSplit, splitCaption } from "@/lib/pricing/markup";
 import { proposalLogoHref } from "@/lib/orgLogo";
@@ -215,7 +216,7 @@ export function buildPortalView(
     totalLabel: money(proposal.total),
     subtotalLabel: money(proposal.subtotal),
     // Always shown — at 0% it reads "Tax · 0.0%" / $0, exactly as desktop.
-    taxLabel: `Tax · ${(proposal.taxRate * 100).toFixed(1)}%`,
+    taxLabel: `Tax · ${taxRateLabel(proposal.taxRate)}`,
     taxAmount: money(proposal.taxTotal),
     description: proposal.description?.trim() ? proposal.description : null,
     scope: proposal.scopeOfWork?.trim() ? proposal.scopeOfWork : null,

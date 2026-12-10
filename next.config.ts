@@ -52,7 +52,9 @@ const nextConfig: NextConfig = {
   typedRoutes: false,
   // pdf.js (lib/subQuotes/pdfText, 2026-11-08) runs in Node for the estimate reader: loaded from node_modules at
   // run time, not bundled — its legacy build carries browser globals the server bundle has no use for.
-  serverExternalPackages: ["pdfjs-dist"],
+  // ws (2026-12-09, lib/sdk/speech): the speaking voice talks to OpenAI's realtime model from the server; loaded as
+  // the plain Node package, never bundled (its optional native helpers are looked for at run time).
+  serverExternalPackages: ["pdfjs-dist", "ws"],
   // The pitch deck PDF (lib/pitchDeckPdfData, 2026-11-18) reads its screens from public/investors/deck-pdf on the
   // server's own disk; files under public/ are not part of a server function unless its route asks for them.
   // Two routes make it: the admin's download and a deck link's own address (/pitch/<token> — `*` stands for the token).

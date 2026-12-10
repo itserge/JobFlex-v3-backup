@@ -302,7 +302,10 @@ export function computeBlockLoad(m0: BuildingModel, c: DesignConditions, opts: {
   const coolingLatentBtuh = round500(lat);
   const coolingTotalBtuh = coolingSensibleBtuh + coolingLatentBtuh;
   const coolingTons = round(coolingTotalBtuh / 12000, 2);
-  const sensibleHeatRatio = coolingTotalBtuh > 0 ? round(coolingSensibleBtuh / coolingTotalBtuh, 2) : 1;
+  // The ratio is taken from the sums the component table adds up to — before the totals are rounded to 500 BTU/h
+  // for the page. Taken after, a small moisture load jumped: 720 rounded to 500 made a 0.98 house read 0.99
+  // (2026-12-09).
+  const sensibleHeatRatio = sens + lat > 0 ? round(sens / (sens + lat), 2) : 1;
   // Design airflow is the climate's CFM per ton on the load's tons — the number
   // the return check and the hero use; the sensible/ΔT form is kept for the
   // supply-temperature note only.

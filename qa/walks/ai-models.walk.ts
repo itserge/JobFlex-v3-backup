@@ -158,7 +158,8 @@ async function main() {
     const calls = page.locator('[data-ai-group="calls"]');
     check("a replacement this key may not call says so, in words", (await calls.locator('[data-ai-target="gpt-realtime-2.1-mini"]').getAttribute("data-access")) === "no" && /this account cannot use it yet/i.test(await calls.locator('[data-ai-target="gpt-realtime-2.1-mini"]').innerText()));
     const voiceText = (await page.locator('[data-ai-group="voice"]').innerText()).replace(/\s+/g, " ");
-    check("the speaking voice lists its three uses on gpt-4o-mini-tts, and what happens if nothing is done", (voiceText.match(/gpt-4o-mini-tts/g) ?? []).length === 3 && /If nothing is done:/.test(voiceText));
+    // (2026-12-09, lib/sdk/speech: the voice moved — the new one for platform admins, the old one for everyone else until Jan 6)
+    check("the speaking voice: the new voice for platform admins, the old one for everyone else, who hears it, and what happens if nothing is done", /The voice for platform admins/i.test(voiceText) && /gpt-realtime-2\.1-mini/i.test(voiceText) && /The voice for everyone else\s*gpt-4o-mini-tts/i.test(voiceText) && /Who hears the new voice/i.test(voiceText) && /If nothing is done:/.test(voiceText), voiceText.slice(0, 600));
     check("a use already on a model that is staying says so", /Staying/.test(await page.locator('[data-ai-group="ears"]').innerText()));
     check("opening the page asked the model nothing (no chat request)", (await seenLog()).length === 0);
     await shot(page, "1-page");

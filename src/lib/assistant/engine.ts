@@ -41,6 +41,7 @@ import type { TraceKind } from "@/lib/assistant/traceShape";
 import { forgetPicks, readPicks } from "@/lib/assistant/projectsBrief";
 import { cardsFrom, mergeCards, type MiniCard } from "@/lib/assistant/cards";
 import { askText, numbersWords, type BriefPick } from "@/lib/projectOverview/brief";
+import { laterAtOf, laterSetWords } from "@/lib/assistant/later";
 import { APPROVAL_TTL_MS, type ActionStatus, type AssistantFeed, BUILD_STEPS, DEFAULT_SPEECH_LANG, type Fact, type FeedAction, RUNNING_STALE_MS, TOOL_LABEL, confirmPrompt, dayOf, factsOf, needsPin, nowWords, quickReply, stillAwaiting, undoWindowMs, workItemsFrom, worksetPrompt, mergeWorkItems, metaOf, packMeta, type WorkItem } from "@/lib/assistant/shared";
 
 const MAX_ROUNDS = 4;
@@ -121,7 +122,8 @@ export function systemPrompt(actor: AssistantActor, now: Date, waiting: string |
     "- You can't give refunds, delete anything, or change billing, plans or account settings. Say where in JobFlex they can do it.",
     "- If a tool says the person isn't allowed, tell them plainly — don't try another way.",
     // (2026-12-03, the owner's own request by voice: "call the client with phone number …" cost five rounds — two of them spent looking for a tool that does not exist.)
-    "- You can't place a phone call for them: no tool does, in any group. Asked to call someone, don't look for a way — say in one sentence that you can't call yet, give their number if you have it, and offer to message them only if a tool you are shown does that.",
+    // (2026-12-08, the owner: "use AI desk and call this and this lead or person … right now he cannot do it" — now it can)
+    "- A PHONE CALL: you never dial yourself, but the company's AI desk does — asked to call a lead or a client, call desk_call (the people group) with what the desk should say or ask; it rings only a lead or a client on file, after their yes. For a number that is nobody's record, say so in one sentence and offer to add them first. Asked to text, SMS, email, write to or follow up with a client or a lead: send_message (the people group). The crew is text_crew.",
     "- Several things in one request ('put it on Monday, add Mike, and tell the crew'): plan each change in turn, one tool call after another — each is read back and ONE yes does them all, in order. Don't stop after the first.",
     "- ADDRESSES (the owner, 2026-11-07: 'teach it what an address means and how they're written'). A US street address is a house number, sometimes a direction, the street's name (often a numbered street: 202nd, 85th), its type (St, Ave, Rd, Dr, Ln, Ct, Pl, Blvd, Way), sometimes a direction after it (NE, SE, NW, SW), then the city, the state and the ZIP: '12103 202nd St SE, Snohomish, WA 98296'. Pass addresses to tools written that way. Said words become that form: 'two hundred second street southeast' → '202nd St SE', 'Washington 98296' → 'WA 98296'. Speech-to-text gets addresses wrong — repair what it plainly meant: '200 seconds. Creed' or '200 and second' is '202nd St'; a house number run into the street ('12103202nd St') is '12103 202nd St'; a number split in two is one number. A house to measure (roof, HVAC, lawn, fence) needs the house number, the street, and the city and state or the ZIP — ask only for the part that's missing ('Which city is 12103 202nd St SE in?'), never guess a city or a ZIP. When you repaired a part you weren't sure of, say the address back in its written form as you start, so they can correct it.",
     "- A build that failed on its address (refused, not found, not measured): when they give a fuller or corrected address, build again with it — don't go back to asking for the house's square feet.",
@@ -265,9 +267,11 @@ function feedAction(a: { id: string; tool: string; status: string; readback: str
   }
   let facts: Fact[] = [];
   let records: WorkItem[] = [];
+  let dueAt: string | null = null;
   try {
     const args: unknown = JSON.parse(a.argsJson);
     facts = factsOf(a.tool, args);
+    dueAt = laterAtOf(args);
     // What it is about, for the screen's "Open" (2026-12-03): what the change made or sent first, then what it was given.
     let made: unknown = null;
     try {
@@ -291,6 +295,7 @@ function feedAction(a: { id: string; tool: string; status: string; readback: str
     progress: a.status === "RUNNING" ? progress : null,
     link,
     records,
+    ...(dueAt ? { dueAt } : {}),
   };
 }
 
@@ -387,22 +392,42 @@ export async function approve(actor: AssistantActor, actionId: string, now = new
     if (r === "wrong") return actor.channel === "app" ? "That PIN isn't right. Try again." : "That PIN isn't right. Reply YES and your PIN.";
   }
   const due = new Date(now.getTime() + undoWindowMs(actor.channel));
+  // A call or a message set for a time (lib/assistant/later) keeps its time: the yes queues it for then.
+  const setRows = await db.assistantAction.findMany({ where: { id: { in: ids }, organizationId: actor.organizationId, userId: actor.userId, status: "AWAITING" }, select: { id: true, tool: true, argsJson: true, executeAfter: true } });
+  const setFor = new Map(setRows.filter((r) => r.executeAfter && r.executeAfter.getTime() > due.getTime() + 60_000).map((r) => [r.id, r]));
   // In order: each a second after the one before, so the minute job keeps the order they were asked in.
   const moved: string[] = [];
+  const later: string[] = [];
   for (const [i, id] of ids.entries()) {
+    const own = setFor.get(id);
     const r = await db.assistantAction.updateMany({
       where: { id, organizationId: actor.organizationId, userId: actor.userId, status: "AWAITING", createdAt: { gte: new Date(now.getTime() - APPROVAL_TTL_MS) } },
-      data: { status: "QUEUED", approvedAt: now, executeAfter: new Date(due.getTime() + i * 1000) },
+      data: { status: "QUEUED", approvedAt: now, executeAfter: own?.executeAfter ?? new Date(due.getTime() + i * 1000) },
     });
-    if (r.count === 1) moved.push(id);
+    if (r.count !== 1) continue;
+    if (!own?.executeAfter) {
+      moved.push(id);
+      continue;
+    }
+    // Set, not done: the card says so, with its time, until the minute job runs it.
+    let payload: unknown = null;
+    try {
+      payload = JSON.parse(own.argsJson);
+    } catch {
+      payload = null;
+    }
+    const say = laterSetWords(own.tool, payload, own.executeAfter, now, actor.timezone);
+    await db.assistantAction.update({ where: { id }, data: { resultJson: JSON.stringify({ say, later: true }) } });
+    later.push(say);
   }
   if (ids.length > 1) await clearChain(actor, actionId);
-  if (!moved.length) return "That's no longer waiting — it was already answered or it expired. Ask me again.";
+  if (!moved.length && !later.length) return "That's no longer waiting — it was already answered or it expired. Ask me again.";
   const several = moved.length > 1;
-  if (due.getTime() > now.getTime()) return `OK — doing ${several ? `all ${moved.length}` : "it"} in ${Math.round(undoWindowMs(actor.channel) / 60_000)} minutes. Reply UNDO to stop ${several ? "them" : "it"}.`;
+  if (moved.length && due.getTime() > now.getTime()) return [`OK — doing ${several ? `all ${moved.length}` : "it"} in ${Math.round(undoWindowMs(actor.channel) / 60_000)} minutes. Reply UNDO to stop ${several ? "them" : "it"}.`, ...later].join("\n");
   const says: string[] = [];
   for (const id of moved) says.push((await runAction(id, new Date(), { many: opts.many }))?.say ?? "It's already being done.");
-  return several ? says.map((t, i) => `${i + 1}) ${t}`).join("\n") : says[0];
+  says.push(...later);
+  return says.length > 1 ? says.map((t, i) => `${i + 1}) ${t}`).join("\n") : says[0];
 }
 
 /** NO, Cancel or UNDO: a read-back not answered yet, or one approved and still in its undo window. */
@@ -1248,6 +1273,9 @@ export async function callTool(
     const instant = tool.instant ?? null;
     // A reminder to oneself (a `scheduled` tool) runs at its own time with no yes: queued now, due then (the minute job).
     const runAt = tool.scheduled ? (plan.runAt ?? null) : null;
+    // A call or a message set for a time (lib/assistant/later): read back and waiting for its yes like any other; the
+    // time it was asked for is kept on the row now, and the yes queues it for then (approve).
+    const setFor = !tool.scheduled && !instant ? (plan.runAt ?? null) : null;
     const a = await db.assistantAction.create({
       data: {
         organizationId: ctx.actor.organizationId,
@@ -1257,7 +1285,7 @@ export async function callTool(
         argsJson: JSON.stringify(plan.payload),
         readback: plan.readback,
         status: instant || runAt ? "QUEUED" : "AWAITING",
-        ...(instant ? { approvedAt: ctx.now, executeAfter: new Date(ctx.now.getTime() + BUILD_GRACE_MS) } : runAt ? { approvedAt: ctx.now, executeAfter: runAt } : {}),
+        ...(instant ? { approvedAt: ctx.now, executeAfter: new Date(ctx.now.getTime() + BUILD_GRACE_MS) } : runAt ? { approvedAt: ctx.now, executeAfter: runAt } : setFor ? { executeAfter: setFor } : {}),
       },
     });
     void noteWorkset(ctx.actor, workItemsFrom(plan.payload, ctx.now.toISOString()));

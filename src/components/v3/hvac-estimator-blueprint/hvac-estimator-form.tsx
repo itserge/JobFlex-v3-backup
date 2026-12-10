@@ -46,7 +46,7 @@ import { fixFieldSpec } from "@/lib/hvac/fieldSpecs";
 import { addMissingUsRows } from "@/actions/hvacCatalog";
 import { DEFAULT_JOB, JOBS, jobDef, type JobInput, type JobKind , type OutdoorKind } from "@/lib/hvac/jobs";
 import type { WebHvacSeed } from "@/lib/webHandoff";
-import { applyNameplate, applyStated, applyStatedNested, applyTypedModelNumber, applyWalkthrough, fillEnvelopeDefaults, modelFromSite, type NameplateRead, type SiteFacts } from "@/lib/hvac/intake";
+import { applyNameplate, applyStated, applyStatedNested, applyTypedModelNumber, applyWalkthrough, areaIsOutline, fillEnvelopeDefaults, modelFromSite, type NameplateRead, type SiteFacts } from "@/lib/hvac/intake";
 import { designConditionsFor } from "@/lib/hvac/designConditions";
 import {
   attachHvacPermitReport,
@@ -313,6 +313,23 @@ function sourceWord(p: Provenance): string {
   if (p.source === "read") return /walk/i.test(p.note ?? "") ? "video" : /photo/i.test(p.note ?? "") ? "photo" : /model number/i.test(p.note ?? "") ? "model no." : "record";
   return p.source;
 }
+/* The floor area is the building's outline × floors (lib/hvac/intake areaIsOutline): the load, the unit and the
+   checks stand on a guess until someone gives the heated area. Said where the number is typed and again on the
+   design that is built from it (2026-12-09). It changes no check's status. */
+function AreaGuess({ model, design, onType }: { model: BuildingModel; design?: boolean; onType: () => void }) {
+  if (!areaIsOutline(model)) return null;
+  const floorsGuessed = model.provenance.storeys?.source === "default";
+  return (
+    <div className={cx("call", "warn")} style={{ marginBottom: 12 }} data-hvac-area-guess={design ? "design" : "intake"}>
+      <span className={cx("stamp")}>first guess</span>
+      <span>
+        {num(model.conditionedSqft)} sq ft is the outline of the building{floorsGuessed ? `, with ${model.storeys === 1 ? "one floor" : `${model.storeys} floors`} assumed` : ""} — the garage and porches are counted in it.{design ? " The load, the unit and the checks below stand on that number." : ""}{" "}
+        <button type="button" className={cx("link")} onClick={onType}>Type the heated square feet</button> to confirm it.
+      </span>
+    </div>
+  );
+}
+
 function Chip({ p }: { p?: Provenance }) {
   if (!p) return null;
   return <span className={cx("chip", `chip-${p.source}`)} title={p.note}>{sourceWord(p)}</span>;
@@ -595,12 +612,12 @@ const RATE_WORDS: Record<string, string> = {
 
 // ── the form ────────────────────────────────────────────────────────────────
 
-export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], webHvac = null }: { aiEnabled: boolean; initialAddress?: string; leads?: WaitingLead[]; webHvac?: WebHvacSeed | null }) {
+export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], webHvac = null, initialJob, initialEstimateId, clientId }: { aiEnabled: boolean; initialAddress?: string; leads?: WaitingLead[]; webHvac?: WebHvacSeed | null; /** The kind of work picked on the HVAC home (2026-12-10): the estimator opens past step 1 with it. */ initialJob?: JobKind; /** A saved estimate to reopen on the way in — a row of the home's "My HVAC jobs". */ initialEstimateId?: string; /** The customer the page was opened for (`?client=`): the proposal is theirs, whatever the filing cookie holds. */ clientId?: string }) {
   const router = useRouter();
 
   // The stepper: which step is open. A client's record hands the page an
   // address, so it opens on the house with the address already in the field.
-  const [cur, setCur] = React.useState<StepKey>(initialAddress ? "house" : "job");
+  const [cur, setCur] = React.useState<StepKey>(initialAddress || initialJob ? "house" : "job");
   // Step 3's way in: one of three at a time. Picked by the job when the job
   // changes — the walk where the house must be read, the plates where the
   // equipment must be, typing where there is little to catch.
@@ -623,9 +640,19 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], webHv
     setCur(k);
     setTimeout(() => document.getElementById(STEP_IDS[k])?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
   }, []);
+  /** To the box the heated area is typed in — it sits on step 3, which may be closed. */
+  const typeArea = React.useCallback(() => {
+    setCur("intake");
+    setTimeout(() => {
+      const el = document.getElementById("hv-conditionedSqft");
+      el?.closest("details")?.setAttribute("open", "true");
+      el?.focus();
+      el?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 120);
+  }, []);
 
   // 0 · the job
-  const [job, setJob] = React.useState<JobKind>(DEFAULT_JOB);
+  const [job, setJob] = React.useState<JobKind>(initialJob ?? DEFAULT_JOB);
   const [jobInput, setJobInput] = React.useState<JobInput>({});
   const def = jobDef(job);
   React.useEffect(() => { setMode((m) => (m === "plans" && def.needs.load ? m : defaultModeFor(def))); }, [def]);
@@ -1491,7 +1518,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], webHv
       const id = savedId && !dirty ? savedId : await save();
       if (!id) return;
       const d = draft();
-      const res = await convertHvacEstimateToProposal({ estimateId: id, title: d.title, scope: d.scope, materials: d.materials, labor: d.labor, inventoryLinked: invLink, permitNote: loadReportNote(reportUrl, permit, def.needs.load) });
+      const res = await convertHvacEstimateToProposal({ estimateId: id, clientId: clientId ?? undefined, title: d.title, scope: d.scope, materials: d.materials, labor: d.labor, inventoryLinked: invLink, permitNote: loadReportNote(reportUrl, permit, def.needs.load) });
       setProposalId(res.id);
       router.push(`/dashboard/manual-blueprint?proposal=${res.id}`);
     } catch (err) {
@@ -1597,6 +1624,14 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], webHv
     if (addrRef.current) addrRef.current.value = facts.address;
     setTimeout(() => go("design"), 60);
   };
+  // Opened from a row of "My HVAC jobs" on the HVAC home (2026-12-10): that estimate reopens once, on the way in.
+  const openedOnArrival = React.useRef(false);
+  React.useEffect(() => {
+    if (!initialEstimateId || openedOnArrival.current) return;
+    openedOnArrival.current = true;
+    void reopen(initialEstimateId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for the estimate the link named
+  }, [initialEstimateId]);
 
   // ── permit-grade report ──────────────────────────────────────────────────
   const requestPermit = async () => {
@@ -2093,6 +2128,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], webHv
           <div className={cx("confirm")}>
             <div className={cx("sec-title")}>Confirm</div>
             <div className={cx("sec-sub")}>What we are using — change anything. <b>You</b> = you typed it. <b>Photo</b> or <b>video</b> = read off a plate or your walk. <b>Record</b> = from county records. <b>Assumed</b> = typical for a house that age; change it if you know better.</div>
+            {def.needs.load && !def.needs.zone && <AreaGuess model={model} onType={typeArea} />}
             {def.needs.load && !def.needs.zone && !model.conditionedSqft && <div className={cx("call", "warn")} style={{ marginBottom: 12 }}><span className={cx("stamp")}>needed</span><span>The conditioned square footage — nothing else can stand in for it. <button type="button" className={cx("link")} onClick={() => document.getElementById("hv-conditionedSqft")?.focus()}>Type it</button> or say it on the walk.</span></div>}
             {def.needs.zone && !jobInput.zoneSqft && <div className={cx("call", "warn")} style={{ marginBottom: 12 }}><span className={cx("stamp")}>needed</span><span>The zone’s square footage — the rooms the heads will serve. <button type="button" className={cx("link")} onClick={() => document.getElementById("hv-zone-sqft")?.focus()}>Type it</button>.</span></div>}
 
@@ -2365,6 +2401,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], webHv
       <Step k="design" meta={S.design} open={cur === "design"}>
       {engine && model ? (
         <>
+          {def.needs.load && !def.needs.zone && <AreaGuess model={model} design onType={typeArea} />}
           {engine.waterHeater && (
             <div className={cx("hero", "hero-d")}>
               <div className={cx("hero-cell")}><div className={cx("kpi-lbl")}>Tank</div><div className={cx("hero-v", "accent")}>{engine.waterHeater.type === "tankless" ? "tankless" : engine.waterHeater.gallons}<small>{engine.waterHeater.type === "tankless" ? "" : "gal"}</small></div><div className={cx("hero-h")}>{engine.waterHeater.sizedFrom}</div></div>
@@ -2641,9 +2678,12 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], webHv
               <p>{def.needs.load ? `${def.needs.zone ? "Zone load" : "Block load"} at the county's design temperatures, ${def.selection === "none" ? "the airflow the ducts must carry" : "the unit in your catalog that fits within Manual S limits"}, and the checks a permit desk or a customer would ask about.` : engine.waterHeater ? "The tank sized from the household, and the gas, circuit and venting checks an inspector asks about." : "What the visit needs, and the rule that applies."} Calculator version {engine.engineVersion}{def.needs.load ? ` · ${engine.conditions.source}${engine.conditions.verifiedOn ? ` · verified ${engine.conditions.verifiedOn}` : ""}` : ""}.</p>
               {def.needs.load && <table className={cx("comp")}>
                 <thead><tr><th>Component</th><th>Heating</th><th>Cooling (heat)</th><th>Cooling (moisture)</th></tr></thead>
-                <tbody>{engine.load.components.map((c) => <tr key={c.name}><td>{c.name}</td><td>{num(c.heatingBtuh)}</td><td>{num(c.coolingSensibleBtuh)}</td><td>{num(c.coolingLatentBtuh)}</td></tr>)}</tbody>
+                <tbody>{engine.load.components.map((c) => <tr key={c.name}><td>{c.name}</td><td>{num(c.heatingBtuh)}</td><td>{num(c.coolingSensibleBtuh)}</td><td>{num(c.coolingLatentBtuh)}</td></tr>)}
+                  {/* The columns added up, before the page rounds the totals to 500 BTU/h: the two numbers the ratio under the table divides (2026-12-09). */}
+                  <tr data-hvac-load-sum><td><b>Total before rounding</b></td><td><b>{num(engine.load.components.reduce((a, c) => a + c.heatingBtuh, 0))}</b></td><td><b>{num(engine.load.components.reduce((a, c) => a + c.coolingSensibleBtuh, 0))}</b></td><td><b>{num(engine.load.components.reduce((a, c) => a + c.coolingLatentBtuh, 0))}</b></td></tr>
+                </tbody>
               </table>}
-              {def.needs.load && <p className={cx("mono")} style={{ marginTop: 8, textTransform: "none", letterSpacing: "0.03em" }}>Sensible heat ratio (SHR) {engine.load.sensibleHeatRatio.toFixed(2)} — the share of the cooling that is heat rather than moisture.</p>}
+              {def.needs.load && <p className={cx("mono")} style={{ marginTop: 8, textTransform: "none", letterSpacing: "0.03em" }}>Sensible heat ratio (SHR) {engine.load.sensibleHeatRatio.toFixed(2)} — the share of the cooling that is heat rather than moisture: heat ÷ (heat + moisture), from the row “Total before rounding”.</p>}
               {/* Assumptions and incentives only: the engine's "code" notes repeat the checks above word for word, so they are not shown twice. */}
               <div className={cx("kpi-lbl")} style={{ margin: "14px 0 8px" }}>Assumptions · incentives</div>
               <ul className={cx("notes")}>

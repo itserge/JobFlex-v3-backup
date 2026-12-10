@@ -16,6 +16,7 @@ export const metadata: Metadata = {
 
 export default async function CustomerDevelopmentReportPage() {
   await requirePlatformAdmin();
-  const view = await readCustDev();
+  // The companies behind each figure (`cells`) are the page's, not the report's: left out of what the report carries.
+  const view = { ...(await readCustDev()), cells: [] };
   return <CustDevReport view={view} />;
 }

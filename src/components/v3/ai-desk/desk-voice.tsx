@@ -76,7 +76,7 @@ export function DeskVoiceAndTest({ desk, samples }: { desk: DeskSettingsData; sa
         return;
       }
       player.current?.pause();
-      const a = new Audio(`data:audio/mpeg;base64,${r.mp3}`);
+      const a = new Audio(`data:${r.type};base64,${r.audio}`);
       player.current = a;
       a.onended = () => setHear("idle");
       a.onerror = () => setHear("idle");

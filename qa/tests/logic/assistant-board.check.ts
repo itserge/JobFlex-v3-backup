@@ -434,7 +434,7 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   const speak = src("src/app/api/assistant/speak/route.ts");
   check("a picked voice is one of the desk's, kept with the person's own settings", parsePrefs(JSON.stringify({ say: "coral" })).say === "coral" && parsePrefs(JSON.stringify({ say: "robot" })).say === null && parsePrefs("{}").say === null);
   check("…it speaks in the one they picked, else the shop's desk voice as before — and a voice can be heard before it is kept", /const voice = tryVoice \?\? prefs\?\.say \?\? \(desk\?\.voice && \(VOICES as readonly string\[\]\)\.includes\(desk\.voice\) \? desk\.voice : "marin"\);/.test(speak) && /\(VOICES as readonly string\[\]\)\.includes\(body\.voice\) \? body\.voice : null/.test(speak));
-  check("…warmer on the Operator's own screen only: everyone else hears what they did", /instructions: own \? HOW_WARM : HOW/.test(speak) && /operatorAppFor\(actor\.userId\)\.catch\(\(\) => false\)/.test(speak));
+  check("…warmer on the Operator's own screen only: everyone else hears what they did", /(?:instructions|how): own \? HOW_WARM : HOW/.test(speak) && /operatorAppFor\(actor\.userId\)\.catch\(\(\) => false\)/.test(speak));
   const screen = src("src/components/v3/operator-app/operator-board.tsx");
   check("the voices are in the open on the menu, and a tap keeps one and says a line in it", /data-opb-voices/.test(screen) && /\{VOICES\.map\(\(v\) => \(/.test(screen) && /void keepVoice\(v\)\s+\.then\(\(\) => \{\s+forgetClips\(\);\s+voice\.preview\(VOICE_SAMPLE\);/.test(screen));
   check("…the other settings form does not lose it", /say: before\.say,/.test(src("src/actions/assistant.ts")));

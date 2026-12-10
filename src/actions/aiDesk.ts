@@ -16,6 +16,10 @@
 //   startDeskTest       "test it here": a one-session key for the browser to call the desk over
 //                       WebRTC (lib/aiDesk/testCall); deskTestTool runs its tools — open times for
 //                       real, booking/messages/transfers only in words; endDeskTest counts the minutes
+import { modelOnTheDay } from "@/lib/sdk/openaiModels";
+import { makeSpeech } from "@/lib/sdk/speech";
+import { speechCents } from "@/lib/sdk/speechShared";
+import { requestIsPlatformAdmin } from "@/lib/sdk/modelSwitch";
 import { createHash } from "crypto";
 import { revalidatePath } from "next/cache";
 import { requireManager } from "@/lib/orgContext";
@@ -480,7 +484,9 @@ export async function setDeskListen(listen: DeskListen): Promise<DeskActionResul
   return { ok: true };
 }
 
-export async function previewDeskVoice(voice: DeskVoice): Promise<DeskActionResult<{ mp3: string }>> {
+/** The greeting in a voice, to choose one. `type`: the sound's kind (2026-12-09: the new voice answers a WAV —
+ *  lib/sdk/speech; the old one an mp3). */
+export async function previewDeskVoice(voice: DeskVoice): Promise<DeskActionResult<{ audio: string; type: string }>> {
   const { organizationId } = await requireManager();
   if (!(VOICES as readonly string[]).includes(voice)) return { ok: false, error: "Unknown voice." };
   if (!isOpenAIEnabled()) return { ok: false, error: "Hearing the voices needs the AI service, which is not set up on this workspace." };
@@ -493,11 +499,12 @@ export async function previewDeskVoice(voice: DeskVoice): Promise<DeskActionResu
   if (!facts) return { ok: false, error: "Not found." };
   const greeting = (settings.profile ?? profileFromFacts(facts)).greeting.trim().slice(0, 300) || helloFor(facts);
   try {
-    const res = await getOpenAI().audio.speech.create({ model: "gpt-4o-mini-tts", voice, input: greeting, response_format: "mp3", instructions: "A warm, confident front-desk person answering the company phone — natural, unhurried, a smile in the voice." });
-    const mp3 = Buffer.from(await res.arrayBuffer()).toString("base64");
-    if (!mp3) return { ok: false, error: "No audio came back — try again." };
-    void notePaidCall("openai", "tts-preview", { orgId: organizationId }).catch(() => null);
-    return { ok: true, mp3 };
+    // (gpt-4o-mini-tts stops on 2027-01-06: lib/sdk/speech makes it — the new voice for platform admins first)
+    const out = await makeSpeech({ text: greeting, voice, how: "A warm, confident front-desk person answering the company phone — natural, unhurried, a smile in the voice.", admin: await requestIsPlatformAdmin().catch(() => false) });
+    const audio = Buffer.from(out.audio).toString("base64");
+    if (!audio) return { ok: false, error: "No audio came back — try again." };
+    void notePaidCall("openai", "tts-preview", { orgId: organizationId, cents: speechCents(out.way, greeting) }).catch(() => null);
+    return { ok: true, audio, type: out.type };
   } catch (err) {
     return { ok: false, error: friendlyAIError(err, "playing the voice") };
   }
@@ -511,7 +518,8 @@ export type DeskTestStart = { key: string; expiresAt: number; callsUrl: string; 
 const openAIBase = () => (process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/+$/, "");
 const realtimeApi = (): RealtimeApi => (process.env.REALTIME_API === "beta" ? "beta" : "ga");
 /** The same variable the voice server reads on Fly — set it in both places to change the model. */
-const voiceModel = () => process.env.VOICE_MODEL?.trim() || DEFAULT_VOICE_MODEL;
+// (from 2027-01-20 the model OpenAI names in its place — as the phone server does, voice/models.mjs)
+const voiceModel = () => modelOnTheDay(process.env.VOICE_MODEL?.trim() || DEFAULT_VOICE_MODEL, new Date());
 
 /** A one-session key for the browser to call the desk over WebRTC, with the desk's instructions and voice on it. */
 export async function startDeskTest(): Promise<DeskActionResult<DeskTestStart>> {

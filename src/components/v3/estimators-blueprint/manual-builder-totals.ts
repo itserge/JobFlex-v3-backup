@@ -9,11 +9,8 @@
 // taxable. Putting tax under markup understates the price on every sheet.
 
 import type { Row, Section, Rates, Totals } from "./manual-builder-types";
+import { round2 } from "@/lib/pricing/totals";
 
-/** Two-decimal round that does not drift on .005 the way toFixed does. */
-function round2(n: number): number {
-  return Math.round((n + Number.EPSILON) * 100) / 100;
-}
 
 export function rowTotal(row: Row): number {
   // A half-typed number field reads as NaN; treat it as zero rather than

@@ -1,6 +1,7 @@
 import type { ToolPlansReport } from "@/lib/toolPlans/numbers";
 import type { PlanParts } from "@/lib/planParts";
 import type { RenewalsReport } from "@/lib/revenueRenewals";
+import type { StayReport } from "@/lib/revenueStay";
 import type { YearlyReport } from "@/lib/yearlyPlans";
 
 export type RevenuePoint = { date: string; mrr: number | null; arr: number | null; collected: number | null; daily: number | null; forecastMrr: number | null; forecastArr: number | null; forecastCollected: number | null };
@@ -25,6 +26,10 @@ export type RevenueReport = {
   /** Renewals — do they keep paying (lib/revenueRenewals, 2026-11-29): each month's first charges after the trial and
    *  renewals by outcome, the renewals that failed, what renews in the next 30 days. Absent on a read saved before. */
   renewals?: RenewalsReport;
+  /** After a paid month — who stays, who cancels, whose card fails (lib/revenueStay, 2026-12-09): customer by customer,
+   *  by the month of each renewal day, the second month apart from the later ones. From the same bills and
+   *  subscriptions as the renewals. Absent on a read saved before (the next read adds it) or when that part failed. */
+  stay?: StayReport;
   /** Yearly plans, paid up front (lib/yearlyPlans, 2026-12-02): how many, what they paid, their part of MRR (a twelfth
    *  of each year's bill), the money already paid for months ahead, each renewal — and the same plans one by one.
    *  From the same subscriber rows as the MRR. Absent on a read saved before (the next read adds it). */

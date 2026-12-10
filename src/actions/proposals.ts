@@ -1,5 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { proposalTotals } from "@/lib/pricing/totals";
 import { z } from "zod";
 import { InstallmentStatus, MEASUREMENT_TYPES } from "@/lib/prismaEnums";
 import { diffUnpaid, fromMinor, resolveSchedule, toMinor } from "@/lib/paymentSchedule";
@@ -121,14 +122,10 @@ function computeTotals(
   // ledger prints, and the order convertEstimateToProposal already uses. Capped
   // at the subtotal: a discount larger than the job would produce a negative
   // tax and a total that climbs as the discount grows.
-  const d = input.discount;
-  const discountTotal = d
-    ? Math.min(d.isPercent ? (subtotal * Math.min(d.amount, 100)) / 100 : d.amount, subtotal)
-    : 0;
-  const taxable = subtotal - discountTotal;
-  const taxTotal = taxable * input.taxRate;
-  // With no discount sent this is byte-for-byte the previous arithmetic.
-  return { subtotal, discountTotal, taxTotal, total: taxable + taxTotal, priced };
+  // Each step lands on a whole cent, the way the builder's own sheet rounds it (lib/pricing/totals,
+  // 2026-12-09): the long numbers saved before made the client's page read a cent off the builder.
+  const t = proposalTotals(subtotal, input.discount ?? null, input.taxRate);
+  return { subtotal: t.subtotal, discountTotal: t.discountTotal, taxTotal: t.taxTotal, total: t.total, priced };
 }
 
 type StageRow = {

@@ -32,6 +32,9 @@ export interface Provenance {
   entered?: true;
   /** The table, photo or sentence the value came from. */
   note?: string;
+  /** A floor area that is the building's outline × storeys, not a living area: the garage and porches are in it
+   *  (2026-12-09). The page says so until someone gives the heated area. */
+  outline?: true;
 }
 
 /** Dotted field paths: "conditionedSqft", "existing.tons", "electrical.mainAmps". */

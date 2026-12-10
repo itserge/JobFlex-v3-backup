@@ -265,6 +265,13 @@ export interface FeedAction {
   /** The records its arguments and its result name (2026-12-03, the Operator's own screen: every card offers to open
    *  what it is about) — read off the stored change, newest first. */
   records?: WorkItem[];
+  /** A call or a message set for a time (lib/assistant/later): when it goes, ISO. Absent for one that goes at once. */
+  dueAt?: string;
+}
+
+/** Approved and waiting for its own time (a call or a message set for later) — the board says "Set", not "Going out". */
+export function isSetForLater(a: Pick<FeedAction, "status" | "dueAt">): boolean {
+  return a.status === "QUEUED" && Boolean(a.dueAt);
 }
 
 // ── the sheet: what was understood, and how far a build is (2026-11-05, batch 4) ──

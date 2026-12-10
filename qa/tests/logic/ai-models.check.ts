@@ -16,6 +16,7 @@ import {
   daysLeft,
   effortFor,
   isGone,
+  modelOnTheDay,
   isGpt5Class,
   isGpt6,
   pickModel,
@@ -92,11 +93,17 @@ check("a switch that cannot be read is the last one that could (a database blip 
 check("the switch is read wherever there is a database: production's POSTGRES_URL as well as a stand's DATABASE_URL", /if \(!process\.env\.DATABASE_URL && !process\.env\.POSTGRES_URL\) return SWITCH_BEFORE;/.test(core) && /env\("POSTGRES_URL"\)/.test(src("prisma/schema.production.prisma")) && /env\("DATABASE_URL"\)/.test(src("prisma/schema.prisma")));
 check("the default is the named replacement, and a refused model hands over to it", /const DEFAULT_MODEL = "gpt-6-luna";/.test(core) && /noteRefusedModel/.test(core) && /modelOverride = DEFAULT_MODEL;/.test(core));
 const act = src("src/actions/aiModels.ts");
-check("every admin call asks the admin gate first", (act.match(/await requirePlatformAdmin\(\)/g) ?? []).length === 3 && (act.match(/^export async function /gm) ?? []).length === 3);
+// (2026-12-09: five calls — the voice switch and "hear the new voice" joined; each still asks the gate first)
+check("every admin call asks the admin gate first", (act.match(/^export async function /gm) ?? []).length === 5 && (act.match(/await requirePlatformAdmin\(\)/g) ?? []).length === (act.match(/^export async function /gm) ?? []).length);
 check("turning the new model on asks the API first; a no or no answer changes nothing", /if \(raw\.mode !== "before"\)/.test(act) && /access === "no"/.test(act) && /access === "unknown"/.test(act));
 check("the paid check is rate-limited", /enforceRateLimit\(`ai-model-check:/.test(act));
 
 // ── The admin page says only what the code does ─────────────────────────────────────────────────────────────────
+// (2026-12-09) The live voice the app itself opens — the AI desk's test call, the Operator's live voice — moves to the
+// replacement OpenAI names ON its shut-down day, as the phone server does (voice/models.mjs); a staying model never moves.
+check("a live model is asked for until its shut-down day, and its replacement from that day", modelOnTheDay("gpt-realtime-mini", new Date("2027-01-19T23:00:00Z")) === "gpt-realtime-mini" && modelOnTheDay("gpt-realtime-mini", new Date("2027-01-20T08:00:00Z")) === "gpt-realtime-2.1-mini" && modelOnTheDay("gpt-realtime", new Date("2027-02-01T00:00:00Z")) === "gpt-realtime-2.1" && modelOnTheDay("gpt-realtime-2.1-mini", new Date("2027-03-01T00:00:00Z")) === "gpt-realtime-2.1-mini");
+check("…the test call and the Operator's live voice ask for it that way", /modelOnTheDay\(process\.env\.VOICE_MODEL\?\.trim\(\) \|\| DEFAULT_VOICE_MODEL, new Date\(\)\)/.test(src("src/actions/aiDesk.ts")) && /modelOnTheDay\(process\.env\.OPERATOR_VOICE_MODEL/.test(src("src/app/api/assistant/live/route.ts")));
+check("the admin page reads the phone server's own model and its key's access (build 6)", /readVoiceServerModels\(\)/.test(src("src/lib/sdk/modelReport.ts")) && /models: m \}/.test(src("voice/server.mjs")) && /export const BUILD = 6;/.test(src("voice/server.mjs")));
 const wrong = NAMED_USES.filter((u) => !src(u.file).includes(`"${u.model}"`));
 check(`each use the page lists still names that model in its file (${NAMED_USES.length} uses)`, wrong.length === 0, wrong.map((u) => `${u.file}: ${u.model}`).join(", "));
 check("every listed use is of a model that is going", NAMED_USES.every((u) => retirementFor(u.model)?.group === u.group));

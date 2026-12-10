@@ -55,6 +55,13 @@ export function isGone(model: string | null | undefined, now: Date): boolean {
   return !!r && daysLeft(r.date, now) < 0;
 }
 
+/** The model to ask for: `model` itself, or — from its shut-down day on — the replacement OpenAI names (2026-12-09: the
+ *  AI desk's test call and the Operator's live voice move by themselves on 2027-01-20, as the phone server does). */
+export function modelOnTheDay(model: string, now: Date): string {
+  const r = retirementFor(model);
+  return r && daysLeft(r.date, now) <= 0 ? r.to : model;
+}
+
 /** "Jan 14, 2027" — the date as a person reads it. */
 export function readableDate(date: string): string {
   return new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
@@ -191,10 +198,9 @@ export const MODEL_GROUPS: ModelGroup[] = [
  * must be taken off this list (or the check fails), and the page never says "still on the old model" about code
  * that has left it.
  */
+// (2026-12-09: the speaking voice left this list — the Operator, Deck Studio and the desk's greeting preview all speak
+//  through lib/sdk/speech, and the admin page reads where it stands from the voice switch)
 export const NAMED_USES: Array<{ group: ModelGroupId; what: string; file: string; model: string }> = [
-  { group: "voice", what: "The AI Operator talking back", file: "src/app/api/assistant/speak/route.ts", model: "gpt-4o-mini-tts" },
-  { group: "voice", what: "Deck Studio's voice", file: "src/app/api/deck/voice/speak/route.ts", model: "gpt-4o-mini-tts" },
-  { group: "voice", what: "The AI desk's greeting preview", file: "src/actions/aiDesk.ts", model: "gpt-4o-mini-tts" },
   { group: "ears", what: "Talking to the AI Operator (the engine before)", file: "src/app/api/assistant/transcribe/route.ts", model: "gpt-4o-mini-transcribe" },
   { group: "ears", what: "Talking to Deck Studio", file: "src/app/api/deck/voice/transcribe/route.ts", model: "whisper-1" },
   { group: "ears", what: "Talking to a feature still in test (admins only)", file: "src/lib/advisor/hearServer.ts", model: "gpt-4o-mini-transcribe" },

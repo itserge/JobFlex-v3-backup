@@ -198,6 +198,74 @@
 :global(.jf-blueprint .content) .effectOn[data-effect="supports"] { background: color-mix(in srgb, var(--emerald) 14%, #fff); color: var(--ink); box-shadow: inset 0 -2px 0 var(--emerald); }
 :global(.jf-blueprint .content) .effectOn[data-effect="refutes"] { background: color-mix(in srgb, var(--rose) 12%, #fff); color: var(--ink); box-shadow: inset 0 -2px 0 var(--rose); }
 
+/* ── a figure opens its companies (2026-12-09) ── */
+:global(.jf-blueprint .content) .fig {
+  display: inline-flex; align-items: baseline; gap: 0; min-height: 28px; padding: 2px 4px; margin: 0 -4px;
+  border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; white-space: nowrap;
+  text-decoration: underline dotted var(--ink-line); text-underline-offset: 4px;
+  transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out);
+}
+/* A flex item drops the space in front of " of 42": the gap is put back here. */
+:global(.jf-blueprint .content) .fig small { margin-left: 0.3em; }
+:global(.jf-blueprint .content) .fig:hover { background: var(--accent-soft); color: var(--accent-ink); text-decoration-color: var(--accent); }
+:global(.jf-blueprint .content) .fig:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* The drawer: wider than a record sheet on a desk, the whole screen on a phone. */
+:global(.jf-blueprint .content .pmdl) .cellBox { width: min(980px, 100%); }
+:global(.jf-blueprint .content) .cellSheet { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+:global(.jf-blueprint .content) .cellCount { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--ink-soft); }
+:global(.jf-blueprint .content) .cellCount b { color: var(--ink); font-weight: 800; font-variant-numeric: tabular-nums; }
+:global(.jf-blueprint .content) .cellLoading { margin: 0; padding: 18px 0; font-size: 13.5px; color: var(--ink-muted); }
+:global(.jf-blueprint .content) .cellTools { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 12px; }
+:global(.jf-blueprint .content) .cellSearch { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+:global(.jf-blueprint .content) .cellSearch :global(.mf-in) { width: 100%; }
+:global(.jf-blueprint .content) .cellBack { align-self: flex-start; }
+:global(.jf-blueprint .content) .cellList { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border-top: 1.5px solid var(--ink); }
+:global(.jf-blueprint .content) .cellList > li { border-bottom: 1px solid var(--ink-line); }
+:global(.jf-blueprint .content) .cellRow {
+  display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1.4fr); gap: 6px 14px;
+  width: 100%; padding: 12px 8px; border: 0; background: transparent; text-align: left; font: inherit; color: var(--ink); cursor: pointer;
+  transition: background-color 120ms var(--ease-out);
+}
+:global(.jf-blueprint .content) .cellRow:hover { background: color-mix(in srgb, var(--accent-soft) 60%, #fff); }
+:global(.jf-blueprint .content) .cellRow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:global(.jf-blueprint .content) .cellMain { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+:global(.jf-blueprint .content) .cellName { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: 14px; }
+:global(.jf-blueprint .content) .cellName b { font-weight: 800; overflow-wrap: anywhere; }
+:global(.jf-blueprint .content) .cellSub { font-size: 12.5px; color: var(--ink-muted); overflow-wrap: anywhere; }
+:global(.jf-blueprint .content) .cellFact { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+:global(.jf-blueprint .content) .cellLbl { font-family: var(--font-mono); font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-muted); }
+:global(.jf-blueprint .content) .cellFact small { font-size: 12px; color: var(--ink-muted); }
+:global(.jf-blueprint .content) .cellPlan { display: flex; }
+:global(.jf-blueprint .content) .cellMore { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; margin-top: 4px; padding: 8px 10px; border-left: 2px solid var(--accent); background: color-mix(in srgb, var(--accent-soft) 45%, #fff); }
+:global(.jf-blueprint .content) .cellMoreLine { font-size: 13px; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere; }
+:global(.jf-blueprint .content) .cellMoreLine i { display: inline-block; min-width: 108px; margin-right: 8px; font-style: normal; font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted); }
+:global(.jf-blueprint .content) .cellMoreLine[data-tone="bad"] { color: var(--rose); }
+:global(.jf-blueprint .content) .cellMoreLine[data-tone="ok"] { color: var(--emerald); }
+
+/* One company's days. */
+:global(.jf-blueprint .content) .days { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+:global(.jf-blueprint .content) .daysHead { display: flex; flex-direction: column; gap: 8px; }
+:global(.jf-blueprint .content) .daysFacts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 13px; color: var(--ink-soft); }
+:global(.jf-blueprint .content) .daysLinks { display: flex; flex-wrap: wrap; gap: 8px; }
+:global(.jf-blueprint .content) .totals { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); border-top: 1.5px solid var(--ink); }
+:global(.jf-blueprint .content) .total { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 9px 10px 9px 0; border-bottom: 1px solid var(--ink-line); font-size: 13px; }
+:global(.jf-blueprint .content) .total b { font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; }
+:global(.jf-blueprint .content) .total small { grid-column: 1 / -1; font-size: 11.5px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+:global(.jf-blueprint .content) .dayList { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border-top: 1.5px solid var(--ink); }
+:global(.jf-blueprint .content) .day { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--ink-line); }
+:global(.jf-blueprint .content) .dayHead { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--ink-muted); }
+:global(.jf-blueprint .content) .dayHead b { font-size: 13px; font-weight: 800; color: var(--ink); }
+:global(.jf-blueprint .content) .day ul { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+:global(.jf-blueprint .content) .dayItem { position: relative; padding-left: 14px; font-size: 13px; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere; }
+:global(.jf-blueprint .content) .dayItem::before { content: ""; position: absolute; left: 0; top: 0.5em; width: 7px; height: 7px; background: var(--accent); }
+:global(.jf-blueprint .content) .dayItem[data-tone="ok"]::before { background: var(--emerald); }
+:global(.jf-blueprint .content) .dayItem[data-tone="bad"]::before { background: var(--rose); }
+:global(.jf-blueprint .content) .dayItem[data-tone="wait"]::before { background: var(--amber); }
+:global(.jf-blueprint .content) .dayItem[data-tone="mute"] { color: var(--ink-muted); }
+:global(.jf-blueprint .content) .dayItem[data-tone="mute"]::before { background: var(--ink-line); }
+:global(.jf-blueprint .content) .daysNotes { margin: 0; padding: 0 0 0 16px; font-size: 12px; color: var(--ink-muted); }
+
 /* ── narrower desks ── */
 @media (max-width: 1180px) {
   :global(.jf-blueprint .content) .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -238,6 +306,23 @@
   :global(.jf-blueprint .content) .msgDate { margin-left: 0; }
   :global(.jf-blueprint .content) .logKind { margin-left: 0; }
   :global(.jf-blueprint .content) .sheetActs > * { flex: 1 1 0; min-height: 44px; justify-content: center; }
+  /* The segment table stacks (admin-ui's two-column rows); its figures are thumb-sized. */
+  :global(.jf-blueprint .content) .segCols { min-width: 0; }
+  :global(.jf-blueprint .content) .fig { min-height: 44px; margin: 0; padding: 0 4px 0 0; }
+  /* The figure's companies take the whole screen on a phone. */
+  :global(.jf-blueprint .content .pmdl) .cellBox { height: 100dvh; max-height: 100dvh; }
+  :global(.jf-blueprint .content) .cellTools { grid-template-columns: minmax(0, 1fr); }
+  :global(.jf-blueprint .content) .cellTools :global(.mf-in) { height: 44px; }
+  :global(.jf-blueprint .content) .cellRow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 12px 0; }
+  :global(.jf-blueprint .content) .cellMain, :global(.jf-blueprint .content) .cellWide { grid-column: 1 / -1; }
+  :global(.jf-blueprint .content) .cellMoreLine i { display: block; min-width: 0; margin: 0 0 2px; }
+  :global(.jf-blueprint .content) .cellBack { min-height: 44px; }
+  :global(.jf-blueprint .content) .daysLinks > * { flex: 1 1 0; min-height: 44px; justify-content: center; }
+  :global(.jf-blueprint .content) .day { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  :global(.jf-blueprint .content) .totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :global(.jf-blueprint .content) .total:nth-child(odd) { padding-right: 12px; border-right: 1px solid var(--ink-line); }
+  :global(.jf-blueprint .content) .total:nth-child(even) { padding-left: 12px; }
+  :global(.jf-blueprint .content) .dayHead { flex-direction: row; gap: 8px; align-items: baseline; }
 }
 
 @media (prefers-reduced-motion: reduce) {

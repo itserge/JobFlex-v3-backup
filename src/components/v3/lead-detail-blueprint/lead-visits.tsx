@@ -71,6 +71,9 @@ export type LeadVisitsProps = {
     callBack?: { text: string; tone: "info" | "warn" | "done"; waiting: boolean } | null;
   };
   calls: LeadCallRow[];
+  /** The team's notes on the lead, newest first (the AI Operator's add_note, 2026-12-09). (`notes` is the visit
+   *  sheet's own field below — this is not that.) */
+  teamNotes?: Array<{ id: string; text: string; when: string }>;
 };
 
 const LENGTHS = [
@@ -108,7 +111,7 @@ function Stamp({ status }: { status: string }) {
   );
 }
 
-export function LeadVisits({ leadId, leadName, tz, defaults, visits, canSchedule, scheduleOff, crew, desk, calls }: LeadVisitsProps) {
+export function LeadVisits({ leadId, leadName, tz, defaults, visits, canSchedule, scheduleOff, crew, desk, calls, teamNotes = [] }: LeadVisitsProps) {
   const router = useRouter();
   const ids = useId();
   const [open, setOpen] = useState(false);
@@ -292,8 +295,17 @@ export function LeadVisits({ leadId, leadName, tz, defaults, visits, canSchedule
         {note?.text ?? ""}
       </p>
 
-      {earlier.length || calls.length ? (
+      {earlier.length || calls.length || teamNotes.length ? (
         <ul className={cx("trail")} data-lead-trail>
+          {teamNotes.map((n) => (
+            <li key={n.id} className={cx("trail-row")} data-lead-note>
+              <span className={cx("trail-k")}>Note</span>
+              <span className={cx("trail-txt")}>
+                <b>{n.text}</b>
+                <span>{n.when}</span>
+              </span>
+            </li>
+          ))}
           {earlier.map((v) => (
             <li key={v.id} className={cx("trail-row")}>
               <span className={cx("trail-k")}>Visit</span>

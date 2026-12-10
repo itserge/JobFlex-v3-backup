@@ -12,6 +12,7 @@ import type { ReadTool, WriteTool } from "@/lib/assistant/tools";
 import { clockWords, dayWords, wallInstant } from "@/lib/assistant/shared";
 import { linkOf } from "@/lib/assistant/phone";
 import { sendAssistantText } from "@/lib/assistant/sms";
+import { LATER_TOOLS, laterAtOf } from "@/lib/assistant/later";
 
 export const REMIND_TOOL = "remind_me";
 const ID = z.string().min(1).max(64);
@@ -80,8 +81,8 @@ const reminders: ReadTool<Record<string, never>> = {
   need: "reminders",
   card: {
     "label": "Reminders",
-    "purpose": "The person's own reminders still to come.",
-    "when": "'What reminders do I have': reminders; and before cancel_reminder, for the id.",
+    "purpose": "The person's own reminders still to come, and the calls and messages they set for a later time.",
+    "when": "'What reminders do I have', 'what have I set for later', 'is the call to Dana still on': reminders; and before cancel_reminder, for the id.",
     "objects": [
       "reminder"
     ],
@@ -96,25 +97,35 @@ const reminders: ReadTool<Record<string, never>> = {
       }
     ]
   },
-  description: "The person's own reminders still to come, with ids. Use for: what reminders do I have; before cancel_reminder.",
+  description: "The person's own reminders still to come, with ids — and `later`: the AI desk calls and the texts or emails they set for a later time and approved (lib/assistant/later), with ids. Use for: what reminders do I have, what have I set for later; before cancel_reminder.",
   params: z.object({}).strict() as unknown as z.ZodType<Record<string, never>>,
   async run({ actor }) {
     const rows = await db.assistantAction.findMany({
-      where: { organizationId: actor.organizationId, userId: actor.userId, tool: REMIND_TOOL, status: "QUEUED" },
+      where: { organizationId: actor.organizationId, userId: actor.userId, tool: { in: [REMIND_TOOL, ...LATER_TOOLS] }, status: "QUEUED" },
       orderBy: { executeAfter: "asc" },
-      take: 20,
-      select: { id: true, argsJson: true, executeAfter: true },
+      take: 30,
+      select: { id: true, tool: true, argsJson: true, executeAfter: true },
     });
+    const argsOf = (json: string): Record<string, unknown> => {
+      try {
+        const v: unknown = JSON.parse(json);
+        return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+      } catch {
+        return {};
+      }
+    };
+    const when = (r: (typeof rows)[number]) => (r.executeAfter ? reminderWhen(r.executeAfter, actor.timezone) : null);
     return {
-      reminders: rows.map((r) => {
-        let what = "";
-        try {
-          what = String((JSON.parse(r.argsJson) as { what?: unknown }).what ?? "");
-        } catch {
-          what = "";
-        }
-        return { id: r.id, what, when: r.executeAfter ? reminderWhen(r.executeAfter, actor.timezone) : null };
-      }),
+      reminders: rows.filter((r) => r.tool === REMIND_TOOL).map((r) => ({ id: r.id, what: String(argsOf(r.argsJson).what ?? ""), when: when(r) })),
+      // Only what was set for a time: a change approved to go now is in the queue for a moment too.
+      later: rows
+        .filter((r) => r.tool !== REMIND_TOOL && laterAtOf(argsOf(r.argsJson)))
+        .map((r) => {
+          const p = argsOf(r.argsJson);
+          const name = String(p.name ?? "");
+          const what = r.tool === "desk_call" ? `AI desk call to ${name}${p.ask ? ` — "${String(p.ask)}"` : ""}` : `${p.channel === "email" ? "Email" : "Text"} to ${name}: "${String(p.message ?? "").slice(0, 160)}"`;
+          return { id: r.id, what, when: when(r) };
+        }),
     };
   },
 };
@@ -127,8 +138,8 @@ const cancelReminder: ReadTool<{ reminderId: string }> = {
   need: "reminders",
   card: {
     "label": "Cancel a reminder",
-    "purpose": "Call off one of the person's own reminders.",
-    "when": "'Cancel the reminder about the inspector': reminders first for its id, then cancel_reminder. Nothing to confirm.",
+    "purpose": "Call off one of the person's own reminders, or a call or a message they set for a later time.",
+    "when": "'Cancel the reminder about the inspector', 'cancel the call to Dana', 'don't send that text to Mike tomorrow': reminders first for its id, then cancel_reminder. Nothing to confirm — nothing has gone yet.",
     "objects": [
       "reminder"
     ],
@@ -145,14 +156,14 @@ const cancelReminder: ReadTool<{ reminderId: string }> = {
       }
     ]
   },
-  description: "Call off one of the person's own reminders (the id from reminders). Nothing to confirm.",
+  description: "Call off one of the person's own reminders, or an AI desk call or a text or email they set for a later time (the id from reminders, its `reminders` or its `later`). Nothing to confirm: nothing has gone yet.",
   params: z.object({ reminderId: ID }),
   async run({ actor }, a) {
     const r = await db.assistantAction.updateMany({
-      where: { id: a.reminderId, organizationId: actor.organizationId, userId: actor.userId, tool: REMIND_TOOL, status: "QUEUED" },
+      where: { id: a.reminderId, organizationId: actor.organizationId, userId: actor.userId, tool: { in: [REMIND_TOOL, ...LATER_TOOLS] }, status: "QUEUED" },
       data: { status: "CANCELED" },
     });
-    return r.count ? { cancelled: true } : { error: "That reminder isn't set anymore." };
+    return r.count ? { cancelled: true } : { error: "That isn't set anymore — it already went, or it was called off." };
   },
 };
 

@@ -27,6 +27,16 @@
 //   The Deck Studio's reader (json_object, "They said: …"): "from anywhere / every side" → box steps on four sides;
 //      anything else → no commands — 2026-12-07
 //   "send it"                                      → send_proposal on the newest built
+//   "give me a quick overview of my business" / "brief me" → business_overview → said as the card asks (2026-12-08)
+//   "have|use the (AI) desk … call [the lead|client] <Name> [and tell her <words>]" → desk_call
+//   "what calls did the desk make today" / "any calls"  → desk_calls
+//   "send an SMS|email to [the lead|client] <Name> that <words>" / "email <Name> that <words>" → send_message
+//   POST …/2010-04-01/Accounts/<sid>/Calls.json (TWILIO_API_BASE) → a call id, nothing dialled; GET /__fake/calls → what was asked
+//   (2026-12-09, part 2) "have the desk call <Name> tomorrow at 10 and tell her …" / "text <Name> tomorrow at 9 that …" → the
+//   same, set for then; "note on <Name>: …" → add_note; "give <Name>'s lead to <Person>" / "I'll take <Name>" → lead_owner;
+//   "mark <Name> won|lost|…" → lead_status; "close|reopen <Name>'s conversation" / "mark <Name>'s message urgent" →
+//   inbox_mark; "have SmartBook offer <Name> times" / "pause SmartBook for <Name>" → smartbook; "pause the desk" … →
+//   desk_switch; "ask <Name> if we can text her" → ask_text_ok; "what have I set for later" / "cancel the call to <Name>"
 //   "roof … at <address> [<n> sq ft, two-story, <material>]" → build_roof; "hvac|furnace|heat pump … at <address> <n> sq ft" → build_hvac
 //   "the yard at <address>" → lawn_site; "price … mowing|fertilizer … at <address> | <n> sq ft" → build_lawn (2026-11-05)
 //   "what's left to choose on <project>" → selections; "<they> picked <item> for <project> from <vendor> for $N" → choose_selection;
@@ -42,6 +52,10 @@
 //   (json_schema "overview_line") from its facts (2026-11-09, Project Overview part 3)
 //   Smart Proposal's own run (response_format json_object, no tools): a small estimate in the old draft shape.
 //   Speech (POST /v1/audio/speech, the Talk mode's voice): 0.3 s of silence as an MP3, so a page plays it and goes on.
+//   The voice after Jan 6 (2026-12-09, lib/sdk/speech): the Realtime API's socket at /v1/realtime answers a text with
+//   0.3 s of silent 24 kHz PCM and the words back as said; Chat Completions with `modalities: ["text","audio"]` answers
+//   the silent MP3 and the words. GET /__fake/speech = which ways spoke, newest last; POST {refuse: true} makes the
+//   socket refuse (the next way speaks), {reset: true} forgets.
 //   The Budget card's read (response_format json_schema "budget_read", 2026-11-07): words → the rules' own rows
 //   (lib/projectBudgetImport), with a figure changed when the words say "fakecheck"; a picture → a lender's page.
 //   The estimate reader (json_schema "quote_read", 2026-11-08, the subcontractors plan, part 2): words → the figures
@@ -85,6 +99,13 @@
 //   fake's host so the app may open it.
 //   NODE_PATH="" npx --no-install tsx qa/fixtures/assistant-fake-openai.ts     (FAKE_OPENAI_PORT, default 4601)
 import http from "node:http";
+import * as WSModule from "ws";
+import type { ServerOptions, WebSocketServer as WSServerType } from "ws";
+// (under tsx the named export may come through as `Server` only)
+const WSServer = ((WSModule as unknown as { WebSocketServer?: unknown }).WebSocketServer ?? (WSModule as unknown as { Server: unknown }).Server) as new (o: ServerOptions) => WSServerType;
+/** Which ways spoke on the stand (lib/sdk/speech), newest last — GET /__fake/speech. */
+const fakeSpeech: Array<{ way: "realtime" | "chat" | "old"; text: string }> = [];
+let speechRefuses = false;
 import { CATALOG } from "../../src/lib/assistant/catalog.generated";
 import { readBudgetText } from "../../src/lib/projectBudgetImport";
 
@@ -245,6 +266,99 @@ function answer(body: { messages: Msg[] }) {
   // A numbered row the Operator has no tool for (Project Overview part 3): "What can I do about this: <row> on <project>".
   const aboutQ = /^What can I do about this: (.+?) on (.+?)\.?$/i.exec(user);
   if (aboutQ) return reply(`"${aboutQ[1]}" needs someone there — I can't fix it from here. Open ${aboutQ[2]} to see who flagged it, or tell me what to send them.`);
+
+  // VOICE CONTROL, PART 2 (2026-12-09): a call or a message at its own time, notes, a lead given or moved, the Inbox's
+  // buttons, SmartBook, the desk's switches, "can we text you?", what is set for later. Before part 1's rules: "call
+  // Olga tomorrow at 10" would not match its "call <Name> [and tell her …]" to the end.
+  const said2 = user.trim().replace(/[.?!]+$/, "");
+  const at2 = (t: string): string | null => {
+    const h = /\bat (\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i.exec(t);
+    if (!h) return null;
+    const hour = +h[1] % 12 + (h[3]?.toLowerCase() === "pm" || (!h[3] && +h[1] < 8) ? 12 : 0);
+    return `${String(hour).padStart(2, "0")}:${h[2] ?? "00"}`;
+  };
+  const NAME2 = "([A-Z][\\w'-]*(?:\\s+[A-Z][\\w'-]*)?)";
+  const laterCall = new RegExp(`\\b(?:[Hh]ave|[Uu]se)\\b.*\\b[Dd]esk\\b.*?\\bcall\\s+(?:the\\s+)?(?:(lead|client)\\s+)?${NAME2}\\s+((?:tomorrow|today|on \\w+day|\\w+day)\\s+at\\s+[\\d:]+\\s*(?:am|pm)?)(?:\\s+(?:and|to)\\s+(?:tell|ask|say|remind)\\s*(?:her|him|them)?\\s*(?:that\\s+|about\\s+)?(.+))?$`, "i").exec(said2);
+  if (laterCall) {
+    const what = laterCall[4]?.trim() ?? "";
+    return call("desk_call", { name: laterCall[2], who: laterCall[1]?.toLowerCase() ?? null, id: null, ask: what ? `${what[0].toUpperCase()}${what.slice(1)}.` : null, date: dayFrom(laterCall[3].toLowerCase(), today), time: at2(laterCall[3]) ?? "10:00" });
+  }
+  const laterText = new RegExp(`^(?:[Tt]ext|[Ee]-?mail)\\s+(?:the\\s+)?(?:(lead|client)\\s+)?${NAME2}\\s+((?:tomorrow|today|on \\w+day|\\w+day)\\s+at\\s+[\\d:]+\\s*(?:am|pm)?)\\s+(?:that\\s+)?(.+)$`).exec(said2);
+  if (laterText) {
+    const first = laterText[2].split(/\s+/)[0];
+    return call("send_message", { name: laterText[2], who: laterText[1] ?? null, id: null, channel: /^e/i.test(said2) ? "email" : "text", subject: null, message: `Hi ${first} — ${laterText[4].trim()}.`, date: dayFrom(laterText[3].toLowerCase(), today), time: at2(laterText[3]) ?? "09:00" });
+  }
+  const note2 = new RegExp(`^(?:[Aa]dd a |[Pp]ut a )?[Nn]ote (?:on|to|for) (?:the\\s+)?(?:(lead|client)\\s+)?${NAME2}(?:'s (?:lead|record))?(?::\\s*|\\s+that\\s+|\\s+—\\s*)(.+)$`).exec(said2);
+  if (note2) return call("add_note", { name: note2[2], who: note2[1] ?? null, id: null, note: `${note2[3][0].toUpperCase()}${note2[3].slice(1)}.` });
+  const give2 = new RegExp(`^(?:[Gg]ive|[Aa]ssign|[Hh]and)\\s+(?:the\\s+)?${NAME2}(?:'s)?\\s+lead\\s+(?:over\\s+)?to\\s+${NAME2}$`).exec(said2);
+  const own2 = (x: string) => x.replace(/'s$/i, "");
+  if (give2) return call("lead_owner", { name: own2(give2[1]), id: null, to: give2[2] });
+  const take2 = new RegExp(`^I'?ll take (?:the\\s+)?${NAME2}(?:'s)?(?: lead)?$`).exec(said2);
+  if (take2) return call("lead_owner", { name: own2(take2[1]), id: null, to: "me" });
+  const status2 = new RegExp(`^[Mm]ark (?:the\\s+)?${NAME2}(?:'s)?(?: lead)? (contacted|quoted|won|lost|archived)$`).exec(said2);
+  if (status2) return call("lead_status", { name: own2(status2[1]), id: null, status: status2[2] });
+  const mark2 = new RegExp(`^(?:([Cc]lose|[Rr]eopen)\\s+${NAME2}'s (?:conversation|thread|messages?)|[Mm]ark\\s+${NAME2}'s (?:conversation|thread|message) (urgent|not urgent))$`).exec(said2);
+  if (mark2) {
+    const m = done.get("inbox_mark") as { say?: string } | undefined;
+    if (m?.say) return reply(m.say);
+    const mark = mark2[1] ? mark2[1].toLowerCase() : mark2[4] === "urgent" ? "urgent" : "not_urgent";
+    return call("inbox_mark", { name: mark2[2] ?? mark2[3], who: null, id: null, mark });
+  }
+  const book2 = new RegExp(`^(?:[Hh]ave SmartBook offer (?:the\\s+)?${NAME2} times|[Pp]ause SmartBook for (?:the\\s+)?${NAME2})$`).exec(said2);
+  if (book2) return call("smartbook", { name: book2[1] ?? book2[2], id: null, step: book2[1] ? "offer" : "pause" });
+  if (/^(?:pause the (?:ai )?desk|turn the (?:ai )?desk back on|turn (?:on|off) call ?backs|have the desk call new leads after \d+ minutes|stop the desk calling new leads)$/i.test(said2)) {
+    const n = /after (\d+) minutes/i.exec(said2);
+    const which = /call ?backs/i.test(said2) ? "call_backs" : /new leads/i.test(said2) ? "lead_calls" : "desk";
+    const on = which === "desk" ? /back on/i.test(said2) : which === "call_backs" ? /turn on/i.test(said2) : !/^stop/i.test(said2);
+    return call("desk_switch", { which, on, minutes: n ? Number(n[1]) : null });
+  }
+  const ask2 = new RegExp(`^[Aa]sk (?:the\\s+)?(?:(lead|client)\\s+)?${NAME2} if we (?:can|may) text (?:her|him|them)$`).exec(said2);
+  if (ask2) return call("ask_text_ok", { name: ask2[2], who: ask2[1] ?? null, id: null });
+  if (/\bset for later\b|^cancel the (?:call|message|text) to /i.test(said2)) {
+    const r = done.get("reminders") as { reminders: Array<{ id: string; what: string; when: string | null }>; later?: Array<{ id: string; what: string; when: string | null }> } | undefined;
+    if (!r) return call("reminders", {});
+    const later = r.later ?? [];
+    if (/^cancel/i.test(said2)) {
+      if (done.get("cancel_reminder")) return reply("Called off — nothing went.");
+      const who = /to (\w+)/i.exec(said2)?.[1]?.toLowerCase() ?? "";
+      const hit = later.find((x) => x.what.toLowerCase().includes(who));
+      if (!hit) return reply("Nothing like that is set for later.");
+      return call("cancel_reminder", { reminderId: hit.id });
+    }
+    return reply(later.length ? later.map((x) => `${x.when}: ${x.what}`).join("; ") : "Nothing is set for later.");
+  }
+
+  // VOICE CONTROL, PART 1 (2026-12-08): the business in one breath, the AI desk's calls — placed and read — and a
+  // text or an email to a client or a lead. Before every other rule: "call", "text", "email" and "today" are words
+  // the older rules below read their own way.
+  if (/\b(overview|rundown|brief me|where do we stand|how'?s (?:my|the|our) (?:business|company))\b/.test(text) && !/\bprojects?\b/.test(text)) {
+    const o = done.get("business_overview") as { inOneBreath: string; moved?: { better?: string[]; worse?: string[] }; first: string | null; waitingOnYou?: string[] } | undefined;
+    if (!o) return call("business_overview", {});
+    const moved = o.moved?.better?.[0] ?? o.moved?.worse?.[0] ?? null;
+    return reply([o.inOneBreath, moved ? `${moved}.` : null, o.first ? `First: ${o.first}` : "Nothing is waiting on you right now.", o.waitingOnYou?.length ? `Also waiting on you: ${o.waitingOnYou.join("; ")}.` : null].filter(Boolean).join(" "));
+  }
+  const said = user.trim().replace(/[.?!]+$/, "");
+  const deskCall = /\b(?:[Hh]ave|[Uu]se|[Gg]et|[Aa]sk)\b.*\b[Dd]esk\b.*?\bcall\s+(?:the\s+)?(?:(lead|client)\s+)?([A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)(?:\s+(?:and|to)\s+(?:tell|ask|say)\s*(?:her|him|them)?\s*(?:that\s+)?(.+))?$/.exec(said);
+  if (deskCall) {
+    const what = deskCall[3]?.trim() ?? "";
+    return call("desk_call", { name: deskCall[2], who: deskCall[1] ?? null, id: null, ask: what ? `${what[0].toUpperCase()}${what.slice(1)}.` : null, date: null, time: null });
+  }
+  if (/\bcalls?\b/.test(text) && /\bdesk\b|\bany (?:new |missed )?calls\b/.test(text)) {
+    const d = done.get("desk_calls") as { canCallNow: string; count: number; calls: string[] } | undefined;
+    if (!d) return call("desk_calls", { which: /\btoday\b/.test(text) ? "today" : "recent", name: null });
+    // (each line is "when · who · how long · what" — said as a sentence, the way the model would)
+    const told = d.calls.map((l) => {
+      const [when, who, ...rest] = l.split(" · ");
+      return `${who[0].toUpperCase()}${who.slice(1)} (${when})${rest.length ? ` — ${rest.join(", ")}` : ""}.`;
+    });
+    return reply(d.count ? `${d.count} desk call${d.count === 1 ? "" : "s"}. ${told.join(" ")}` : "The desk has no calls on record yet.");
+  }
+  const msgTo = /^(?:[Pp]lease\s+)?(?:[Ss]end\s+an?\s+(SMS|sms|text|e-?mail)(?:\s+message)?\s+to|([Ee]-?mail))\s+(?:the\s+)?(?:(lead|client)\s+)?([A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)\s*(?:\s+that\s+|:\s*|\s+and\s+(?:say|tell\s+(?:her|him|them))\s+(?:that\s+)?)(.+)$/.exec(said);
+  if (msgTo) {
+    const channel = /mail/i.test(msgTo[1] ?? msgTo[2] ?? "") ? "email" : "text";
+    const first = msgTo[4].split(/\s+/)[0];
+    return call("send_message", { name: msgTo[4], who: msgTo[3] ?? null, id: null, channel, subject: null, message: `Hi ${first} — ${msgTo[5].trim()}.`, date: null, time: null });
+  }
 
   // The company pulse (Smart CRM part 7, 2026-11-10): "how was last week", "how fast do we answer new leads",
   // "what's our win rate" — before the money rule, which would answer "how did we do" with the month's totals.
@@ -1399,17 +1513,31 @@ function fakePlaces(body: { textQuery?: string }) {
   };
 }
 
+/** The desk calls the app asked the phone company to place (voice control, 2026-12-08). */
+const fakeCalls: Array<{ To: string; From: string; Url: string; sid: string }> = [];
+
 /** The live voice line's keys: what was asked for, and whether to refuse. */
 const realtime: { refuse: number; sessions: Array<Record<string, unknown>> } = { refuse: 0, sessions: [] };
 
-http
+const fakeHttp = http
   .createServer((req, res) => {
     let raw = "";
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
       if (req.url?.includes("/audio/speech")) {
+        fakeSpeech.push({ way: "old", text: (() => { try { return String((JSON.parse(raw) as { input?: unknown }).input ?? ""); } catch { return ""; } })() });
         res.setHeader("content-type", "audio/mpeg");
         res.end(SILENT_MP3);
+        return;
+      }
+      if (req.url?.startsWith("/__fake/speech")) {
+        res.setHeader("content-type", "application/json");
+        if ((req.method ?? "GET").toUpperCase() === "POST") {
+          const o = (() => { try { return JSON.parse(raw || "{}") as { refuse?: boolean; reset?: boolean }; } catch { return {}; } })();
+          if (o.reset) fakeSpeech.length = 0;
+          if (typeof o.refuse === "boolean") speechRefuses = o.refuse;
+        }
+        res.end(JSON.stringify(fakeSpeech));
         return;
       }
       // A contractor's own website, for the email reader (2026-11-18).
@@ -1421,6 +1549,21 @@ http
         return;
       }
       res.setHeader("content-type", "application/json");
+      // THE PHONE COMPANY, FOR A DESK CALL (2026-12-08; TWILIO_API_BASE on the stand points here): "place a call" is
+      // answered with a call id and nothing is dialled; /__fake/calls lists what was asked for (DELETE forgets it).
+      if (/\/2010-04-01\/Accounts\/[^/]+\/Calls\.json/.test(req.url ?? "") && (req.method ?? "GET").toUpperCase() === "POST") {
+        const p = new URLSearchParams(raw);
+        const sid = `CAstand${Date.now().toString(36)}${fakeCalls.length + 1}`;
+        fakeCalls.push({ To: p.get("To") ?? "", From: p.get("From") ?? "", Url: p.get("Url") ?? "", sid });
+        res.statusCode = 201;
+        res.end(JSON.stringify({ sid }));
+        return;
+      }
+      if (req.url?.startsWith("/__fake/calls")) {
+        if ((req.method ?? "GET").toUpperCase() === "DELETE") fakeCalls.length = 0;
+        res.end(JSON.stringify(fakeCalls));
+        return;
+      }
       // The Operator's new engine (2026-11-13): the control and the read-back, the ears, and "is this model there".
       if (req.url?.startsWith("/__fake/ears")) {
         if ((req.method ?? "GET").toUpperCase() === "POST") {
@@ -1530,6 +1673,14 @@ http
         res.end(JSON.stringify(fakeWebSearch()));
         return;
       }
+      if (req.url?.includes("/chat/completions") && /"modalities"\s*:\s*\[[^\]]*"audio"/.test(raw)) {
+        // The voice by Chat Completions (gpt-audio-1.5): the silent MP3, and the words back as said.
+        const body = JSON.parse(raw || "{}") as { messages?: Array<{ role: string; content: string }> };
+        const text = body.messages?.find((m) => m.role === "user")?.content ?? "";
+        fakeSpeech.push({ way: "chat", text });
+        res.end(JSON.stringify({ id: "chatcmpl-voice", object: "chat.completion", created: Math.floor(Date.now() / 1000), model: "gpt-audio-1.5", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: null, audio: { id: "audio_fake", data: SILENT_MP3.toString("base64"), transcript: text, expires_at: 0 } } }], usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } }));
+        return;
+      }
       if (req.url?.includes("/chat/completions")) {
         try {
           const body = JSON.parse(raw || "{}") as { messages?: Msg[]; tools?: unknown[]; response_format?: { type?: string; json_schema?: { name?: string } }; model?: string; reasoning_effort?: string; parallel_tool_calls?: boolean; temperature?: number; stream?: boolean; stream_options?: { include_usage?: boolean }; max_completion_tokens?: number };
@@ -1602,6 +1753,13 @@ http
             // composite/cedar, Thanksgiving, "pay Friday" and "broken"/"crack" are the words it answers to.
             // The Deck Studio's reader, asked by the Operator for a sentence no rule read (lib/assistant/build
             // deckReader, 2026-12-07): the studio's own commands, or none.
+            // A desk call's transcript, summarized (lib/aiPhoneCalls summarize, 2026-12-08): one sentence from the
+            // caller's own last line, and never a lead — until now it answered with the fake estimate's summary.
+            if (prompt.includes("You summarize contractor phone-call transcripts")) {
+              const caller = [...prompt.matchAll(/^Caller: (.+)$/gm)].map((m) => m[1].trim()).filter(Boolean);
+              res.end(JSON.stringify(reply(JSON.stringify({ summary: caller.length ? `The caller said: "${caller[caller.length - 1].replace(/"/g, "'").slice(0, 160)}"` : "Nobody spoke on the call.", shouldCreateLead: false }))));
+              return;
+            }
             if (prompt.includes("They said:") && prompt.includes("The design now:")) {
               const they = (/They said: "([^"]*)"/.exec(prompt)?.[1] ?? "").toLowerCase();
               const cmds = /\bfrom (?:anywhere|any side|every side)\b|\bevery side\b/.test(they) ? [{ do: "stairs", op: "add", wrap: true, wrapSides: 4 }] : [];
@@ -1760,3 +1918,20 @@ http
     });
   })
   .listen(PORT, "127.0.0.1", () => console.log(`assistant fake model on http://127.0.0.1:${PORT}/v1`));
+
+// The Realtime API's socket, for the speaking voice (lib/sdk/speech): a text in, 0.3 s of silent 24 kHz PCM out.
+const fakeVoiceSocket = new WSServer({ server: fakeHttp, path: "/v1/realtime" });
+fakeVoiceSocket.on("connection", (ws) => {
+  ws.send(JSON.stringify({ type: "session.created", session: {} }));
+  let text = "";
+  ws.on("message", (raw) => {
+    const ev = (() => { try { return JSON.parse(String(raw)) as { type?: string; item?: { content?: Array<{ text?: string }> } }; } catch { return {}; } })();
+    if (ev.type === "conversation.item.create") text = ev.item?.content?.[0]?.text ?? "";
+    if (ev.type !== "response.create") return;
+    if (speechRefuses) return ws.send(JSON.stringify({ type: "error", error: { code: "model_not_found", message: "refused by the stand" } }));
+    fakeSpeech.push({ way: "realtime", text });
+    ws.send(JSON.stringify({ type: "response.output_audio.delta", delta: Buffer.alloc(14_400).toString("base64") }));
+    ws.send(JSON.stringify({ type: "response.output_audio_transcript.delta", delta: text }));
+    ws.send(JSON.stringify({ type: "response.done", response: { status: "completed" } }));
+  });
+});
