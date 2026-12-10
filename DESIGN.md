@@ -2267,3 +2267,27 @@ waiting on the customer or on money, blueprint once accepted, green when
 paid), the amount with "before tax", "with tax" or what is still to collect,
 and "Open the proposal". The step comes from the records
 ([jobBoard](src/lib/hvac/jobBoard.ts)); "paid" is the money, never a status.
+
+The HVAC job file (the same design, 2026-12-10;
+[hvac-job-file](src/components/v3/hvac-home/hvac-job-file.tsx), styles in the
+home's module; `/dashboard/hvac-estimator/job/<estimate id>`, admins only for
+now). One job on one page, from its estimate to paid, and again it stores
+nothing of its own. The customer's name as the title in 900 sentence case
+with one grey line (kind of work · town · started), "← HVAC home" as a ghost
+button. Under it the six steps in one strip — Estimate · Proposal ·
+Customer's yes · Work · Payment · Paid — each a 4px bar over its name: green
+with a tick when done, blueprint for the one in hand, hairline for what is
+ahead, struck out on a job that closed unsold. Then two columns. Left: the
+"What now" card with a 5px blueprint edge — a mono blueprint eyebrow, the one
+thing to do in 900 ("Show it to the customer", "Do the work", "Take the
+payment"), one grey sentence, and its buttons, one primary at most. A button
+that changes something asks once in a blueprint-tinted box inside the card
+("Mark it accepted?", "Is the work finished?", the payment form: amount, how
+it was paid, a note), and what it did stays on the card in words — green for
+done, rose for refused — because a toast is gone in seconds. Once the
+customer has said yes the Payments card comes next (Contract · Received ·
+Balance due in one hairline box, the stages, "Received so far"), then the
+proposal's lines with Subtotal · Discount · Tax · Total. Right: the job
+record (customer, phone, email, address, kind of work, the unit there now)
+and "What has happened", newest first in mono dates. A link that was sent
+never lowers the balance; only a recorded or confirmed payment does.

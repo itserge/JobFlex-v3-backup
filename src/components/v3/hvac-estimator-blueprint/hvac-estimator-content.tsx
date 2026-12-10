@@ -23,6 +23,8 @@ export function HvacEstimatorContent({ aiEnabled, initialAddress, leads, webHvac
         </div>
         {homeHref ? (
           <div className={s["page-actions"]}>
+            {/* Opened from a job's row or file: the way back to that job's file (2026-12-10). */}
+            {initialEstimateId ? <Link href={`${homeHref}/job/${encodeURIComponent(initialEstimateId)}` as Route} className={`${s.btn} ${s["btn-ghost"]}`} data-hvac-to-file>Job file</Link> : null}
             <Link href={homeHref as Route} className={`${s.btn} ${s["btn-ghost"]}`} data-hvac-to-home>← HVAC home</Link>
           </div>
         ) : null}
