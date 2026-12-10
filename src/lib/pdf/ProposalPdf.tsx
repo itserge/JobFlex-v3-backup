@@ -1,4 +1,5 @@
 import * as React from "react";
+import { taxRateLabel } from "@/lib/pricing/totals";
 import { Document, Page, Text, View, StyleSheet, Image } from "@react-pdf/renderer";
 
 // ── Palette (hardcoded — react-pdf can't use CSS vars) ─────────
@@ -390,7 +391,7 @@ export function ProposalPdfDocument({ data }: { data: ProposalPdfData }) {
             {/* Always print the tax line — at 0% it reads "Tax · 0.00%" / $0. */}
             <View style={s.totalsRow}>
               <Text style={s.totalsLabel}>
-                Tax · {(data.taxRate * 100).toFixed(2)}%
+                Tax · {taxRateLabel(data.taxRate)}
               </Text>
               <Text style={s.totalsValue}>{money(data.taxTotal, data.currency)}</Text>
             </View>

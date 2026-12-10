@@ -1,4 +1,5 @@
 import "server-only";
+import { proposalTotals } from "@/lib/pricing/totals";
 // A PRICED ESTIMATE → A DRAFT PROPOSAL, WITHOUT A SESSION (2026-11-05). The body of Smart Proposal's convert
 // (actions/advancedEstimator convertEstimateToProposal), moved here so the JobFlex Assistant files the estimates
 // it prices from a text through the same code: one line per task, the company's markup or its own pricing, the
@@ -214,20 +215,14 @@ export async function convertEstimateAs(ctx: { organizationId: string; userId: s
   const subtotal = lines.reduce((a, l) => a + l.total, 0);
   // Order-level discount (estimator "10% off" etc). Percent clamps to 100,
   // dollars clamp to the subtotal, and tax applies to the DISCOUNTED base.
-  const discountTotal = data.discount
-    ? Math.min(
-        subtotal,
-        data.discount.isPercent
-          ? (subtotal * Math.min(data.discount.amount, 100)) / 100
-          : data.discount.amount,
-      )
-    : 0;
   // Tax sits on top of the marked-up subtotal (sell price), applied once.
   // The estimate's location wins when its state resolves (the contractor gave
   // a market, so tax that market); the org default is the fallback. taxRate is
   // a FRACTION (0.08 = 8%), not a percent.
   const taxRate = company ? (company.taxMode === "job" ? companyTaxPct / 100 : 0) : stateRate ?? org?.defaultTaxRate ?? 0;
-  const taxTotal = (subtotal - discountTotal) * taxRate;
+  // Whole cents at each step, by the one chain every proposal uses (lib/pricing/totals, 2026-12-09).
+  const money = proposalTotals(subtotal, data.discount ?? null, taxRate);
+  const { discountTotal, taxTotal } = money;
 
   // Scope only — assumptions stay on the estimate (AiEstimate), never baked into
   // the proposal's scope, so the preview / calendar / job detail stay clean.
@@ -248,11 +243,11 @@ export async function convertEstimateAs(ctx: { organizationId: string; userId: s
       // A Smart Proposal for a fence, a roof or HVAC belongs to that trade's
       // board and its stock (2026-09-20); anything else has no trade.
       trade: isTradeId(data.projectType) ? data.projectType : null,
-      subtotal,
+      subtotal: money.subtotal,
       discountTotal,
       taxRate,
       taxTotal,
-      total: subtotal - discountTotal + taxTotal,
+      total: money.total,
       materialMarkupPct: markupRates.materialMarkupPct,
       laborMarkupPct: markupRates.laborMarkupPct,
       validUntil: new Date(Date.now() + 1000 * 60 * 60 * 24 * 14),

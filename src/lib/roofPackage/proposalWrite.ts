@@ -1,4 +1,5 @@
 import "server-only";
+import { proposalTotals, round2 } from "@/lib/pricing/totals";
 // THE ROOF PROPOSAL, WITHOUT A SESSION (2026-11-05): what the roof estimator's "convert" writes
 // (actions/roofEstimator) — the package's lines as priced (installed rates, no markup on top), the job's address
 // and the state's sales tax (the saved measurement's own address wins), the measurement linked for the client's
@@ -138,7 +139,7 @@ export async function writeRoofProposal(ctx: { organizationId: string; userId: s
     })),
   ];
 
-  const subtotal = lines.reduce((a, l) => a + l.total, 0);
+  const subtotal = round2(lines.reduce((a, l) => a + l.total, 0));
 
   // The job address and the state's sales tax, the way the HVAC convert
   // writes them (review 2026-09-17: a roof proposal landed with no address
@@ -162,7 +163,9 @@ export async function writeRoofProposal(ctx: { organizationId: string; userId: s
   }
   const org = await db.organization.findUnique({ where: { id: organizationId }, select: { defaultTaxRate: true } });
   const taxRate = stateTaxRate(stateFromAddress(address) ?? stateHint) ?? org?.defaultTaxRate ?? 0;
-  const taxTotal = subtotal * taxRate;
+  // Whole cents at each step, by the one chain every proposal uses (lib/pricing/totals, 2026-12-09).
+  const money = proposalTotals(subtotal, null, taxRate);
+  const taxTotal = money.taxTotal;
 
   const proposal = await db.proposal.create({
     data: {
@@ -185,7 +188,7 @@ export async function writeRoofProposal(ctx: { organizationId: string; userId: s
       subtotal,
       taxRate,
       taxTotal,
-      total: subtotal + taxTotal,
+      total: money.total,
       validUntil: new Date(Date.now() + 1000 * 60 * 60 * 24 * 14),
       lineItems: {
         create: lines.map((l, i) => ({ ...l, position: i })),

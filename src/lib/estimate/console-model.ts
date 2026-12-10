@@ -26,6 +26,7 @@
 // This module is pure and client-safe: no DB, no server-only imports, no React.
 
 import type { EstimateDiscount, GeneratedEstimate } from "@/lib/estimatorSchema";
+import { round2 } from "@/lib/pricing/totals";
 
 // ── The intake gate's answers ───────────────────────────────────────────────
 
@@ -543,16 +544,18 @@ export function computeTotals({ lines, discount, taxPct, marginPct, taxOn }: Tot
   const labor = sumLabor(lines);
   const subtotal = materials + labor;
   const marginCash = subtotal * ((Number(marginPct) || 0) / 100);
-  const clientPrice = subtotal + marginCash;
+  // From the quoted price on, every step lands on a whole cent — the chain the saved proposal is written by
+  // (lib/pricing/totals, 2026-12-09), so the console and the client's page print one total.
+  const clientPrice = round2(subtotal + marginCash);
   const d = discount ?? NO_DISCOUNT;
   const rawDiscount = d.mode === "pct" ? clientPrice * ((Number(d.value) || 0) / 100) : Number(d.value) || 0;
   // A discount can be typed larger than the job; it may zero the price, never invert it.
-  const discountCash = Math.min(Math.max(rawDiscount, 0), clientPrice);
-  const taxable = clientPrice - discountCash;
+  const discountCash = Math.min(Math.max(round2(rawDiscount), 0), clientPrice);
+  const taxable = round2(clientPrice - discountCash);
   // Sales tax on materials only (the company's rule, lib/estimate/companyPricing): the materials' share of what is
   // charged — margin and discount fall on every line alike, so the share carries through them.
   const taxBase = taxOn === "materials" ? (subtotal > 0 ? taxable * (materials / subtotal) : 0) : taxable;
-  const taxCash = taxBase * ((Number(taxPct) || 0) / 100);
+  const taxCash = round2(taxBase * ((Number(taxPct) || 0) / 100));
   return {
     materials,
     labor,
@@ -562,7 +565,7 @@ export function computeTotals({ lines, discount, taxPct, marginPct, taxOn }: Tot
     discountCash,
     taxable,
     taxCash,
-    total: taxable + taxCash,
+    total: round2(taxable + taxCash),
   };
 }
 

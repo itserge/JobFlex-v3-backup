@@ -28,6 +28,7 @@
 // /api/checkout/[provider] contracts as the page this replaces.
 
 import type { Metadata } from "next";
+import { taxRateLabel } from "@/lib/pricing/totals";
 import { BrandMark } from "@/components/brand/BrandMark";
 import { fireTextRules, proposalContext } from "@/lib/sms/rulesEngine";
 import { afterResponse } from "@/lib/server-events";
@@ -426,7 +427,7 @@ export default async function PublicProposalPortal({
               ) : null}
               {/* Always show the tax line — at 0% it reads "Tax · 0.0%" / $0. */}
               <div className="pv-tot-r">
-                <span>{`Tax · ${(proposal.taxRate * 100).toFixed(1)}%`}</span>
+                <span>{`Tax · ${taxRateLabel(proposal.taxRate)}`}</span>
                 <b>{money(proposal.taxTotal)}</b>
               </div>
               {approvedChangesTotal !== 0 && (

@@ -1,4 +1,5 @@
 import "server-only";
+import { proposalTotals, round2 } from "@/lib/pricing/totals";
 // THE FENCE PROPOSAL, WITHOUT A SESSION (2026-11-05): what the fence estimator's "convert" writes
 // (actions/fenceEstimator) — the lines priced by the package engine with no markup on top (the rates are installed
 // prices, the profit inside), the state's sales tax from the address, the 3D snapshot to Blob when there is one, and
@@ -95,13 +96,15 @@ export async function writeFenceProposal(ctx: { organizationId: string; userId: 
     })),
   ];
 
-  const subtotal = lines.reduce((a, l) => a + l.total, 0);
+  const subtotal = round2(lines.reduce((a, l) => a + l.total, 0));
   // Tax sits on top of the marked-up subtotal (sell price), applied once: the
   // job's state rate from the address, the way the roof and HVAC converts
   // write it, else the org default. taxRate is a FRACTION (0.08 = 8%).
   const address = data.address?.trim() || null;
   const taxRate = stateTaxRate(stateFromAddress(address)) ?? org?.defaultTaxRate ?? 0;
-  const taxTotal = subtotal * taxRate;
+  // Whole cents at each step, by the one chain every proposal uses (lib/pricing/totals, 2026-12-09).
+  const money = proposalTotals(subtotal, null, taxRate);
+  const taxTotal = money.taxTotal;
 
   // Best-effort: persist the 3D snapshot to Blob so it can ride along in the
   // proposal/PDF. Never blocks proposal creation if Blob is off or upload fails.
@@ -138,7 +141,7 @@ export async function writeFenceProposal(ctx: { organizationId: string; userId: 
       subtotal,
       taxRate,
       taxTotal,
-      total: subtotal + taxTotal,
+      total: money.total,
       materialMarkupPct: markupRates.materialMarkupPct,
       laborMarkupPct: markupRates.laborMarkupPct,
       validUntil: new Date(Date.now() + 1000 * 60 * 60 * 24 * 14),

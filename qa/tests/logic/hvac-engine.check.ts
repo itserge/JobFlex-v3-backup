@@ -78,6 +78,13 @@ function house(over: Partial<BuildingModel> = {}): BuildingModel {
   ok("Seattle 1,800 sq ft 1972 house: heating 40–65 kBTU/h", between(s.heatingBtuh, 40000, 65000), `${s.heatingBtuh}`);
   ok("…cooling 15–30 kBTU/h", between(s.coolingTotalBtuh, 15000, 30000), `${s.coolingTotalBtuh}`);
   ok("…dry climate: no infiltration latent", s.components.find((c) => c.name.startsWith("Infiltration"))!.coolingLatentBtuh === 0);
+  // The heat ratio is the component table's own division, taken before the totals are rounded to 500 BTU/h for
+  // the page. Taken after, a small moisture load jumped: 720 rounded to 500 made a 0.98 house read 0.99 (2026-12-09).
+  for (const [name, load] of [["humid", l], ["dry", s]] as const) {
+    const heat = load.components.reduce((a, c) => a + c.coolingSensibleBtuh, 0);
+    const moisture = load.components.reduce((a, c) => a + c.coolingLatentBtuh, 0);
+    ok(`…${name}: the heat ratio is the table's heat ÷ (heat + moisture)`, Math.abs(load.sensibleHeatRatio - heat / (heat + moisture)) <= 0.005, `${load.sensibleHeatRatio} vs ${(heat / (heat + moisture)).toFixed(4)} (rounded totals give ${(load.coolingSensibleBtuh / load.coolingTotalBtuh).toFixed(4)})`);
+  }
 }
 
 // ── seasonal infiltration and the measured glass (2026-10-14, after "bad sizing" from the field) ──

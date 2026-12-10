@@ -51,15 +51,15 @@
 import { scheduleCoverage, type CoverageStage, type CoverageState } from "@/lib/paymentSchedule";
 import type { Draft, Line, PrintedLine, Totals, Unit } from "./manual-focus-types";
 import { overheadProfitLoad } from "@/lib/pricing/markup";
+import { round2 } from "@/lib/pricing/totals";
 
 /* ============================================================
    NUMERIC HYGIENE
    ============================================================ */
 
-/** Two-decimal round that does not drift on .005 the way toFixed does. */
-export function round2(n: number): number {
-  return Math.round((n + Number.EPSILON) * 100) / 100;
-}
+/** Whole cents, a true half going up. It is the server's own round (lib/pricing/totals, 2026-12-09): the
+ *  sheet and the saved proposal use one function, so they cannot land a cent apart. */
+export { round2 };
 
 /** A half-typed number field reads as NaN. Treat it as zero rather than
  *  poisoning every total above it while the user is mid-keystroke. */

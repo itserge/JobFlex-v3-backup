@@ -1,5 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { proposalTotals } from "@/lib/pricing/totals";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 // Template CRUD (create/delete) is org configuration and stays manager-only.
@@ -149,8 +150,8 @@ export async function createProposalFromTemplate(templateId: string) {
     throw new Error("Template body is corrupted");
   }
 
-  const subtotal = body.lineItems.reduce((a, l) => a + l.quantity * l.unitPrice, 0);
-  const taxTotal = subtotal * (body.taxRate ?? 0);
+  // Whole cents at each step, by the one chain every proposal uses (lib/pricing/totals, 2026-12-09).
+  const { subtotal, taxTotal, total } = proposalTotals(body.lineItems.reduce((a, l) => a + l.quantity * l.unitPrice, 0), null, body.taxRate ?? 0);
 
   const proposal = await db.proposal.create({
     data: {
@@ -164,7 +165,7 @@ export async function createProposalFromTemplate(templateId: string) {
       taxRate: body.taxRate ?? 0,
       subtotal,
       taxTotal,
-      total: subtotal + taxTotal,
+      total,
       status: ProposalStatus.DRAFT,
       validUntil: new Date(Date.now() + 1000 * 60 * 60 * 24 * 14),
       lineItems: {
