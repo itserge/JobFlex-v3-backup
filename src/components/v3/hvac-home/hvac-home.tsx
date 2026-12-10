@@ -8,25 +8,31 @@
 // work, and the job list is read from the records the estimator, the proposals and the payments already keep
 // (lib/hvac/jobBoard). The other HVAC pages — service desk, stock, service menu, catalog — are one click away in
 // the strip under the title.
+//
+// The look (2026-12-10, "make modern design, not just text black white"): the band on top with the three figures,
+// each kind of work on its own colour, a job's row with the icon of its kind. It is all in hvac-home.module.css
+// and hvac-look.tsx; nothing here decides anything by it.
 
 import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
+import { ArrowRight, BookOpen, ClipboardList, Fan, Headset, PackageSearch, Pencil, PhoneIncoming, Plus, Tags, UserRound, Warehouse } from "lucide-react";
 import { money, shortDate } from "@/lib/format";
 import { JOBS, type JobKind } from "@/lib/hvac/jobs";
 import { boardTotals, type BoardRow, type HomeClient, type JobStep } from "@/lib/hvac/jobBoard";
 import type { WaitingLead } from "@/lib/leadRules";
 import { startEstimateFromLead } from "@/actions/leadEstimate";
+import { KIND_LOOK, kindLook } from "./hvac-look";
 import s from "./hvac-home.module.css";
 
 /** The tiles in the order of the design: whole systems first, then the single pieces, the repair last. */
 const ORDER: JobKind[] = ["replace-system", "replace-outdoor", "replace-furnace", "heat-pump-conversion", "water-heater", "add-ac", "ductless", "ducts", "service"];
 
-const PLACES: Array<{ href: string; label: string; note: string }> = [
-  { href: "/dashboard/hvac-estimator/service-desk", label: "Service desk", note: "Visits, plans and reminders" },
-  { href: "/dashboard/hvac-estimator/inventory?tab=stock", label: "Stock", note: "Parts on the shelf and on order" },
-  { href: "/dashboard/hvac-estimator/inventory?tab=services", label: "Service menu", note: "Your prices for the repair tasks" },
-  { href: "/dashboard/hvac-estimator/catalog", label: "Equipment catalog", note: "The units you sell" },
+const PLACES: Array<{ href: string; label: string; note: string; icon: React.ReactNode }> = [
+  { href: "/dashboard/hvac-estimator/service-desk", label: "Service desk", note: "Visits, plans and reminders", icon: <Headset /> },
+  { href: "/dashboard/hvac-estimator/inventory?tab=stock", label: "Stock", note: "Parts on the shelf and on order", icon: <Warehouse /> },
+  { href: "/dashboard/hvac-estimator/inventory?tab=services", label: "Service menu", note: "Your prices for the repair tasks", icon: <Tags /> },
+  { href: "/dashboard/hvac-estimator/catalog", label: "Equipment catalog", note: "The units you sell", icon: <BookOpen /> },
 ];
 
 const TONE: Record<JobStep, "idle" | "wait" | "go" | "done" | "off"> = { estimate: "idle", proposal: "idle", sent: "wait", sold: "go", scheduled: "go", done: "wait", paid: "done", lost: "off" };
@@ -35,9 +41,6 @@ function cx(...names: Array<string | false | null | undefined>): string {
   return names.filter(Boolean).map((n) => s[n as string] ?? "").join(" ");
 }
 
-const Icon = ({ id }: { id: string }) => (
-  <svg className={cx("ic")} aria-hidden="true"><use href={`#${id}`} /></svg>
-);
 
 /** The customer a new job is for. A plain search box over the company's latest customers: type, pick, done. */
 function CustomerPick({ clients, value, onChange }: { clients: HomeClient[]; value: HomeClient | null; onChange: (c: HomeClient | null) => void }) {
@@ -60,20 +63,20 @@ function CustomerPick({ clients, value, onChange }: { clients: HomeClient[]; val
   if (value) {
     return (
       <div className={cx("cust")} data-hvac-home-customer={value.id}>
-        <span className={cx("cust-ic")}><Icon id="i-user" /></span>
+        <span className={cx("cust-ic")}><UserRound /></span>
         <span className={cx("cust-txt")}>
           <span className={cx("cust-k")}>Customer for a new job</span>
           <span className={cx("cust-n")}>{value.name}{value.place ? ` · ${value.place}` : ""}</span>
         </span>
         <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} onClick={() => { onChange(null); setQ(""); setOpen(true); setTimeout(() => inputRef.current?.focus(), 30); }}>
-          <Icon id="i-pen" />Change customer
+          <Pencil />Change customer
         </button>
       </div>
     );
   }
   return (
     <div className={cx("cust")} ref={boxRef}>
-      <span className={cx("cust-ic")}><Icon id="i-user" /></span>
+      <span className={cx("cust-ic")}><UserRound /></span>
       <span className={cx("cust-txt")}>
         <label className={cx("cust-k")} htmlFor="hvac-home-customer">Customer for a new job</label>
         <span className={cx("cust-find")}>
@@ -126,35 +129,45 @@ export function HvacHome({ clients, jobs, leads, waiting = [], timeZone, service
 
   return (
     <div className={cx("home")} data-hvac-home>
-      <div className={cx("page-head")}>
-        <div>
-          <div className={cx("kicker")}>JobFlex · HVAC</div>
+      {/* The band: what this screen is for, and the three figures of the work under way. */}
+      <header className={cx("hero")}>
+        <div className={cx("hero-main")}>
+          <span className={cx("hero-k")}><Fan />JobFlex HVAC</span>
           <h1 className={cx("page-title")}>New HVAC job</h1>
           <p className={cx("page-sub")}>Pick the kind of work. The estimate then asks only what that job needs.</p>
+          <div className={cx("hero-stats")}>
+            <div className={cx("hero-stat")}><span>Open jobs</span><b data-hvac-home-open>{totals.open}</b></div>
+            <div className={cx("hero-stat", totals.paid > 0 && "hero-stat-good")}><span>Paid jobs</span><b data-hvac-home-paid>{totals.paid}</b></div>
+            <div className={cx("hero-stat", totals.left > 0 && "hero-stat-warm")}><span>Balance due</span><b data-hvac-home-left>{money(totals.left)}</b></div>
+          </div>
         </div>
-        <div className={cx("page-actions")}>
-          <Link href={"/dashboard/hvac-estimator?classic=1" as Route} className={cx("btn", "btn-ghost")} data-hvac-home-classic>Classic estimator</Link>
+        <div className={cx("hero-side")}>
+          <div className={cx("hero-acts")}>
+            <Link href={"/dashboard/hvac-estimator?classic=1" as Route} className={cx("btn", "btn-glass", "btn-sm")} data-hvac-home-classic>Classic estimator</Link>
+          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element -- a small drawing of our own, from /public */}
+          <div className={cx("hero-art")}><img src="/hvac/jobs/replace-system.svg" alt="" width={240} height={145} /></div>
         </div>
-      </div>
+      </header>
 
       <nav className={cx("places")} aria-label="HVAC pages">
-        <a className={cx("place", "place-on")} href="#hvac-new" aria-current="page"><b>New job</b><span>Nine kinds of work</span></a>
-        <a className={cx("place")} href="#hvac-jobs"><b>My HVAC jobs</b><span>{totals.open} open · {totals.paid} paid</span></a>
+        <a className={cx("place", "place-on")} href="#hvac-new" aria-current="page"><span className={cx("place-ic")}><Plus /></span><span className={cx("place-txt")}><b>New job</b><span>Nine kinds of work</span></span></a>
+        <a className={cx("place")} href="#hvac-jobs"><span className={cx("place-ic")}><ClipboardList /></span><span className={cx("place-txt")}><b>My HVAC jobs</b><span>{totals.open} open · {totals.paid} paid</span></span></a>
         {PLACES.map((p) => (
-          <Link key={p.href} className={cx("place")} href={p.href as Route}><b>{p.label}</b><span>{p.note}</span></Link>
+          <Link key={p.href} className={cx("place")} href={p.href as Route}><span className={cx("place-ic")}>{p.icon}</span><span className={cx("place-txt")}><b>{p.label}</b><span>{p.note}</span></span></Link>
         ))}
       </nav>
 
       {lead && (
         <div className={cx("lead")} data-hvac-home-lead={lead.id}>
-          <span className={cx("lead-ic")}><Icon id="i-phone" /></span>
+          <span className={cx("lead-ic")}><PhoneIncoming /></span>
           <span className={cx("lead-txt")}>
             <span className={cx("lead-k")}>Lead waiting{lead.projectType ? ` · ${lead.projectType}` : ""}</span>
             <Link href={`/dashboard/leads/${lead.id}` as Route} className={cx("lead-n")}>{lead.name}{lead.place ? ` · ${lead.place}` : ""}</Link>
             <span className={cx("lead-m")}>{lead.ago}{leads.length > 1 ? <> · <Link className={cx("link")} href={"/dashboard/leads" as Route}>{leads.length - 1} more waiting</Link></> : null}</span>
           </span>
           <form action={startEstimateFromLead.bind(null, lead.id, "hvac")}>
-            <button type="submit" className={cx("btn", "btn-primary", "btn-sm")} data-lead-estimate={lead.id}>Start its estimate<Icon id="i-arrow" /></button>
+            <button type="submit" className={cx("btn", "btn-primary", "btn-sm")} data-lead-estimate={lead.id}>Start its estimate<ArrowRight /></button>
           </form>
         </div>
       )}
@@ -166,14 +179,14 @@ export function HvacHome({ clients, jobs, leads, waiting = [], timeZone, service
             const def = JOBS.find((j) => j.id === kind);
             if (!def) return null;
             return (
-              <Link key={kind} href={hrefFor(kind) as Route} className={cx("tile")} data-hvac-home-job={kind}>
+              <Link key={kind} href={hrefFor(kind) as Route} className={cx("tile", KIND_LOOK[kind].tile)} data-hvac-home-job={kind}>
                 <span className={cx("tile-art")}>
                   <span className={cx("tile-no")}>{String(i + 1).padStart(2, "0")}</span>
                   {/* eslint-disable-next-line @next/next/no-img-element -- a small drawing of our own, from /public */}
                   <img src={`/hvac/jobs/${kind}.svg`} alt="" width={240} height={145} loading={i < 6 ? "eager" : "lazy"} />
                 </span>
                 <span className={cx("tile-txt")}>
-                  <span className={cx("tile-t")}>{def.title}<Icon id="i-chev" /></span>
+                  <span className={cx("tile-t")}>{def.title}<span className={cx("tile-go")} aria-hidden="true"><ArrowRight /></span></span>
                   <span className={cx("tile-s")}>{kind === "service" ? `${def.sub} · ${serviceTasks} tasks` : def.sub}</span>
                 </span>
               </Link>
@@ -184,19 +197,15 @@ export function HvacHome({ clients, jobs, leads, waiting = [], timeZone, service
 
       <section className={cx("card")} id="hvac-jobs" aria-label="My HVAC jobs" data-hvac-home-jobs>
         <div className={cx("head")}>
-          <div>
+          <div className={cx("head-l")}>
+            <span className={cx("card-ic", "tone-blue")} aria-hidden="true"><ClipboardList /></span>
             <div className={cx("card-title")}>My HVAC jobs</div>
             <div className={cx("card-sub")}>Each job at the step it is on, from the estimate to paid. Open one to go on with it.</div>
           </div>
         </div>
-        <div className={cx("kpis")}>
-          <div className={cx("kpi")}><span>Open jobs</span><b data-hvac-home-open>{totals.open}</b></div>
-          <div className={cx("kpi")}><span>Paid jobs</span><b data-hvac-home-paid>{totals.paid}</b></div>
-          <div className={cx("kpi")}><span>Balance due</span><b data-hvac-home-left>{money(totals.left)}</b></div>
-        </div>
         {waiting.length > 0 && (
           <div className={cx("wait")} data-hvac-home-waiting={waiting.length}>
-            <div className={cx("wait-t")}>Waiting for parts · {waiting.length}</div>
+            <div className={cx("wait-t")}><PackageSearch />Waiting for parts · {waiting.length}</div>
             <ul className={cx("wait-list")}>
               {waiting.map((w) => (
                 <li key={w.estimateId}>
@@ -211,6 +220,7 @@ export function HvacHome({ clients, jobs, leads, waiting = [], timeZone, service
         )}
         {jobs.length === 0 ? (
           <div className={cx("empty")}>
+            <span className={cx("empty-ic")} aria-hidden="true"><ClipboardList /></span>
             <b>No HVAC jobs yet</b>
             <span>Pick a kind of work above. A saved estimate shows up here, and stays here until it is paid.</span>
           </div>
@@ -218,20 +228,24 @@ export function HvacHome({ clients, jobs, leads, waiting = [], timeZone, service
           <ul className={cx("rows")}>
             {jobs.map((j) => (
               <li key={j.estimateId} className={cx("row")} data-hvac-home-row={j.step}>
+                <span className={cx("row-av", kindLook(j.kindId).tone)} aria-hidden="true">{kindLook(j.kindId).icon}</span>
                 <Link href={`/dashboard/hvac-estimator/job/${encodeURIComponent(j.estimateId)}` as Route} className={cx("row-main")}>
                   <span className={cx("row-who")}>{j.who}</span>
                   <span className={cx("row-meta")}>{[j.kind, j.place, day(j.createdAt)].filter(Boolean).join(" · ")}</span>
                 </Link>
                 <span className={cx("chip", `chip-${TONE[j.step]}`)}>{j.step === "scheduled" && j.scheduledFor ? `Scheduled · ${day(j.scheduledFor)}` : j.stepWords}</span>
-                <span className={cx("row-amt")}>
-                  <b>{money(j.amount)}</b>
-                  <span>{j.left > 0 ? `${money(j.left)} to collect` : j.amountNote}</span>
-                </span>
-                {j.proposalId ? (
-                  <Link href={`/dashboard/manual-blueprint?proposal=${encodeURIComponent(j.proposalId)}` as Route} className={cx("link", "row-act")} data-hvac-home-proposal>Open the proposal</Link>
-                ) : (
-                  <span className={cx("row-act")} />
-                )}
+                {/* The money and the proposal: two columns of the row at a desk, one strip under the name on a phone. */}
+                <div className={cx("row-foot")}>
+                  <span className={cx("row-amt")}>
+                    <b>{money(j.amount)}</b>
+                    <span>{j.left > 0 ? `${money(j.left)} to collect` : j.amountNote}</span>
+                  </span>
+                  {j.proposalId ? (
+                    <Link href={`/dashboard/manual-blueprint?proposal=${encodeURIComponent(j.proposalId)}` as Route} className={cx("link", "row-act")} data-hvac-home-proposal>Open the proposal</Link>
+                  ) : (
+                    <span className={cx("row-act")} />
+                  )}
+                </div>
               </li>
             ))}
           </ul>

@@ -14,6 +14,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
+import { ArrowLeft, ArrowRight, Calculator, Check, Plus, Receipt, ShieldCheck, User, Wrench } from "lucide-react";
 import { toast } from "@/components/ui/Toast";
 import { EQUIPMENT_KINDS, equipmentLabel } from "@/lib/equipment";
 import { resolveStateCode, stateFromAddress } from "@/lib/pricing/salesTax";
@@ -29,9 +30,6 @@ import s from "./hvac-home.module.css";
 function cx(...names: Array<string | false | null | undefined>): string {
   return names.filter(Boolean).map((n) => s[n as string] ?? "").join(" ");
 }
-const Icon = ({ id }: { id: string }) => (
-  <svg className={cx("ic")} aria-hidden="true"><use href={`#${id}`} /></svg>
-);
 const money2 = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const money0 = (n: number) => (Math.abs(n - Math.round(n)) < 0.005 ? `$${Math.round(n).toLocaleString("en-US")}` : money2(n));
 
@@ -155,26 +153,35 @@ export function HvacQuickRepair({ start }: { start: RepairStart }) {
 
   return (
     <div className={cx("home")} data-hvac-quick-repair>
-      <div className={cx("page-head")}>
-        <div>
-          <div className={cx("kicker")}>JobFlex · HVAC · Service / repair</div>
+      <header className={cx("hero", "hero-tool")}>
+        <div className={cx("hero-main")}>
+          <span className={cx("hero-k")}><Wrench />Service / repair</span>
           <h1 className={cx("page-title")}>New repair</h1>
           <p className={cx("page-sub")}>The unit, the tasks, the price — on one screen. One visit carries one diagnostic fee, whatever the number of tasks.</p>
         </div>
-        <div className={cx("page-actions")}>
-          <Link href={fullHref as Route} className={cx("btn", "btn-ghost")} data-hvac-repair-full>Full estimator</Link>
-          <Link href={"/dashboard/hvac-estimator" as Route} className={cx("btn", "btn-ghost")} data-hvac-to-home>← HVAC home</Link>
+        <div className={cx("hero-side")}>
+          <div className={cx("hero-acts")}>
+            <Link href={fullHref as Route} className={cx("btn", "btn-glass", "btn-sm")} data-hvac-repair-full><Calculator />Full estimator</Link>
+            <Link href={"/dashboard/hvac-estimator" as Route} className={cx("btn", "btn-glass", "btn-sm")} data-hvac-to-home><ArrowLeft />HVAC home</Link>
+          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element -- a small drawing of our own, from /public */}
+          <div className={cx("hero-art")}><img src="/hvac/jobs/service.svg" alt="" width={240} height={145} /></div>
         </div>
-      </div>
+      </header>
 
       <div className={cx("file-grid")}>
         <div className={cx("file-main")}>
           <section className={cx("card")} aria-label="Who and where" data-hvac-repair-who>
-            <div className={cx("card-title")}>1 · Who and where</div>
+            <div className={cx("head")}>
+              <div className={cx("head-l")}>
+                <span className={cx("card-ic", "tone-solid")} aria-hidden="true">1</span>
+                <div className={cx("card-title")}>Who and where</div>
+              </div>
+            </div>
             <dl className={cx("rec")}>
-              <div><dt>Customer</dt><dd>{client ? client.name : <>No customer picked — <Link className={cx("link")} href={"/dashboard/hvac-estimator" as Route}>pick one on the HVAC home</Link>, or go on and add them on the proposal.</>}</dd></div>
+              <div><dt><User />Customer</dt><dd>{client ? client.name : <>No customer picked — <Link className={cx("link")} href={"/dashboard/hvac-estimator" as Route}>pick one on the HVAC home</Link>, or go on and add them on the proposal.</>}</dd></div>
               {plan ? (
-                <div><dt>Service plan</dt><dd data-hvac-repair-plan>
+                <div><dt><ShieldCheck />Service plan</dt><dd data-hvac-repair-plan>
                   <b>{plan.name}</b>{plan.discountPct > 0 ? ` · ${plan.discountPct}% off` : ""}{plan.waivedDiagnostic ? ` · no diagnostic fee${plan.waiverName ? ` (${plan.waiverName})` : ""}` : ""}
                 </dd></div>
               ) : null}
@@ -186,8 +193,13 @@ export function HvacQuickRepair({ start }: { start: RepairStart }) {
           </section>
 
           <section className={cx("card")} aria-label="The unit" data-hvac-repair-unit>
-            <div className={cx("card-title")}>2 · The unit</div>
-            <div className={cx("card-sub")}>{units.length ? "On this customer's file. The menu below shows the work that fits the one you pick." : client ? "Nothing on this customer's file yet. Type the unit — it goes on their file with this job." : "Type the unit, or skip it."}</div>
+            <div className={cx("head")}>
+              <div className={cx("head-l")}>
+                <span className={cx("card-ic", "tone-solid")} aria-hidden="true">2</span>
+                <div className={cx("card-title")}>The unit</div>
+                <div className={cx("card-sub")}>{units.length ? "On this customer's file. The menu below shows the work that fits the one you pick." : client ? "Nothing on this customer's file yet. Type the unit — it goes on their file with this job." : "Type the unit, or skip it."}</div>
+              </div>
+            </div>
             <div className={cx("units")} role="radiogroup" aria-label="Which unit">
               {units.map((u) => (
                 <button key={u.id} type="button" role="radio" aria-checked={unitSel === u.id} className={cx("unit", unitSel === u.id && "unit-on")} onClick={() => setUnitSel(u.id)} data-hvac-repair-unit-opt={u.id}>
@@ -220,8 +232,9 @@ export function HvacQuickRepair({ start }: { start: RepairStart }) {
 
           <section className={cx("card")} aria-label="The work" data-hvac-repair-work>
             <div className={cx("head")}>
-              <div>
-                <div className={cx("card-title")}>3 · The work</div>
+              <div className={cx("head-l")}>
+                <span className={cx("card-ic", "tone-solid")} aria-hidden="true">3</span>
+                <div className={cx("card-title")}>The work</div>
                 <div className={cx("card-sub")}>{menu ? `${total} tasks from your service menu, at your prices. Pick one or several.` : !prices ? "Loading your service menu…" : "Type the address with its state to see your prices for this market."}</div>
               </div>
               <Link href={"/dashboard/hvac-estimator/inventory?tab=services" as Route} className={cx("link")}>Edit my prices</Link>
@@ -248,7 +261,7 @@ export function HvacQuickRepair({ start }: { start: RepairStart }) {
                           return (
                             <li key={t.id} className={cx("task", on && "task-on")}>
                               <button type="button" className={cx("task-b")} aria-pressed={on} onClick={() => toggle(t.id)} data-hvac-repair-task={t.id}>
-                                <span className={cx("task-mark")}>{on ? <Icon id="i-check" /> : <Icon id="i-plus" />}</span>
+                                <span className={cx("task-mark")}>{on ? <Check /> : <Plus />}</span>
                                 <span className={cx("task-txt")}>
                                   <b>{t.title}{menu.recommended.includes(t.id) ? <em> · the yearly visit for this unit</em> : null}</b>
                                   <small>{t.perLb ? `By the pound: ${money0(menu.perLb.labor)} labor + ${money0(menu.perLb.refrigerant)} refrigerant a pound` : `${money0(t.labor)} labor${t.part ? ` + ${money0(t.part.price)} · ${t.part.name}` : " · no separate part"}${t.includesDiagnostic ? " · includes the inspection" : ""}`}</small>
@@ -274,7 +287,7 @@ export function HvacQuickRepair({ start }: { start: RepairStart }) {
 
         <aside className={cx("file-side", "qr-side")}>
           <section className={cx("card", "now")} aria-label="The price" data-hvac-repair-price>
-            <div className={cx("now-k")}>The price</div>
+            <div className={cx("now-k")}><Receipt />The price</div>
             {!quote ? (
               <p className={cx("card-sub")}>{!prices ? "Loading your prices…" : "Type the address with its state, then pick the work."}</p>
             ) : (
@@ -301,7 +314,7 @@ export function HvacQuickRepair({ start }: { start: RepairStart }) {
             )}
             <p className={cx("said", said ? "said-bad" : "said-none")} role="status" aria-live="polite" data-hvac-repair-said>{said ?? ""}</p>
             <div className={cx("now-acts")}>
-              <button type="button" className={cx("btn", "btn-primary", "qr-make")} disabled={!quote || busy} onClick={() => void make()} data-hvac-repair-make>{busy ? "Making the job…" : "Make the job"}</button>
+              <button type="button" className={cx("btn", "btn-primary", "qr-make")} disabled={!quote || busy} onClick={() => void make()} data-hvac-repair-make>{busy ? "Making the job…" : <>Make the job<ArrowRight /></>}</button>
             </div>
             <p className={cx("card-sub", "qr-fine")}>Saves the estimate, makes the proposal and opens the job file. Nothing is sent to the customer.</p>
           </section>

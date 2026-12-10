@@ -41,6 +41,8 @@ export type BoardRow = {
   who: string;
   place: string | null;
   kind: string;
+  /** The kind as the nine tiles name it ("replace-system", "service"…), for its icon and picture; null on an old estimate with none. */
+  kindId: JobKind | null;
   step: JobStep;
   stepWords: string;
   amount: number;
@@ -93,6 +95,7 @@ export function boardRow(src: BoardSource): BoardRow {
     who: p?.clientName?.trim() || src.title.trim() || src.address.trim() || "HVAC job",
     place: p?.place ?? null,
     kind: isJobKind(src.jobKind) ? jobDef(src.jobKind).title : "HVAC job",
+    kindId: isJobKind(src.jobKind) ? src.jobKind : null,
     step,
     stepWords: STEP_WORDS[step],
     amount: p ? p.contract : src.subtotal,
