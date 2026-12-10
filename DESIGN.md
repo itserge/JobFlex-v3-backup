@@ -2426,7 +2426,9 @@ hairline list under a mono caps "On order", each with "Received". Once taken,
 the chips say what left the shelf and the one button is "Leftovers back" — a
 small form, one field per part that is out. A company with no HVAC stock
 list gets the plain list and one button, "Add the standard parts to my stock
-list". On the HVAC home the jobs that wait are named in an amber box above
+list" — a whole stock list in one press, so it asks first, with the number
+of parts and how it is undone. On the HVAC home the jobs that wait are named
+in an amber box above
 the list — "Waiting for parts · 2", one line a job with what is left ("1 to
 get · 1 on order").
 

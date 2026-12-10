@@ -584,7 +584,17 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
 
               {!parts.takenAt && !parts.stockItems && (
                 <div className={cx("now-acts")}>
-                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => void addStandardParts()} data-hvac-parts-seed>{busy === "parts-seed" ? "Working…" : "Add the standard parts to my stock list"}</button>
+                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => { setPartsSaid(null); setPartsAsk("seed"); }} data-hvac-parts-seed>Add the standard parts to my stock list</button>
+                </div>
+              )}
+              {/* A whole stock list in one press: it asks first, with the number, and says how it is undone. */}
+              {partsAsk === "seed" && !parts.takenAt && !parts.stockItems && (
+                <div className={cx("ask")} role="group" aria-label="Add the standard parts" data-hvac-parts-ask="seed">
+                  <p><b>Add {parts.standardParts ? `the ${parts.standardParts} standard HVAC parts` : "the standard HVAC parts"} to your stock list?</b> They are the parts your estimates and repairs already use. Each starts with 0 on the shelf, so count your shelf on the Inventory page after. They stay on your list until you remove them there, one by one.</p>
+                  <div className={cx("now-acts")}>
+                    <button type="button" className={cx("btn", "btn-primary", "btn-sm")} disabled={!!busy} onClick={() => void addStandardParts()} data-hvac-parts-yes>{busy === "parts-seed" ? "Working…" : "Yes, add them"}</button>
+                    <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => setPartsAsk(null)}>Not yet</button>
+                  </div>
                 </div>
               )}
               {!parts.takenAt && parts.stockItems > 0 && !parts.linked && (
