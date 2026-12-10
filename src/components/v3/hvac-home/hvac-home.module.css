@@ -247,6 +247,17 @@
 :global(.jf-blueprint .content) .co-check { display: flex; align-items: flex-start; gap: 10px; font-size: 13.5px; line-height: 1.4; cursor: pointer; }
 :global(.jf-blueprint .content) .co-check input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--blueprint); flex-shrink: 0; }
 :global(.jf-blueprint .content) .co-rec { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; margin-top: 0; }
+/* Parts (part 3, piece 1): a line's place on the job file's Parts card, and "Waiting for parts" on the home. */
+:global(.jf-blueprint .content) .pt-chip { flex-shrink: 0; white-space: nowrap; }
+:global(.jf-blueprint .content) .pt-note { margin-top: 10px; }
+:global(.jf-blueprint .content) .pt-order { align-items: center; }
+:global(.jf-blueprint .content) .mini-t { margin: 16px 0 8px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+:global(.jf-blueprint .content) .wait { margin-bottom: 12px; padding: 12px 14px; border: 1px solid var(--warning); border-radius: var(--radius); background: var(--warning-soft); }
+:global(.jf-blueprint .content) .wait-t { font-size: 10.5px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--warning-dark); }
+:global(.jf-blueprint .content) .wait-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+:global(.jf-blueprint .content) .wait-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 14px; color: var(--ink); text-decoration: none; font-size: 13.5px; }
+:global(.jf-blueprint .content) .wait-row:hover b { text-decoration: underline; }
+:global(.jf-blueprint .content) .wait-row span { color: var(--warning-dark); font-weight: 600; }
 /* Photos of the job: the plate and photo buttons in the closeout form, and the job file's Photos card. */
 :global(.jf-blueprint .content) .co-photo { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-top: 12px; }
 :global(.jf-blueprint .content) .co-photo-n { font-size: 12.5px; color: var(--muted); }
@@ -316,6 +327,8 @@
   :global(.jf-blueprint .content) .now-acts .btn { width: 100%; white-space: normal; height: auto; min-height: 44px; padding: 8px 14px; }
   :global(.jf-blueprint .content) .co-photo .btn, :global(.jf-blueprint .content) .ph-add .btn { width: 100%; white-space: normal; height: auto; min-height: 44px; padding: 8px 14px; }
   :global(.jf-blueprint .content) .ph-kinds { width: 100%; }
+  :global(.jf-blueprint .content) .line:has(.pt-chip), :global(.jf-blueprint .content) .pt-order { flex-direction: column; align-items: flex-start; gap: 6px; }
+  :global(.jf-blueprint .content) .pt-chip { white-space: normal; }
   :global(.jf-blueprint .content) .ph-kind { flex: 1; height: 44px; }
   :global(.jf-blueprint .content) .pay-form { grid-template-columns: 1fr; }
   :global(.jf-blueprint .content) .qr-unit-form { grid-template-columns: 1fr; }

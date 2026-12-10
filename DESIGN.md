@@ -2409,6 +2409,27 @@ them; what the reader filled in is said in the green line under them, with
 its confidence, and every field stays editable. "Year made" takes the free
 third cell beside the two warranty dates.
 
+Parts on the job file (2026-12-10, part 3 — piece 1). From the customer's yes
+until the parts are taken, a "Parts" card sits under "What now" and above
+Photos: the title with one grey line that says where the job stands ("1 of 2
+parts on the shelf · 1 to get."), "Open the inventory" as a small ghost
+button at the right, then the job's parts as the proposal's own hairline
+list — the name with its quantity in grey and, at the right, the home's mono
+chip: green "On the shelf · 3 there", amber "Not on the shelf" or "To buy for
+this job", blueprint "On order", grey "Not on your stock list". Under the
+list, small ghost buttons for what can be done now: "Take from stock", and
+one "Order from <supplier> · N parts" per supplier. A button that changes
+something asks first in the blueprint-tinted box ("Take 2 part lines from the
+shelf for this job?", "Send this order to <supplier> by email?"), and what it did
+stays in the card's own green or rose line. Orders on their way are a second
+hairline list under a mono caps "On order", each with "Received". Once taken,
+the chips say what left the shelf and the one button is "Leftovers back" — a
+small form, one field per part that is out. A company with no HVAC stock
+list gets the plain list and one button, "Add the standard parts to my stock
+list". On the HVAC home the jobs that wait are named in an amber box above
+the list — "Waiting for parts · 2", one line a job with what is left ("1 to
+get · 1 on order").
+
 The quick repair (the same design, 2026-12-10;
 [hvac-quick-repair](src/components/v3/hvac-home/hvac-quick-repair.tsx), styles
 in the home's module; `/dashboard/hvac-estimator/repair`, admins only for

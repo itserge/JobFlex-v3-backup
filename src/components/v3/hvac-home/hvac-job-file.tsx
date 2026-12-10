@@ -13,6 +13,11 @@
 // shown and added here through the uploader every job page uses (lib/media/uploadJobMedia). In the closeout form a
 // photo of the new unit's plate is read by the estimator's reader (actions/hvacEstimator readHvacNameplate) into
 // the brand, the model, the serial number and the year, and is kept on the job.
+//
+// Parts (2026-12-10, part 3 — piece 1): a sold job's parts against the company's stock (lib/hvac/jobParts). The
+// card's buttons are the inventory's own actions — "Take from stock" is the job page's "loaded", the order is the
+// inventory's purchase order by email, "Received" and "Leftovers back" are its receive and return — so the
+// Inventory page, the proposal's Warehouse card and the job's page keep showing the same rows.
 
 import * as React from "react";
 import Link from "next/link";
@@ -29,6 +34,10 @@ import { notifyPaymentReminder } from "@/actions/notify";
 import { closeOutHvacInstall, ensureHvacJob, setHvacInstallDay } from "@/actions/hvacJob";
 import { readHvacNameplate } from "@/actions/hvacEstimator";
 import { uploadJobPhoto } from "@/actions/jobMedia";
+import { loadJobMaterials, receivePurchaseOrder, returnJobMaterials, seedTradeItems, sendPurchaseOrder } from "@/actions/inventory";
+import { setProposalInventoryLink } from "@/actions/inventoryLink";
+import { inventoryHref } from "@/lib/inventory";
+import { isContended, orderGroups, partsSummary, partsWords, takePreview, waitsForParts } from "@/lib/hvac/jobParts";
 import { CLOSEOUT_CHECKS, carriedSpecs, closeoutProblems, requiredChecks, swapNote, type PlateRead } from "@/lib/hvac/closeout";
 import { EQUIPMENT_KINDS } from "@/lib/equipment";
 import { PhotoUnreadableError, photoDataUrlForAction } from "@/lib/imageShrink";
@@ -94,6 +103,12 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
   const [photoSaid, setPhotoSaid] = React.useState<{ ok: boolean; text: string } | null>(null);
   // What the plate photo printed beside the model: written on the unit only while the model typed is that model.
   const [plate, setPlate] = React.useState<PlateRead | null>(null);
+  // Parts: which question is open on the card ("take", "back", or an order to one supplier), what its last button
+  // did, and the leftovers being typed.
+  const parts = file.parts;
+  const [partsAsk, setPartsAsk] = React.useState<string | null>(null);
+  const [partsSaid, setPartsSaid] = React.useState<{ ok: boolean; text: string } | null>(null);
+  const [back, setBack] = React.useState<Record<string, string>>({});
   const photoInput = React.useRef<HTMLInputElement>(null);
   const afterInput = React.useRef<HTMLInputElement>(null);
   const plateInput = React.useRef<HTMLInputElement>(null);
@@ -207,15 +222,16 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
   const swap = install && co.model.trim() ? swapNote(install.proposed, co) : null;
 
   // Photos go up one at a time — a phone on a jobsite does better with one stream — each made small first.
+  // The job a photo or a part hangs on: the proposal's own, made with no day when there is none yet.
+  const needJob = async (): Promise<string> => {
+    if (jobId) return jobId;
+    const res = await ensureHvacJob({ estimateId: estimate.id });
+    if (!res.ok) throw new Plain(res.error);
+    setMadeJob(res.jobId);
+    return res.jobId;
+  };
   const sendPhotos = async (files: File[], kind: MediaKind, caption?: string, onSent?: () => void) => {
-    let id = jobId;
-    if (!id) {
-      const res = await ensureHvacJob({ estimateId: estimate.id });
-      if (!res.ok) throw new Plain(res.error);
-      id = res.jobId;
-      setMadeJob(id);
-    }
-    const job = id;
+    const job = await needJob();
     for (let i = 0; i < files.length; i++) {
       setSending({ done: i, total: files.length });
       await uploadJobMedia({ jobId: job, door: { session: true }, file: files[i], kind, caption: caption ?? null, inlineUpload: (dataUrl, filename, k) => uploadJobPhoto(job, dataUrl, filename, k) });
@@ -269,6 +285,87 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
     }
   };
   const sendingWords = sending ? `Sending ${sending.done + 1} of ${sending.total}…` : "Sending…";
+
+  // Parts. Each button is one of the inventory's own actions; what it did stays on the card in words.
+  const partsRun = async (what: string, fn: () => Promise<string>) => {
+    if (busy) return;
+    setBusy(what);
+    setPartsSaid(null);
+    try {
+      const text = await fn();
+      setPartsSaid({ ok: true, text });
+      setPartsAsk(null);
+    } catch (err) {
+      setPartsSaid({ ok: false, text: err instanceof Plain ? err.message : err instanceof Error && err.message && err.message.length < 200 ? err.message : "Nothing was changed. Try again." });
+    } finally {
+      setBusy(null);
+      router.refresh();
+    }
+  };
+  const partsSum = parts ? partsSummary(parts.lines) : null;
+  const toOrder = parts ? orderGroups(parts.lines, parts.suppliers) : { groups: [], noSupplier: [] };
+  const toTake = parts ? takePreview(parts.lines) : { take: 0, left: 0 };
+  const partsOpen = !!parts && parts.stockItems > 0 && parts.linked && !parts.takenAt;
+  const showParts = !!parts && !!proposal && (row.step === "sold" || row.step === "scheduled" || !!parts.takenAt || parts.orders.length > 0);
+  const n = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+  const addStandardParts = () =>
+    partsRun("parts-seed", async () => {
+      const res = await seedTradeItems("hvac");
+      if (!res.ok) throw new Plain(res.error);
+      return res.added ? `${n(res.added, "part")} added to your stock list, each with 0 on the shelf. Count what you have on the Inventory page.` : "Your stock list already has the standard parts.";
+    });
+  const connectStock = () =>
+    partsRun("parts-link", async () => {
+      if (!proposal) throw new Plain("This job has no proposal yet.");
+      const res = await setProposalInventoryLink({ proposalId: proposal.id, linked: true, trade: "hvac" });
+      if (!res.ok) throw new Plain(res.error);
+      return "This job now draws on your stock.";
+    });
+  const takeFromStock = () =>
+    partsRun("parts-take", async () => {
+      const res = await loadJobMaterials(await needJob());
+      if (!res.ok) throw new Plain(res.error === "Already loaded" ? "The parts were already taken for this job." : res.error);
+      return `${n(toTake.take, "part line")} taken from the shelf for this job.${toTake.left ? ` ${n(toTake.left, "line")} ${toTake.left === 1 ? "was" : "were"} not there: that part is yours to get.` : ""}`;
+    });
+  const orderFrom = (supplierId: string) =>
+    partsRun(`parts-order:${supplierId}`, async () => {
+      const g = toOrder.groups.find((x) => x.supplierId === supplierId);
+      if (!g) throw new Plain("There is nothing to order from this supplier now.");
+      const res = await sendPurchaseOrder({ trade: "hvac", supplierId, lines: g.lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity })), jobId: await needJob() });
+      if (!res.ok) throw new Plain(res.error);
+      return `The order went to ${g.supplierName} by email (${res.to}): ${n(res.count, "part")}.`;
+    });
+  const orderIn = (orderId: string) =>
+    partsRun(`parts-in:${orderId}`, async () => {
+      const res = await receivePurchaseOrder(orderId);
+      if (!res.ok) throw new Plain(res.error === "Already received" ? "This order was already received." : res.error);
+      return `The order is in: ${n(res.received, "part")} on the shelf.`;
+    });
+  const leftoversBack = () =>
+    partsRun("parts-back", async () => {
+      if (!jobId || !parts) throw new Plain("Nothing was taken for this job.");
+      const lines = parts.out.map((o) => ({ itemId: o.itemId, quantity: Number(back[o.itemId] ?? "") })).filter((l) => l.quantity > 0);
+      if (!lines.length) throw new Plain("Type how many of each part came back.");
+      const over = parts.out.find((o) => Number(back[o.itemId] ?? "") > o.quantity + 1e-9);
+      if (over) throw new Plain(`Only ${over.quantity} of “${over.name}” ${over.quantity === 1 ? "is" : "are"} out on this job.`);
+      const res = await returnJobMaterials(jobId, lines);
+      if (!res.ok) throw new Plain(res.error);
+      setBack({});
+      return `${n(res.returned, "part")} back on the shelf.`;
+    });
+  /** One line's place, in a few words and a tone. */
+  const partState = (l: NonNullable<typeof parts>["lines"][number]): { words: string; tone: "done" | "wait" | "go" | "off" } => {
+    const outNow = parts?.out.find((o) => o.itemId === l.itemId)?.quantity ?? 0;
+    if (parts?.takenAt) return outNow > 0 ? { words: `${outNow} taken from the shelf`, tone: "done" } : { words: "Not from the shelf", tone: "off" };
+    if (!partsOpen) return { words: "", tone: "off" };
+    if (l.kind === "untracked") return { words: "Not on your stock list", tone: "off" };
+    // Covered — but when other sold jobs need more of it than is left, that is said: whoever takes first has it.
+    if (l.have >= l.quantity) return isContended(l) ? { words: `On the shelf · ${l.onHand} there · other jobs need ${l.others}`, tone: "wait" } : { words: `On the shelf · ${l.onHand} there`, tone: "done" };
+    const onOrder = l.ordered > 0 ? ` · ${l.ordered} on order` : "";
+    if (l.toGet <= 0) return { words: `On order${l.have > 0 ? ` · ${l.have} on the shelf` : ""}`, tone: "go" };
+    if (l.kind === "perJob") return { words: `To buy for this job${l.have > 0 ? ` · ${l.have} here` : ""}${onOrder}`, tone: "wait" };
+    return { words: `${l.have > 0 ? `${l.have} of ${l.quantity} on the shelf` : "Not on the shelf"}${onOrder}`, tone: "wait" };
+  };
 
   // The closeout once it is made, and its days and readings in words.
   const closed = install?.closeout ?? null;
@@ -451,6 +548,120 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
                 <div><dt>Checked</dt><dd>{CLOSEOUT_CHECKS.filter((c) => closed.checks.includes(c.id)).map((c) => c.label.split(":")[0]).join(" · ")}</dd></div>
                 {closed.note ? <div><dt>Note</dt><dd>{closed.note}</dd></div> : null}
               </dl>
+            </section>
+          )}
+
+          {/* The job's parts against the company's stock, from the customer's yes until they are taken (and after,
+              while something is out on the job or an order is still on its way). */}
+          {showParts && parts && (
+            <section className={cx("card")} aria-label="Parts" data-hvac-file-parts={parts.takenAt ? "taken" : !parts.stockItems ? "no-stock" : !parts.linked ? "off" : partsSum && waitsForParts(partsSum) ? "waiting" : "ready"}>
+              <div className={cx("head")}>
+                <div>
+                  <div className={cx("card-title")}>Parts</div>
+                  <div className={cx("card-sub")} data-hvac-parts-words>
+                    {parts.takenAt
+                      ? `Taken from the shelf ${day(parts.takenAt)}.${parts.out.length ? "" : " Nothing of it is out on the job now."}`
+                      : !parts.stockItems
+                        ? "What this job needs. You keep no HVAC stock list in JobFlex yet, so the shelf cannot be checked."
+                        : !parts.linked
+                          ? "What this job needs. It was made as an estimate only: it does not draw on your stock."
+                          : partsSum ? partsWords(partsSum) : ""}
+                  </div>
+                </div>
+                <Link href={inventoryHref("hvac", "stock") as Route} className={cx("btn", "btn-ghost", "btn-sm")} data-hvac-parts-inventory>Open the inventory</Link>
+              </div>
+              <ul className={cx("lines")}>
+                {parts.lines.map((l) => {
+                  const st = partState(l);
+                  return (
+                    <li key={`${l.itemId ?? "x"}:${l.name}`} className={cx("line")} data-hvac-part={l.kind} data-hvac-part-tone={st.tone}>
+                      <span className={cx("line-n")}>{l.name}<small> · {l.quantity} {l.unit}</small></span>
+                      {st.words ? <span className={cx("chip", `chip-${st.tone}`, "pt-chip")}>{st.words}</span> : null}
+                    </li>
+                  );
+                })}
+              </ul>
+
+              {!parts.takenAt && !parts.stockItems && (
+                <div className={cx("now-acts")}>
+                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => void addStandardParts()} data-hvac-parts-seed>{busy === "parts-seed" ? "Working…" : "Add the standard parts to my stock list"}</button>
+                </div>
+              )}
+              {!parts.takenAt && parts.stockItems > 0 && !parts.linked && (
+                <div className={cx("now-acts")}>
+                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => void connectStock()} data-hvac-parts-link>{busy === "parts-link" ? "Working…" : "Connect this job to my stock"}</button>
+                </div>
+              )}
+              {partsOpen && (toTake.take > 0 || toOrder.groups.length > 0) && (
+                <div className={cx("now-acts")}>
+                  {toTake.take > 0 ? <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => { setPartsSaid(null); setPartsAsk("take"); }} data-hvac-parts-take>Take from stock</button> : null}
+                  {toOrder.groups.map((g) => (
+                    <button key={g.supplierId} type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy || !g.canEmail} title={g.canEmail ? undefined : `${g.supplierName} has no email yet`} onClick={() => { setPartsSaid(null); setPartsAsk(`order:${g.supplierId}`); }} data-hvac-parts-order={g.supplierId}>
+                      Order from {g.supplierName} · {n(g.lines.length, "part")}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {partsOpen && toOrder.groups.some((g) => !g.canEmail) ? <p className={cx("card-sub", "pt-note")} data-hvac-parts-noemail>{toOrder.groups.filter((g) => !g.canEmail).map((g) => g.supplierName).join(", ")} {toOrder.groups.filter((g) => !g.canEmail).length === 1 ? "has" : "have"} no email yet. Add it on the Inventory page to order from here.</p> : null}
+              {partsOpen && toOrder.noSupplier.length ? <p className={cx("card-sub", "pt-note")} data-hvac-parts-nosupplier>No supplier is set for: {toOrder.noSupplier.join(", ")}. Set one on the Inventory page to order by email.</p> : null}
+
+              <p className={cx("said", partsSaid ? (partsSaid.ok ? "said-ok" : "said-bad") : "said-none")} role="status" aria-live="polite" data-hvac-parts-said={partsSaid ? (partsSaid.ok ? "ok" : "bad") : undefined}>{partsSaid?.text ?? ""}</p>
+
+              {partsAsk === "take" && partsOpen && (
+                <div className={cx("ask")} role="group" aria-label="Take the parts from stock" data-hvac-parts-ask="take">
+                  <p><b>Take {n(toTake.take, "part line")} from the shelf for this job?</b> Their cost goes on the job. {toTake.left ? `${n(toTake.left, "line")} ${toTake.left === 1 ? "is" : "are"} not on the shelf: you get what is there, and the rest is yours to buy. ` : ""}This is done once for a job. Leftovers can go back.</p>
+                  <div className={cx("now-acts")}>
+                    <button type="button" className={cx("btn", "btn-primary", "btn-sm")} disabled={!!busy} onClick={() => void takeFromStock()} data-hvac-parts-yes>{busy === "parts-take" ? "Working…" : "Yes, take them"}</button>
+                    <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => setPartsAsk(null)}>Not yet</button>
+                  </div>
+                </div>
+              )}
+              {partsOpen && toOrder.groups.filter((g) => partsAsk === `order:${g.supplierId}`).map((g) => (
+                <div key={g.supplierId} className={cx("ask")} role="group" aria-label={`Order from ${g.supplierName}`} data-hvac-parts-ask="order">
+                  <p><b>Send this order to {g.supplierName} by email?</b> {g.lines.map((l) => `${l.quantity} × ${l.name}`).join(", ")}. The email says it is for this job. When it arrives, press Received.</p>
+                  <div className={cx("now-acts")}>
+                    <button type="button" className={cx("btn", "btn-primary", "btn-sm")} disabled={!!busy} onClick={() => void orderFrom(g.supplierId)} data-hvac-parts-yes>{busy === `parts-order:${g.supplierId}` ? "Sending…" : "Send the order"}</button>
+                    <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => setPartsAsk(null)}>Not yet</button>
+                  </div>
+                </div>
+              ))}
+
+              {parts.orders.length > 0 && (
+                <>
+                  <div className={cx("mini-t")}>On order</div>
+                  <ul className={cx("lines")} data-hvac-parts-orders>
+                    {parts.orders.map((o) => (
+                      <li key={o.id} className={cx("line", "pt-order")}>
+                        <span className={cx("line-n")}>{o.lines.map((l) => `${l.quantity} × ${l.name}`).join(", ")}<small> · {o.supplier} · sent {day(o.sentAt)}</small></span>
+                        <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => void orderIn(o.id)} data-hvac-parts-received={o.id}>{busy === `parts-in:${o.id}` ? "Working…" : "Received"}</button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+
+              {parts.takenAt && parts.out.length > 0 && (
+                partsAsk === "back" ? (
+                  <form className={cx("ask")} aria-label="Leftovers back on the shelf" data-hvac-parts-ask="back" onSubmit={(e) => { e.preventDefault(); void leftoversBack(); }}>
+                    <p><b>What came back?</b> Type how many of each part go back on the shelf. Their cost comes off the job.</p>
+                    <div className={cx("pay-form", "co-form")}>
+                      {parts.out.map((o) => (
+                        <label key={o.itemId} className={cx("fld")}><span>{o.name} · {o.quantity} out</span>
+                          <input className={cx("cust-in")} inputMode="decimal" placeholder="0" value={back[o.itemId] ?? ""} onChange={(e) => { setBack({ ...back, [o.itemId]: e.target.value.replace(/[^0-9.]/g, "") }); if (partsSaid && !partsSaid.ok) setPartsSaid(null); }} data-hvac-parts-back-qty={o.itemId} />
+                        </label>
+                      ))}
+                    </div>
+                    <div className={cx("now-acts")}>
+                      <button type="submit" className={cx("btn", "btn-primary", "btn-sm")} disabled={!!busy} data-hvac-parts-yes>{busy === "parts-back" ? "Working…" : "Put them back"}</button>
+                      <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => setPartsAsk(null)}>Cancel</button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className={cx("now-acts")}>
+                    <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => { setPartsSaid(null); setPartsAsk("back"); }} data-hvac-parts-back>Leftovers back</button>
+                  </div>
+                )
+              )}
             </section>
           )}
 

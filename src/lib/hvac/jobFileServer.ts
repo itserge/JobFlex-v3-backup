@@ -15,6 +15,7 @@ import { mediaOf } from "@/lib/jobMediaShared";
 import { isInstallJob, parseCloseout, proposedUnit, type Closeout, type ProposedUnit } from "./closeout";
 import { boardRow, type BoardRow } from "./jobBoard";
 import { unitLine } from "./jobFile";
+import { loadJobParts, materialLines, type JobParts } from "./jobPartsServer";
 
 export type FileLine = { name: string; quantity: number; unitPrice: number; total: number };
 
@@ -49,6 +50,8 @@ export type JobFile = {
   /** The newest photos on that job (lib/jobMedia: the rows the job's own page and the crew's gallery hold), and how many there are. */
   photos: Array<{ id: string; src: string; kind: string; caption: string | null; video: boolean }>;
   photoCount: number;
+  /** A sold job's parts against the company's stock (lib/hvac/jobParts); null before the yes, or with no part on the proposal. */
+  parts: JobParts | null;
   /** Today, and the day the job is on the calendar, as the company's calendar reads them (YYYY-MM-DD). */
   today: string;
   scheduledDay: string | null;
@@ -103,10 +106,10 @@ export async function loadHvacJobFile(organizationId: string, estimateId: string
             sentAt: true, viewedAt: true, acceptedAt: true,
             subtotal: true, discountTotal: true, taxRate: true,
             discounts: { select: { label: true }, take: 1 },
-            lineItems: { orderBy: { position: "asc" }, select: { name: true, quantity: true, unitPrice: true, total: true } },
+            lineItems: { orderBy: { position: "asc" }, select: { name: true, quantity: true, unitPrice: true, total: true, materialCost: true, measurementType: true } },
             client: { select: { id: true, name: true, phone: true, email: true, address: true, city: true, state: true, zip: true } },
             installments: { orderBy: { position: "asc" } },
-            jobs: { where: { kind: { not: "REPAIR" } }, orderBy: { createdAt: "asc" }, take: 1, select: { id: true, status: true, startsAt: true } },
+            jobs: { where: { kind: { not: "REPAIR" } }, orderBy: { createdAt: "asc" }, take: 1, select: { id: true, status: true, startsAt: true, materialsLoadedAt: true } },
             ...MONEY_SELECT,
           },
         })
@@ -180,6 +183,12 @@ export async function loadHvacJobFile(organizationId: string, estimateId: string
       ])
     : [[], 0];
 
+  // The parts, from the customer's yes on: the proposal's material lines against the stock (lib/hvac/jobPartsServer).
+  const sold = !!p && !p.canceledAt && (p.status === "ACCEPTED" || p.status === "COMPLETED" || p.status === "PAID");
+  const parts = p && sold
+    ? await loadJobParts(organizationId, { proposalId: p.id, materials: materialLines(p.lineItems.filter((l) => l.materialCost > 0)), jobId: job?.id ?? null, takenAt: job?.materialsLoadedAt ?? null })
+    : null;
+
   // The installation: what the closeout form opens with, and the closeout itself once it is made.
   const dayOf = (at: Date) => { const w = wallParts(at, tz); return `${w.y}-${String(w.m).padStart(2, "0")}-${String(w.d).padStart(2, "0")}`; };
   let install: JobFile["install"] = null;
@@ -206,6 +215,7 @@ export async function loadHvacJobFile(organizationId: string, estimateId: string
     job: job ? { id: job.id } : null,
     photos: shots.map((s) => ({ id: s.id, src: mediaHref(s.url) ?? s.url, kind: s.kind, caption: s.caption, video: mediaOf(s).media === "video" })),
     photoCount,
+    parts,
     today: dayOf(new Date()),
     scheduledDay: job?.startsAt && job.status !== "CANCELED" ? dayOf(job.startsAt) : null,
     install,

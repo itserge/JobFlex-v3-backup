@@ -23,6 +23,7 @@ import { customPageGate } from "@/components/v3/upgrade-gate/custom-page-gate";
 import { hasFullAccess } from "@/lib/fullAccess";
 import { HvacHome } from "@/components/v3/hvac-home/hvac-home";
 import { loadHomeClients, loadHvacJobs } from "@/lib/hvac/jobBoardServer";
+import { loadPartsWaiting } from "@/lib/hvac/jobPartsServer";
 import { JOBS, type JobKind } from "@/lib/hvac/jobs";
 import { SERVICE_MENU } from "@/lib/hvac/serviceMenu";
 
@@ -98,7 +99,9 @@ export default async function HvacEstimatorPage({
       loadHvacJobs(orgId),
       db.organization.findUnique({ where: { id: orgId }, select: { timezone: true } }).catch(() => null),
     ]);
-    return <HvacHome clients={clients} jobs={jobs} leads={leads} timeZone={org?.timezone ?? undefined} serviceTasks={SERVICE_MENU.length} />;
+    // The sold jobs that still wait for a part (lib/hvac/jobPartsServer) — read after the list, from its rows.
+    const waiting = await loadPartsWaiting(orgId, jobs);
+    return <HvacHome clients={clients} jobs={jobs} leads={leads} waiting={waiting} timeZone={org?.timezone ?? undefined} serviceTasks={SERVICE_MENU.length} />;
   }
   return (
     <>
