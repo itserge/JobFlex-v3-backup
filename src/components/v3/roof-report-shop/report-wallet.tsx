@@ -13,9 +13,10 @@
 // The same design as the page that sold it (roof-report-page.tsx, its stylesheet).
 
 import * as React from "react";
+import { sendPixelEvent } from "@/lib/ads/pixelClient";
 import { addReportPack, findRoofAddress, orderRoofReport, pickRoofAddress } from "@/actions/roofReportShop";
 import { Logo } from "@/components/v3/landing-e/logo";
-import { REPORT_SHOP_PATH, cleanAddress, packById, parseAddressLine, walletView, type ReportAddress, type ReportPack, type ReportWallet, type WalletView } from "@/lib/roofReportShop/shared";
+import { REPORT_PAID_PATH, REPORT_SHOP_PATH, cleanAddress, packById, parseAddressLine, walletView, type ReportAddress, type ReportPack, type ReportWallet, type WalletView } from "@/lib/roofReportShop/shared";
 import "@/components/v3/landing-e/landing-e.css";
 import { PackPicker, firstPick } from "./pack-picker";
 import { Price } from "@/components/price/price";
@@ -56,6 +57,46 @@ export function WalletLost() {
             <div style={{ marginTop: 24 }}>
               <LinkForm />
             </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
+
+/** /roof-report/thanks: Meta's Purchase for a paid pack, once per payment in this browser, then on to the buyer's page
+ *  (through /roof-report/paid — this page never holds the buyer's link). Without marketing consent nothing is sent. */
+export function ReportThanks({ purchase }: { purchase: { eventId: string; value: number; currency: string; reports: number } }) {
+  React.useEffect(() => {
+    const key = `jf_meta_Purchase:${purchase.eventId}`;
+    const on = () => window.location.replace(REPORT_PAID_PATH);
+    try {
+      if (window.localStorage.getItem(key)) return on();
+    } catch {
+      /* storage blocked: once per page load */
+    }
+    void sendPixelEvent("Purchase", { value: purchase.value, currency: purchase.currency, content_name: "roof-report", content_type: "product", num_items: purchase.reports }, { eventId: purchase.eventId, waitMs: 4000 }).then((sent) => {
+      if (!sent) return on();
+      try {
+        window.localStorage.setItem(key, "1");
+      } catch {
+        /* storage blocked */
+      }
+      window.setTimeout(on, 700); // the Pixel's request leaves before the page does
+    });
+  }, [purchase]);
+  return (
+    <div className="jf-lp min-h-full bg-white" data-report-thanks="">
+      <Bar />
+      <main>
+        <section className="px-5 sm:px-6">
+          <div className={`mx-auto lp-wrap ${s.lost}`}>
+            <p className="lp-eyebrow text-lp-blue">Instant roof reports</p>
+            <h1 className={s.myH}>Payment received</h1>
+            <p className={s.myLead}>Opening your reports page…</p>
+            <p style={{ marginTop: 16 }}>
+              <a href={REPORT_PAID_PATH}>Open my reports</a>
+            </p>
           </div>
         </section>
       </main>
