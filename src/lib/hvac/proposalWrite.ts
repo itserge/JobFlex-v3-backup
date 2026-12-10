@@ -1,4 +1,5 @@
 import "server-only";
+import { proposalTotals, round2 } from "@/lib/pricing/totals";
 // THE HVAC PROPOSAL, WITHOUT A SESSION (2026-11-05): what the HVAC estimator's "convert" writes
 // (actions/hvacEstimator) — the ledger's lines as priced, the job's address and the state's sales tax (the saved
 // estimate's own wins), the 30/70 schedule, the client's existing system filed on their record, the estimate marked
@@ -67,7 +68,7 @@ export async function writeHvacProposal(ctx: { organizationId: string; userId: s
     ...data.materials.map((l) => ({ name: l.name, measurementType: unitToType(l.unit), quantity: l.quantity, unitPrice: l.unitPrice, materialCost: l.unitPrice, laborCost: 0, total: l.quantity * l.unitPrice })),
     ...data.labor.map((l) => ({ name: l.name, measurementType: unitToType(l.unit), quantity: l.quantity, unitPrice: l.unitPrice, materialCost: 0, laborCost: l.unitPrice, total: l.quantity * l.unitPrice })),
   ];
-  const subtotal = lines.reduce((a, l) => a + l.total, 0);
+  const subtotal = round2(lines.reduce((a, l) => a + l.total, 0));
   // The job address and the state's sales tax, the way the other estimators'
   // converts write them (review, 2026-09-17: the proposal used to land with
   // no address and taxRate 0, so a Texas job carried no tax).
@@ -79,7 +80,9 @@ export async function writeHvacProposal(ctx: { organizationId: string; userId: s
   }
   const org = await db.organization.findUnique({ where: { id: organizationId }, select: { defaultTaxRate: true } });
   const taxRate = stateTaxRate(stateFromAddress(address) ?? stateHint) ?? org?.defaultTaxRate ?? 0;
-  const taxTotal = subtotal * taxRate;
+  // Whole cents at each step, by the one chain every proposal uses (lib/pricing/totals, 2026-12-09).
+  const money = proposalTotals(subtotal, null, taxRate);
+  const taxTotal = money.taxTotal;
 
   const proposal = await db.proposal.create({
     data: {
@@ -98,7 +101,7 @@ export async function writeHvacProposal(ctx: { organizationId: string; userId: s
       subtotal,
       taxRate,
       taxTotal,
-      total: subtotal + taxTotal,
+      total: money.total,
       validUntil: new Date(Date.now() + 1000 * 60 * 60 * 24 * 14),
       lineItems: { create: lines.map((l, i) => ({ ...l, position: i })) },
       installments: {

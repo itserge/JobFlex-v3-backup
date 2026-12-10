@@ -1,4 +1,5 @@
 import "server-only";
+import { proposalTotals } from "@/lib/pricing/totals";
 // A PRICED DECK → A DRAFT PROPOSAL, WITHOUT A SESSION (2026-11-05). The Deck Studio's own writer, moved out of
 // actions/deckEstimator (a "use server" file, where every export is a public action) so the JobFlex Assistant can
 // file a deck it designed from a text (lib/assistant/build) the same way: the priced lines at the studio's selling
@@ -93,10 +94,12 @@ export async function writeDeckProposal(ctx: { organizationId: string; userId: s
     const unitPrice = round2(l.materialCost + l.laborCost);
     return { name: l.name, description: l.description, measurementType: unitToType(l.unit), quantity: l.quantity, unitPrice, materialCost: l.materialCost, laborCost: round2(unitPrice - l.materialCost), total: l.quantity * unitPrice, position: i };
   });
-  const subtotal = lines.reduce((a, l) => a + l.total, 0);
+  const subtotal = round2(lines.reduce((a, l) => a + l.total, 0));
   const address = data.address?.trim() || null;
   const taxRate = stateTaxRate(stateFromAddress(address)) ?? org?.defaultTaxRate ?? 0;
-  const taxTotal = subtotal * taxRate;
+  // Whole cents at each step, by the one chain every proposal uses (lib/pricing/totals, 2026-12-09).
+  const money = proposalTotals(subtotal, null, taxRate);
+  const taxTotal = money.taxTotal;
 
   const proposal = await db.proposal.create({
     data: {
@@ -114,7 +117,7 @@ export async function writeDeckProposal(ctx: { organizationId: string; userId: s
       subtotal,
       taxRate,
       taxTotal,
-      total: subtotal + taxTotal,
+      total: money.total,
       materialMarkupPct: 0,
       laborMarkupPct: 0,
       validUntil: new Date(Date.now() + 1000 * 60 * 60 * 24 * 14),

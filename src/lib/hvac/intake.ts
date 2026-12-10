@@ -138,7 +138,7 @@ export function modelFromSite(site: SiteFacts): BuildingModel {
     // says what to do about it.
     const storeys = m.storeys;
     const storeysKnown = m.provenance.storeys?.source !== "default";
-    setFact(m, "conditionedSqft", Math.round(site.footprintSqft * storeys), { source: "measured", confidence: "medium", note: `${site.sources.footprint ?? "building footprint"} × ${storeys} storey${storeys === 1 ? "" : "s"}${storeysKnown ? "" : " (assumed)"} — garage and porches included; say the living area and storeys on the walk, or type them` });
+    setFact(m, "conditionedSqft", Math.round(site.footprintSqft * storeys), { source: "measured", confidence: "medium", outline: true, note: `${site.sources.footprint ?? "building footprint"} × ${storeys} storey${storeys === 1 ? "" : "s"}${storeysKnown ? "" : " (assumed)"} — garage and porches included; say the living area and storeys on the walk, or type them` });
   } else {
     m.provenance.conditionedSqft = defaultP("no footprint on record — enter the conditioned area");
   }
@@ -462,6 +462,18 @@ export function applyNameplate(m: BuildingModel, r: NameplateRead): { applied: s
   if (year && year > 1970 && year <= new Date().getFullYear()) set("existing.yearMade", year, { ...base, confidence: r.yearMade ? r.confidence : "low" });
   if (r.kind === "furnace" && !m.provenance["existing.fuel"]) set("existing.fuel", "gas", { ...base, confidence: "low", note: "furnace nameplate — gas assumed" });
   return { applied };
+}
+
+/**
+ * The floor area is still the building's outline × storeys — no living area on record, none typed, none said on
+ * the walk. The load, the unit and every check stand on that guess (a 3,797 sq ft outline with its garage and
+ * porch still "passed"; 2026-12-09), so the page says it is a first guess. The note is read as well as the flag:
+ * an estimate saved before the flag carries only the note.
+ */
+export function areaIsOutline(m: BuildingModel): boolean {
+  const p = m.provenance.conditionedSqft;
+  if (!p || p.entered || !(m.conditionedSqft > 0)) return false;
+  return p.outline === true || /garage and porches included/.test(p.note ?? "");
 }
 
 /** A contractor's typed answer: the strongest source there is. */

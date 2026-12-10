@@ -5,7 +5,7 @@
 // downgrades a stronger source; a nameplate read is decoded by the rules; the
 // county lookup finds exact, fuzzy and median answers; runEngine composes it
 // all into one result.
-import { applyNameplate, applyStated, applyWalkthrough, modelFromSite, stillDefaulted, type SiteFacts } from "../../../src/lib/hvac/intake";
+import { applyNameplate, applyStated, applyWalkthrough, areaIsOutline, modelFromSite, stillDefaulted, type SiteFacts } from "../../../src/lib/hvac/intake";
 import { countiesFor, designConditionsFor } from "../../../src/lib/hvac/designConditions";
 import { runEngine } from "../../../src/lib/hvac/engine";
 import { STARTER_CATALOG } from "../../../src/lib/hvac/ledger";
@@ -220,6 +220,21 @@ ok("Engine version stamped", typeof res.engineVersion === "string" && res.engine
     ok(`${typed}, ${st} finds its county row${has ? "" : " (the table spells it another way — the lookup still must not throw)"}`, has ? hit.match === "county" && hit.conditions.county === want : !!hit.conditions, `${hit.match} → ${hit.conditions.county}`);
   }
   ok("…and a made-up county is still the state median", designConditionsFor("GA", "Nowhere County").match === "state");
+}
+
+// ── a floor area that is only the building's outline (2026-12-09) ──────────
+{
+  const outline = modelFromSite({ address: "x", state: "WA", footprintSqft: 3797, yearBuilt: 1998, sources: {} });
+  ok("an outline × floors is a first guess", areaIsOutline(outline) && outline.conditionedSqft === 3797 && outline.provenance.storeys?.source === "default", `${outline.conditionedSqft} ${JSON.stringify(outline.provenance.conditionedSqft)}`);
+  const record = modelFromSite({ address: "x", state: "WA", footprintSqft: 3797, livingSqft: 2460, yearBuilt: 1998, sources: { living: "county assessor" } });
+  ok("…a living area on record is not", !areaIsOutline(record) && record.conditionedSqft === 2460);
+  applyStated(outline, "conditionedSqft", 2460);
+  ok("…and a typed area clears it", !areaIsOutline(outline) && outline.conditionedSqft === 2460);
+  const none = modelFromSite({ address: "x", state: "WA", yearBuilt: 1998, sources: {} });
+  ok("…no area at all is the 'needed' case, not a guess", !areaIsOutline(none));
+  const old = modelFromSite({ address: "x", state: "WA", footprintSqft: 2000, storeys: 2, yearBuilt: 1998, sources: {} });
+  delete old.provenance.conditionedSqft!.outline;
+  ok("…an estimate saved before the flag is read by its note", areaIsOutline(old));
 }
 
 console.log(`\n${passes} passed, ${failures} failed`);
