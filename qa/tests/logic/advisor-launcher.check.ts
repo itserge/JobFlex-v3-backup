@@ -87,7 +87,7 @@ function main() {
     ok(/write\(draftKey\(scope\), words\.trim\(\) \? words : null\);/.test(c) && /setWords\(read\(draftKey\(scope\)\) \?\? ""\)/.test(c), "FLOAT-03: what was typed is kept for reopening, and dropped once asked");
     ok(/if \(path !== lastPath\) \{\s*setLastPath\(path\);\s*setOpen\(false\);/.test(c), "a page change closes the panel");
     ok(/const CORNER = "\.jfsup-fab, \.jf-opfab";/.test(c) && /cornerBottom\(boxes, window\.innerWidth, window\.innerHeight/.test(c), "it measures Help's plate and the Operator's dial, and stands above them");
-    ok(/const PANELS = "html\[data-smarthelp-open\], html\[data-assistant-open\]";/.test(c), "it steps aside for SmartHelp's and the Operator's panels");
+    ok(/const PANELS = "html\[data-smarthelp-open\], html\[data-assistant-open\], html\[data-operator-open\]";/.test(c), "it steps aside for SmartHelp's and the Operator's panels (the old one and the one that floats on the left)");
     ok(/data-advisor-context="none"/.test(c) && /\{NO_PAGE_CONTEXT\}/.test(c), "the panel says it reads no page");
     ok(/data-advisor-launcher-hide/.test(c) && /\{HIDDEN_TODAY\}/.test(c) && /data-advisor-launcher-unhide/.test(c), "hide for today, said, and undone with one tap");
     ok(/if \(e\.key === "Escape"\) close\(\);/.test(c) && /aria-expanded=\{open\}/.test(c) && /role="dialog"/.test(c), "Escape closes it; the button says whether it is open; the panel is a labelled dialog");

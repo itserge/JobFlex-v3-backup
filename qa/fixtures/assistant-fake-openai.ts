@@ -13,6 +13,7 @@
 //   "remind <words>"                              → find(proposal) → payment_reminder
 //   "how much did we make" / "profit"             → money(this month | last month)
 //   "unsigned" / "follow up"                      → open_proposals
+//   "my last|latest|newest [n] … proposals"       → find("latest [n]", proposal) → the newest (2026-12-08)
 //   "build|price|estimate … deck|pergola|gazebo 12 by 16 [roof] [for <name>]" → find(any) → build_deck (slice 3)
 //   "build|price|estimate <anything else> [for <name>]" → find(any) → build_estimate
 //   "change …" / "make it …" / "use …"            → change_deck | change_estimate on the newest built (the system prompt's list)
@@ -842,6 +843,15 @@ function answer(body: { messages: Msg[] }) {
     const p = f.proposals?.[0];
     if (!p) return reply("I couldn't find that proposal.");
     return call("payment_reminder", { proposalId: p.id, installmentId: null });
+  }
+
+  // "show me my last three proposals" / "latest estimates" → find("latest", proposal): the newest come back (2026-12-08)
+  if (/\b(last|latest|newest|recent)\b[^.?!]*\b(proposals|estimates)\b/.test(text)) {
+    const f = done.get("find") as Found | undefined;
+    const many = /\b(\d|one|two|three|four|five|six)\b/.exec(text)?.[1];
+    if (!f) return call("find", { query: many ? `latest ${many}` : "latest", kind: "proposal" });
+    const ps = f.proposals ?? [];
+    return reply(ps.length ? `Your newest ${ps.length}: ${ps.map((p) => p.title).join("; ")}.` : "No proposals yet.");
   }
 
   if (/\b(make|made|money|profit|revenue)\b/.test(text)) {

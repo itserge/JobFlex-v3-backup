@@ -17,6 +17,7 @@ import { MADE_UP, OTHER_SCRIPT, cleanHeard } from "../../../src/lib/assistant/he
 import { cleanClientTimes } from "../../../src/lib/assistant/traceShape";
 import { speechParts } from "../../../src/components/v3/deck-voice/use-deck-speech";
 import { metaOf, packMeta, type AssistantFeed, type FeedAction, type FeedMessage, type WorkItem } from "../../../src/lib/assistant/shared";
+import { CARDS_KEPT, CARD_TOOLS, RECORD_HREF, cardsFor, cardsFrom, cleanCards, mergeCards, toneOf } from "../../../src/lib/assistant/cards";
 import { EMPTY_TURN, takeEvent, type LiveTurn } from "../../../src/lib/assistant/stream";
 import { APP_HREF, CLASSIC_HREF, MOBILE_HREF, operatorHref } from "../../../src/components/v3/assistant/events";
 
@@ -69,7 +70,7 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   const records = [rec("proposal", "p1", "Lee fence"), rec("proposal", "p2", "Smith roof replacement"), rec("client", "c1", "Dana Smith"), rec("visit", "v1", "Site visit")];
   const opens = opensFor(records, "The Smith roof replacement proposal is $18,400, sent Monday.", ["find"]);
   check("the record the answer's own words name comes first", opens[0].href === "/dashboard/proposals/p2" && opens[0].label === "Open proposal" && opens[0].name === "Smith roof replacement", opens[0]);
-  check("…then the others, each on its own page", opens.map((o) => o.href).join() === "/dashboard/proposals/p2,/dashboard/proposals/p1,/dashboard/clients/c1,/dashboard/calendar", opens.map((o) => o.href));
+  check("…then the others, each on its own page", opens.map((o) => o.href).join() === "/dashboard/proposals/p2,/dashboard/proposals/p1,/dashboard/client-detail?client=c1,/dashboard/visits/v1", opens.map((o) => o.href));
   check("…and only that one is what the answer is about", opens[0].about === true && opens.slice(1).every((o) => !o.about));
   const list = opensFor([rec("proposal", "p1", "Lee fence"), rec("proposal", "p2", "Smith roof replacement")], "Two proposals are waiting.", ["open_proposals"], null, "proposal");
   check("a list is about none of them: the list's own page comes first, then each record", list[0].href === "/dashboard/proposals" && list[0].kind === "page" && list.length === 3 && list.every((o) => !o.about), list.map((o) => o.href));
@@ -78,7 +79,10 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   check("a plain look-up with no record opens the page it is about", opensFor([], "Two visits tomorrow.", ["schedule"])[0]?.href === "/dashboard/calendar" && opensFor([], null, ["money"])[0]?.label === "Open financials" && opensFor([], null, ["open_proposals"])[0]?.href === "/dashboard/proposals");
   check("what a change made is the first thing to open, once", opensFor([rec("proposal", "p9", "12 × 12 deck")], null, [], "/dashboard/proposals/p9").length === 1 && opensFor([rec("proposal", "p9", "12 × 12 deck")], null, [], "/dashboard/proposals/p9")[0].name === "12 × 12 deck");
   const sentRecords = [rec("client", "c1", "Dana Smith"), rec("proposal", "p2", "")];
-  check("a card opens what it is about first: a sent proposal's card the proposal, before the client it went to", opensFor(sentRecords, "Sent to Dana Smith.", [], null, "proposal")[0].href === "/dashboard/proposals/p2" && opensFor(sentRecords, "Sent to Dana Smith.", [], null, "people")[0].href === "/dashboard/clients/c1");
+  check("a card opens what it is about first: a sent proposal's card the proposal, before the client it went to", opensFor(sentRecords, "Sent to Dana Smith.", [], null, "proposal")[0].href === "/dashboard/proposals/p2" && opensFor(sentRecords, "Sent to Dana Smith.", [], null, "people")[0].href === "/dashboard/client-detail?client=c1");
+  // (a client's record is client-detail, as the app's own lists open it — lib/roleRoutes; a crew member has their own page)
+  check("every record opens on a page that exists", Object.entries(RECORD_HREF).every(([, f]) => { const path = f("x1").split("?")[0]; return ["/dashboard/proposals/x1", "/dashboard/client-detail", "/dashboard/leads/x1", "/dashboard/jobs/x1", "/dashboard/visits/x1", "/dashboard/projects/x1", "/dashboard/workers/x1"].includes(path); }) && /export default async function/.test(src("src/app/(dashboard)/dashboard/workers/[id]/page.tsx")), Object.values(RECORD_HREF).map((f) => f("x1")));
+  check("two crew members are two ways in, each to their own page", opensFor([rec("worker", "w1", "Mike"), rec("worker", "w2", "Dana")], null, ["crew"], null, "crew").filter((o) => o.href.startsWith("/dashboard/workers/")).length === 2);
   check("six at most", opensFor(Array.from({ length: 12 }, (_, i) => rec("client", `c${i}`, `Client ${i}`)), null, []).length === 6);
 }
 
@@ -175,7 +179,7 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   const open = src("src/lib/assistant/open.ts");
   const css = src("src/components/v3/operator-app/operator-app.css");
   // (three places a result comes from, each noted once: a look-up made ahead, the instant lane's, the model's own calls)
-  check("the engine keeps a reply with its notes: every tool result is noted once, for the workset and for the reply", /const noteResult = \(name: string, data: unknown\) => \{[\s\S]{0,400}void noteWorkset\(actor, items\);/.test(engine) && (engine.match(/noteResult\(/g) ?? []).length === 3 && /noteResult\(hit\.tool, data\);\s+return say\(reply\);/.test(engine) &&/meta: packMeta\(\{ records: mergeWorkItems\(\[\], touched, 8\), tools: ran, ms: Date\.now\(\) - t0, re: inboundId \}\)/.test(engine));
+  check("the engine keeps a reply with its notes: every tool result is noted once, for the workset and for the reply", /const noteResult = \(name: string, data: unknown\) => \{[\s\S]{0,400}void noteWorkset\(actor, items\);/.test(engine) && (engine.match(/noteResult\(/g) ?? []).length === 3 && /noteResult\(hit\.tool, data\);\s+return say\(reply\);/.test(engine) &&/meta: packMeta\(\{ records: mergeWorkItems\(\[\], touched, 8\), tools: ran, ms: Date\.now\(\) - t0, re: inboundId, cards: mergeCards\(shownCards\) \}\)/.test(engine) && /shownCards\.push\(\.\.\.cardsFrom\(name, data\)\);/.test(engine));
   check("…written only when there are any, and read back with the conversation", /\.\.\.\(extra\.meta \? \{ metaJson: extra\.meta \} : \{\}\)/.test(engine) && /metaJson: true/.test(engine) && /metaOf\(r\.metaJson, at\)/.test(engine));
   check("a change's card knows its records: what it made first, then what it was given", /records = mergeWorkItems\(workItemsFrom\(args, at\), workItemsFrom\(made, at\), 6\);/.test(engine));
   check("the screen is a platform admin's, by one rule the page asks", /export async function operatorAppFor\(userId: string\): Promise<boolean>/.test(open) && /isPlatformAdmin: true/.test(open.slice(open.indexOf("operatorAppFor"))) && /if \(!\(await operatorAppFor\(userId\)\)\) redirect\("\/mobile-assistant-v1"\);/.test(page));
@@ -183,12 +187,72 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   check("a request asked while another is out waits its turn and is never refused", /while \(alive\.current && line\.current\.length\)/.test(boardHook) && /if \(stateRef\.current\.isBusy\(\)\) \{\s+await sleep\(120\);\s+continue;/.test(boardHook) && /next\.resolve\(reply\)/.test(boardHook));
   check("a yes waits for a request that is out, never lost to a refusal", /for \(let i = 0; i < 400 && stateRef\.current\.isBusy\(\); i\+\+\) await sleep\(120\);/.test(boardHook));
   check("the screen never pretends to pause a request", !/pause/i.test(app.replace(/\/\/.*$/gm, "")) && !/pause/i.test(boardHook.replace(/\/\/.*$/gm, "")));
-  check("a record opens on its real page, in a new tab", /href=\{o\.href\} target="_blank" rel="noopener noreferrer"/.test(app));
+  check("a record opens on its real page, in a new tab — the whole card is the link", /<a className="opx-card" href=\{c\.href\} target="_blank" rel="noopener noreferrer"/.test(app));
   check("a change's two buttons, and the PIN when it is money", /data-opx-do/.test(app) && /data-opx-cancel/.test(app) && /PIN_TOOLS\.includes\(a\.tool\)/.test(app) && /disabled=\{busy \|\| \(needPin && pin\.length !== 4\)\}/.test(app));
   // Every colour, radius and shadow is a token of the first rule: no rule after it names one.
   const afterTokens = css.slice(css.indexOf("position: fixed;"));
   check("the look is changed in one place: no colour is named outside the screen's own tokens", !/#[0-9a-fA-F]{3,8}\b/.test(afterTokens) && !/rgba?\(/.test(afterTokens), (afterTokens.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g) ?? []).slice(0, 5));
   check("motion stops for whoever asks for less of it", /@media \(prefers-reduced-motion: reduce\)/.test(css));
+}
+
+// ── what an answer is about, as cards (owner, 2026-12-08: "this individual square where it shows the things I ask, for
+//    example proposal, the price to accept a proposal, or a client, or it shows like a mini version card of it") ──
+{
+  const props = cardsFrom("open_proposals", { proposals: [
+    { id: "p1", title: "Smith roof replacement", client: "Dana Smith", total: 18400, opened: "opened 2 times, last Mon", sent: "Dec 1" },
+    { id: "p2", title: "Lee fence", client: "Kim Lee", total: "$4,250.50", opened: "not opened yet", sent: "Nov 30" },
+  ] });
+  check("a proposal is a card of its name, its client, its price and whether it was opened — on its own page", props.length === 2 && props[0].title === "Smith roof replacement" && props[0].sub === "Dana Smith" && props[0].amount === "$18,400" && props[0].status === "Opened" && props[0].tone === "info" && props[0].foot === "Sent Dec 1" && props[0].href === "/dashboard/proposals/p1" && props[1].amount === "$4,250.50" && props[1].status === "Not opened" && props[1].tone === null, props);
+  const found = cardsFrom("find", { proposals: [{ id: "p1", title: "Smith roof", status: "VIEWED", total: 18400 }], clients: [{ id: "c1", name: "Dana Smith", phone: "+1 555 010 2030", address: "14 Oak St" }], workers: [{ id: "w1", name: "Mike", specialties: ["roofing"] }] });
+  check("a look-up's records each come as a card of their own kind, a client with their phone, on the client's page", found.map((c) => c.kind).join() === "proposal,client,worker" && found[1].foot === "(555) 010-2030" && found[1].href === "/dashboard/client-detail?client=c1" && found[0].status === "Opened" && found[2].href === "/dashboard/workers/w1" && found.every((c) => c.found === true), found);
+  const money = cardsFrom("money", { period: "this month", collected: 12480.5, expenses: 3100, profit: 9380.5, marginPct: 75.2, lastMonth: { period: "November", collected: 9000 } });
+  check("money is one card of its figures — the tool's own numbers, never one worked out here", money.length === 1 && money[0].kind === "money" && money[0].title === "This month" && money[0].figures?.map((f) => `${f.k}=${f.v}`).join() === "Collected=$12,480.50,Expenses=$3,100,Profit=$9,380.50,Margin=75%" && money[0].sub === "November: $9,000 collected" && cardsFrom("money", { period: "Dec", collected: 1, lastMonth: { period: "Nov", collected: 2 } })[0]?.title === "December" && cardsFrom("money", { period: "Dec", collected: 1, lastMonth: { period: "Nov", collected: 2 } })[0]?.sub === "November: $2 collected", money[0]);
+  check("a refusal, an error, nothing found or a tool with no cards is no card, never a throw", cardsFrom("find", { error: "x" }).length === 0 && cardsFrom("find", { notAllowed: true }).length === 0 && cardsFrom("send_proposal", { ok: true }).length === 0 && cardsFrom("find", "nope").length === 0 && cardsFrom("open_proposals", { proposals: [null, 4, { title: 5 }] }).length === 0);
+  check("every look-up with records or figures has its cards", ["find", "open_record", "open_proposals", "schedule", "today", "money", "client_story", "crew", "project_status", "inbox"].every((t) => CARD_TOOLS.includes(t)));
+  check("a status is stamped by what it means", toneOf("Declined") === "bad" && toneOf("Overdue") === "warn" && toneOf("Signed") === "ok" && toneOf("Sent") === "info" && toneOf("Not opened") === null);
+  check("the same record from two look-ups is one card that keeps what either knew", (() => { const m = mergeCards([{ ...props[0], amount: null }, props[0]]); return m.length === 1 && m[0].amount === "$18,400"; })());
+  check("at most eight are kept with a reply", mergeCards(Array.from({ length: 20 }, (_, i) => ({ ...props[0], id: `p${i}` }))).length === CARDS_KEPT);
+
+  const words = "The Smith roof replacement is $18,400 and was opened twice.";
+  const asked = cardsFor({ cards: [...props, ...found], records: [], action: null, text: words });
+  check("a search's hits show only those the answer names (not its other hits, not the crew it did not ask about)", asked.length === 1 && asked[0].id === "p1" && asked[0].amount === "$18,400", asked.map((c) => c.title));
+  // (review, 2026-12-09: a whole kind used to drop out when the words named one row and said the rest their own way)
+  const today = cardsFrom("today", { checks: [{ title: "3 payments overdue", why: "$4,200 waiting" }, { title: "2 new leads" }], onSiteNow: [{ title: "Lee fence install", client: "Kim Lee", crew: ["Mike"] }], owed: { total: 4200, overdue: 4200 } });
+  const todayShown = cardsFor({ cards: today, records: [], action: null, text: "You have three overdue payments worth $4,200 and two new leads waiting. Mike is on site at the Lee fence install." });
+  check("a list's rows all stay when the words say them their own way (today's to-dos beside the job it names)", todayShown.map((c) => c.kind).join() === "todo,todo,job,money", todayShown.map((c) => `${c.kind}:${c.title}`));
+  const week = cardsFor({ cards: cardsFrom("schedule", { items: [{ kind: "job", jobId: "j1", title: "Lee fence install", client: "Kim Lee", when: "Tue all day" }, { kind: "visit", visitId: "v1", title: "Estimate visit", client: "Dana Smith", when: "Wed 9:00" }] }), records: [], action: null, text: "Tuesday is the Lee fence install with Mike all day, and you meet Dana at 9 for an estimate." });
+  check("…and the week's visit stays beside the job the words name", week.map((c) => `${c.kind}:${c.id}`).join() === "job:j1,visit:v1", week.map((c) => `${c.kind}:${c.id}`));
+  const dana = cardsFrom("find", { proposals: Array.from({ length: 6 }, (_, i) => ({ id: `d${i}`, title: `Job ${i + 1}`, client: "Dana Smith", total: 1000 + i })), clients: [{ id: "c9", name: "Dana Smith", phone: "5550102030" }] });
+  const phoneShown = cardsFor({ cards: dana, records: [], action: null, text: "Dana Smith's phone is (555) 010-2030." });
+  check("\"Dana's phone?\" shows Dana — not the six proposals that carry her name ahead of her", phoneShown.length === 1 && phoneShown[0].kind === "client" && phoneShown[0].foot === "(555) 010-2030", phoneShown.map((c) => `${c.kind}:${c.title}`));
+  const three = cardsFor({ cards: cardsFrom("find", { proposals: ["Pool deck", "Front steps", "Kitchen remodel", "Roof", "Fence", "Porch"].map((t, i) => ({ id: `n${i}`, title: t, total: 100 * (i + 1) })) }), records: [], action: null, text: "Your newest 3: Pool deck; Front steps; Kitchen remodel." });
+  check("\"my last three proposals\" shows the three the answer names", three.map((c) => c.title).join() === "Pool deck,Front steps,Kitchen remodel", three.map((c) => c.title));
+  check("a list's row and a search's hit of one record is the list's row", mergeCards([{ ...props[0], found: true }, { ...props[0], found: undefined }])[0].found === undefined && mergeCards([{ ...props[0], found: true }, { ...props[0], found: true }])[0].found === true && cleanCards([{ kind: "proposal", title: "A", found: true }])[0].found === true && cleanCards([{ kind: "proposal", title: "A" }])[0].found === undefined);
+  const late = cardsFrom("project_status", { id: "pr1", name: "Lee addition", status: "ACTIVE", late: ["Framing 2 days late"] });
+  check("a project with a late stage is stamped Late", late[0]?.status === "Late" && late[0].tone === "warn" && cardsFrom("project_status", { id: "pr1", name: "Lee addition", status: "ACTIVE", late: [] })[0]?.status === "Active", late);
+  check("…all of them when it names none: \"here are your newest three\"", cardsFor({ cards: props, records: [], action: null, text: "Here are your newest two." }).length === 2);
+  const sending = action("send_proposal", "AWAITING", { records: [rec("proposal", "p1", "Smith roof replacement"), rec("client", "c1", "Dana Smith")] });
+  const forChange = cardsFor({ cards: [...props, ...found], records: [], action: sending, text: null });
+  check("a change shows only what it is about — the proposal it sends, not the others a look-up found", forChange.map((c) => `${c.kind}:${c.id}`).join() === "proposal:p1,client:c1" && forChange[0].amount === "$18,400", forChange.map((c) => `${c.kind}:${c.id}`));
+  check("with no look-up, the records the reply touched, by name", cardsFor({ cards: [], records: [rec("job", "j1", "Smith roof")], action: null, text: "Done." })[0]?.href === "/dashboard/jobs/j1");
+  // (review, 2026-12-09: with the "Open proposal" line gone, a build showed nothing to open what it made)
+  const built = action("build_deck", "DONE", { link: "/dashboard/proposals/p9", result: 'Built "Pool deck, 24 × 30" for The Brooks Family: $52,300. 24 ft × 30 ft deck. Open it: https://app.example/dashboard/proposals/p9', records: [rec("proposal", "p9", "")] });
+  const builtShown = cardsFor({ cards: [], records: [], action: built, text: null });
+  check("a proposal a build made is a card of its own words, the way to it", builtShown.length === 1 && builtShown[0].title === "Pool deck, 24 × 30" && builtShown[0].sub === "The Brooks Family" && builtShown[0].amount === "$52,300" && builtShown[0].href === "/dashboard/proposals/p9", builtShown);
+  // (seen on the stand: "build a deck 12 by 16 for Vincent Leone" builds, then offers the send — the request's action is
+  //  the send by then, its record the new proposal with no name, and no look-up returned it)
+  const deckWords = 'Built "12 ft × 16 ft deck" for Vincent Leone: $11,989.09 ($11,310.46 + $678.63 tax). 12 ft × 16 ft deck. Open it: https://app.example/dashboard/proposals/p7';
+  const deckBuilt = action("build_deck", "DONE", { link: "/dashboard/proposals/p7", result: deckWords, records: [rec("proposal", "p7", "")] });
+  const offer = { ...action("send_proposal", "AWAITING", { records: [rec("proposal", "p7", "")] }), id: "a-send" };
+  const thenSend = boardFrom({ feed: feedOf([msg("IN", "build a deck 12 by 16 for Vincent Leone", 2), msg("OUT", "On it — drawing the deck.", 2, { action: deckBuilt }), msg("OUT", deckWords, 2, { action: offer })], offer), lives: [], now: NOW });
+  check("…and still once the build has offered the send: the card is the proposal it made, before the send", thenSend.tasks[0]?.state === "needs" && thenSend.tasks[0].cards.length === 1 && thenSend.tasks[0].cards[0].title === "12 ft × 16 ft deck" && thenSend.tasks[0].cards[0].amount === "$11,989.09" && thenSend.tasks[0].cards[0].href === "/dashboard/proposals/p7", thenSend.tasks[0]?.cards);
+  check("…and a change's record with no name takes the one the request knows", cardsFor({ cards: [], records: [rec("client", "c1", "Dana Smith")], action: action("send_text", "DONE", { records: [rec("client", "c1", "")] }), text: null })[0]?.title === "Dana Smith");
+
+  const kept = metaOf(packMeta({ cards: props }), at(1));
+  check("cards are kept with the reply and read back the same", kept?.cards.length === 2 && kept.cards[0].amount === "$18,400" && kept.cards[0].href === "/dashboard/proposals/p1", kept?.cards);
+  check("a card that is not of the shape is left out, and a page is only ever one of this app's", cleanCards([{ kind: "proposal", title: "A", href: "https://evil.example/x" }, { kind: "spell", title: "B" }, { kind: "client" }, { kind: "client", title: "C", href: "/dashboard/client-detail?client=c1" }]).map((c) => `${c.title}:${c.href}`).join() === "A:null,C:/dashboard/client-detail?client=c1" && cleanCards("x").length === 0);
+  const board = boardFrom({ feed: feedOf([msg("IN", "show me my last two proposals", 3), msg("OUT", "Here are your newest two.", 3, { cards: props })]), lives: [], now: NOW });
+  check("the board hands each answer its cards", board.tasks[0]?.cards.length === 2 && board.tasks[0].state === "done", board.tasks[0]?.cards);
 }
 
 // ── on a phone, the Operator is the one they have (owner, 2026-12-03: "mobile still same interface on ai operator") ──
@@ -214,13 +278,25 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   const ears = src("src/components/v3/deck-voice/use-deck-speech.ts");
   const captions = src("src/components/v3/deck-voice/hold-captions.ts");
   // (owner, 2026-12-06: "for now remove the live voice feature" — this screen only; the sheet and the panel keep theirs)
-  check("the new screen has no live conversation: the button is held to talk, and nothing starts the microphone by itself", /speech\.start\("hold"\);/.test(voice) && !/start\("live"\)|useOperatorCall\(/.test(voice) && !/live voice/i.test(app.replace(/\/\/.*$/gm, "")) && /<OperatorDesk named=\{named\} \/>/.test(page) && /<OperatorApp \/>/.test(src("src/components/v3/operator-app/operator-desk.tsx")));
-  check("held, the button says how to send; let go, what was said goes — a tap sends nothing", /voice\.holding \? "Let go to send" : "Hold to talk"/.test(app) && /const holdSend = \(\) => \{\s+if \(!holdingRef\.current\) return;[\s\S]{0,160}speech\.stop\(\);/.test(voice) && /if \(Date\.now\(\) - d\.t < 350\) \{[\s\S]{0,200}voice\.holdCancel\(\);\s+voice\.tapped\(d\.hushed\);/.test(app));
-  check("an answer is never read out over a button that is held again (it would throw that recording away)", /const quiet = \(\) => mutedRef\.current \|\| holdingRef\.current;/.test(voice) && /if \(!quiet\(\)\) speakRef\.current/.test(voice));
+  check("the new screen has no live conversation: the button is tapped to talk, and nothing starts the microphone by itself", /speech\.start\("hold"\);/.test(voice) && !/start\("live"\)|useOperatorCall\(/.test(voice) && !/live voice/i.test(app.replace(/\/\/.*$/gm, "")) && /<OperatorDesk named=\{named\} \/>/.test(page) && /<OperatorApp \/>/.test(src("src/components/v3/operator-app/operator-desk.tsx")));
+  // (owner, 2026-12-08: "when I clip hold, it's not supposed to be hold, but it's supposed to be tap. So tap it works and tap to end")
+  check("tapped, the button listens; tapped again, what was said goes — no holding", /aria-label=\{voice\.on \? "Send" : "Tap to talk"\}/.test(app) && /voice\.on \? "Tap to send" : "Tap to talk"/.test(app) && /if \(voice\.on\) voice\.send\(\);\s+else if \(voice\.start\(\)\) toEnd\(\);/.test(app) && /const holdSend = \(\) => \{\s+if \(!holdingRef\.current\) return;[\s\S]{0,160}speech\.stop\(\);/.test(voice) && !/onPointerDown|onPointerUp|Hold to talk|Let go to send/.test(app.replace(/\/\/.*$/gm, "")));
+  // (owner, 2026-12-08: "I wanted to respond to me not in just in text, but also with the text and the with the voice … in the corner … the turn off voice")
+  check("a typed request is answered aloud too, and short, unless the voice is off — the switch is in the corner", /ask: \(text\) => \{[\s\S]{0,160}void talkTurn\(text, true\);/.test(voice) && /spoken: !typed \|\| !mutedRef\.current,/.test(voice) && /<header[\s\S]{0,4000}role="switch"\s+aria-checked=\{!muted\}[\s\S]{0,400}data-opx-mute/.test(app) && !/function MenuSheet[\s\S]*data-opx-mute/.test(app));
+  check("an answer is never read out over a button that is held again (it would throw that recording away), nor once the screen is gone", /const quiet = \(\) => !alive\.current \|\| mutedRef\.current \|\| holdingRef\.current;/.test(voice) && /if \(!quiet\(\)\) speakRef\.current/.test(voice) && /alive\.current = true;\s+return \(\) => \{\s+alive\.current = false;\s+endRef\.current\(\);/.test(voice));
+  // (review, 2026-12-09: listening the held way never ends by itself — a tap with no second tap kept the microphone on)
+  check("a tap that is never tapped again ends by itself, and sends nothing", /const TAP_IDLE_MS = 15_000;/.test(voice) && /const TAP_MAX_MS = 40_000;/.test(voice) && /tapRef\.current\.cancel\(\);/.test(voice) && /cancel: holdCancel/.test(voice) && !/TAP_[A-Z]+_MS[\s\S]{0,300}speech\.stop\(\)/.test(voice));
   // (owner, 2026-12-06: "when you come in, there's gonna be empty screen … remove need you working done today … things to say")
-  check("the screen opens empty: no counts, no headline, no prompts — only what waits for their OK or is still being worked on", !/opx-fbar|opx-big|opx-try|TRY_SAYING|Just say the word|Things to say/.test(app) && /t\.state === "needs" \|\| t\.state === "working" \|\| t\.state === "next"\) keep\.add\(t\.id\)/.test(app));
+  // (owner, 2026-12-08: "if the AI operator is empty, first it will show tap, speak, ask about … but it's supposed to be really short")
+  check("the screen opens with one short line of what to ask — no counts, no headline, no list of things to say — and only what waits for their OK or is still being worked on", /data-opx-hello/.test(app) && /Tap and ask/.test(app) && !/opx-fbar|opx-big|opx-try|TRY_SAYING|Just say the word|Things to say/.test(app) && /t\.state === "needs" \|\| t\.state === "working" \|\| t\.state === "next"\) keep\.add\(t\.id\)/.test(app));
   const turn = app.slice(app.indexOf("function Turn("), app.indexOf("function Job("));
-  check("a request reads: their words, the card of what is being done, then the Operator's words", turn.indexOf('opx-bub mine') > 0 && turn.indexOf('opx-bub mine') < turn.indexOf("<Job ") && turn.indexOf("<Job ") < turn.indexOf("data-opx-answer"));
+  check("a request reads: their words, the card of what is being done, the Operator's words, then what it is about", turn.indexOf('opx-bub mine') > 0 && turn.indexOf('opx-bub mine') < turn.indexOf("<Job ") && turn.indexOf("<Job ") < turn.indexOf("data-opx-answer") && turn.indexOf("data-opx-answer") < turn.indexOf("<Cards "));
+  // (owner, 2026-12-08: "I do not want to see those little link texts like open proposal … and I also don't want to see the respond buttons like send it or did they open it")
+  check("…with no line of links and no suggested next requests under it", !/data-opx-open-record|data-opx-next|t\.opens/.test(app) && (app.match(/t\.next/g) ?? []).length === 2 && /\{t\.state === "failed" && t\.next\.length \? \(/.test(turn) && /<Yes key=\{a\.id\}/.test(turn));
+  check("…but a request that got no answer still offers Try again", /data-opx-retry/.test(turn) && /onClick=\{\(\) => onSay\(n\.say\)\}/.test(turn) && /onSay=\{say\}/.test(app));
+  // (owner, 2026-12-09: "AI operator is not supposed to squish the job flex, but it's supposed to like hover the left side")
+  const panelSrc = src("src/components/v3/assistant/assistant-panel.tsx");
+  check("on a laptop it floats over the page's left side: nothing under it moves", /const mark = app \? "data-operator-open" : "data-assistant-open";/.test(panelSrc) && /\.jf-opx\.opx-panel \{\s+inset: 12px auto 12px 12px;/.test(src("src/components/v3/operator-app/operator-app.css")) && !/html\[data-operator-open\][^{]*\{[^}]*padding/.test(src("src/app/globals.css")) && /html\[data-operator-open\] \.jfsup-fab\.jfsup-fab--op/.test(src("src/components/v3/support-widget/support-widget.css")) && !/beside/.test(app.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")));
   check("the words fill in while they are said, and can never cost the request: a recorder of its own, shown and not sent", /holdWords: true/.test(voice) && /if \(\(m\.how === "hold" && h\.current\.holdWords\) \|\| \(m\.how === "live" && h\.current\.snap\)\)/.test(ears) && /if \(media\.current === m\) h\.current\.onInterim\(words\);/.test(ears) && /new MediaRecorder\(stream/.test(captions) && !/onFinal|onError/.test(captions));
 }
 

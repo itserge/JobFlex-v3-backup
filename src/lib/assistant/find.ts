@@ -26,14 +26,39 @@ async function tolerant<T>(run: (has: Has) => Promise<T>): Promise<T> {
   return run((w) => ({ contains: w }));
 }
 
-/** The words worth searching: "the Smith roof proposal" → ["Smith", "roof"]. */
-export function searchWords(q: string): string[] {
-  const stop = new Set(["the", "a", "an", "for", "of", "to", "my", "our", "his", "her", "their", "job", "proposal", "estimate", "client", "customer", "project", "from", "yesterday", "today", "at", "on", "and", "with", "visit", "appointment", "meeting"]);
+const STOP = new Set(["the", "a", "an", "for", "of", "to", "my", "our", "his", "her", "their", "job", "proposal", "estimate", "client", "customer", "project", "from", "yesterday", "today", "at", "on", "and", "with", "visit", "appointment", "meeting"]);
+/** Every word that is not a stop word, however many. */
+function keptWords(q: string): string[] {
   return q
     .split(/[\s,.;:!?'"()]+/)
     .map((w) => w.trim())
-    .filter((w) => w.length >= 2 && !stop.has(w.toLowerCase()))
-    .slice(0, 4);
+    .filter((w) => w.length >= 2 && !STOP.has(w.toLowerCase()));
+}
+
+/** The words worth searching: "the Smith roof proposal" → ["Smith", "roof"]. */
+export function searchWords(q: string): string[] {
+  return keptWords(q).slice(0, 4);
+}
+
+/** "My last three proposals", "latest estimates", "recent proposals" (2026-12-08 — the owner's "show me the last three
+ *  proposals" found nothing: every word of it is a stop word or names no proposal): words that ask for the newest, and
+ *  nothing else to look for. */
+const NEWEST_WORDS = new Set(["last", "latest", "newest", "recent", "recently", "new"]);
+const NEWEST_OTHER = new Set(["proposals", "estimates", "quotes", "bids", "sent", "made", "created", "one", "ones", "two", "three", "four", "five", "six", "few", "couple", "most", "all", "show", "me", "list", "give", "what", "are", "were", "is", "was", "did", "we", "i", "send", "make"]);
+const COUNT_WORD: Record<string, number> = { one: 1, two: 2, couple: 2, three: 3, few: 3, four: 4, five: 5, six: 6 };
+/** How many of the newest they asked for ("my last three proposals" → 3, "latest 2" → 2); five when they named no
+ *  number, never more than six (an answer shows six cards at most). */
+export function newestCount(q: string): number {
+  for (const w of q.toLowerCase().split(/[\s,.;:!?'"()]+/)) {
+    const n = /^\d+$/.test(w) ? Number(w) : COUNT_WORD[w];
+    if (n) return Math.min(Math.max(n, 1), 6);
+  }
+  return 5;
+}
+export function asksNewest(q: string): boolean {
+  // (every word, not the first four a search uses: "show me my last three proposals for Smith" names Smith)
+  const words = keptWords(q).map((w) => w.toLowerCase());
+  return words.some((w) => NEWEST_WORDS.has(w)) && words.every((w) => NEWEST_WORDS.has(w) || NEWEST_OTHER.has(w) || /^\d+$/.test(w));
 }
 
 /** Proposals where every word hits the title, the address or the client's name. */

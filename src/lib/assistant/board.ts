@@ -20,6 +20,7 @@ import { CATALOG } from "@/lib/assistant/catalog.generated";
 import { BUILD_STEPS, SCHEDULED_TOOLS, TOOL_LABEL, isBuild, quickReply, stepIndex, type AssistantFeed, type FeedAction, type FeedMessage, type WorkItem, type WorkKind } from "@/lib/assistant/shared";
 import type { LiveTurn } from "@/lib/assistant/stream";
 import { OUT_FOR_MS } from "@/lib/assistant/many";
+import { RECORD_HREF, cardsFor, type MiniCard } from "@/lib/assistant/cards";
 
 export type BoardState = "next" | "working" | "needs" | "done" | "failed" | "off";
 export type BoardKind = "proposal" | "schedule" | "money" | "people" | "project" | "crew" | "build" | "reminder" | "answer";
@@ -84,6 +85,9 @@ export interface BoardTask {
   /** What it looked up or did, in the tools' own short names. */
   steps: { label: string; done: boolean }[];
   opens: BoardOpen[];
+  /** What the answer is about, as small square cards (2026-12-08, lib/assistant/cards): the records its look-ups
+   *  returned, each with what it said of them — the desk's conversation shows these in place of `opens` and `next`. */
+  cards: MiniCard[];
   next: BoardNext[];
   /** The picture of what it built or found, when there is one to ask for. */
   show: BoardShow | null;
@@ -106,17 +110,10 @@ export interface Board {
 
 // ── where a record opens ─────────────────────────────────────────────────────
 
-const HREF: Record<WorkKind, (id: string) => string> = {
-  client: (id) => `/dashboard/clients/${id}`,
-  lead: (id) => `/dashboard/leads/${id}`,
-  proposal: (id) => `/dashboard/proposals/${id}`,
-  job: (id) => `/dashboard/jobs/${id}`,
-  project: (id) => `/dashboard/projects/${id}`,
-  worker: (id) => `/dashboard/workers/${id}`,
-  // A visit has no page of its own: the calendar it is on.
-  visit: () => "/dashboard/calendar",
-};
-const OPEN_WORD: Record<WorkKind, string> = { client: "Open client", lead: "Open lead", proposal: "Open proposal", job: "Open job", project: "Open project", worker: "Open crew member", visit: "Open calendar" };
+// (one list with the cards' — lib/assistant/cards RECORD_HREF: a client opens on /dashboard/client-detail, as the
+//  app's own lists open it; a visit and a crew member on their own pages)
+const HREF: Record<WorkKind, (id: string) => string> = RECORD_HREF;
+const OPEN_WORD: Record<WorkKind, string> = { client: "Open client", lead: "Open lead", proposal: "Open proposal", job: "Open job", project: "Open project", worker: "Open crew member", visit: "Open visit" };
 
 /** The page a plain look-up is about, when its answer names no single record. */
 const TOOL_PAGE: Record<string, { label: string; href: string }> = {
@@ -386,6 +383,17 @@ export function madeFrom(body: string | null | undefined): BoardMade | null {
   return { price: head[2], was: head[3] ?? null, detail: detail || null, changed: head[1] === "Changed" };
 }
 
+/** The proposal a build of this request made, with the build's own words ("Built \"…\" for …: $…") — what its card is
+ *  made of when the request has gone on to offer the send (lib/assistant/cards `cardsFor`). */
+export function builtOf(outs: readonly FeedMessage[]): { id: string; words: string } | null {
+  for (let i = outs.length - 1; i >= 0; i--) {
+    const x = outs[i].action;
+    const id = x && isBuild(x.tool) && x.result && x.link ? (/\/dashboard\/proposals\/([A-Za-z0-9_-]+)/.exec(x.link)?.[1] ?? null) : null;
+    if (x && id && x.result) return { id, words: x.result };
+  }
+  return null;
+}
+
 /** A build's result as it is SAID aloud: the price and what was done — two sentences — never the whole answer (its
  *  facts, its link and what to do next are on the screen). Anything that is not a build's words is said as it is. */
 export function spokenResult(words: string): string {
@@ -514,6 +522,7 @@ function finish(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardTa
     progress: progressOf(a),
     steps: (a && !tools.length ? [a.tool] : tools).map((t) => ({ label: TOOL_LABEL[t] ?? t, done: true })),
     opens,
+    cards: state === "working" || state === "off" ? [] : cardsFor({ cards: d.outs.flatMap((m) => m.cards ?? []), records, action: a, text, built: builtOf(d.outs) }),
     next: nextFor(base),
     show: showFor(base),
     made,
@@ -626,6 +635,7 @@ export function boardFrom(input: BoardInput): Board {
       progress: liveProgress(t),
       steps: (t?.steps ?? []).filter((x) => x.kind !== "build").map((x) => ({ label: x.label, done: x.done })),
       opens: [],
+      cards: [],
       next: [],
       show: showFor({ state: "working", action: card, opens: [] }),
       made: null,
@@ -676,6 +686,7 @@ export function boardFrom(input: BoardInput): Board {
           progress: null,
           steps: [],
           opens: [],
+          cards: [],
           next: failed ? [{ label: "Try again", say: l.text }] : [],
           show: null,
           made: null,
@@ -689,7 +700,7 @@ export function boardFrom(input: BoardInput): Board {
     // The request that is out now — unless it is a yes or a no (that one shows on its own card, above).
     if (pending && !answering && !isAnswerLine(pending, waitingIds.size > 0)) tasks.push(liveTask({ id: "live", uid: "live", asked: pending, at: now.toISOString() }, turn));
     for (const q of queue) {
-      tasks.push({ id: q.id, uid: q.id, asked: q.text, title: titleOf(q.text), state: "next", kind: "answer", chip: "Next", text: null, line: null, action: null, waiting: false, progress: null, steps: [], opens: [], next: [], show: null, made: null, pop: false, at: now.toISOString(), ms: null });
+      tasks.push({ id: q.id, uid: q.id, asked: q.text, title: titleOf(q.text), state: "next", kind: "answer", chip: "Next", text: null, line: null, action: null, waiting: false, progress: null, steps: [], opens: [], cards: [], next: [], show: null, made: null, pop: false, at: now.toISOString(), ms: null });
     }
   }
 

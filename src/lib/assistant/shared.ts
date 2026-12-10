@@ -5,6 +5,7 @@
 // reads. No database, no model — safe on the client too.
 import { zonedInstant, zonedParts } from "@/lib/booking";
 import { CATALOG } from "@/lib/assistant/catalog.generated";
+import { cleanCards, type MiniCard } from "@/lib/assistant/cards";
 
 export type AssistantChannel = "app" | "sms" | "voice";
 
@@ -528,6 +529,9 @@ export interface FeedMessage {
   /** The change this reply is about, when the reply does not carry it as its card: the answer to a tap on Do it or
    *  Cancel (2026-12-07 — several read-backs may wait at once, and the tap was on one of them). */
   about?: string;
+  /** What its look-ups returned, as the small cards the Operator's own screen shows under the answer (2026-12-08,
+   *  lib/assistant/cards). Absent on what was kept before. */
+  cards?: MiniCard[];
 }
 
 // ── a reply's notes (2026-12-03) ─────────────────────────────────────────────
@@ -544,19 +548,22 @@ export interface MessageMeta {
   re: string | null;
   /** The change it is about, where that is not its card (the answer to a tap on one read-back of several). */
   about: string | null;
+  /** Its look-ups' cards (2026-12-08). */
+  cards: MiniCard[];
 }
 
 const WORK_KINDS: readonly WorkKind[] = ["client", "lead", "proposal", "job", "visit", "worker", "project"];
 
 /** A reply's notes as they are kept: null when there is nothing to keep. */
-export function packMeta(meta: { records?: readonly WorkItem[]; tools?: readonly string[]; ms?: number | null; re?: string | null; about?: string | null }): string | null {
+export function packMeta(meta: { records?: readonly WorkItem[]; tools?: readonly string[]; ms?: number | null; re?: string | null; about?: string | null; cards?: readonly MiniCard[] }): string | null {
   const records = (meta.records ?? []).slice(0, 8).map((r) => ({ kind: r.kind, id: r.id, label: r.label.slice(0, 80) }));
   const tools = [...new Set(meta.tools ?? [])].slice(0, 12);
   const ms = typeof meta.ms === "number" && Number.isFinite(meta.ms) && meta.ms >= 0 ? Math.round(meta.ms) : null;
   const re = typeof meta.re === "string" && meta.re && meta.re.length <= 64 ? meta.re : null;
   const about = typeof meta.about === "string" && meta.about && meta.about.length <= 64 ? meta.about : null;
-  if (!records.length && !tools.length && ms === null && !re && !about) return null;
-  return JSON.stringify({ records, tools, ms, ...(re ? { re } : {}), ...(about ? { about } : {}) });
+  const cards = cleanCards(meta.cards ?? []);
+  if (!records.length && !tools.length && ms === null && !re && !about && !cards.length) return null;
+  return JSON.stringify({ records, tools, ms, ...(re ? { re } : {}), ...(about ? { about } : {}), ...(cards.length ? { cards } : {}) });
 }
 
 /** The message a kept reply answers, read off its notes without the rest (the engine's own history, 2026-12-07). */
@@ -574,7 +581,7 @@ export function reOf(raw: string | null | undefined): string | null {
 export function metaOf(raw: string | null | undefined, at: string): MessageMeta | null {
   if (!raw) return null;
   try {
-    const v = JSON.parse(raw) as { records?: unknown; tools?: unknown; ms?: unknown; re?: unknown; about?: unknown };
+    const v = JSON.parse(raw) as { records?: unknown; tools?: unknown; ms?: unknown; re?: unknown; about?: unknown; cards?: unknown };
     const records: WorkItem[] = [];
     if (Array.isArray(v.records)) {
       for (const r of v.records.slice(0, 8)) {
@@ -588,7 +595,7 @@ export function metaOf(raw: string | null | undefined, at: string): MessageMeta 
     const ms = typeof v.ms === "number" && Number.isFinite(v.ms) && v.ms >= 0 ? Math.round(v.ms) : null;
     const re = typeof v.re === "string" && v.re && v.re.length <= 64 ? v.re : null;
     const about = typeof v.about === "string" && v.about && v.about.length <= 64 ? v.about : null;
-    return { records, tools, ms, re, about };
+    return { records, tools, ms, re, about, cards: cleanCards(v.cards) };
   } catch {
     return null;
   }

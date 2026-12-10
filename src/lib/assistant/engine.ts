@@ -39,6 +39,7 @@ import { newAssembler, type StepKind, type StreamChunk, type TurnEvent } from "@
 import { currentTraceId, span, startSpan, traceFacts, traceMark, traceTool, withTrace } from "@/lib/assistant/trace";
 import type { TraceKind } from "@/lib/assistant/traceShape";
 import { forgetPicks, readPicks } from "@/lib/assistant/projectsBrief";
+import { cardsFrom, mergeCards, type MiniCard } from "@/lib/assistant/cards";
 import { askText, numbersWords, type BriefPick } from "@/lib/projectOverview/brief";
 import { APPROVAL_TTL_MS, type ActionStatus, type AssistantFeed, BUILD_STEPS, DEFAULT_SPEECH_LANG, type Fact, type FeedAction, RUNNING_STALE_MS, TOOL_LABEL, confirmPrompt, dayOf, factsOf, needsPin, nowWords, quickReply, stillAwaiting, undoWindowMs, workItemsFrom, worksetPrompt, mergeWorkItems, metaOf, packMeta, type WorkItem } from "@/lib/assistant/shared";
 
@@ -611,10 +612,13 @@ async function turn(input: TurnInput): Promise<TurnResult> {
    *  screen can show the answer as a card that opens what it is about. Names and ids the person was just shown. */
   const touched: WorkItem[] = [];
   const ran: string[] = [];
+  /** …and what they returned, as the cards that screen shows under the answer (2026-12-08, lib/assistant/cards). */
+  const shownCards: MiniCard[] = [];
   const noteResult = (name: string, data: unknown) => {
     const items = workItemsFrom(data, now.toISOString());
     ran.push(name);
     touched.push(...items);
+    shownCards.push(...cardsFrom(name, data));
     // …and for "him" and "it" next time (lib/assistant/workset), as before.
     void noteWorkset(actor, items);
   };
@@ -623,7 +627,7 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   const say = async (reply: string, proposed: FeedAction | null = null, cardId: string | null = null): Promise<TurnResult> => {
     const kept = startSpan("keep");
     await marked;
-    await keep(actor, "OUT", reply, { actionId: proposed?.id ?? cardId, meta: packMeta({ records: mergeWorkItems([], touched, 8), tools: ran, ms: Date.now() - t0, re: inboundId }) });
+    await keep(actor, "OUT", reply, { actionId: proposed?.id ?? cardId, meta: packMeta({ records: mergeWorkItems([], touched, 8), tools: ran, ms: Date.now() - t0, re: inboundId, cards: mergeCards(shownCards) }) });
     kept();
     const turnMs = Date.now() - t0;
     const cachedPct = promptTokens ? Math.round((cachedTokens / promptTokens) * 100) : null;
@@ -1291,7 +1295,7 @@ export async function readFeed(actor: AssistantActor, now = new Date()): Promise
     messages: rows.reverse().map((r) => {
       const at = r.createdAt.toISOString();
       const meta = r.direction === "OUT" ? metaOf(r.metaJson, at) : null;
-      return { id: r.id, direction: r.direction === "IN" ? "IN" : "OUT", body: r.body, createdAt: at, action: r.actionId ? byId.get(r.actionId) ?? null : null, ...(meta ? { records: meta.records, tools: meta.tools, ms: meta.ms, ...(meta.re ? { re: meta.re } : {}), ...(meta.about ? { about: meta.about } : {}) } : {}) };
+      return { id: r.id, direction: r.direction === "IN" ? "IN" : "OUT", body: r.body, createdAt: at, action: r.actionId ? byId.get(r.actionId) ?? null : null, ...(meta ? { records: meta.records, tools: meta.tools, ms: meta.ms, ...(meta.re ? { re: meta.re } : {}), ...(meta.about ? { about: meta.about } : {}), ...(meta.cards.length ? { cards: meta.cards } : {}) } : {}) };
     }),
     awaiting: waiting[0] ? feedAction(waiting[0]) : null,
     waiting: waiting.map(feedAction),

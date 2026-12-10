@@ -14,8 +14,11 @@
 // THE NEW OPERATOR SLIDES OUT HERE TOO (owner, 2026-12-08: "the way I want the AI operator appear on laptop is slide
 // out like the AI helper, but on mobile it will be screen appearing on the website"): for those whose Operator is the
 // new screen (`app`, ./assistant-row useAssistantDoorAnswer — platform admins while it is tested) this panel IS that
-// screen (operator-app, given `panel`), in this same place, by the same row, plate and event — no new tab. A record
-// it offers opens on the page beside it and the panel stays. On a phone it is still the full screen: /operator.
+// screen (operator-app, given `panel`), by the same row, plate and event — no new tab. A record it offers opens on the
+// page beside it and the panel stays. On a phone it is still the full screen: /operator.
+// IT FLOATS OVER THE LEFT SIDE (owner, 2026-12-09: "AI operator is not supposed to squish the job flex, but it's
+// supposed to like hover the left side"): that panel never moves the page — it marks html[data-operator-open], not
+// data-assistant-open, so globals.css pads nothing — and stands over the page's left side (operator-app.css).
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
@@ -100,13 +103,15 @@ export function AssistantRoot() {
     if (showing && showTasks && !app) loadTasks();
   }, [showing, showTasks, app, loadTasks]);
 
-  // The page moves over for the desk panel (globals.css), only while it is drawn.
+  // The page moves over for the desk panel (globals.css), only while it is drawn — not for the new Operator's, which
+  // floats over the left side and moves nothing.
   useEffect(() => {
     const root = document.documentElement;
-    if (showing) root.setAttribute("data-assistant-open", "");
-    else root.removeAttribute("data-assistant-open");
-    return () => root.removeAttribute("data-assistant-open");
-  }, [showing]);
+    const mark = app ? "data-operator-open" : "data-assistant-open";
+    if (showing) root.setAttribute(mark, "");
+    else root.removeAttribute(mark);
+    return () => root.removeAttribute(mark);
+  }, [showing, app]);
 
   const close = () => {
     setOpen(false);
@@ -133,7 +138,6 @@ export function AssistantRoot() {
             else window.open(to.href, "_blank", "noopener,noreferrer");
           },
           prefill,
-          beside: wide,
         }}
       />
     );

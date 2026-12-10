@@ -33,7 +33,7 @@ import {
   type ActionStatus,
 } from "../../../src/lib/assistant/shared";
 import { ownProposalsOnly, roleAllows, type Capability } from "../../../src/lib/assistant/roles";
-import { searchWords } from "../../../src/lib/assistant/find";
+import { asksNewest, newestCount, searchWords } from "../../../src/lib/assistant/find";
 import { codeIn, phoneWords } from "../../../src/lib/assistant/phone";
 import { SMS_WORDS, isCarrierStart, isCarrierStop } from "../../../src/lib/assistant/sms";
 import { forSpeech, shownBody } from "../../../src/components/v3/assistant/use-assistant";
@@ -114,6 +114,9 @@ function check(name: string, ok: boolean, extra?: unknown) {
   check("list: two", andList(["Mike", "Ana"]) === "Mike and Ana");
   check("list: three", andList(["Mike", "Ana", "Joe"]) === "Mike, Ana and Joe");
   check("search words drop the filler", JSON.stringify(searchWords("the Smith roof proposal from yesterday")) === JSON.stringify(["Smith", "roof"]), searchWords("the Smith roof proposal from yesterday"));
+  // (owner, 2026-12-08: "show me the last three proposals" found nothing — every word of it was filler)
+  check("asked for their newest proposals, the newest come back — and a name is still looked for by name", asksNewest("show me my last three proposals") && asksNewest("latest estimates") && asksNewest("my 3 most recent proposals") && !asksNewest("the Smith proposal") && !asksNewest("Smith's last proposal") && !asksNewest("new deck proposal") && !asksNewest("") && asksNewest("latest 3") && !asksNewest("show me my last three proposals for the Smith family") && !asksNewest("my latest proposals sent to Dana"));
+  check("…as many as they asked for, five when they named none, six at most", newestCount("show me my last three proposals") === 3 && newestCount("latest 2") === 2 && newestCount("latest estimates") === 5 && newestCount("my last 40 proposals") === 6);
 }
 
 // ── who may ask for what ────────────────────────────────────────────────────

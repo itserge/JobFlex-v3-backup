@@ -958,7 +958,8 @@
 /* Its desk panel stands on this edge while it is up, as the Support plate
    gives way to its own composer. */
 @media (min-width: 769px) {
-  html[data-assistant-open] .jfsup-fab.jfsup-fab--op {
+  html[data-assistant-open] .jfsup-fab.jfsup-fab--op,
+  html[data-operator-open] .jfsup-fab.jfsup-fab--op {
     display: none;
   }
 }

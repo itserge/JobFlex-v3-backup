@@ -15,7 +15,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { type AssistantActor, type Capability, proposalScope } from "@/lib/assistant/actor";
 import { andList, dayRange, dayWords, money, spanWords, timeOf, wallInstant, dayOf } from "@/lib/assistant/shared";
-import { crewOf, findClients, findJobs, findLeads, findProjects, findProposals, findVisits } from "@/lib/assistant/find";
+import { asksNewest, crewOf, findClients, findJobs, findLeads, findProjects, findProposals, findVisits, newestCount, newestProposals } from "@/lib/assistant/find";
 import { readCrmBrief } from "@/lib/crm/briefServer";
 import { getFinancialsRollup, getMonthlyRollup } from "@/actions/financials";
 import { sendProposalAs } from "@/lib/proposals/sendCore";
@@ -311,7 +311,7 @@ const find: ReadTool<{ query: string; kind: "any" | "proposal" | "client" | "job
     ]
   },
   description:
-    "Find proposals, clients, jobs, leads, visits (appointments), projects or crew members by name, title, number or address. Returns ids to use in other tools. Use before any change that names a client, a lead, a proposal, a job, a visit, a project or a worker.",
+    "Find proposals, clients, jobs, leads, visits (appointments), projects or crew members by name, title, number or address. Returns ids to use in other tools. Use before any change that names a client, a lead, a proposal, a job, a visit, a project or a worker. Their newest proposals ('my last three proposals', 'latest estimates'): query 'latest' and the number they asked for ('latest 3'), kind 'proposal' — the newest come back first.",
   params: z.object({
     query: z.string().min(2).max(80).describe("the words to look for, e.g. 'Smith roof', 'Mike' or '#1042'"),
     kind: z.enum(["any", "proposal", "client", "job", "lead", "worker", "visit", "project"]),
@@ -321,7 +321,8 @@ const find: ReadTool<{ query: string; kind: "any" | "proposal" | "client" | "job
     const tz = actor.timezone;
     const want = (k: string) => args.kind === "any" || args.kind === k;
     const [proposals, clients, jobs, leads, crew, visits, projects] = await Promise.all([
-      want("proposal") ? findProposals(org, args.query, proposalScope(actor)) : Promise.resolve([]),
+      // (their newest, when that is all the words ask for: "my last three proposals" — lib/assistant/find asksNewest)
+      want("proposal") ? (asksNewest(args.query) ? newestProposals(org, proposalScope(actor), { take: newestCount(args.query) }) : findProposals(org, args.query, proposalScope(actor))) : Promise.resolve([]),
       want("client") ? findClients(org, args.query) : Promise.resolve([]),
       want("job") ? findJobs(org, args.query) : Promise.resolve([]),
       want("lead") ? findLeads(org, args.query) : Promise.resolve([]),

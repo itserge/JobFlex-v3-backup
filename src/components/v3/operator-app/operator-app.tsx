@@ -13,33 +13,51 @@
 //
 // ON A DESK IT ALSO SLIDES OUT (owner, 2026-12-08: "the way I want the AI operator appear on laptop is slide out like
 // the AI helper, but on mobile it will be screen appearing on the website"): the same screen, given `panel`, is the
-// panel on the right that the sidebar row and the corner plate open (../assistant/assistant-panel), where SmartHelp
-// stands — the page they are on stays beside it, a record it offers opens THAT page there and the panel stays open, ✕
-// and Esc close it. Each opening is a visit: it opens empty, as the page does. A phone keeps the full screen (/operator).
+// panel that the sidebar row and the corner plate open (../assistant/assistant-panel) — the page they are on stays
+// beside it, a record it offers opens THAT page there and the panel stays open, ✕ and Esc close it. It FLOATS OVER THE
+// LEFT SIDE of the page (2026-12-09: "not supposed to squish the job flex, but it's supposed to like hover the left
+// side"): nothing under it moves. Each opening is a visit: it opens empty, as the page does. A phone keeps the full
+// screen (/operator).
+//
+// THE CONVERSATION, 2026-12-08 (the owner, after his first evening with it on a laptop): empty, it says in a line what
+// the button is for ("Tap and ask"); the button is TAP to talk and TAP to send, not held; every answer is spoken as
+// well as shown, a typed one's too, unless the speaker in the corner is off; and what an answer is about comes as
+// small square cards under its words (lib/assistant/cards), each the way to its page — no "Open proposal ↗" links
+// and no suggested next requests under it.
 //
 // Nothing here is a second Operator: the same conversation, engine, ears and voice as the sheet (../assistant) —
 // read as a board (lib/assistant/board). No button stops a request half way: a request cannot be stopped, so none
 // pretends to; one still waiting its turn can be taken out of the line.
 
-import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import {
   AlarmClock,
   ArrowLeft,
   ArrowUp,
   ArrowUpRight,
+  Bell,
+  CalendarClock,
   CalendarDays,
   ChevronRight,
+  Clock,
   DollarSign,
   FileText,
   FolderKanban,
   Hammer,
+  Handshake,
   HardHat,
   Keyboard,
   List,
+  ListChecks,
   MessageSquareText,
   Mic,
+  Receipt,
   SlidersHorizontal,
+  User,
+  UserPlus,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { useAssistant } from "@/components/v3/assistant/use-assistant";
@@ -47,20 +65,20 @@ import { CLASSIC_HREF } from "@/components/v3/assistant/events";
 import { BUILD_STEPS, PIN_TOOLS, SPEECH_LANGS, TOOL_LABEL, andList, isBuild, type FeedAction } from "@/lib/assistant/shared";
 import { CATALOG } from "@/lib/assistant/catalog.generated";
 import { cardText, firstLine, type BoardKind, type BoardTask } from "@/lib/assistant/board";
+import { CARD_WORD, cardKey, type CardKind, type MiniCard } from "@/lib/assistant/cards";
 import { useOperatorBoard, type AskOpts } from "./use-operator-board";
 import { useOperatorVoice } from "./use-operator-voice";
+import { unlockVoice } from "@/components/v3/deck-voice/use-deck-speech";
 import "./operator-app.css";
 
 type Sheet = null | "type" | "change" | "menu";
 
-/** The screen as the desk's slide-out panel (../assistant/assistant-panel): how it closes, where a record it offers
- *  opens (the page beside it), a question handed to it to start with (`at` tells one hand-over from the next), and
- *  whether the page stands beside it (≥1024px) or under it. */
+/** The screen as the desk's panel (../assistant/assistant-panel): how it closes, where a record it offers opens (the
+ *  page beside it), and a question handed to it to start with (`at` tells one hand-over from the next). */
 export type OperatorPanel = {
   close: () => void;
   go: (href: string) => void;
   prefill: { text: string; at: number } | null;
-  beside: boolean;
 };
 
 /** A link's own click, kept for a new tab (⌘/Ctrl/Shift/the middle button); otherwise the panel takes it. */
@@ -234,9 +252,10 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
     setAsked((n) => n + 1);
     return request(text, opts);
   };
+  // A typed request: answered on the screen and out loud, as a spoken one is (unless the voice is off).
   const say = (text: string) => {
     setSheet(null);
-    void ask(text);
+    voice.ask(text);
   };
   const onAnswer = (id: string, yes: boolean, pin?: string) => {
     stick.current = true;
@@ -272,42 +291,18 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_END;
   };
 
-  // ── the button: hold it and talk, let go to send, slide off to cancel ──
-  const dial = useRef<HTMLButtonElement>(null);
-  const downAt = useRef<{ x: number; y: number; t: number; hushed: boolean } | null>(null);
-  const onDialDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
-    if (e.button !== 0) return;
-    try {
-      dial.current?.setPointerCapture(e.pointerId);
-    } catch {
-      /* fine */
-    }
-    const hushed = voice.phase === "speaking";
-    if (!voice.canTalk || !voice.holdStart()) return;
-    toEnd();
-    downAt.current = { x: e.clientX, y: e.clientY, t: Date.now(), hushed };
+  // ── the button: tap it and talk, tap it again to send (owner, 2026-12-08: "not supposed to be hold … tap") ──
+  const onDial = () => {
+    if (!voice.canTalk) return;
+    if (voice.on) voice.send();
+    else if (voice.start()) toEnd();
   };
-  const onDialMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
-    const d = downAt.current;
-    if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 60) return;
-    downAt.current = null;
-    voice.holdCancel();
-  };
-  const onDialUp = () => {
-    const d = downAt.current;
-    downAt.current = null;
-    if (!d) return;
-    if (Date.now() - d.t < 350) {
-      // A tap, not a hold: it quiets an answer being read out; otherwise the screen says how the button works.
-      voice.holdCancel();
-      voice.tapped(d.hushed);
-    } else voice.holdSend();
-  };
-  // The keyboard and a screen reader have no "hold": pressed once it listens, pressed again it sends.
-  const onDialClick = (e: ReactMouseEvent<HTMLButtonElement>) => {
-    if (e.detail !== 0 || !voice.canTalk) return;
-    if (voice.holding) voice.holdSend();
-    else if (voice.holdStart()) toEnd();
+  /** The corner's voice switch: off, the answers stay on the screen only, and what is being said stops now. */
+  const toggleVoice = () => {
+    const off = !muted;
+    setMuted(off);
+    if (off) voice.hush();
+    else unlockVoice();
   };
 
   // The panel takes the focus as it slides out, so Esc and the keyboard work in it at once.
@@ -327,16 +322,16 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
     : undefined;
 
   const note = voice.note ?? (error ? { text: error, bad: true } : null);
-  const turn = (t: BoardTask, last: boolean) => <Turn t={t} last={last} busy={answering !== null} onAnswer={onAnswer} onChange={() => setSheet("change")} onSay={say} onDrop={drop} go={go} />;
+  const turn = (t: BoardTask) => <Turn t={t} busy={answering !== null} onAnswer={onAnswer} onChange={() => setSheet("change")} onDrop={drop} onSay={say} go={go} />;
   const history = board.tasks.slice(0, shownEarlier).reverse();
 
   return (
     <div
       ref={root}
-      className={panel ? `jf-opx opx-panel${panel.beside ? "" : " over"}` : "jf-opx"}
+      className={panel ? "jf-opx opx-panel" : "jf-opx"}
       data-nest={panel ? "" : undefined}
       role={panel ? "dialog" : undefined}
-      aria-modal={panel ? !panel.beside : undefined}
+      aria-modal={panel ? false : undefined}
       aria-label={panel ? "AI Operator" : undefined}
       tabIndex={panel ? -1 : undefined}
       onKeyDown={
@@ -345,14 +340,14 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
               // (a sheet that is open closes itself on Esc; a held button lets go of what it was recording)
               if (e.key !== "Escape" || sheet) return;
               e.stopPropagation();
-              if (voice.holding) voice.holdCancel();
+              if (voice.on) voice.cancel();
               else panel.close();
             }
           : undefined
       }
       data-opx-phase={voice.phase}
       data-opx-view={all ? "all" : "now"}
-      data-opx-held={voice.holding ? "" : undefined}
+      data-opx-on={voice.on ? "" : undefined}
       data-opx-panel={panel ? "" : undefined}
     >
       <div className="opx-phone">
@@ -367,6 +362,18 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
             </a>
           )}
           <h1 className="opx-ttl">{all ? "Messages" : "AI Operator"}</h1>
+          <button
+            type="button"
+            className="opx-ib"
+            role="switch"
+            aria-checked={!muted}
+            aria-label="Spoken answers"
+            title={muted ? "Voice is off — answers show here only" : "Voice is on — answers are spoken too"}
+            onClick={toggleVoice}
+            data-opx-mute
+          >
+            {muted ? <VolumeX aria-hidden /> : <Volume2 aria-hidden />}
+          </button>
           <button type="button" className="opx-ib" aria-label="Menu" onClick={() => setSheet("menu")} data-opx-open="menu">
             <SlidersHorizontal aria-hidden />
           </button>
@@ -389,16 +396,24 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
                 <div className="opx-past" key={t.id}>
                   {i === 0 || dayWord(history[i - 1].at) !== dayWord(t.at) ? <p className="opx-day">{dayWord(t.at)}</p> : null}
                   <p className="opx-who">{clockOf(t.at)}</p>
-                  {turn(t, false)}
+                  {turn(t)}
                 </div>
               ))}
               {history.length ? null : <p className="opx-none">{feed ? "No messages yet." : "Loading…"}</p>}
             </div>
           ) : (
             <div className="opx-thread" data-opx-thread="now" role="log" aria-label="Conversation" aria-busy={turns.some((t) => t.state === "working")}>
+              {/* Nothing asked yet this visit: what the button is for, in a line (owner, 2026-12-08: "it's supposed to be
+                  really short"). */}
+              {turns.length || talking ? null : (
+                <div className="opx-hello" data-opx-hello>
+                  <p className="opx-hello-t">Tap and ask</p>
+                  <p className="opx-hello-s">Proposals, your calendar, clients, money — you&rsquo;ll hear it and see it here.</p>
+                </div>
+              )}
               {/* (by place, not by id: a request is "live" until the conversation has it, and stays the same one) */}
               {turns.map((t, i) => (
-                <div key={i}>{turn(t, i === turns.length - 1 && !talking)}</div>
+                <div key={i}>{turn(t)}</div>
               ))}
               {talking ? (
                 <div className="opx-turn">
@@ -424,8 +439,8 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
         ) : null}
 
         <footer className="opx-deck" data-opx-deck>
-          {voice.holding ? (
-            <Hint label="Cancel" onClick={voice.holdCancel} name="cancel">
+          {voice.on ? (
+            <Hint label="Cancel" onClick={voice.cancel} name="cancel">
               <X aria-hidden />
             </Hint>
           ) : (
@@ -435,41 +450,30 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
           )}
           <div className="opx-mid">
             <button
-              ref={dial}
               type="button"
               className="opx-dial"
-              aria-label={voice.holding ? "Send" : "Hold to talk"}
-              aria-pressed={voice.holding}
+              aria-label={voice.on ? "Send" : "Tap to talk"}
+              aria-pressed={voice.on}
               disabled={!canTalk}
-              onPointerDown={onDialDown}
-              onPointerMove={onDialMove}
-              onPointerUp={onDialUp}
-              onPointerCancel={onDialUp}
-              onClick={onDialClick}
+              onClick={onDial}
               onContextMenu={(e) => e.preventDefault()}
               data-opx-mic
             >
-              <Mic aria-hidden />
+              {voice.on ? <ArrowUp aria-hidden /> : <Mic aria-hidden />}
             </button>
-            <span>{!canTalk ? "No microphone here" : voice.holding ? "Let go to send" : "Hold to talk"}</span>
+            <span>{!canTalk ? "No microphone here" : voice.on ? "Tap to send" : "Tap to talk"}</span>
           </div>
-          {voice.holding ? (
-            <Hint label="Send" onClick={voice.holdSend} name="send" tone="rec">
-              <ArrowUp aria-hidden />
-            </Hint>
-          ) : (
-            <Hint
-              label="Messages"
-              pressed={all}
-              onClick={() => {
-                stick.current = true;
-                setAll(!all);
-              }}
-              name="messages"
-            >
-              <List aria-hidden />
-            </Hint>
-          )}
+          <Hint
+            label="Messages"
+            pressed={all}
+            onClick={() => {
+              stick.current = true;
+              setAll(!all);
+            }}
+            name="messages"
+          >
+            <List aria-hidden />
+          </Hint>
         </footer>
 
         {sheet === "type" || sheet === "change" ? (
@@ -484,8 +488,6 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
         ) : null}
         {sheet === "menu" ? (
           <MenuSheet
-            muted={muted}
-            setMuted={setMuted}
             lang={lang}
             usage={feed?.usage ?? null}
             onClose={() => setSheet(null)}
@@ -502,23 +504,26 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
 
 type TurnProps = {
   t: BoardTask;
-  /** The newest of this visit: what usually follows it is offered. */
-  last: boolean;
   busy: boolean;
   onAnswer: (id: string, yes: boolean, pin?: string) => void;
   onChange: () => void;
-  onSay: (text: string) => void;
   onDrop: (id: string) => void;
+  /** A request asked again (a failed one's Try again). */
+  onSay: (text: string) => void;
   /** In the panel: a record opens on the page beside it (OperatorApp `go`). */
   go?: (href: string) => (e: ReactMouseEvent<HTMLAnchorElement>) => void;
 };
 
-function Turn({ t, last, busy, onAnswer, onChange, onSay, onDrop, go }: TurnProps) {
+// What the answer is about comes as small square cards under its words (owner, 2026-12-08: "this individual square
+// where it shows the things I ask … a mini version card of it"), and each card is the way to its page. No line of
+// "Open proposal ↗" links and no suggested next requests under an answer ("I don't want to see them … the respond
+// buttons like send it or did they open it"); a change still waits for Do it / Change / Cancel, and a request that
+// got no answer still offers Try again (a way back, not a next request).
+function Turn({ t, busy, onAnswer, onChange, onDrop, onSay, go }: TurnProps) {
   const a = t.action;
   // The card stands over the words for as long as it works on them. An answer that turned out to need nothing (no
   // look-up, no change) keeps only the words.
   const card = a !== null || t.steps.length > 0 || t.state === "working" || t.state === "next";
-  const next = t.state === "failed" || last ? t.next : [];
   return (
     <div className="opx-turn" data-opx-turn data-state={t.state}>
       {t.asked ? <p className="opx-bub mine">{t.asked}</p> : null}
@@ -528,24 +533,95 @@ function Turn({ t, last, busy, onAnswer, onChange, onSay, onDrop, go }: TurnProp
           {t.text}
         </p>
       ) : null}
-      {t.state === "needs" && t.waiting && a ? (
-        <Yes key={a.id} a={a} busy={busy} onAnswer={onAnswer} onChange={onChange} />
-      ) : next.length || t.opens.length ? (
+      {t.cards.length ? <Cards cards={t.cards} go={go} /> : null}
+      {t.state === "needs" && t.waiting && a ? <Yes key={a.id} a={a} busy={busy} onAnswer={onAnswer} onChange={onChange} /> : null}
+      {t.state === "failed" && t.next.length ? (
         <div className="opx-after">
-          {next.map((n) => (
-            <button key={n.label} type="button" className="opx-btn sm" onClick={() => onSay(n.say)} data-opx-next>
+          {t.next.map((n) => (
+            <button key={n.label} type="button" className="opx-btn sm" onClick={() => onSay(n.say)} data-opx-retry>
               {n.label}
             </button>
-          ))}
-          {t.opens.slice(0, 4).map((o, i) => (
-            <a key={o.href} className="opx-tbtn" href={o.href} target="_blank" rel="noopener noreferrer" onClick={go?.(o.href)} data-opx-open-record={o.kind}>
-              {i === 0 ? o.label : o.name || o.label}
-              <ArrowUpRight aria-hidden />
-            </a>
           ))}
         </div>
       ) : null}
     </div>
+  );
+}
+
+function CardIcon({ kind }: { kind: CardKind }) {
+  if (kind === "proposal") return <FileText aria-hidden />;
+  if (kind === "client") return <User aria-hidden />;
+  if (kind === "lead") return <UserPlus aria-hidden />;
+  if (kind === "job") return <Hammer aria-hidden />;
+  if (kind === "visit") return <CalendarClock aria-hidden />;
+  if (kind === "worker") return <HardHat aria-hidden />;
+  if (kind === "project") return <FolderKanban aria-hidden />;
+  if (kind === "money") return <DollarSign aria-hidden />;
+  if (kind === "reminder") return <Bell aria-hidden />;
+  if (kind === "invoice") return <Receipt aria-hidden />;
+  if (kind === "todo") return <ListChecks aria-hidden />;
+  if (kind === "time") return <Clock aria-hidden />;
+  return <Handshake aria-hidden />;
+}
+
+/** The records an answer is about, each a small square; money as one wide card of its figures. A card with a page
+ *  is that page's link (in the panel it opens on the page beside it); one without is only what it says. */
+function Cards({ cards, go }: { cards: readonly MiniCard[]; go?: (href: string) => (e: ReactMouseEvent<HTMLAnchorElement>) => void }) {
+  return (
+    <ul className="opx-cards" aria-label="What this is about" data-opx-cards>
+      {cards.map((c) => {
+        const face = (
+          <>
+            <span className="opx-ch">
+              <span className="opx-ck">
+                <CardIcon kind={c.kind} />
+                {CARD_WORD[c.kind]}
+              </span>
+              {c.status ? (
+                <span className="opx-stamp" data-tone={c.tone ?? undefined}>
+                  {c.status}
+                </span>
+              ) : null}
+            </span>
+            <strong className="opx-ct">{c.title}</strong>
+            {c.sub ? <span className="opx-cs">{c.sub}</span> : null}
+            {c.figures ? (
+              <span className="opx-cfig">
+                {c.figures.map((f) => (
+                  <span key={f.k}>
+                    <small>{f.k}</small>
+                    <b>{f.v}</b>
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <span className="opx-cb">
+                {c.amount ? (
+                  <b className="opx-ca">
+                    {c.amount}
+                    {c.of ? <small> {c.of}</small> : null}
+                  </b>
+                ) : null}
+                {c.foot ? <span className="opx-cf">{c.foot}</span> : null}
+              </span>
+            )}
+          </>
+        );
+        return (
+          <li key={cardKey(c)} className={c.figures ? "wide" : undefined}>
+            {c.href ? (
+              <a className="opx-card" href={c.href} target="_blank" rel="noopener noreferrer" onClick={go?.(c.href)} data-opx-card={c.kind}>
+                {face}
+              </a>
+            ) : (
+              <div className="opx-card" data-opx-card={c.kind}>
+                {face}
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -769,8 +845,6 @@ function TypeSheet({ change, start, lang, onClose, onSend }: { change: boolean; 
 }
 
 type MenuProps = {
-  muted: boolean;
-  setMuted: (m: boolean) => void;
   lang: string;
   usage: { used: number; limit: number | null } | null;
   onClose: () => void;
@@ -779,19 +853,11 @@ type MenuProps = {
   leave?: () => void;
 };
 
-function MenuSheet({ muted, setMuted, lang, usage, onClose, go, leave }: MenuProps) {
+function MenuSheet({ lang, usage, onClose, go, leave }: MenuProps) {
+  // (the voice's on/off is the switch in the screen's corner — owner, 2026-12-08)
   return (
     <SheetFrame name="menu" title="AI Operator" onClose={onClose}>
       <div className="opx-frame">
-        <div className="opx-set">
-          <div className="opx-g">
-            <p className="opx-st">Spoken answers</p>
-            <p className="opx-ss">{muted ? "Off: answers show on the screen only." : "On: what you ask out loud is answered out loud."}</p>
-          </div>
-          <button type="button" className="opx-sw" role="switch" aria-checked={!muted} aria-label="Spoken answers" onClick={() => setMuted(!muted)} data-opx-mute>
-            <i />
-          </button>
-        </div>
         <a className="opx-set tap" href="/dashboard/settings" target="_blank" rel="noopener noreferrer" onClick={go?.("/dashboard/settings")}>
           <span className="opx-g">
             <span className="opx-st">You speak {SPEECH_LANGS.find((l) => l.code === lang)?.label ?? "English"}</span>

@@ -28,7 +28,7 @@ type Shown = DecisionView & { madeLabel: string };
 const noSubscribe = () => () => {};
 /** The controls already in the corner: Help's plate and the AI Operator's dial on a phone. */
 const CORNER = ".jfsup-fab, .jf-opfab";
-const PANELS = "html[data-smarthelp-open], html[data-assistant-open]";
+const PANELS = "html[data-smarthelp-open], html[data-assistant-open], html[data-operator-open]";
 
 const read = (k: string): string | null => {
   try {

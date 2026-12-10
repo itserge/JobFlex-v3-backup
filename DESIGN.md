@@ -635,67 +635,104 @@ monthly" is one 12px line (weight 600) under the price.
   [operator-app.tsx](src/components/v3/operator-app/operator-app.tsx)). On a phone
   the same address is the board (the next entry; owner, 2026-12-07: "only for the
   mobile version"). The conversation is Blueprint, like the rest of the app; the
-  board and the phone sheet below are the two written exceptions. After a day with the Stage he took nearly everything off it: "remove
-  need you working done today and remove anything like just say the word, things
-  to say … when you come in, there's gonna be empty screen, and like hold to
-  talk". Do not bring those back: no counts, no headline, no prompts, no status
-  line, no card of what was asked before.
-  It opens EMPTY: a head (44px ink-framed squares for close and the menu around
-  "AI OPERATOR" in caps), bare paper, and the deck. The deck holds the one filled
-  thing on the screen — the button, an 88px accent square on the 4px ink offset
-  shadow, "HOLD TO TALK" under it; Type to its left and Messages to its right are
-  44px ink-framed squares with their names under them. What was asked before this
-  visit is under Messages, by day; only what still waits for an OK, or is still
-  being worked on, is already on the screen.
-  Held: the button is rose and says "LET GO TO SEND", and a small message on the
-  right — rose frame, a caret — fills with the words as they are said
-  ("Listening…" until there are any). Let go, it is their message. A tap sends
-  nothing: it quiets an answer being read out, or a line by the button says how to
-  hold it. No live voice on this screen for now ("for now remove the live voice
+  board and the phone sheet below are the two written exceptions. After a day with the Stage he took nearly everything off it:
+  "remove need you working done today and remove anything like just say the
+  word, things to say". Do not bring those back: no counts, no headline, no list
+  of things to say, no status line, no card of what was asked before.
+  THE CONVERSATION OF 2026-12-08 (the owner, after an evening with it on a
+  laptop: "if the AI operator is empty, first it will show tap, speak, ask about
+  your job flex functions … it's supposed to be really short … not supposed to be
+  hold, but it's supposed to be tap … respond to me … with the text and with the
+  voice … in the corner … the turn off voice … this individual square where it
+  shows the things I ask … a mini version card of it. And I do not want to see
+  those little link texts like open proposal … the respond buttons like send it or
+  did they open it").
+  It opens with ONE LINE of what to ask, in the middle of the paper: "TAP AND ASK"
+  (22px, 900, caps) over "Proposals, your calendar, clients, money — you'll hear
+  it and see it here." (16px, soft ink). Nothing else; it goes with the first
+  request. A head of 44px ink-framed squares around "AI OPERATOR" in caps — close,
+  the VOICE SWITCH (a speaker; struck through when off; `role="switch"`), the menu
+  — bare paper, and the deck. The deck holds the one filled thing on the screen —
+  the button, an 88px accent square on the 4px ink offset shadow, "TAP TO TALK"
+  under it; Type to its left and Messages to its right are 44px ink-framed squares
+  with their names under them. What was asked before this visit is under
+  Messages, by day; only what still waits for an OK, or is still being worked on,
+  is already on the screen.
+  Tapped: the button turns to an arrow and says "TAP TO SEND", Type gives way to
+  Cancel, and a small message on the right — rose frame, a caret — fills with the
+  words as they are said ("Listening…" until there are any). Tapped again, it is
+  their message. A tap that is never tapped again ends by itself — nothing heard
+  in 15 s, or 40 s in all — and then NOTHING is sent (only a tap sends). A tap
+  also cuts short an answer being read out. Every answer is
+  SPOKEN as well as shown — a typed request's too, kept to a sentence or two while
+  the voice is on — unless the corner switch is off; off, what is being said stops
+  at once. No live voice on this screen for now ("for now remove the live voice
   feature").
   A request then reads from the bottom of the paper up, the newest by the button:
   their words, a white ink-framed bubble on the right; under them the CARD of what
   the Operator is doing; under the card its own words, a bubble on the left on the
   accent's 8% tint in an accent frame — "place the card above the message, so it
-  looks like it's working on something". The card: a white sheet in a 1.5px frame,
-  a 44px tile with the icon of its kind and nothing on its corner, a title that
-  says what it does, a stamp in outlined caps in the state's colour. While it works
-  the frame and the tile are the accent and a bar runs along its foot; done, they
-  are ink again. Never "step 3 of 4": a build lists its own steps with ticks. The
-  card and the message never say the same line twice — where the read-back is the
-  message, the card has the change's name ("Send proposal") and its facts. A plain
-  answer that looked nothing up has no card. A change waits under its message with
-  Do it · Change · Cancel (and four boxes for the PIN when it is money); an answer
-  has the page to open as a blue text link with ↗, and the newest one the step that
-  usually follows as an outlined button.
+  looks like it's working on something"; under the words, WHAT IT IS ABOUT as small
+  square cards (lib/assistant/cards: what its look-ups returned, never a figure the
+  tool did not). The working card: a white sheet in a 1.5px frame, a 44px tile
+  with the icon of its kind and nothing on its corner, a title that says what it
+  does, a stamp in outlined caps in the state's colour. While it works the frame
+  and the tile are the accent and a bar runs along its foot; done, they are ink
+  again. Never "step 3 of 4": a build lists its own steps with ticks. The card and
+  the message never say the same line twice — where the read-back is the message,
+  the card has the change's name ("Send proposal") and its facts. A plain answer
+  that looked nothing up has no card.
+  The mini cards: two to a row, square, a white sheet in a 1.5px ink frame on the
+  app's radius; a 12px caps kind with its icon ("PROPOSAL", "CLIENT", "VISIT"…) and
+  the stamp of where it stands on the right (Opened, Signed, Overdue — the state
+  colours); the name, 16px 800, two lines at most; one soft line under it (the
+  client, the address); at the foot the price, 21px 900 in tabular figures (with
+  what it is when it is not the price: "profit", "owed"), and a 13px last line (a
+  day, a phone number). Money is one card across the row with its figures side by
+  side (Collected · Expenses · Profit · Margin). The WHOLE card is the way to its
+  record's page (in a new tab, or in the page beside the panel); it lifts on the
+  4px ink offset under a pointer. A change shows only the records it is about (the
+  proposal it sends, its client — a proposal it just built, from the build's own
+  words); an answer at most six: a list's rows all stay, a search's hits only
+  the ones the answer names (all when it names none). Never a line of "Open
+  proposal ↗" links and never suggested next requests ("Send it", "Did they open
+  it?") under an answer. A change waits under its message with Do it · Change ·
+  Cancel (and four boxes for the PIN when it is money); a request that got no
+  answer offers Try again — a way back, not a next request.
   Reading sizes: 16px for every message, card title and fact, 14px the smallest
-  line, 12px only inside a stamp. Colour is state and nothing else: the accent for
-  the button, Do it, working, and the Operator's own words; amber for what needs an
-  OK; green for done; rose for the person talking and for what didn't go.
-  Everything else is ink on paper. Things come in over 200–240ms and stop under
-  Reduce Motion. No pause button anywhere: a request cannot be paused, so none
-  pretends to — one still waiting its turn can be taken out of the line. Sheets
-  (type a request, the menu) are the in-house bottom sheet. A phone-sized column at
-  any width: from 560px a 440px column in a 2px ink frame (and full-bleed when it
-  is opened by name on something narrower: `/operator?look=talk`).
+  line, 12px only inside a stamp and a mini card's kind. Colour is state and
+  nothing else: the accent for the button, Do it, working, and the Operator's own
+  words; amber for what needs an OK; green for done; rose for the person talking
+  and for what didn't go. Everything else is ink on paper. Things come in over
+  200–240ms and stop under Reduce Motion. No pause button anywhere: a request
+  cannot be paused, so none pretends to — one still waiting its turn can be taken
+  out of the line. Sheets (type a request, the menu) are the in-house bottom sheet.
+  A phone-sized column at any width: from 560px a 440px column in a 2px ink frame
+  (and full-bleed when it is opened by name on something narrower:
+  `/operator?look=talk`).
   EVERY colour, radius and shadow is an `--opx-*` token set from the app's own
   tokens in the stylesheet's first rule, and no rule after it names a literal
   (qa/tests/logic/assistant-board.check.ts holds that). A platform admin's while it
   is tested (CLAUDE.md).
-  ON A LAPTOP IT SLIDES OUT (owner, 2026-12-08: "the way I want the AI operator
-  appear on laptop is slide out like the AI helper, but on mobile it will be
-  screen appearing on the website"): the sidebar's AI Operator row and the corner
-  plate open this same conversation as a panel on the right, where SmartHelp's
-  stands and with its geometry — 380px, full height, a 2px ink rule on its left
-  edge, in from 24px to the right over 200ms (none under Reduce Motion). From
-  1024px the page moves over beside it; 769–1023px it is over the page with a 4px
-  ink offset on its edge. Inside, the column fills the panel unframed; the head is
-  "AI OPERATOR", the menu square, and ✕ to close (Esc closes it too, after an open
-  sheet). Each opening starts empty, as the page does. A page it offers opens in
-  the page beside it, and the panel stays; Settings in its menu the same. A
-  question handed to it (a project card's ask chip) opens Type with the question in
-  the box, for them to send. No new tab. A phone keeps the full screen: the board
-  at `/operator`, in the same tab.
+  ON A LAPTOP IT FLOATS OVER THE LEFT SIDE (owner, 2026-12-08: "the way I want the
+  AI operator appear on laptop is slide out like the AI helper, but on mobile it
+  will be screen appearing on the website"; 2026-12-09: "AI operator is not
+  supposed to squish the job flex, but it's supposed to like hover the left
+  side"): the sidebar's AI Operator row and the corner plate open this same
+  conversation as a sheet over the page's left side — 380px wide, 12px clear of
+  the window's top, left and bottom edges, a 2px ink frame on the app's radius with
+  the 4px ink offset every raised sheet has, in from 24px to the left over 200ms
+  (none under Reduce Motion). The page under it does NOT move or narrow (it marks
+  `html[data-operator-open]`, which pads nothing — never `data-assistant-open`,
+  which is the old panel's and pushes the page); it stays usable to its right, and
+  the corner's Operator plate steps out while it is up. Inside, the column fills
+  the sheet unframed; the head is "AI OPERATOR", the voice switch, the menu
+  square, and ✕ to close (Esc closes it too, after an open sheet). Each opening
+  starts as the page does. A page it offers opens in the page beside it, and the
+  panel stays; Settings in its menu the same. A question handed to it (a project
+  card's ask chip) opens Type with the question in the box, for them to send. No
+  new tab. A phone keeps the full screen: the board at `/operator`, in the same
+  tab.
 - The Operator on a phone: THE BOARD (owner, 2026-12-07, with his own design
   "Your business, in motion." — "here is the design how it's supposed to look
   like. Only for the mobile version, and this is the design that will go later
