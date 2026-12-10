@@ -6,9 +6,20 @@
 // repeats, so the two cannot disagree. Pure: no database, no clock.
 
 import { stockKey, type PickRow, type StockLine } from "@/lib/inventory";
+import type { PartsFact } from "./jobFile";
 
-/** A purchase order sent for this job that has not arrived yet. */
-export type PartOrder = { id: string; supplier: string; sentAt: string; lines: Array<{ itemId: string | null; name: string; quantity: number }> };
+/**
+ * A purchase order sent for this job with something still on its way. A line's `quantity` is what is STILL ON ITS
+ * WAY — an order can arrive in pieces (lib/purchaseOrders); `ordered` and `received` say the whole of it. They are
+ * optional so an order read the old way (nothing in yet) needs neither.
+ */
+export type PartOrder = { id: string; supplier: string; sentAt: string; /** Some of it has arrived already. */ partial?: boolean; lines: Array<{ itemId: string | null; name: string; quantity: number; ordered?: number; received?: number }> };
+
+/** An order's line as the card says it: "2 × Dual run capacitor", and "1 of 2 in" once some of it has arrived. */
+export function orderLineWords(l: PartOrder["lines"][number]): string {
+  const got = l.received ?? 0;
+  return `${l.quantity} × ${l.name}${got > 0 && l.ordered ? ` (${got} of ${l.ordered} in)` : ""}`;
+}
 
 export type PartLine = {
   name: string;
@@ -118,6 +129,19 @@ export function partsWords(s: PartsSummary): string {
 /** The short words the HVAC home shows beside a job that waits: "2 to get · 1 on order". */
 export function waitWords(s: PartsSummary): string {
   return [s.toGet ? `${s.toGet} to get` : null, s.onOrder ? `${s.onOrder} on order` : null].filter(Boolean).join(" · ");
+}
+
+/**
+ * Where a job's parts stand, for the job file's strip and its "what now" card (lib/hvac/jobFile). Nothing to say —
+ * null — when the company keeps no stock list, the job does not draw on it, or the list knows none of the job's
+ * parts: JobFlex cannot tell where such a part is, so it does not pretend to wait for it.
+ */
+export function partsFact(p: { stockItems: number; linked: boolean; takenAt: string | null; lines: readonly PartLine[] } | null | undefined): PartsFact {
+  if (!p || !p.stockItems || !p.linked) return null;
+  if (p.takenAt) return { state: "taken", toGet: 0, onOrder: 0, words: "" };
+  const s = partsSummary(p.lines);
+  if (s.lines - s.untracked <= 0) return null;
+  return waitsForParts(s) ? { state: "waiting", toGet: s.toGet, onOrder: s.onOrder, words: waitWords(s) } : { state: "ready", toGet: 0, onOrder: 0, words: "" };
 }
 
 export type OrderGroup = { supplierId: string; supplierName: string; canEmail: boolean; lines: Array<{ itemId: string; name: string; unit: string; quantity: number }> };

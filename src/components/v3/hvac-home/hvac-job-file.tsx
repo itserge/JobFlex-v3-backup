@@ -38,7 +38,7 @@ import { uploadJobPhoto } from "@/actions/jobMedia";
 import { loadJobMaterials, receivePurchaseOrder, returnJobMaterials, seedTradeItems, sendPurchaseOrder } from "@/actions/inventory";
 import { setProposalInventoryLink } from "@/actions/inventoryLink";
 import { inventoryHref } from "@/lib/inventory";
-import { isContended, orderGroups, partsSummary, partsWords, takePreview, waitsForParts } from "@/lib/hvac/jobParts";
+import { isContended, orderGroups, orderLineWords, partsFact, partsSummary, partsWords, takePreview, waitsForParts, type PartOrder } from "@/lib/hvac/jobParts";
 import { CLOSEOUT_CHECKS, carriedSpecs, closeoutProblems, requiredChecks, swapNote, type PlateRead } from "@/lib/hvac/closeout";
 import { EQUIPMENT_KINDS } from "@/lib/equipment";
 import { PhotoUnreadableError, photoDataUrlForAction } from "@/lib/imageShrink";
@@ -60,7 +60,7 @@ class Plain extends Error {}
 const KIND_WORDS: Record<string, string> = { BEFORE: "Before", PROGRESS: "Progress", AFTER: "After" };
 /** The picture on each "what now" button, by what it does or where it goes. */
 const ACT_ICON: Record<string, React.ReactNode> = {
-  accept: <BadgeCheck />, workDone: <ClipboardCheck />, payment: <Banknote />, payLink: <Send />, day: <CalendarDays />, closeout: <ClipboardCheck />,
+  accept: <BadgeCheck />, workDone: <ClipboardCheck />, payment: <Banknote />, payLink: <Send />, day: <CalendarDays />, closeout: <ClipboardCheck />, parts: <Package />,
   estimate: <FileText />, proposal: <FileText />, calendar: <CalendarDays />, plans: <ShieldCheck />,
 };
 /** Why a photo did not go, in the words the uploader and the photo reader already wrote for a person. */
@@ -113,6 +113,8 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
   const [partsAsk, setPartsAsk] = React.useState<string | null>(null);
   const [partsSaid, setPartsSaid] = React.useState<{ ok: boolean; text: string } | null>(null);
   const [back, setBack] = React.useState<Record<string, string>>({});
+  // What arrived of an order that comes in pieces, as typed: keyed by order and part.
+  const [arrived, setArrived] = React.useState<Record<string, string>>({});
   const photoInput = React.useRef<HTMLInputElement>(null);
   const afterInput = React.useRef<HTMLInputElement>(null);
   const plateInput = React.useRef<HTMLInputElement>(null);
@@ -125,6 +127,9 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
   const TO: Record<"estimate" | "proposal" | "calendar" | "plans", string> = { estimate: estimateHref, proposal: proposalHref, calendar: "/dashboard/calendar", plans: "/dashboard/hvac-estimator/service-desk?tab=plans" };
 
   const contract = proposal ? row.amount : estimate.subtotal;
+  // Where the job's parts stand (lib/hvac/jobParts): a seventh step in the strip and the card's words while a part
+  // is still to get or on its way. Nothing to say when the stock list does not know the job's parts.
+  const partsNow = partsFact(parts);
   const now = whatNow(row, {
     sentOn: day(proposal?.sentAt),
     viewedOn: day(proposal?.viewedAt),
@@ -136,8 +141,9 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
     canReach: !!(proposal?.client && (proposal.client.email || proposal.client.phone)),
     hasCustomer: !!proposal?.client,
     install: !!install && !install.closeout,
+    parts: partsNow,
   });
-  const steps = fileSteps(row.step);
+  const steps = fileSteps(row.step, partsNow);
   const lines = proposal ? proposal.lines : estimate.lines;
   const showPay = !!proposal && (row.step === "sold" || row.step === "scheduled" || row.step === "done" || row.step === "paid" || proposal.paid > 0);
   const showPhotos = !!proposal && (row.step === "sold" || row.step === "scheduled" || row.step === "done" || row.step === "paid");
@@ -311,6 +317,11 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
   const toTake = parts ? takePreview(parts.lines) : { take: 0, left: 0 };
   const partsOpen = !!parts && parts.stockItems > 0 && parts.linked && !parts.takenAt;
   const showParts = !!parts && !!proposal && (row.step === "sold" || row.step === "scheduled" || !!parts.takenAt || parts.orders.length > 0);
+  // A refusal of "What arrived?" is said inside that box, beside its button: the card's own line stands above the
+  // list of orders, out of sight on a phone when the box is the thing in hand. Only while the box is on the
+  // screen — if its order is gone (received in another tab), the words go back to the card's line.
+  const saidInBox = !!partsSaid && !partsSaid.ok && !!parts && parts.orders.some((o) => partsAsk === `in:${o.id}`);
+  const saidOnCard = saidInBox ? null : partsSaid;
   const n = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
   const addStandardParts = () =>
     partsRun("parts-seed", async () => {
@@ -345,6 +356,20 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
       if (!res.ok) throw new Plain(res.error === "Already received" ? "This order was already received." : res.error);
       return `The order is in: ${n(res.received, "part")} on the shelf.`;
     });
+  // Part of an order arrived: only what is typed goes on the shelf, the rest stays on order (lib/purchaseOrders —
+  // the action refuses more than is still on its way; the same is said here before the trip to the server).
+  const orderPartIn = (o: PartOrder) =>
+    partsRun(`parts-part:${o.id}`, async () => {
+      const typed = o.lines.filter((l) => l.itemId).map((l) => ({ itemId: l.itemId as string, name: l.name, left: l.quantity, quantity: Number(arrived[`${o.id}:${l.itemId}`] ?? "") })).filter((l) => l.quantity > 0);
+      if (!typed.length) throw new Plain("Type how many of each part arrived.");
+      if (typed.some((l) => !Number.isInteger(l.quantity))) throw new Plain("Type a whole number for what arrived.");
+      const over = typed.find((l) => l.quantity > l.left);
+      if (over) throw new Plain(`Only ${over.left} of “${over.name}” ${over.left === 1 ? "is" : "are"} still on the way.`);
+      const res = await receivePurchaseOrder(o.id, typed.map((l) => ({ itemId: l.itemId, quantity: l.quantity })));
+      if (!res.ok) throw new Plain(res.error === "Already received" ? "This order was already received." : res.error);
+      setArrived({});
+      return res.left ? `${n(res.received, "part")} on the shelf. ${n(res.left, "line")} of this order ${res.left === 1 ? "is" : "are"} still on the way.` : `The rest of the order is in: ${n(res.received, "part")} on the shelf.`;
+    });
   const leftoversBack = () =>
     partsRun("parts-back", async () => {
       if (!jobId || !parts) throw new Plain("Nothing was taken for this job.");
@@ -377,6 +402,8 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
   const readings = closed ? [closed.staticInWc != null ? `static ${closed.staticInWc} in. w.c.` : null, closed.tempSplitF != null ? `split ${closed.tempSplitF} °F` : null].filter(Boolean).join(" · ") : "";
 
   const press = (a: Extract<NextAct, { kind: "do" }>) => {
+    // "Go to the parts" changes nothing: it brings the Parts card, where the order and "what arrived" are, into view.
+    if (a.what === "parts") { const card = document.getElementById("hvac-file-parts"); card?.scrollIntoView({ behavior: "smooth", block: "start" }); card?.focus({ preventScroll: true }); return; }
     if (a.what === "payLink") void sendPayLink();
     else { setSaid(null); setAsk(a.what); if (a.what === "payment") setAmount(""); }
   };
@@ -402,7 +429,7 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
         </div>
       </header>
 
-      <ol className={cx("steps")} aria-label="Where this job stands">
+      <ol className={cx("steps")} aria-label="Where this job stands" data-hvac-file-steps={steps.length}>
         {steps.map((st, i) => (
           <li key={st.label} className={cx("stp", `stp-${st.state}`)} aria-current={st.state === "now" ? "step" : undefined} data-hvac-file-step={st.state}>
             <span className={cx("stp-dot")}>{st.state === "done" ? <Check /> : i + 1}</span>
@@ -567,7 +594,7 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
           {/* The job's parts against the company's stock, from the customer's yes until they are taken (and after,
               while something is out on the job or an order is still on its way). */}
           {showParts && parts && (
-            <section className={cx("card")} aria-label="Parts" data-hvac-file-parts={parts.takenAt ? "taken" : !parts.stockItems ? "no-stock" : !parts.linked ? "off" : partsSum && waitsForParts(partsSum) ? "waiting" : "ready"}>
+            <section className={cx("card")} id="hvac-file-parts" tabIndex={-1} aria-label="Parts" data-hvac-file-parts={parts.takenAt ? "taken" : !parts.stockItems ? "no-stock" : !parts.linked ? "off" : partsSum && waitsForParts(partsSum) ? "waiting" : "ready"}>
               <div className={cx("head")}>
                 <div className={cx("head-l")}>
                   <span className={cx("card-ic", parts.takenAt || (partsOpen && partsSum && !waitsForParts(partsSum)) ? "tone-green" : partsOpen ? "tone-amber" : "tone-slate")} aria-hidden="true"><Package /></span>
@@ -635,7 +662,7 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
               {partsOpen && toOrder.groups.some((g) => !g.canEmail) ? <p className={cx("card-sub", "pt-note")} data-hvac-parts-noemail>{toOrder.groups.filter((g) => !g.canEmail).map((g) => g.supplierName).join(", ")} {toOrder.groups.filter((g) => !g.canEmail).length === 1 ? "has" : "have"} no email yet. Add it on the Inventory page to order from here.</p> : null}
               {partsOpen && toOrder.noSupplier.length ? <p className={cx("card-sub", "pt-note")} data-hvac-parts-nosupplier>No supplier is set for: {toOrder.noSupplier.join(", ")}. Set one on the Inventory page to order by email.</p> : null}
 
-              <p className={cx("said", partsSaid ? (partsSaid.ok ? "said-ok" : "said-bad") : "said-none")} role="status" aria-live="polite" data-hvac-parts-said={partsSaid ? (partsSaid.ok ? "ok" : "bad") : undefined}>{partsSaid?.text ?? ""}</p>
+              <p className={cx("said", saidOnCard ? (saidOnCard.ok ? "said-ok" : "said-bad") : "said-none")} role="status" aria-live="polite" data-hvac-parts-said={saidOnCard ? (saidOnCard.ok ? "ok" : "bad") : undefined}>{saidOnCard?.text ?? ""}</p>
 
               {partsAsk === "take" && partsOpen && (
                 <div className={cx("ask")} role="group" aria-label="Take the parts from stock" data-hvac-parts-ask="take">
@@ -660,13 +687,37 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
                 <>
                   <div className={cx("mini-t")}>On order</div>
                   <ul className={cx("lines")} data-hvac-parts-orders>
-                    {parts.orders.map((o) => (
-                      <li key={o.id} className={cx("line", "pt-order")}>
-                        <span className={cx("line-n")}>{o.lines.map((l) => `${l.quantity} × ${l.name}`).join(", ")}<small> · {o.supplier} · sent {day(o.sentAt)}</small></span>
-                        <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => void orderIn(o.id)} data-hvac-parts-received={o.id}>{busy === `parts-in:${o.id}` ? "Working…" : <><Check />Received</>}</button>
-                      </li>
-                    ))}
+                    {parts.orders.map((o) => {
+                      // An order of one single piece arrives whole or not at all; anything more can come in pieces.
+                      const canSplit = o.lines.filter((l) => l.itemId).reduce((sum, l) => sum + l.quantity, 0) > 1;
+                      return (
+                        <li key={o.id} className={cx("line", "pt-order")} data-hvac-parts-order-row={o.id}>
+                          <span className={cx("line-n")}>{o.lines.map(orderLineWords).join(", ")}<small> · {o.supplier} · sent {day(o.sentAt)}</small></span>
+                          <span className={cx("pt-order-acts")}>
+                            {canSplit ? <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => { setPartsSaid(null); setArrived({}); setPartsAsk(`in:${o.id}`); }} data-hvac-parts-part={o.id}><PackageCheck />Part of it arrived</button> : null}
+                            <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => void orderIn(o.id)} data-hvac-parts-received={o.id}>{busy === `parts-in:${o.id}` ? "Working…" : <><Check />{o.partial ? "The rest is in" : "Received"}</>}</button>
+                          </span>
+                        </li>
+                      );
+                    })}
                   </ul>
+                  {parts.orders.filter((o) => partsAsk === `in:${o.id}`).map((o) => (
+                    <form key={o.id} className={cx("ask")} aria-label="What arrived of this order" data-hvac-parts-ask="in" onSubmit={(e) => { e.preventDefault(); void orderPartIn(o); }}>
+                      <p><b>What arrived?</b> Type how many of each part came in from {o.supplier}. They go on the shelf now. The rest stays on order.</p>
+                      <div className={cx("pay-form", "co-form")}>
+                        {o.lines.filter((l) => l.itemId).map((l) => (
+                          <label key={l.itemId} className={cx("fld")}><span>{l.name} · {l.quantity} on the way</span>
+                            <input className={cx("cust-in")} inputMode="numeric" placeholder="0" value={arrived[`${o.id}:${l.itemId}`] ?? ""} onChange={(e) => { setArrived({ ...arrived, [`${o.id}:${l.itemId}`]: e.target.value.replace(/[^0-9]/g, "") }); if (partsSaid && !partsSaid.ok) setPartsSaid(null); }} data-hvac-parts-in-qty={l.itemId} />
+                          </label>
+                        ))}
+                      </div>
+                      {saidInBox && partsSaid ? <div className={cx("said", "said-bad")} role="alert" data-hvac-parts-said="bad">{partsSaid.text}</div> : null}
+                      <div className={cx("now-acts")}>
+                        <button type="submit" className={cx("btn", "btn-primary", "btn-sm")} disabled={!!busy} data-hvac-parts-yes>{busy === `parts-part:${o.id}` ? "Working…" : "Put them on the shelf"}</button>
+                        <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => setPartsAsk(null)}>Cancel</button>
+                      </div>
+                    </form>
+                  ))}
                 </>
               )}
 

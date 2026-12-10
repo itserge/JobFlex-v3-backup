@@ -2,7 +2,7 @@
 // what is on its way, what is still to get — and the words for it. Pure.
 //   npx tsx --tsconfig tsconfig.json qa/tests/logic/hvac-job-parts.check.ts
 import { pickList, stockKey, type StockItem } from "../../../src/lib/inventory";
-import { isContended, needByItem, orderGroups, partLines, partsSummary, partsWords, takePreview, waitWords, waitsForParts, type PartOrder } from "../../../src/lib/hvac/jobParts";
+import { isContended, needByItem, orderGroups, orderLineWords, partLines, partsFact, partsSummary, partsWords, takePreview, waitWords, waitsForParts, type PartOrder } from "../../../src/lib/hvac/jobParts";
 
 let passes = 0;
 let failures = 0;
@@ -102,6 +102,33 @@ const order = (lines: Array<[string, number]>): PartOrder => ({ id: "po1", suppl
   ok("all on the shelf: both lines leave it, nothing stays open", JSON.stringify(takePreview(read([["Dual run capacitor", 1], ["Condenser fan motor", 1]]))) === JSON.stringify({ take: 2, left: 0 }));
   ok("one short: it is said that one stays open", JSON.stringify(takePreview(read([["Dual run capacitor", 1], ["Contactor, 2-pole", 1], ["Whole-house humidifier", 1]]))) === JSON.stringify({ take: 1, left: 1 }));
   ok("nothing on the shelf: nothing to take", takePreview(read([["Contactor, 2-pole", 1]])).take === 0);
+}
+
+// ── an order that arrives in pieces (piece 2): a line is what is still on its way ──
+{
+  const part: PartOrder = { id: "po2", supplier: "Northside Supply", sentAt: "2026-12-10T15:00:00.000Z", lines: [{ itemId: "con", name: "Contactor, 2-pole", quantity: 1, ordered: 3, received: 2 }] };
+  ok("an order's line says what is left, and what is already in", orderLineWords(part.lines[0]) === "1 × Contactor, 2-pole (2 of 3 in)");
+  ok("…a line with nothing in yet says only what is coming", orderLineWords({ itemId: "con", name: "Contactor, 2-pole", quantity: 3, ordered: 3, received: 0 }) === "3 × Contactor, 2-pole" && orderLineWords({ itemId: "con", name: "Contactor, 2-pole", quantity: 3 }) === "3 × Contactor, 2-pole");
+  // the job needs 3 contactors; 2 arrived and are on the shelf, 1 is still on its way
+  const shelf2: StockItem[] = shelf.map((i) => (i.id === "con" ? { ...i, onHand: 2 } : i));
+  const [con] = partLines(pickList(shelf2, [{ name: "Contactor, 2-pole", quantity: 3 }]), shelf2, [part]);
+  ok("what arrived is on the shelf, what is left is on order, nothing is to get — and nothing is counted twice", con.have === 2 && con.ordered === 1 && con.toGet === 0, con);
+  const s = partsSummary([con]);
+  ok("…the job still waits, for the order", waitsForParts(s) && waitWords(s) === "1 on order");
+}
+
+// ── where the parts stand, for the job file's strip and its "what now" ──
+{
+  const base = { stockItems: shelf.length, linked: true, takenAt: null as string | null };
+  ok("no stock list, a job that does not draw on it, or no parts read: nothing to say", partsFact(null) === null && partsFact({ ...base, stockItems: 0, lines: read([["Contactor, 2-pole", 1]]) }) === null && partsFact({ ...base, linked: false, lines: read([["Contactor, 2-pole", 1]]) }) === null);
+  ok("only parts the stock list does not know: nothing to say", partsFact({ ...base, lines: read([["Something else entirely", 1]]) }) === null);
+  const w = partsFact({ ...base, lines: read([["Contactor, 2-pole", 1], ["Dual run capacitor", 1]]) });
+  ok("a part to get: waiting, with the words the job list uses", w?.state === "waiting" && w.toGet === 1 && w.onOrder === 0 && w.words === "1 to get", w);
+  const o = partsFact({ ...base, lines: read([["Contactor, 2-pole", 1]], [order([["con", 1]])]) });
+  ok("everything missing is on order: waiting, nothing to get", o?.state === "waiting" && o.toGet === 0 && o.onOrder === 1 && o.words === "1 on order", o);
+  const r = partsFact({ ...base, lines: read([["Dual run capacitor", 2]]) });
+  ok("all on the shelf: ready", r?.state === "ready" && r.words === "", r);
+  ok("taken for the job: taken, whatever the shelf says now", partsFact({ ...base, takenAt: "2026-12-10T18:00:00.000Z", lines: read([["Contactor, 2-pole", 1]]) })?.state === "taken");
 }
 
 console.log(`\n${passes} passed, ${failures} failed`);

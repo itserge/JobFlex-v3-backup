@@ -2442,11 +2442,13 @@ nothing of its own. The band carries the kind of work in its pill, the
 customer's name as the title, one line (town · started), the job's figures as
 tiles (Contract — the proposal's or the estimate's figure before the yes — then
 Received, Balance due in amber, and the day once it is on the calendar) and the
-kind's drawing; its glow takes the kind's colour. Under it the six steps in one
-white strip — Estimate · Proposal · Customer's yes · Work · Payment · Paid —
-round markers on one line: green with a tick when done, blue with a halo that
-breathes for the one in hand, a grey number for what is ahead, struck out on a
-job that closed unsold. Then two columns. Left: the "What now" card, tinted
+kind's drawing; its glow takes the kind's colour. Under it the steps in one
+white strip — Estimate · Proposal · Customer's yes · Work · Payment · Paid, and
+a seventh, Parts, between the yes and the work on a job whose parts the stock
+list counts (see "Parts in pieces" below) — round markers on one line: green
+with a tick when done, blue with a halo that breathes for the one in hand, a
+grey number for what is ahead, struck out on a job that closed unsold. Then two
+columns. Left: the "What now" card, tinted
 blue — a blue pill "What now", the one thing to do in 800 ("Show it to the
 customer", "Do the work", "Take the payment"), one sentence, and its buttons,
 one filled at most. A button that changes something asks once in a blue-tinted
@@ -2524,6 +2526,33 @@ stock list in one press, so it asks first, with the number of parts and how it
 is undone. On the job list (My HVAC jobs) the jobs that wait are named in an
 amber box above the list — "Waiting for parts · 2", one line a job with what is
 left ("1 to get · 1 on order").
+
+Parts in pieces, and the Parts step (2026-12-10, part 3 — piece 2). A job whose
+parts the stock list counts has a seventh step in the strip, Parts, between
+Customer's yes and Work: a grey number before the yes, in hand (blue) while a
+part is still to get or on its way — Work is then a grey number, never a second
+step in hand —, green once every part is on the shelf or taken, and green on a
+finished job whatever the shelf says. Seven markers fit a phone: the labels go
+one size down under 400px. While a part is missing the "What now" card says so
+before anything else: "Get the parts" when one is still to order, "Waiting for
+the parts" when all that is missing is on order, one sentence with what is left
+("1 to get · 1 on order") and "Go to the parts" as its filled button — it
+changes nothing, it brings the Parts card into view — with "Set the day" beside
+it, because the day can be set before the parts are in. A job already on the
+calendar keeps its own title and main button and gains one sentence ("Parts are
+still missing: …") and the same button unfilled. On the Parts card an order on
+its way has two small buttons when more than one unit is still coming: "Part of
+it arrived" opens the blue-tinted box "What arrived?" — one number field per
+part still on its way, with how many are coming in its label, and "Put them on
+the shelf" — and "Received" takes all that is left. After a first arrival the
+row lists only what is still coming and says what is in ("1 × Contactor, 2-pole
+(2 of 3 in)"), and its button reads "The rest is in". More than is on its way
+is refused in a rose line inside that box, right above its button (the card's
+own line stands above the list of orders, out of sight on a phone); an order
+closes by itself when its last part is in. The order's record keeps each arrival (when, by whom, which parts),
+and one rule reads it everywhere ([purchaseOrders](src/lib/purchaseOrders.ts)):
+this card and the Inventory page's "Orders on the way" in every trade list only
+what is still coming, and "Receive all" there puts only that on the shelf.
 
 The quick repair (the same design, 2026-12-10;
 [hvac-quick-repair](src/components/v3/hvac-home/hvac-quick-repair.tsx), styles
