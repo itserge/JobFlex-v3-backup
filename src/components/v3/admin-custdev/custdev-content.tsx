@@ -12,7 +12,7 @@ import { useCallback, useRef, useState } from "react";
 import Link from "next/link";
 import type { Route } from "next";
 import type { CustDevView } from "@/lib/custDev/read";
-import { pct, type SegmentRow } from "@/lib/custDev/model";
+import { CELL_LABEL, pct, type CellKey, type SegmentRow } from "@/lib/custDev/model";
 import { Chip, Empty, KpiStrip, cx, useMdl, useReveal } from "@/components/v3/admin-influencers/admin-ui";
 import ui from "@/components/v3/admin-influencers/admin-ui.module.css";
 import { Bar, hours } from "./custdev-parts";
@@ -20,6 +20,8 @@ import { CallCards } from "./custdev-calls";
 import { HypothesesTab } from "./custdev-hypotheses";
 import { VoiceTab } from "./custdev-voice";
 import { InterviewSheet, InterviewsTab, type InterviewDraft } from "./custdev-interviews";
+import { CellSheet } from "./custdev-cell-sheet";
+import { cellParam, type CellDim, type CellPickState } from "./custdev-cell-param";
 import s from "./custdev.module.css";
 
 export type Tab = "overview" | "hypotheses" | "segments" | "voice" | "interviews";
@@ -31,7 +33,7 @@ const TABS: ReadonlyArray<{ key: Tab; label: string }> = [
   { key: "interviews", label: "Interviews" },
 ];
 
-export function CustDevContent({ view, tab: first }: { view: CustDevView; tab: Tab }) {
+export function CustDevContent({ view, tab: first, cell: firstCell = null, org: firstOrg = null }: { view: CustDevView; tab: Tab; cell?: CellPickState | null; org?: string | null }) {
   // The kit's KPI strip waits for the house entrance (`.rv` → `rv-in`); played once on mount.
   const rootRef = useRef<HTMLDivElement>(null);
   useReveal(rootRef);
@@ -47,6 +49,39 @@ export function CustDevContent({ view, tab: first }: { view: CustDevView; tab: T
       /* the address bar is a convenience */
     }
   };
+
+  // A figure's companies and one company's days (2026-12-09): in the address too, so a link opens them.
+  const [cellPick, setCellPick] = useState<CellPickState | null>(firstCell);
+  const [cellOrg, setCellOrg] = useState<string | null>(firstOrg);
+  const toAddress = (p: CellPickState | null, o: string | null) => {
+    try {
+      const u = new URL(window.location.href);
+      if (p) u.searchParams.set("cell", cellParam(p));
+      else u.searchParams.delete("cell");
+      if (o) u.searchParams.set("org", o);
+      else u.searchParams.delete("org");
+      window.history.replaceState(null, "", u);
+    } catch {
+      /* the address bar is a convenience */
+    }
+  };
+  const openCell = useCallback((p: CellPickState) => {
+    setCellPick(p);
+    setCellOrg(null);
+    toAddress(p, null);
+  }, []);
+  const openOrg = useCallback(
+    (o: string | null) => {
+      setCellOrg(o);
+      toAddress(cellPick, o);
+    },
+    [cellPick],
+  );
+  const closeCell = useCallback(() => {
+    setCellPick(null);
+    setCellOrg(null);
+    toAddress(null, null);
+  }, []);
 
   // One interview sheet for the page: the header's button, a call card, the log's Edit.
   // `n` gives each opening a fresh form; the sheet itself stays mounted so its open motion holds.
@@ -122,11 +157,12 @@ export function CustDevContent({ view, tab: first }: { view: CustDevView; tab: T
 
       {tab === "overview" ? <Overview view={view} onLog={logInterview} onTab={pick} /> : null}
       {tab === "hypotheses" ? <HypothesesTab view={view} /> : null}
-      {tab === "segments" ? <Segments view={view} /> : null}
+      {tab === "segments" ? <Segments view={view} onCell={openCell} /> : null}
       {tab === "voice" ? <VoiceTab view={view} /> : null}
       {tab === "interviews" ? <InterviewsTab view={view} onLog={logInterview} /> : null}
 
       <InterviewSheet handle={sheet} draft={draft} view={view} />
+      <CellSheet cells={view.cells} pick={cellPick} org={cellOrg} onOrg={openOrg} onClose={closeCell} />
     </div>
   );
 }
@@ -303,7 +339,7 @@ function Overview({ view, onLog, onTab }: { view: CustDevView; onLog: (d: Interv
 
 /* ── Segments ──────────────────────────────────────────────────────────────────────────────────────────────────── */
 
-function Segments({ view }: { view: CustDevView }) {
+function Segments({ view, onCell }: { view: CustDevView; onCell: (p: CellPickState) => void }) {
   return (
     <>
       <section className="card" aria-labelledby="cd-early">
@@ -321,20 +357,36 @@ function Segments({ view }: { view: CustDevView }) {
           <Empty>No trade has five finished trials yet. Until it does, the table below is the evidence.</Empty>
         )}
       </section>
-      <SegmentTable title="By trade" id="cd-trade" rows={view.segments.trade} overall={view.segments.overall} />
-      <SegmentTable title="By sign-up channel" id="cd-channel" rows={view.segments.channel} overall={view.segments.overall} />
+      <SegmentTable title="By trade" id="cd-trade" dim="trade" rows={view.segments.trade} overall={view.segments.overall} onCell={onCell} />
+      <SegmentTable title="By sign-up channel" id="cd-channel" dim="channel" rows={view.segments.channel} overall={view.segments.overall} onCell={onCell} />
     </>
   );
 }
 
-function SegmentTable({ title, id, rows, overall }: { title: string; id: string; rows: SegmentRow[]; overall: SegmentRow }) {
+function SegmentTable({ title, id, dim, rows, overall, onCell }: { title: string; id: string; dim: CellDim; rows: SegmentRow[]; overall: SegmentRow; onCell: (p: CellPickState) => void }) {
   const max = Math.max(1, ...rows.map((r) => r.signups));
+  // Every figure opens the companies it is counted from (2026-12-09).
+  const fig = (r: SegmentRow, cell: CellKey, children: React.ReactNode) => {
+    const all = r === overall;
+    const seg = all ? "All accounts" : r.key;
+    return (
+      <button
+        type="button"
+        className={s.fig}
+        onClick={() => onCell({ dim: all ? "all" : dim, seg, cell })}
+        aria-label={`${seg} · ${CELL_LABEL[cell]} — list the companies`}
+        data-custdev-fig={`${seg}|${cell}`}
+      >
+        {children}
+      </button>
+    );
+  };
   return (
     <section className="card" aria-labelledby={id}>
       <div className={cx("card-head", ui.cardHead)}>
         <div className="card-titles">
           <div className="card-title" id={id}>{title}</div>
-          <div className="card-sub">Rates count only the accounts that have had the chance: a week old for week-1 use, a finished trial for trial → paid.</div>
+          <div className="card-sub">Rates count only the accounts that have had the chance: a week old for week-1 use, a finished trial for trial → paid. Click any figure for the companies behind it.</div>
         </div>
       </div>
       {rows.length === 0 ? (
@@ -357,13 +409,13 @@ function SegmentTable({ title, id, rows, overall }: { title: string; id: string;
                 <span className={s.cellStrong}>{r === overall ? "All accounts" : r.key}</span>
                 {r === overall ? null : <Bar value={r.signups} max={max} />}
               </span>
-              <span className={s.num}><span className={ui.tdLbl}>Sign-ups</span>{r.signups}</span>
-              <span className={s.num}><span className={ui.tdLbl}>Week-1 use</span>{pct(r.activation)}<small>{r.activation.of ? ` of ${r.activation.of}` : ""}</small></span>
-              <span className={s.num}><span className={ui.tdLbl}>Sent a proposal</span>{pct(r.sentProposal)}</span>
-              <span className={s.num}><span className={ui.tdLbl}>Trial → paid</span>{pct(r.trialToPaid)}<small>{r.trialToPaid.of ? ` of ${r.trialToPaid.of}` : ""}</small></span>
-              <span className={s.num}><span className={ui.tdLbl}>Paying</span>{r.payingNow}</span>
-              <span className={s.num}><span className={ui.tdLbl}>Left</span>{r.left}</span>
-              <span className={s.num}><span className={ui.tdLbl}>To first estimate</span>{hours(r.hoursToFirstValue)}</span>
+              <span className={s.num}><span className={ui.tdLbl}>Sign-ups</span>{fig(r, "signups", <>{r.signups}</>)}</span>
+              <span className={s.num}><span className={ui.tdLbl}>Week-1 use</span>{fig(r, "activation", <>{pct(r.activation)}<small>{r.activation.of ? ` of ${r.activation.of}` : ""}</small></>)}</span>
+              <span className={s.num}><span className={ui.tdLbl}>Sent a proposal</span>{fig(r, "sentProposal", <>{pct(r.sentProposal)}</>)}</span>
+              <span className={s.num}><span className={ui.tdLbl}>Trial → paid</span>{fig(r, "trialToPaid", <>{pct(r.trialToPaid)}<small>{r.trialToPaid.of ? ` of ${r.trialToPaid.of}` : ""}</small></>)}</span>
+              <span className={s.num}><span className={ui.tdLbl}>Paying</span>{fig(r, "payingNow", <>{r.payingNow}</>)}</span>
+              <span className={s.num}><span className={ui.tdLbl}>Left</span>{fig(r, "left", <>{r.left}</>)}</span>
+              <span className={s.num}><span className={ui.tdLbl}>To first estimate</span>{fig(r, "firstValue", <>{hours(r.hoursToFirstValue)}</>)}</span>
             </div>
           ))}
         </div>

@@ -14,6 +14,7 @@ import { VARIANT_TRADE, resolveLandingVariant } from "@/components/v3/landing-e/
 import {
   DAY,
   callList,
+  cellBits,
   cohorts,
   earlyAdopters,
   funnel,
@@ -67,6 +68,17 @@ function tradeName(o: { tradeTypesJson: string | null; landingIndustry: string |
   return name || "Not given";
 }
 
+export interface CellOrg {
+  id: string;
+  trade: string;
+  channel: string;
+  b: number;
+  h: number;
+  /** Days with a sign-in and the last one — the page's own count, so the list never reads every page view again. */
+  d: number;
+  s: number | null;
+}
+
 export interface VoiceRow extends VoiceItem {
   themes: ThemeKey[];
 }
@@ -91,6 +103,10 @@ export interface CustDevView {
   weeks: WeekScore[];
   /** The accounts, for the interview form's company field. */
   accounts: Array<{ id: string; name: string; trade: string }>;
+  /** Every counted company's place in the segment tables (2026-12-09): its trade and channel row, and which columns
+   *  it is counted in (`b` base, `h` hit — lib/custDev/model cellBits, the rule the figures are counted by). A click
+   *  on a figure lists exactly these companies; their details are read only then (actions/custDevCells). */
+  cells: CellOrg[];
   /** A part whose table is not in this database. */
   missing: string[];
 }
@@ -289,6 +305,7 @@ export async function readCustDev(opts: { now?: number; recordScore?: boolean } 
     synthesis,
     weeks: weekList,
     accounts: [...orgs].sort((a, b) => b.createdAt - a.createdAt).slice(0, 3000).map((o) => ({ id: o.id, name: o.name, trade: o.trade })),
+    cells: orgs.map((o) => ({ id: o.id, trade: o.trade, channel: o.channel, ...cellBits(o, now), d: o.activeDays, s: o.lastSeenAt })),
     missing,
   };
 }

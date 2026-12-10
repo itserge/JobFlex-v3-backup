@@ -8,6 +8,7 @@ import type { Metadata } from "next";
 import { requirePlatformAdmin } from "@/lib/orgContext";
 import { readCustDev } from "@/lib/custDev/read";
 import { CustDevContent, type Tab } from "@/components/v3/admin-custdev/custdev-content";
+import { parseCellParam } from "@/components/v3/admin-custdev/custdev-cell-param";
 
 export const dynamic = "force-dynamic";
 
@@ -18,9 +19,13 @@ export const metadata: Metadata = {
 
 const TABS: Tab[] = ["overview", "hypotheses", "segments", "voice", "interviews"];
 
-export default async function AdminCustomerDevelopmentPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+export default async function AdminCustomerDevelopmentPage({ searchParams }: { searchParams: Promise<{ tab?: string; cell?: string; org?: string }> }) {
   await requirePlatformAdmin();
   const [view, sp] = await Promise.all([readCustDev({ recordScore: true }), searchParams]);
-  const tab = TABS.find((t) => t === sp.tab) ?? "overview";
-  return <CustDevContent view={view} tab={tab} />;
+  // A figure's companies and one company's days open straight from the address (2026-12-09):
+  // ?tab=segments&cell=trade~Roofing~payingNow&org=<id> — read by the page's own parser (parseCellParam).
+  const cell = parseCellParam(sp.cell);
+  const tab = cell ? "segments" : (TABS.find((t) => t === sp.tab) ?? "overview");
+  const org = typeof sp.org === "string" && /^[\w-]{6,64}$/.test(sp.org) ? sp.org : null;
+  return <CustDevContent view={view} tab={tab} cell={cell} org={org} />;
 }
