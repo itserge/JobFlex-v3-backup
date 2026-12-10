@@ -12,6 +12,8 @@
 //                     the build-list lines it takes, what to measure on which sheets, the
 //                     specialty that prices it (lib/plans/ask)
 //   measurePlanSheet  one sheet looked at again for exactly what the job measures
+//   locatePlanClosets the closets on one floor-plan sheet — where each is (the browser measures them off
+//                     the drawing, lib/plans/closetsClient)
 //   skimPlanSheet     a first look at a sheet — what kind it is, from its title block —
 //                     so the set is read in the order jobs need it (lib/plans/readOrder)
 //
@@ -27,7 +29,8 @@ import { issuePlanPass, readPlanPass } from "@/lib/plans/planToken";
 import { PLAN_READ_SYSTEM, planReadPrompt } from "@/lib/plans/readPrompt";
 import { cleanSheetRead, type SheetRead } from "@/lib/plans/sheet";
 import { planPriceChecks, type PriceChecks } from "@/lib/plans/priceChecks";
-import { askPlanInput, MAX_SHEET_IMAGE_CHARS, measureSheetInput, planHvacInput, priceChecksInput, sheetReadInput, skimSheetInput } from "@/lib/plans/wire";
+import { askPlanInput, closetsSheetInput, MAX_SHEET_IMAGE_CHARS, measureSheetInput, planHvacInput, priceChecksInput, sheetReadInput, skimSheetInput } from "@/lib/plans/wire";
+import { cleanClosetHints, CLOSET_SYSTEM, closetPrompt, type ClosetHint } from "@/lib/plans/closets";
 import { planHvacLoad, type PlanPlace } from "@/lib/plans/hvacLoad";
 import type { PlanHvacLoad } from "@/lib/plans/hvacEnvelope";
 import { cleanSkim, SKIM_SYSTEM, skimPrompt, type SheetSkim } from "@/lib/plans/readOrder";
@@ -340,6 +343,42 @@ export async function measurePlanSheet(raw: unknown): Promise<{ ok: true; read: 
   } catch (err) {
     console.warn(`[planEstimator] measure p.${input.page} failed: ${err instanceof Error ? err.message : String(err)}`);
     return { ok: false, error: friendlyAIError(err, "measuring this sheet") };
+  }
+}
+
+/**
+ * The closets on one floor-plan sheet (lib/plans/closets): the lettered ones and the ones a drafter leaves
+ * unlettered, each with where it is on the sheet. No size is asked for — the browser measures each off the drawing
+ * at its scale (lib/plans/closetsClient). A sheet the model cannot answer for is a sheet with none found.
+ */
+export async function locatePlanClosets(raw: unknown): Promise<{ ok: true; closets: ClosetHint[]; scale: string | null } | Fail> {
+  const parsed = closetsSheetInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: "This sheet could not be sent — try again." };
+  const input = parsed.data;
+  let organizationId: string;
+  try {
+    ({ organizationId } = await requireEstimatorOrManager());
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Sign in again." };
+  }
+  const pass = readPlanPass(input.token, organizationId);
+  if (!pass) return { ok: false, error: EXPIRED };
+  if (input.images.reduce((n, i) => n + i.url.length, 0) > MAX_SHEET_IMAGE_CHARS) return { ok: false, error: "This sheet's pictures are too large to send." };
+  try {
+    // The same budget a job's measuring is held to.
+    await enforceRateLimit(`plan-measure:${pass.nonce}`, 120, 6 * HOUR, "sheet measurements");
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Too many sheet measurements." };
+  }
+  const text = closetPrompt({ page: input.page, pages: input.pages, sheetTitle: input.sheetTitle ?? null, tiles: input.images.length - 1, textLayer: input.textLayer });
+  try {
+    const answer = await askJson(CLOSET_SYSTEM, [{ type: "text", text }, ...input.images.map((i) => ({ type: "image_url" as const, image_url: { url: i.url, detail: "high" as const } }))]);
+    const found = cleanClosetHints(answer);
+    console.info(`[planEstimator] closets p.${input.page} · ${found.closets.length} found${found.scale ? ` · scale ${found.scale}` : ""}`);
+    return { ok: true, ...found };
+  } catch (err) {
+    console.warn(`[planEstimator] closets p.${input.page} failed: ${err instanceof Error ? err.message : String(err)}`);
+    return { ok: false, error: friendlyAIError(err, "looking for the closets on this sheet") };
   }
 }
 

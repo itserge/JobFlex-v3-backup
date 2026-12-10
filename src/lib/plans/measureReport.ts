@@ -9,9 +9,10 @@
 // draw from one report.
 import type { FoundRow } from "./ask";
 import type { PlanOpening, SheetRead } from "./sheet";
+import { CLOSET_KIND_WORD, closetWallFt, closetWhere, feetInches, type Closet } from "./closets";
 import { eaveLf, mechOf, PLAN_TRADES, rakeLf, ridgeLf, roofArea, roofPlanArea, TRADE_LABEL, type Takeoff, type TakeoffSource } from "./takeoff";
 
-export type MeasureSource = TakeoffSource | "measured";
+export type MeasureSource = TakeoffSource | "measured" | "scaled";
 
 export const MEASURE_SOURCE_WORD: Record<MeasureSource, string> = {
   plan: "On the plans",
@@ -19,6 +20,7 @@ export const MEASURE_SOURCE_WORD: Record<MeasureSource, string> = {
   rule: "Assumed",
   entered: "Entered",
   measured: "Measured on the sheets",
+  scaled: "Scaled off the drawing",
 };
 
 export type MeasureRow = {
@@ -31,12 +33,13 @@ export type MeasureRow = {
   note?: string;
 };
 
-export const SECTION_KEYS = ["areas", "rooms", "walls", "roof", "foundation", "site", "windows", "doors", "plumbing", "electrical", "mechanical", "energy", "work"] as const;
+export const SECTION_KEYS = ["areas", "rooms", "closets", "walls", "roof", "foundation", "site", "windows", "doors", "plumbing", "electrical", "mechanical", "energy", "work"] as const;
 export type SectionKey = (typeof SECTION_KEYS)[number];
 
 export const SECTION_TITLE: Record<SectionKey, string> = {
   areas: "Floor areas",
   rooms: "Rooms",
+  closets: "Closets",
   walls: "Walls & exterior",
   roof: "Roof",
   foundation: "Foundation",
@@ -73,6 +76,11 @@ export type MeasureReport = {
   /** The figures a reader looks for first. */
   summary: Array<{ label: string; value: string }>;
   rooms: RoomRow[];
+  /**
+   * Every closet on the floor plans, measured off the drawing at its scale (lib/plans/closets): its walls, its door
+   * openings, its floor area and perimeter, the outline to draw. Empty until closets are asked for.
+   */
+  closets: Closet[];
   sections: MeasureSection[];
   /** What the contractor asked to have measured, measured on the sheets. */
   asked: { request: string; rows: MeasureRow[] } | null;
@@ -127,7 +135,7 @@ function openingRows(list: PlanOpening[], what: "window" | "door"): { rows: Meas
 }
 
 /** The report, from the takeoff of every sheet read (and what was measured for a request). */
-export function measureReport(takeoff: Takeoff, sheets: SheetRead[], asked?: { request: string; rows: FoundRow[] } | null): MeasureReport {
+export function measureReport(takeoff: Takeoff, sheets: SheetRead[], asked?: { request: string; rows: FoundRow[] } | null, closets: Closet[] = [], closetNotes: string[] = []): MeasureReport {
   const h = takeoff.house;
   const pageOf = (pred: (s: SheetRead) => boolean) => uniq(sheets.filter(pred).map((s) => s.page));
   const sections: MeasureSection[] = [];
@@ -286,7 +294,12 @@ export function measureReport(takeoff: Takeoff, sheets: SheetRead[], asked?: { r
     : [];
 
   const est = rooms.filter((r) => r.estimated).length;
+  const unmeasured = closets.filter((c) => !c.outline);
   const checks = [
+    ...(closets.some((c) => c.outline) ? ["Closet sizes are scaled off the drawing, wall face to wall face as the walls are drawn (on most plans the framing, before drywall) — usually within an inch or two. Measure the finished walls on site before cutting shelving."] : []),
+    ...(closets.some((c) => c.outline && !c.scaleChecked) ? ["Some closets are on a drawing whose scale could not be checked against a tagged door: if the sheet is a reduced print, its sizes are reduced with it."] : []),
+    ...closetNotes,
+    ...(unmeasured.length ? [`${unmeasured.length} closet${unmeasured.length === 1 ? " is" : "s are"} on the plans but could not be measured off the drawing (${unmeasured.map((c) => `${c.name}, p. ${c.page}`).join("; ")}) — measure on site.`] : []),
     ...(est ? [`${est} room${est === 1 ? " has" : "s have"} no size on the plans — ${est === 1 ? "its" : "their"} area is shared out from the floor's and marked "est."; measure on site before ordering.`] : []),
     ...takeoff.checks.filter((c) => c.level === "warn").map((c) => c.text),
   ];
@@ -295,6 +308,7 @@ export function measureReport(takeoff: Takeoff, sheets: SheetRead[], asked?: { r
     ...(h.livingSqFt ? [{ label: "Living area", value: sqft(h.livingSqFt) }] : []),
     ...(h.levels.length ? [{ label: h.levels.length === 1 ? "Floor" : "Floors", value: h.levels.map((l) => `${l.name} ${n0(l.areaSqFt)}`).join(" · ") }] : []),
     ...(rooms.length ? [{ label: "Rooms", value: n0(rooms.length) }] : []),
+    ...(closets.length ? [{ label: "Closets", value: n0(closets.length) }] : []),
     ...(h.garage ? [{ label: "Garage", value: sqft(h.garage.areaSqFt) }] : []),
     { label: "Roof on the slope", value: sqft(surface) },
     ...(win.count ? [{ label: "Windows", value: n0(win.count) }] : []),
@@ -302,7 +316,7 @@ export function measureReport(takeoff: Takeoff, sheets: SheetRead[], asked?: { r
     ...(st.lotSqFt ? [{ label: "Lot", value: sqft(st.lotSqFt) }] : []),
   ];
 
-  return { name: h.name, address: h.address, sheets: takeoff.sheets, summary, rooms, sections, asked: asked ? { request: asked.request, rows: askedRows } : null, checks };
+  return { name: h.name, address: h.address, sheets: takeoff.sheets, summary, rooms, closets, sections, asked: asked ? { request: asked.request, rows: askedRows } : null, checks };
 }
 
 /** Only what matches the words ("kitchen", "closet", "window", "roof") — a section whose title matches keeps all of it. */
@@ -316,6 +330,7 @@ export function filterReport(r: MeasureReport, query: string): MeasureReport {
   return {
     ...r,
     rooms: hit(SECTION_TITLE.rooms, "room") ? r.rooms : r.rooms.filter((x) => hit(x.name, x.level, x.floor, x.size)),
+    closets: hit(SECTION_TITLE.closets, "closet") ? r.closets : r.closets.filter((c) => hit(c.name, CLOSET_KIND_WORD[c.kind], "closet", closetWhere(c))),
     sections: r.sections
       .map((s) => (hit(s.title) ? s : { ...s, rows: s.rows.filter((x) => hit(x.label, x.value, x.note)) }))
       .filter((s) => s.rows.length),
@@ -325,7 +340,7 @@ export function filterReport(r: MeasureReport, query: string): MeasureReport {
 
 /** The section the screen opens on first ("Windows" chip → windows). */
 export function withFirst(r: MeasureReport, key: SectionKey | null): MeasureReport {
-  if (!key || key === "rooms") return r;
+  if (!key || key === "rooms" || key === "closets") return r;
   return { ...r, sections: [...r.sections.filter((s) => s.key === key), ...r.sections.filter((s) => s.key !== key)] };
 }
 
@@ -338,6 +353,15 @@ export function reportCsv(r: MeasureReport): string {
   const head = ["Section", "Item", "Measurement", "Area (sq ft)", "Source", "How", "Plan pages"];
   const rows: Array<Array<string | number>> = [
     ...(r.asked?.rows ?? []).map((x) => ["You asked", x.label, x.value, "", MEASURE_SOURCE_WORD[x.source], x.note ?? "", x.pages.join(" ")]),
+    ...r.closets.map((c) => [
+      "Closets",
+      [c.name, closetWhere(c)].filter(Boolean).join(" — "),
+      c.outline ? `${feetInches(c.outline.widthFt)} × ${feetInches(c.outline.depthFt)} overall · perimeter ${feetInches(c.outline.perimeterFt)} · walls ${c.outline.edges.filter((e) => e.lengthFt >= 0.25).map((e) => feetInches(e.lengthFt)).join(", ")}` : "not measured",
+      c.outline ? Math.round(c.outline.areaSqFt * 10) / 10 : "",
+      c.outline ? MEASURE_SOURCE_WORD.scaled : "Found, not measured",
+      c.outline ? `${c.scale ?? ""}${c.scaleChecked ? " (checked against the door tags)" : ""}${c.doors.length ? `; openings ${c.doors.map((d) => `${feetInches(d.widthFt)}${d.tag ? ` (tagged ${d.tag})` : ""}`).join(", ")}` : ""}; wall to hang on ${feetInches(closetWallFt(c))}` : c.why ?? "",
+      String(c.page),
+    ]),
     ...r.rooms.map((x) => [`Rooms · ${x.level}`, x.name, x.size ?? "", x.areaSqFt ?? "", x.estimated ? "Assumed (est.)" : "On the plans", [x.ceiling ? `ceiling ${x.ceiling}` : "", x.floor ?? ""].filter(Boolean).join(", "), x.pages.join(" ")]),
     ...r.sections.flatMap((s) => s.rows.map((x) => [s.title, x.label, x.value, "", MEASURE_SOURCE_WORD[x.source], x.note ?? "", x.pages.join(" ")])),
   ];

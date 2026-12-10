@@ -13,7 +13,20 @@ export const PLAN_READ_SYSTEM = [
 ].join("\n");
 
 /** One page's text layer as compact lines: "y=812: 40'-0\"  …" top to bottom, left to right. */
-export type TextItem = { str: string; x: number; y: number };
+export type TextItem = {
+  str: string;
+  x: number;
+  y: number;
+  /**
+   * Where the words sit on the sheet as it is looked at (points from its top-left corner): the start of their
+   * baseline, the way they read, how long they run and how tall they stand. From the PDF's text layer; the tools
+   * that measure off the drawing (lib/plans/closetsClient) find labels, scales and door tags by these.
+   */
+  at?: [number, number];
+  dir?: [number, number];
+  len?: number;
+  high?: number;
+};
 export function formatTextLayer(items: TextItem[], maxChars = 14000): string {
   const rows = new Map<number, TextItem[]>();
   for (const it of items) {
