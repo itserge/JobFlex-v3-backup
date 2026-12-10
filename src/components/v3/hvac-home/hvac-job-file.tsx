@@ -23,6 +23,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
+import { ArrowLeft, BadgeCheck, Banknote, Boxes, CalendarDays, Camera, Check, ClipboardCheck, ClipboardList, ExternalLink, Fan, FileText, History, ImagePlus, Mail, MapPin, Package, PackageCheck, Phone, ScanLine, Send, ShieldCheck, Undo2, User, Wallet, Wrench, Zap } from "lucide-react";
 import { toast } from "@/components/ui/Toast";
 import { longDate, shortDate } from "@/lib/format";
 import { taxRateLabel } from "@/lib/pricing/totals";
@@ -43,14 +44,12 @@ import { EQUIPMENT_KINDS } from "@/lib/equipment";
 import { PhotoUnreadableError, photoDataUrlForAction } from "@/lib/imageShrink";
 import { IMAGE_ACCEPT, MEDIA_KINDS, type MediaKind } from "@/lib/jobMediaShared";
 import { MediaUploadError, uploadJobMedia } from "@/lib/media/uploadJobMedia";
+import { kindLook } from "./hvac-look";
 import s from "./hvac-home.module.css";
 
 function cx(...names: Array<string | false | null | undefined>): string {
   return names.filter(Boolean).map((n) => s[n as string] ?? "").join(" ");
 }
-const Icon = ({ id }: { id: string }) => (
-  <svg className={cx("ic")} aria-hidden="true"><use href={`#${id}`} /></svg>
-);
 const money2 = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const METHODS = [["CASH", "Cash"], ["CHECK", "Check"], ["BANK_TRANSFER", "Bank transfer"], ["OTHER", "Other"]] as const;
 const EMAIL_WHY: Record<string, string> = { "no-email": "there is no email on file", failed: "the email could not be sent", "opted-out": "the customer asked not to get emails" };
@@ -59,6 +58,11 @@ const STAGE_WORDS: Record<string, string> = { PAID: "Paid", UNPAID: "To pay", PE
 /** Words of ours, meant for the screen whole: a list of what is missing can be long, and it is never cut. */
 class Plain extends Error {}
 const KIND_WORDS: Record<string, string> = { BEFORE: "Before", PROGRESS: "Progress", AFTER: "After" };
+/** The picture on each "what now" button, by what it does or where it goes. */
+const ACT_ICON: Record<string, React.ReactNode> = {
+  accept: <BadgeCheck />, workDone: <ClipboardCheck />, payment: <Banknote />, payLink: <Send />, day: <CalendarDays />, closeout: <ClipboardCheck />,
+  estimate: <FileText />, proposal: <FileText />, calendar: <CalendarDays />, plans: <ShieldCheck />,
+};
 /** Why a photo did not go, in the words the uploader and the photo reader already wrote for a person. */
 const photoWords = (err: unknown): string =>
   err instanceof Plain || err instanceof MediaUploadError || err instanceof PhotoUnreadableError ? err.message : err instanceof Error && err.message && err.message.length < 200 ? err.message : "The photo could not be added. Try again.";
@@ -379,22 +383,33 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
 
   return (
     <div className={cx("home")} data-hvac-job-file={row.step}>
-      <div className={cx("page-head")}>
-        <div>
-          <div className={cx("kicker")}>JobFlex · HVAC · Job file</div>
+      {/* The band: who, what kind of work, the figures that matter now, and the picture of the work. */}
+      <header className={cx("hero", kindLook(row.kindId).hero)}>
+        <div className={cx("hero-main")}>
+          <span className={cx("hero-k")}>{kindLook(row.kindId).icon}{row.kind}</span>
           <h1 className={cx("page-title", "file-title")}>{row.who}</h1>
-          <p className={cx("page-sub")}>{[row.kind, row.place ?? estimate.address, `started ${day(estimate.createdAt)}`].filter(Boolean).join(" · ")}</p>
+          <p className={cx("page-sub")}>{[row.place ?? estimate.address, `started ${day(estimate.createdAt)}`].filter(Boolean).join(" · ")}</p>
+          <div className={cx("hero-stats")}>
+            <div className={cx("hero-stat")}><span>{showPay ? "Contract" : proposal ? "Proposal, with tax" : "Estimate, before tax"}</span><b>{money2(contract)}</b></div>
+            {proposal && showPay ? <div className={cx("hero-stat", proposal.paid > 0 && "hero-stat-good")}><span>Received</span><b>{money2(proposal.paid)}</b></div> : null}
+            {proposal && showPay ? <div className={cx("hero-stat", proposal.remaining > 0 ? "hero-stat-warm" : "hero-stat-good")}><span>Balance due</span><b>{money2(proposal.remaining)}</b></div> : null}
+            {row.step === "scheduled" && row.scheduledFor ? <div className={cx("hero-stat")}><span>On the calendar</span><b>{day(row.scheduledFor)}</b></div> : null}
+          </div>
         </div>
-        <div className={cx("page-actions")}>
-          <Link href={"/dashboard/hvac-estimator" as Route} className={cx("btn", "btn-ghost")} data-hvac-to-home>← HVAC home</Link>
+        <div className={cx("hero-side")}>
+          <div className={cx("hero-acts")}>
+            <Link href={"/dashboard/hvac-estimator" as Route} className={cx("btn", "btn-glass", "btn-sm")} data-hvac-to-home><ArrowLeft />HVAC home</Link>
+          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element -- a small drawing of our own, from /public */}
+          {row.kindId ? <div className={cx("hero-art")}><img src={`/hvac/jobs/${row.kindId}.svg`} alt="" width={240} height={145} /></div> : null}
         </div>
-      </div>
+      </header>
 
       <ol className={cx("steps")} aria-label="Where this job stands">
         {steps.map((st, i) => (
           <li key={st.label} className={cx("stp", `stp-${st.state}`)} aria-current={st.state === "now" ? "step" : undefined} data-hvac-file-step={st.state}>
-            <span className={cx("stp-bar")} />
-            <span className={cx("stp-l")}>{st.state === "done" ? <Icon id="i-check" /> : <span className={cx("stp-n")}>{i + 1}</span>}{st.label}</span>
+            <span className={cx("stp-dot")}>{st.state === "done" ? <Check /> : i + 1}</span>
+            <span className={cx("stp-name")}>{st.label}</span>
           </li>
         ))}
       </ol>
@@ -402,16 +417,16 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
       <div className={cx("file-grid")}>
         <div className={cx("file-main")}>
           <section className={cx("card", "now")} aria-label="What to do now" data-hvac-file-now>
-            <div className={cx("now-k")}>What now</div>
+            <div className={cx("now-k")}><Zap />What now</div>
             <h2 className={cx("now-t")}>{now.title}</h2>
             <p className={cx("now-w")}>{now.words}</p>
             <div className={cx("now-acts")}>
               {now.acts.map((a) =>
                 a.kind === "link" ? (
-                  <Link key={a.label} href={TO[a.to] as Route} className={cx("btn", a.primary ? "btn-primary" : "btn-ghost")} data-hvac-file-link={a.to}>{a.label}</Link>
+                  <Link key={a.label} href={TO[a.to] as Route} className={cx("btn", a.primary ? "btn-primary" : "btn-ghost")} data-hvac-file-link={a.to}>{ACT_ICON[a.to]}{a.label}</Link>
                 ) : (
                   <button key={a.label} type="button" className={cx("btn", a.primary ? "btn-primary" : "btn-ghost")} disabled={!!busy} onClick={() => press(a)} data-hvac-file-do={a.what}>
-                    {busy === a.what ? "Working…" : a.label}
+                    {busy === a.what ? "Working…" : <>{ACT_ICON[a.what]}{a.label}</>}
                   </button>
                 ),
               )}
@@ -481,8 +496,8 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
                 <div className={cx("co-photo")} data-hvac-co-photos>
                   <input ref={plateInput} type="file" accept={IMAGE_ACCEPT} capture="environment" hidden onChange={(e) => { void readPlate(e.target.files); e.target.value = ""; }} data-hvac-co-plate-input />
                   <input ref={afterInput} type="file" accept={IMAGE_ACCEPT} multiple hidden onChange={(e) => { void addPhotos(e.target.files, "AFTER"); e.target.value = ""; }} data-hvac-co-photo-input />
-                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => plateInput.current?.click()} data-hvac-co-plate>{busy === "plate" ? "Reading the plate…" : "Read the plate from a photo"}</button>
-                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => afterInput.current?.click()} data-hvac-co-add-photos>{busy === "photos" ? sendingWords : "Add photos of the installation"}</button>
+                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => plateInput.current?.click()} data-hvac-co-plate>{busy === "plate" ? "Reading the plate…" : <><ScanLine />Read the plate from a photo</>}</button>
+                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => afterInput.current?.click()} data-hvac-co-add-photos>{busy === "photos" ? sendingWords : <><Camera />Add photos of the installation</>}</button>
                   <span className={cx("co-photo-n")} data-hvac-co-photo-count>{file.photoCount ? `${file.photoCount} photo${file.photoCount === 1 ? "" : "s"} on this job` : "No photos on this job yet"}</span>
                 </div>
                 {photoSaid ? <p className={cx("said", photoSaid.ok ? "said-ok" : "said-bad")} role="status" data-hvac-photo-said={photoSaid.ok ? "ok" : "bad"}>{photoSaid.text}</p> : null}
@@ -531,7 +546,8 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
           {closed && install && (
             <section className={cx("card")} aria-label="The installation" data-hvac-file-closeout>
               <div className={cx("head")}>
-                <div>
+                <div className={cx("head-l")}>
+                  <span className={cx("card-ic", "tone-green")} aria-hidden="true"><BadgeCheck /></span>
                   <div className={cx("card-title")}>The installation</div>
                   <div className={cx("card-sub")}>Closed out {longDate(closed.closedAt, { timeZone: timeZone || "UTC" })}{closed.closedBy ? ` by ${closed.closedBy}` : ""}. {closed.unitId ? "The unit is on the customer's file." : "This job has no customer, so the unit is kept here only."}</div>
                 </div>
@@ -556,7 +572,8 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
           {showParts && parts && (
             <section className={cx("card")} aria-label="Parts" data-hvac-file-parts={parts.takenAt ? "taken" : !parts.stockItems ? "no-stock" : !parts.linked ? "off" : partsSum && waitsForParts(partsSum) ? "waiting" : "ready"}>
               <div className={cx("head")}>
-                <div>
+                <div className={cx("head-l")}>
+                  <span className={cx("card-ic", parts.takenAt || (partsOpen && partsSum && !waitsForParts(partsSum)) ? "tone-green" : partsOpen ? "tone-amber" : "tone-slate")} aria-hidden="true"><Package /></span>
                   <div className={cx("card-title")}>Parts</div>
                   <div className={cx("card-sub")} data-hvac-parts-words>
                     {parts.takenAt
@@ -568,8 +585,14 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
                           : partsSum ? partsWords(partsSum) : ""}
                   </div>
                 </div>
-                <Link href={inventoryHref("hvac", "stock") as Route} className={cx("btn", "btn-ghost", "btn-sm")} data-hvac-parts-inventory>Open the inventory</Link>
+                <Link href={inventoryHref("hvac", "stock") as Route} className={cx("btn", "btn-ghost", "btn-sm")} data-hvac-parts-inventory><Boxes />Open the inventory</Link>
               </div>
+              {partsOpen && partsSum && partsSum.lines - partsSum.untracked > 0 ? (
+                <div className={cx("meter", partsSum.ready < partsSum.lines - partsSum.untracked && "meter-amber")} data-hvac-parts-meter>
+                  <div className={cx("meter-bar")}><i style={{ width: `${Math.round((partsSum.ready / (partsSum.lines - partsSum.untracked)) * 100)}%` }} /></div>
+                  <b>{partsSum.ready} of {partsSum.lines - partsSum.untracked} on the shelf</b>
+                </div>
+              ) : null}
               <ul className={cx("lines")}>
                 {parts.lines.map((l) => {
                   const st = partState(l);
@@ -584,7 +607,7 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
 
               {!parts.takenAt && !parts.stockItems && (
                 <div className={cx("now-acts")}>
-                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => { setPartsSaid(null); setPartsAsk("seed"); }} data-hvac-parts-seed>Add the standard parts to my stock list</button>
+                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => { setPartsSaid(null); setPartsAsk("seed"); }} data-hvac-parts-seed><Boxes />Add the standard parts to my stock list</button>
                 </div>
               )}
               {/* A whole stock list in one press: it asks first, with the number, and says how it is undone. */}
@@ -599,15 +622,15 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
               )}
               {!parts.takenAt && parts.stockItems > 0 && !parts.linked && (
                 <div className={cx("now-acts")}>
-                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => void connectStock()} data-hvac-parts-link>{busy === "parts-link" ? "Working…" : "Connect this job to my stock"}</button>
+                  <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => void connectStock()} data-hvac-parts-link>{busy === "parts-link" ? "Working…" : <><Package />Connect this job to my stock</>}</button>
                 </div>
               )}
               {partsOpen && (toTake.take > 0 || toOrder.groups.length > 0) && (
                 <div className={cx("now-acts")}>
-                  {toTake.take > 0 ? <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => { setPartsSaid(null); setPartsAsk("take"); }} data-hvac-parts-take>Take from stock</button> : null}
+                  {toTake.take > 0 ? <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => { setPartsSaid(null); setPartsAsk("take"); }} data-hvac-parts-take><PackageCheck />Take from stock</button> : null}
                   {toOrder.groups.map((g) => (
                     <button key={g.supplierId} type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy || !g.canEmail} title={g.canEmail ? undefined : `${g.supplierName} has no email yet`} onClick={() => { setPartsSaid(null); setPartsAsk(`order:${g.supplierId}`); }} data-hvac-parts-order={g.supplierId}>
-                      Order from {g.supplierName} · {n(g.lines.length, "part")}
+                      <Send />Order from {g.supplierName} · {n(g.lines.length, "part")}
                     </button>
                   ))}
                 </div>
@@ -643,7 +666,7 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
                     {parts.orders.map((o) => (
                       <li key={o.id} className={cx("line", "pt-order")}>
                         <span className={cx("line-n")}>{o.lines.map((l) => `${l.quantity} × ${l.name}`).join(", ")}<small> · {o.supplier} · sent {day(o.sentAt)}</small></span>
-                        <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => void orderIn(o.id)} data-hvac-parts-received={o.id}>{busy === `parts-in:${o.id}` ? "Working…" : "Received"}</button>
+                        <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => void orderIn(o.id)} data-hvac-parts-received={o.id}>{busy === `parts-in:${o.id}` ? "Working…" : <><Check />Received</>}</button>
                       </li>
                     ))}
                   </ul>
@@ -668,7 +691,7 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
                   </form>
                 ) : (
                   <div className={cx("now-acts")}>
-                    <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => { setPartsSaid(null); setPartsAsk("back"); }} data-hvac-parts-back>Leftovers back</button>
+                    <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => { setPartsSaid(null); setPartsAsk("back"); }} data-hvac-parts-back><Undo2 />Leftovers back</button>
                   </div>
                 )
               )}
@@ -680,11 +703,12 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
           {showPhotos && (
             <section className={cx("card")} aria-label="Photos" data-hvac-file-photos={file.photoCount}>
               <div className={cx("head")}>
-                <div>
+                <div className={cx("head-l")}>
+                  <span className={cx("card-ic", "tone-violet")} aria-hidden="true"><Camera /></span>
                   <div className={cx("card-title")}>Photos</div>
                   <div className={cx("card-sub")}>{file.photoCount ? `${file.photoCount} on this job. Photos the crew sends from their phones land here too.` : jobId ? "None yet. Add them here, or the crew sends them from their phones." : "None yet. The first photo opens this job on your Jobs page, with no day set."}</div>
                 </div>
-                {jobId ? <Link href={`/dashboard/jobs/${jobId}` as Route} className={cx("btn", "btn-ghost", "btn-sm")} data-hvac-file-job-page>Open the job's page</Link> : null}
+                {jobId ? <Link href={`/dashboard/jobs/${jobId}` as Route} className={cx("btn", "btn-ghost", "btn-sm")} data-hvac-file-job-page><ExternalLink />Open the job's page</Link> : null}
               </div>
               <div className={cx("ph-add")}>
                 <div className={cx("ph-kinds")} role="radiogroup" aria-label="What the photos show">
@@ -693,7 +717,7 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
                   ))}
                 </div>
                 <input ref={photoInput} type="file" accept={IMAGE_ACCEPT} multiple hidden onChange={(e) => { void addPhotos(e.target.files, shotKind); e.target.value = ""; }} data-hvac-photo-input />
-                <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => photoInput.current?.click()} data-hvac-photo-add>{busy === "photos" && ask !== "closeout" ? sendingWords : "Add photos"}</button>
+                <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => photoInput.current?.click()} data-hvac-photo-add>{busy === "photos" && ask !== "closeout" ? sendingWords : <><ImagePlus />Add photos</>}</button>
               </div>
               {photoSaid && ask !== "closeout" ? <p className={cx("said", photoSaid.ok ? "said-ok" : "said-bad")} role="status" data-hvac-photo-said={photoSaid.ok ? "ok" : "bad"}>{photoSaid.text}</p> : null}
               {file.photos.length ? (
@@ -719,15 +743,20 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
           {proposal && showPay && (
             <section className={cx("card")} aria-label="Payments" data-hvac-file-pay>
               <div className={cx("head")}>
-                <div>
+                <div className={cx("head-l")}>
+                  <span className={cx("card-ic", "tone-green")} aria-hidden="true"><Wallet /></span>
                   <div className={cx("card-title")}>Payments</div>
                   <div className={cx("card-sub")}>A payment counts only once it is confirmed. A link that was sent does not lower the balance.</div>
                 </div>
               </div>
               <div className={cx("kpis")}>
                 <div className={cx("kpi")}><span>Contract</span><b>{money2(contract)}</b></div>
-                <div className={cx("kpi")}><span>Received</span><b data-hvac-file-paid>{money2(proposal.paid)}</b></div>
-                <div className={cx("kpi")}><span>Balance due</span><b data-hvac-file-left>{money2(proposal.remaining)}</b></div>
+                <div className={cx("kpi", proposal.paid > 0 && "kpi-good")}><span>Received</span><b data-hvac-file-paid>{money2(proposal.paid)}</b></div>
+                <div className={cx("kpi", proposal.remaining > 0 ? "kpi-due" : "kpi-good")}><span>Balance due</span><b data-hvac-file-left>{money2(proposal.remaining)}</b></div>
+              </div>
+              <div className={cx("meter")} data-hvac-file-meter>
+                <div className={cx("meter-bar")}><i style={{ width: `${contract > 0 ? Math.min(100, Math.round((proposal.paid / contract) * 100)) : 0}%` }} /></div>
+                <b>{contract > 0 ? Math.min(100, Math.round((proposal.paid / contract) * 100)) : 0}% collected</b>
               </div>
               <ul className={cx("lines")}>
                 {proposal.stages.map((st) => (
@@ -754,11 +783,12 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
           )}
           <section className={cx("card")} aria-label="The price" data-hvac-file-price>
             <div className={cx("head")}>
-              <div>
+              <div className={cx("head-l")}>
+                <span className={cx("card-ic", "tone-blue")} aria-hidden="true"><FileText /></span>
                 <div className={cx("card-title")}>{proposal ? "The proposal" : "The estimate"}</div>
                 <div className={cx("card-sub")}>{proposal ? "The lines and the price the customer sees." : "The saved lines. Tax is worked out when the proposal is made."}</div>
               </div>
-              <Link href={(proposal ? proposalHref : estimateHref) as Route} className={cx("btn", "btn-ghost", "btn-sm")}>{proposal ? "Open the proposal" : "Open the estimate"}</Link>
+              <Link href={(proposal ? proposalHref : estimateHref) as Route} className={cx("btn", "btn-ghost", "btn-sm")}><FileText />{proposal ? "Open the proposal" : "Open the estimate"}</Link>
             </div>
             {lines.length === 0 ? (
               <div className={cx("empty")}><b>No lines saved yet</b><span>Open the estimate, finish its last step and save it.</span></div>
@@ -790,18 +820,28 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
 
         <aside className={cx("file-side")}>
           <section className={cx("card")} aria-label="Job record" data-hvac-file-record>
-            <div className={cx("card-title")}>Job record</div>
+            <div className={cx("head")}>
+              <div className={cx("head-l")}>
+                <span className={cx("card-ic", "tone-slate")} aria-hidden="true"><ClipboardList /></span>
+                <div className={cx("card-title")}>Job record</div>
+              </div>
+            </div>
             <dl className={cx("rec")}>
-              <div><dt>Customer</dt><dd>{proposal?.client ? <Link className={cx("link")} href={`/dashboard/clients/${proposal.client.id}` as Route}>{proposal.client.name}</Link> : "Not on the job yet"}</dd></div>
-              {proposal?.client?.phone ? <div><dt>Phone</dt><dd>{proposal.client.phone}</dd></div> : null}
-              {proposal?.client?.email ? <div><dt>Email</dt><dd>{proposal.client.email}</dd></div> : null}
-              <div><dt>Address</dt><dd>{proposal?.client?.address || estimate.address || "—"}</dd></div>
-              <div><dt>Kind of work</dt><dd>{row.kind}</dd></div>
-              <div><dt>{closed ? "Unit installed" : "Unit there now"}</dt><dd>{install?.installed ?? estimate.unit ?? "Not recorded"}</dd></div>
+              <div><dt><User />Customer</dt><dd>{proposal?.client ? <Link className={cx("link")} href={`/dashboard/clients/${proposal.client.id}` as Route}>{proposal.client.name}</Link> : "Not on the job yet"}</dd></div>
+              {proposal?.client?.phone ? <div><dt><Phone />Phone</dt><dd>{proposal.client.phone}</dd></div> : null}
+              {proposal?.client?.email ? <div><dt><Mail />Email</dt><dd>{proposal.client.email}</dd></div> : null}
+              <div><dt><MapPin />Address</dt><dd>{proposal?.client?.address || estimate.address || "—"}</dd></div>
+              <div><dt><Wrench />Kind of work</dt><dd>{row.kind}</dd></div>
+              <div><dt><Fan />{closed ? "Unit installed" : "Unit there now"}</dt><dd>{install?.installed ?? estimate.unit ?? "Not recorded"}</dd></div>
             </dl>
           </section>
           <section className={cx("card")} aria-label="What has happened" data-hvac-file-activity>
-            <div className={cx("card-title")}>What has happened</div>
+            <div className={cx("head")}>
+              <div className={cx("head-l")}>
+                <span className={cx("card-ic", "tone-blue")} aria-hidden="true"><History /></span>
+                <div className={cx("card-title")}>What has happened</div>
+              </div>
+            </div>
             {file.activity.length === 0 ? (
               <p className={cx("card-sub")}>Nothing yet. Sending, the customer's yes and payments show up here.</p>
             ) : (
