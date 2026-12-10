@@ -2394,6 +2394,21 @@ warranty in green ("Under warranty: parts until … · labor until …"); the ol
 one stays under it as "Replaced <day> — …" with no age advice; the quick
 repair offers the new unit only, and says in amber that it is under warranty.
 
+Photos on the job file (2026-12-10). From the customer's yes on, a "Photos"
+card sits under "What now" (or under "The installation") and above Payments:
+the title with one grey line that says how many there are, "Open the job's
+page" as a small ghost button at the right, then one row — a three-way switch
+Before · Progress · After (ink fill on the chosen one, as on the crew's
+upload sheet) and "Add photos" as a small ghost button. Under it the newest
+twelve as a grid of 4:3 tiles, each with a one-line bar that carries its
+caption, or its kind when it has none; a tile opens the photo in a new tab.
+What an upload did is said in the card's own green or rose line. In the
+closeout form the first row is two small ghost buttons, "Read the plate from
+a photo" and "Add photos of the installation", with the count in grey beside
+them; what the reader filled in is said in the green line under them, with
+its confidence, and every field stays editable. "Year made" takes the free
+third cell beside the two warranty dates.
+
 The quick repair (the same design, 2026-12-10;
 [hvac-quick-repair](src/components/v3/hvac-home/hvac-quick-repair.tsx), styles
 in the home's module; `/dashboard/hvac-estimator/repair`, admins only for

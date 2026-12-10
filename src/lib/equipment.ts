@@ -39,7 +39,7 @@ export function equipmentLine(e: { kind: string; brand?: string | null; model?: 
     e.tons ? `${e.tons} ton` : null,
     e.refrigerant || null,
     // With no year made, the install day speaks: in its first year the month it went in, after that its age.
-    e.yearMade ? `${e.yearMade}${age !== null ? ` (${age} year${age === 1 ? "" : "s"})` : ""}` : age === null ? null : age < 1 && e.installedAt ? `installed ${e.installedAt.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })}` : `${age} year${age === 1 ? "" : "s"} old`,
+    e.yearMade ? `${e.yearMade}${age ? ` (${age} year${age === 1 ? "" : "s"})` : ""}` : age === null ? null : age < 1 && e.installedAt ? `installed ${e.installedAt.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })}` : `${age} year${age === 1 ? "" : "s"} old`,
   ]
     .filter(Boolean)
     .join(" · ");

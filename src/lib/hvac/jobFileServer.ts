@@ -10,6 +10,8 @@ import { contractSchedule } from "@/lib/contractTotal";
 import { fromMinor, resolveSchedule } from "@/lib/paymentSchedule";
 import { equipmentLabel } from "@/lib/equipment";
 import { wallParts } from "@/lib/companyClock";
+import { mediaHref } from "@/lib/media/signedLink";
+import { mediaOf } from "@/lib/jobMediaShared";
 import { isInstallJob, parseCloseout, proposedUnit, type Closeout, type ProposedUnit } from "./closeout";
 import { boardRow, type BoardRow } from "./jobBoard";
 import { unitLine } from "./jobFile";
@@ -42,6 +44,11 @@ export type JobFile = {
     payments: Array<{ id: string; amount: number; how: string; at: string }>;
   };
   activity: Array<{ at: string; who: string | null; summary: string }>;
+  /** The proposal's own job, once it has one (a day set, a photo added, or the customer's own yes online). */
+  job: null | { id: string };
+  /** The newest photos on that job (lib/jobMedia: the rows the job's own page and the crew's gallery hold), and how many there are. */
+  photos: Array<{ id: string; src: string; kind: string; caption: string | null; video: boolean }>;
+  photoCount: number;
   /** Today, and the day the job is on the calendar, as the company's calendar reads them (YYYY-MM-DD). */
   today: string;
   scheduledDay: string | null;
@@ -57,6 +64,9 @@ export type JobFile = {
     installed: string | null;
   };
 };
+
+/** How many of the job's photos the job file draws; the rest are on the job's own page. */
+const PHOTOS_SHOWN = 12;
 
 const parse = <T,>(json: string | null | undefined): T | null => {
   if (!json) return null;
@@ -96,7 +106,7 @@ export async function loadHvacJobFile(organizationId: string, estimateId: string
             lineItems: { orderBy: { position: "asc" }, select: { name: true, quantity: true, unitPrice: true, total: true } },
             client: { select: { id: true, name: true, phone: true, email: true, address: true, city: true, state: true, zip: true } },
             installments: { orderBy: { position: "asc" } },
-            jobs: { where: { kind: { not: "REPAIR" } }, orderBy: { createdAt: "asc" }, take: 1, select: { status: true, startsAt: true } },
+            jobs: { where: { kind: { not: "REPAIR" } }, orderBy: { createdAt: "asc" }, take: 1, select: { id: true, status: true, startsAt: true } },
             ...MONEY_SELECT,
           },
         })
@@ -161,6 +171,15 @@ export async function loadHvacJobFile(organizationId: string, estimateId: string
         .catch(() => [])
     : [];
 
+  // The photos on the job. The page has checked who is reading before it calls this loader, so a private file
+  // gets its short signed link here (lib/media/signedLink), as on the job's own page.
+  const [shots, photoCount] = job
+    ? await Promise.all([
+        db.jobPhoto.findMany({ where: { jobId: job.id }, orderBy: { createdAt: "desc" }, take: PHOTOS_SHOWN, select: { id: true, url: true, kind: true, caption: true, analysis: true, media: true, contentType: true, bytes: true } }).catch(() => []),
+        db.jobPhoto.count({ where: { jobId: job.id } }).catch(() => 0),
+      ])
+    : [[], 0];
+
   // The installation: what the closeout form opens with, and the closeout itself once it is made.
   const dayOf = (at: Date) => { const w = wallParts(at, tz); return `${w.y}-${String(w.m).padStart(2, "0")}-${String(w.d).padStart(2, "0")}`; };
   let install: JobFile["install"] = null;
@@ -178,12 +197,15 @@ export async function loadHvacJobFile(organizationId: string, estimateId: string
       units: active.filter((u) => u.id !== closeout?.unitId).map((u) => ({ id: u.id, line: unitLine(u, equipmentLabel) ?? equipmentLabel(u.kind) })),
       replacesId: same.length === 1 ? same[0].id : null,
       closeout,
-      installed: closeout ? unitLine({ kind: closeout.kind, brand: closeout.brand, model: closeout.model, serial: closeout.serial, tons: closeout.tons }, equipmentLabel) : null,
+      installed: closeout ? unitLine({ kind: closeout.kind, brand: closeout.brand, model: closeout.model, serial: closeout.serial, tons: closeout.tons, yearMade: closeout.yearMade }, equipmentLabel) : null,
     };
   }
 
   return {
     row,
+    job: job ? { id: job.id } : null,
+    photos: shots.map((s) => ({ id: s.id, src: mediaHref(s.url) ?? s.url, kind: s.kind, caption: s.caption, video: mediaOf(s).media === "video" })),
+    photoCount,
     today: dayOf(new Date()),
     scheduledDay: job?.startsAt && job.status !== "CANCELED" ? dayOf(job.startsAt) : null,
     install,

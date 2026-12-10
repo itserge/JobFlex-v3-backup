@@ -1755,6 +1755,13 @@ const fakeHttp = http
             // deckReader, 2026-12-07): the studio's own commands, or none.
             // A desk call's transcript, summarized (lib/aiPhoneCalls summarize, 2026-12-08): one sentence from the
             // caller's own last line, and never a lead — until now it answered with the fake estimate's summary.
+            // The HVAC nameplate reader (actions/hvacEstimator readHvacNameplate, 2026-12-10): one fixed plate — a
+            // 3-ton R-32 condenser — so a screen that reads a plate photo can be walked. Until now the reader got
+            // the fake estimate's answer here, which has no model and no serial.
+            if (prompt.includes("You read HVAC equipment nameplates")) {
+              res.end(JSON.stringify(reply(JSON.stringify({ kind: "outdoor", brand: "Goodman", model: "GLXT7CA3610", serial: "2411XK7781", tons: 3, btuInput: null, seer: null, afue: null, refrigerant: "R-32", yearMade: 2026, voltage: "208/230-1-60", confidence: "high" }))));
+              return;
+            }
             if (prompt.includes("You summarize contractor phone-call transcripts")) {
               const caller = [...prompt.matchAll(/^Caller: (.+)$/gm)].map((m) => m[1].trim()).filter(Boolean);
               res.end(JSON.stringify(reply(JSON.stringify({ summary: caller.length ? `The caller said: "${caller[caller.length - 1].replace(/"/g, "'").slice(0, 160)}"` : "Nobody spoke on the call.", shouldCreateLead: false }))));

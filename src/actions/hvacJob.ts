@@ -6,6 +6,8 @@
 //                          (lib/jobFromProposal + lib/jobs/scheduleCore): the job is made when there is none, and
 //                          the day's window is 9:00–14:00 on the COMPANY's clock, as the calendar's tray books it.
 //                          A job that already has its hour keeps it: only the day moves.
+//   ensureHvacJob        — the job a photo hangs on (lib/jobMedia): the proposal's own job, made with no day when
+//                          there is none yet. The photos themselves go through the uploader every job page uses.
 //   closeOutHvacInstall  — the installation's closeout (lib/hvac/closeout): the new unit goes on the customer's
 //                          file with its serial, install day and warranty, the unit it replaced stays as history
 //                          and is marked taken out, the closeout is kept on the job, and the work is marked done.
@@ -53,6 +55,22 @@ async function soldProposal(organizationId: string, estimateId: string) {
   return { ok: true as const, est, proposal };
 }
 
+const WORK_JOB = { id: true, startsAt: true, endsAt: true, events: { select: { id: true }, take: 1 } } as const;
+/**
+ * The proposal's own job — its WORK job, never a come-back — made with no day when there is none. A job made here
+ * counts toward the plan like one made on the Jobs page (actions/jobs createJobFromProposal); the plan's refusal
+ * is thrown as it comes. Made for work that is already done, it is a finished job: it must not sit in the
+ * calendar's "Unscheduled" tray asking for a day.
+ */
+async function workJob(organizationId: string, proposal: { id: string; status: string }, actorId: string) {
+  const has = await db.job.findFirst({ where: { organizationId, proposalId: proposal.id, kind: { not: "REPAIR" } }, orderBy: { createdAt: "asc" }, select: WORK_JOB });
+  if (has) return has;
+  await enforcePlanLimit(organizationId, "jobs", 1, { actorId });
+  const made = await createJobFromProposalInternal(proposal.id);
+  if (made.created && (proposal.status === "COMPLETED" || proposal.status === "PAID")) await db.job.update({ where: { id: made.id }, data: { status: "COMPLETED" } });
+  return { id: made.id, startsAt: null, endsAt: null, events: [] as Array<{ id: string }> };
+}
+
 const daySchema = z.object({ estimateId: z.string().min(10).max(40), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
 
 /**
@@ -72,15 +90,13 @@ export async function setHvacInstallDay(raw: unknown): Promise<{ ok: true; moved
   if (!slot) return { ok: false, error: "That is not a real day." };
   if (slot.day < dayIn(tz)) return { ok: false, error: "That day has passed. Pick today or a later day." };
   try {
-    // A job made here counts toward the plan like one made on the Jobs page (actions/jobs createJobFromProposal);
-    // the calendar entry's own limit is the scheduler's to check.
-    const has = await db.job.findFirst({ where: { organizationId, proposalId: got.proposal.id }, select: { id: true, startsAt: true, endsAt: true, events: { select: { id: true }, take: 1 } } });
-    if (!has) await enforcePlanLimit(organizationId, "jobs", 1, { actorId: user.id });
-    const { id: jobId } = await createJobFromProposalInternal(got.proposal.id);
+    // The calendar entry's own limit is the scheduler's to check.
+    const has = await workJob(organizationId, got.proposal, user.id);
+    const jobId = has.id;
     // A job already on the calendar has its hour — set here, or changed on the Calendar since. Moving the day
     // keeps that hour and that length; only a job with no calendar entry yet gets the 9:00–14:00 window.
     let startsAt = slot.startsAt, endsAt = slot.endsAt;
-    if (has?.startsAt && has.events.length) {
+    if (has.startsAt && has.events.length) {
       const was = wallParts(has.startsAt, tz);
       const [y, m, d] = slot.day.split("-").map(Number);
       startsAt = wallInstant(y, m, d, was.h, was.min, tz);
@@ -94,6 +110,24 @@ export async function setHvacInstallDay(raw: unknown): Promise<{ ok: true; moved
     const why = err instanceof Error ? err.message : "";
     if (why === PLAN_LIMIT_MESSAGE) return { ok: false, error: "Your plan's limit for jobs or calendar entries is reached, so the day was not set. A bigger plan lifts it." };
     return { ok: false, error: why && why !== "Not found" && why.length < 200 ? why : "The day could not be set. Nothing was changed." };
+  }
+}
+
+/** The job a photo hangs on: the proposal's own job, made with no day when there is none yet. */
+export async function ensureHvacJob(raw: unknown): Promise<{ ok: true; jobId: string } | Fail> {
+  const { organizationId, user } = await requireManager();
+  await requirePage(organizationId, "hvac-estimator");
+  const parsed = z.object({ estimateId: z.string().min(10).max(40) }).safeParse(raw);
+  if (!parsed.success) return { ok: false, error: "This job could not be found." };
+  const got = await soldProposal(organizationId, parsed.data.estimateId);
+  if (!got.ok) return { ok: false, error: got.error };
+  try {
+    const job = await workJob(organizationId, got.proposal, user.id);
+    revalidatePath(`/dashboard/hvac-estimator/job/${parsed.data.estimateId}`);
+    return { ok: true, jobId: job.id };
+  } catch (err) {
+    if (err instanceof Error && err.message === PLAN_LIMIT_MESSAGE) return { ok: false, error: "Your plan's limit for jobs is reached, so a photo cannot be added to this job yet. A bigger plan lifts it." };
+    return { ok: false, error: "The job could not be opened for photos. Nothing was changed." };
   }
 }
 
@@ -114,6 +148,7 @@ const closeoutSchema = z.object({
   checks: z.array(z.string().max(20)).max(8),
   staticInWc: z.number().optional().nullable(),
   tempSplitF: z.number().optional().nullable(),
+  yearMade: z.number().int().optional().nullable(),
   note: z.string().trim().max(600).optional().nullable(),
 });
 
@@ -135,7 +170,7 @@ export async function closeOutHvacInstall(raw: unknown): Promise<{ ok: true; uni
     kind: d.kind, brand: d.brand, model: d.model, serial: d.serial, indoorSerial: d.indoorSerial?.trim() || null,
     tons: d.tons ?? null, refrigerant: d.refrigerant?.trim() || null, installedOn: d.installedOn,
     warrantyPartsUntil: d.warrantyPartsUntil || null, warrantyLaborUntil: d.warrantyLaborUntil || null,
-    replacedUnitId: d.replacedUnitId || null, checks: [...new Set(d.checks)], staticInWc: d.staticInWc ?? null, tempSplitF: d.tempSplitF ?? null, note: d.note || null,
+    replacedUnitId: d.replacedUnitId || null, checks: [...new Set(d.checks)], staticInWc: d.staticInWc ?? null, tempSplitF: d.tempSplitF ?? null, yearMade: d.yearMade ?? null, note: d.note || null,
   };
   const problems = closeoutProblems(input, dayIn(tz));
   if (problems.length) return { ok: false, error: problems.join(" ") };
@@ -161,8 +196,8 @@ export async function closeOutHvacInstall(raw: unknown): Promise<{ ok: true; uni
           data: {
             organizationId, clientId: proposal.clientId, kind: input.kind, label: "Installed by us",
             brand: input.brand || null, model: input.model || null, serial: input.serial, tons: input.tons, refrigerant: input.refrigerant,
-            // The year it was MADE is not asked for (the plate says it; the install day is what we know).
-            installedAt,
+            // The year it was MADE only when the plate gave it (read off a photo, or typed); never the install year.
+            yearMade: input.yearMade ?? null, installedAt,
             warrantyPartsUntil: input.warrantyPartsUntil ? dayAt(input.warrantyPartsUntil) : null,
             warrantyLaborUntil: input.warrantyLaborUntil ? dayAt(input.warrantyLaborUntil) : null,
             notes: [input.indoorSerial ? `Indoor unit serial ${input.indoorSerial}.` : null, input.note].filter(Boolean).join(" ") || null,
