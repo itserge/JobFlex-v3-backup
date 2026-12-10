@@ -9,15 +9,19 @@
 //  · under it the CARD of what the Operator is doing (its icon, what it is, where it stands), and under the card the
 //    Operator's own words — "place the card above the message, so it looks like it's working on something". A plain
 //    answer that looked nothing up has no card: only the message;
-//  · the deck: Type · the button · Messages. No live voice for now ("for now remove the live voice feature").
+//  · at the foot ONE TEXT FIELD and one button (owner, 2026-12-09: "type a question from the bottom text field … only
+//    text field … but send button there"): the button is the microphone while the field is empty (tap to talk, tap
+//    again to send) and Send once something is typed. It is part of the screen, never over it: big at the newest
+//    line, small while they scroll up to read. Messages is a square in the head. No live voice for now ("for now
+//    remove the live voice feature").
 //
 // ON A DESK IT ALSO SLIDES OUT (owner, 2026-12-08: "the way I want the AI operator appear on laptop is slide out like
 // the AI helper, but on mobile it will be screen appearing on the website"): the same screen, given `panel`, is the
 // panel that the sidebar row and the corner plate open (../assistant/assistant-panel) — the page they are on stays
-// beside it, a record it offers opens THAT page there and the panel stays open, ✕ and Esc close it. It FLOATS OVER THE
-// LEFT SIDE of the page (2026-12-09: "not supposed to squish the job flex, but it's supposed to like hover the left
-// side"): nothing under it moves. Each opening is a visit: it opens empty, as the page does. A phone keeps the full
-// screen (/operator).
+// beside it, a record it offers opens THAT page there and the panel stays open, ✕ and Esc close it. It stands over the
+// page — "not supposed to squish the job flex" (2026-12-09), nothing under it moves — AGAINST THE RIGHT EDGE, top to
+// bottom ("move the ai operator on the right side and it will be connected fully to the sides", the same day). Each
+// opening is a visit: it opens empty, as the page does. A phone keeps the full screen (/operator).
 //
 // THE CONVERSATION, 2026-12-08 (the owner, after his first evening with it on a laptop): empty, it says in a line what
 // the button is for ("Tap and ask"); the button is TAP to talk and TAP to send, not held; every answer is spoken as
@@ -25,11 +29,17 @@
 // small square cards under its words (lib/assistant/cards), each the way to its page — no "Open proposal ↗" links
 // and no suggested next requests under it.
 //
+// A MESSENGER, 2026-12-09 (the owner): the bubbles point at their side ("like messages have … on the card make the
+// same"); the card of what is being done folds away once it is done ("it should animation it disappears"); a Do it
+// or a Cancel is a message of its own at the bottom, and what it did is told under it — the read-back above settles
+// ("create new message instead of working with existing card from the top"; lib/assistant/board `split`); and what
+// comes in, listening and sending move smoothly.
+//
 // Nothing here is a second Operator: the same conversation, engine, ears and voice as the sheet (../assistant) —
 // read as a board (lib/assistant/board). No button stops a request half way: a request cannot be stopped, so none
 // pretends to; one still waiting its turn can be taken out of the line.
 
-import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import {
   AlarmClock,
   ArrowLeft,
@@ -46,7 +56,6 @@ import {
   Hammer,
   Handshake,
   HardHat,
-  Keyboard,
   List,
   ListChecks,
   MessageSquareText,
@@ -71,7 +80,7 @@ import { useOperatorVoice } from "./use-operator-voice";
 import { unlockVoice } from "@/components/v3/deck-voice/use-deck-speech";
 import "./operator-app.css";
 
-type Sheet = null | "type" | "change" | "menu";
+type Sheet = null | "menu";
 
 /** The screen as the desk's panel (../assistant/assistant-panel): how it closes, where a record it offers opens (the
  *  page beside it), and a question handed to it to start with (`at` tells one hand-over from the next). */
@@ -88,6 +97,13 @@ type Tone = "info" | "warn" | "ok" | "bad" | "";
 const HISTORY_PAGE = 30;
 /** The conversation keeps to its newest line unless they scrolled this far up from it. */
 const NEAR_END = 80;
+/** Scrolled up further than this, the field at the foot folds to one line; back at the newest line, it opens again. */
+const LOW_AT = 96;
+/** The tallest the field grows with what is typed in it, before it scrolls inside (px). */
+const FIELD_MAX = 168;
+/** A card that is over shows where it ended up for this long, then folds away in FOLD_MS. */
+const DONE_HOLD_MS = 900;
+const FOLD_MS = 320;
 
 function KindIcon({ kind }: { kind: BoardKind }) {
   if (kind === "proposal") return <FileText aria-hidden />;
@@ -135,12 +151,6 @@ const CHANGE_LABELS: ReadonlySet<string> = new Set(
 const isChange = (label: string) => CHANGE_LABELS.has(label.toLowerCase());
 /** The search most requests begin with: plumbing, never named on a card. */
 const isFind = (label: string) => label.toLowerCase() === "find";
-/** One step in the card's words. */
-function stepWords(label: string, done: boolean): string {
-  if (isFind(label)) return done ? "Found it" : "Finding it";
-  if (isChange(label)) return done ? "Got it ready" : "Getting it ready";
-  return `${done ? "Checked" : "Checking"} ${inSentence(label)}`;
-}
 
 /** A card's title: what the Operator is doing. A change by its own read-back, or by its name where that read-back is
  *  the message right under the card; a look-up by what it checked. Never their own words, which stand above it. */
@@ -192,14 +202,6 @@ function buildSteps(t: BoardTask): Step[] {
   // Only begun: its first step has not been named yet.
   return at === 0 ? [{ label: t.progress.label, st: "now" }, ...rows] : rows;
 }
-/** What a working card says it is doing right now, under its title (nothing, before it has begun on anything). */
-function workingLine(t: BoardTask): string {
-  if (t.progress) return t.progress.label;
-  const now = t.steps.find((s) => !s.done) ?? t.steps[t.steps.length - 1];
-  if (now) return stepWords(now.label, now.done);
-  return t.chip === "Going out soon" ? "It goes out in a moment." : "";
-}
-
 export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
   const state = useAssistant();
   const { board, request, drop, answer, answering } = useOperatorBoard(state);
@@ -208,17 +210,31 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
   /** Messages: everything asked, this visit and before it. */
   const [all, setAll] = useState(false);
   const [sheet, setSheet] = useState<Sheet>(null);
-  // A question handed to the panel to start with (a project card's ask chip, the Advisor's note): in the typing sheet,
-  // for them to send — never sent by itself.
+  // A question handed to the panel to start with (a project card's ask chip, the Advisor's note): in the field at the
+  // foot, for them to send — never sent by itself.
+  /** What is typed in the field at the foot, and what it is for: a request, or what should change on a read-back. */
+  const [draft, setDraft] = useState("");
+  const [hint, setHint] = useState<"ask" | "change">("ask");
+  // ("What should change?" only while a read-back still waits for it)
+  const shownHint = waiting ? hint : "ask";
+  const field = useRef<HTMLTextAreaElement>(null);
   const [handed, setHanded] = useState<{ text: string; at: number } | null>(null);
   const pre = panel?.prefill ?? null;
   if (pre && pre.at !== handed?.at) {
     setHanded(pre);
-    setSheet("type");
+    setDraft(pre.text);
+    setSheet(null);
   }
   const [shownEarlier, setShownEarlier] = useState(HISTORY_PAGE);
   const scroller = useRef<HTMLElement>(null);
   const stick = useRef(true);
+  /** Scrolled up to read: the field is one line. */
+  const [low, setLow] = useState(false);
+  const [focused, setFocused] = useState(false);
+  /** Their newest request, when it was said to the button (its bubble turns into theirs where it stands). */
+  const [said, setSaid] = useState<string | null>(null);
+  /** The next request was typed (the field, Try again): the voice's own requests are the said ones. */
+  const typedNext = useRef(false);
 
   useEffect(() => {
     load();
@@ -246,16 +262,35 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
   const toEnd = () => {
     stick.current = true;
     setAll(false);
+    setLow(false);
   };
   const ask = (text: string, opts?: AskOpts) => {
     toEnd();
     setAsked((n) => n + 1);
+    setSaid(typedNext.current ? null : text.trim());
+    typedNext.current = false;
     return request(text, opts);
   };
   // A typed request: answered on the screen and out loud, as a spoken one is (unless the voice is off).
   const say = (text: string) => {
     setSheet(null);
+    typedNext.current = true;
     voice.ask(text);
+  };
+  /** The field's words go as a request (Enter, or the button once something is typed). */
+  const sendDraft = () => {
+    const t = draft.trim();
+    if (!t) return;
+    setDraft("");
+    setHint("ask");
+    say(t);
+  };
+  /** A read-back's Change: the field takes what should be different, for them to send. */
+  const toChange = () => {
+    if (voice.on) return;
+    setHint("change");
+    setLow(false);
+    field.current?.focus();
   };
   const onAnswer = (id: string, yes: boolean, pin?: string) => {
     stick.current = true;
@@ -292,8 +327,37 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
   });
   const onScroll = () => {
     const el = scroller.current;
-    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_END;
+    if (!el) return;
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stick.current = gap < NEAR_END;
+    // (owner, 2026-12-09: "when scrolling up it animates shrink in height and when I go fully down it opens the bigger
+    //  text field")
+    if (gap > LOW_AT) setLow(true);
+    else if (gap <= 2) setLow(false);
   };
+  // While the field opens or folds (and while an answer grows), the newest line stays in view.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, [all]);
+  // The field grows with what is typed in it, up to FIELD_MAX.
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!el) return;
+    // (an inline height only for words taller than the field: otherwise its CSS sizes — open, and one line — apply)
+    el.style.height = "";
+    if (el.scrollHeight > el.clientHeight) el.style.height = `${Math.min(el.scrollHeight, FIELD_MAX)}px`;
+  }, [draft, voice.on]);
+  // A question handed to the panel lands in the field with the caret, for them to send — never sent by itself.
+  useEffect(() => {
+    if (handed) field.current?.focus();
+  }, [handed]);
 
   // ── the button: tap it and talk, tap it again to send (owner, 2026-12-08: "not supposed to be hold … tap") ──
   const onDial = () => {
@@ -326,7 +390,7 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
     : undefined;
 
   const note = voice.note ?? (error ? { text: error, bad: true } : null);
-  const turn = (t: BoardTask) => <Turn t={t} busy={answering !== null} onAnswer={onAnswer} onChange={() => setSheet("change")} onDrop={drop} onSay={say} go={go} />;
+  const turn = (t: BoardTask, fresh = false) => <Turn t={t} busy={answering !== null} onAnswer={onAnswer} onChange={toChange} onDrop={drop} onSay={say} go={go} said={fresh} />;
   const history = board.tasks.slice(0, shownEarlier).reverse();
 
   return (
@@ -345,6 +409,9 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
               if (e.key !== "Escape" || sheet) return;
               e.stopPropagation();
               if (voice.on) voice.cancel();
+              // (what is typed is not thrown away with the panel: the first Esc clears the field)
+              else if (e.target === field.current && draft) setDraft("");
+              else if (draft) field.current?.focus();
               else panel.close();
             }
           : undefined
@@ -366,6 +433,21 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
             </a>
           )}
           <h1 className="opx-ttl">{all ? "Messages" : "AI Operator"}</h1>
+          {all ? null : (
+            <button
+              type="button"
+              className="opx-ib"
+              aria-label="Messages"
+              title="Messages"
+              onClick={() => {
+                stick.current = true;
+                setAll(true);
+              }}
+              data-opx-messages
+            >
+              <List aria-hidden />
+            </button>
+          )}
           <button
             type="button"
             className="opx-ib"
@@ -417,7 +499,7 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
               )}
               {/* (by place, not by id: a request is "live" until the conversation has it, and stays the same one) */}
               {turns.map((t, i) => (
-                <div key={i}>{turn(t)}</div>
+                <div key={i}>{turn(t, i === turns.length - 1 && said !== null && t.asked?.trim() === said)}</div>
               ))}
               {talking ? (
                 <div className="opx-turn">
@@ -442,54 +524,75 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
           </p>
         ) : null}
 
-        <footer className="opx-deck" data-opx-deck>
-          {voice.on ? (
-            <Hint label="Cancel" onClick={voice.cancel} name="cancel">
-              <X aria-hidden />
-            </Hint>
-          ) : (
-            <Hint label="Type" onClick={() => setSheet("type")} name="type">
-              <Keyboard aria-hidden />
-            </Hint>
-          )}
-          <div className="opx-mid">
-            <button
-              type="button"
-              className="opx-dial"
-              aria-label={voice.on ? "Send" : "Tap to talk"}
-              aria-pressed={voice.on}
-              disabled={!canTalk}
-              onClick={onDial}
-              onContextMenu={(e) => e.preventDefault()}
-              data-opx-mic
-            >
-              {voice.on ? <ArrowUp aria-hidden /> : <Mic aria-hidden />}
-            </button>
-            <span>{!canTalk ? "No microphone here" : voice.on ? "Tap to send" : "Tap to talk"}</span>
+        {/* The foot: one field and one button (owner, 2026-12-09: "only text field … but send button there"). The
+            button is the microphone while the field is empty — tap to talk, tap again to send (2026-12-08) — and Send
+            once something is typed. Part of the screen, never over it: open at the newest line, one line while they
+            scroll up to read. */}
+        <footer className="opx-deck" data-opx-deck data-low={low && !focused && !draft && !voice.on ? "" : undefined}>
+          <div className="opx-compose" data-on={voice.on ? "" : undefined}>
+            {voice.on ? (
+              <>
+                <button type="button" className="opx-ib plain" aria-label="Cancel — send nothing" title="Cancel" onClick={voice.cancel} data-opx-stop>
+                  <X aria-hidden />
+                </button>
+                <span className="opx-wave" aria-hidden>
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              </>
+            ) : (
+              <textarea
+                ref={field}
+                className="opx-input"
+                rows={1}
+                value={draft}
+                maxLength={1200}
+                enterKeyHint="send"
+                aria-label={shownHint === "change" ? "What should change" : "Ask the Operator"}
+                placeholder={shownHint === "change" ? "What should change?" : "Ask anything…"}
+                onChange={(e) => setDraft(e.target.value)}
+                onFocus={() => setFocused(true)}
+                onBlur={() => {
+                  setFocused(false);
+                  if (!draft) setHint("ask");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    sendDraft();
+                  }
+                }}
+                data-opx-box
+              />
+            )}
+            {draft.trim() && !voice.on ? (
+              <button key="send" type="button" className="opx-go" aria-label="Send" onClick={sendDraft} data-opx-send>
+                <ArrowUp aria-hidden />
+              </button>
+            ) : (
+              <button
+                key="mic"
+                type="button"
+                className="opx-go"
+                aria-label={!canTalk ? "No microphone here" : voice.on ? "Send" : "Tap to talk"}
+                title={!canTalk ? "No microphone here" : voice.on ? "Tap to send" : "Tap to talk"}
+                aria-pressed={voice.on}
+                disabled={!canTalk}
+                onClick={onDial}
+                onContextMenu={(e) => e.preventDefault()}
+                data-opx-mic
+              >
+                {voice.on ? <ArrowUp aria-hidden /> : <Mic aria-hidden />}
+              </button>
+            )}
           </div>
-          <Hint
-            label="Messages"
-            pressed={all}
-            onClick={() => {
-              stick.current = true;
-              setAll(!all);
-            }}
-            name="messages"
-          >
-            <List aria-hidden />
-          </Hint>
         </footer>
 
-        {sheet === "type" || sheet === "change" ? (
-          <TypeSheet
-            key={sheet === "type" ? (handed?.at ?? 0) : "change"}
-            change={sheet === "change"}
-            start={sheet === "type" ? (handed?.text ?? "") : ""}
-            lang={lang}
-            onClose={() => setSheet(null)}
-            onSend={say}
-          />
-        ) : null}
         {sheet === "menu" ? (
           <MenuSheet
             lang={lang}
@@ -516,22 +619,47 @@ type TurnProps = {
   onSay: (text: string) => void;
   /** In the panel: a record opens on the page beside it (OperatorApp `go`). */
   go?: (href: string) => (e: ReactMouseEvent<HTMLAnchorElement>) => void;
+  /** Their words were said to the button just now: the listening bubble turns into this one where it stands. */
+  said?: boolean;
 };
+
+/** The card of what is being done, over time: on while it works, waits for an OK or didn't go; then it shows where it
+ *  ended up for a moment and folds away (owner, 2026-12-09: "after the Checked … Done … it should animation it
+ *  disappears"). A request answered further down folds at once; one that was over before it was drawn has none. */
+function useFold(live: boolean, quick: boolean): "on" | "done" | "fold" | null {
+  const [phase, setPhase] = useState<"on" | "done" | "fold" | null>(live ? "on" : null);
+  if (live && phase !== "on") setPhase("on");
+  else if (!live && phase === "on") setPhase(quick ? "fold" : "done");
+  useEffect(() => {
+    if (phase !== "done" && phase !== "fold") return;
+    const id = window.setTimeout(() => setPhase(phase === "done" ? "fold" : null), phase === "done" ? DONE_HOLD_MS : FOLD_MS);
+    return () => window.clearTimeout(id);
+  }, [phase]);
+  return phase;
+}
 
 // What the answer is about comes as small square cards under its words (owner, 2026-12-08: "this individual square
 // where it shows the things I ask … a mini version card of it"), and each card is the way to its page. No line of
 // "Open proposal ↗" links and no suggested next requests under an answer ("I don't want to see them … the respond
 // buttons like send it or did they open it"); a change still waits for Do it / Change / Cancel, and a request that
 // got no answer still offers Try again (a way back, not a next request).
-function Turn({ t, busy, onAnswer, onChange, onDrop, onSay, go }: TurnProps) {
+function Turn({ t, busy, onAnswer, onChange, onDrop, onSay, go, said }: TurnProps) {
   const a = t.action;
-  // The card stands over the words for as long as it works on them. An answer that turned out to need nothing (no
-  // look-up, no change) keeps only the words.
-  const card = a !== null || t.steps.length > 0 || t.state === "working" || t.state === "next";
+  // (once said, always said: the bubble's colour settled once and does not come in again when a newer one is asked)
+  const [wasSaid, setWasSaid] = useState(false);
+  if (said && !wasSaid) setWasSaid(true);
+  // The card stands over the words while it works on them, waits for an OK, or didn't go; an answer that needed
+  // nothing (no look-up, no change) never had one.
+  const live = !t.answered && (t.state === "working" || t.state === "next" || t.state === "needs" || t.state === "failed") && (a !== null || t.steps.length > 0 || t.state === "working" || t.state === "next");
+  const fold = useFold(live, Boolean(t.answered));
   return (
-    <div className="opx-turn" data-opx-turn data-state={t.state}>
-      {t.asked ? <p className="opx-bub mine">{t.asked}</p> : null}
-      {card ? <Job t={t} onDrop={onDrop} /> : null}
+    <div className="opx-turn" data-opx-turn data-state={t.state} data-answered={t.answered ? "" : undefined}>
+      {t.asked ? <p className={`opx-bub mine${wasSaid ? " said" : ""}`}>{t.asked}</p> : null}
+      {fold ? (
+        <div className="opx-fold" data-fold={fold === "fold" ? "" : undefined} aria-hidden={fold === "fold" ? true : undefined}>
+          <Job t={t} onDrop={onDrop} />
+        </div>
+      ) : null}
       {t.text ? (
         <p className={`opx-bub theirs${t.state === "failed" ? " bad" : ""}`} data-opx-answer>
           {t.text}
@@ -635,7 +763,6 @@ function Job({ t, onDrop }: { t: BoardTask; onDrop: (id: string) => void }) {
   const stamp = stampOf(t);
   const steps = buildSteps(t);
   const runs = t.state === "working" || (t.state === "needs" && !t.waiting);
-  const line = runs && t.state === "working" && !steps.length ? workingLine(t) : "";
   const facts = t.state === "needs" && t.action ? t.action.facts.slice(0, 6) : [];
   return (
     <article className="opx-job" data-state={t.state} data-runs={runs ? "" : undefined} data-kind={t.kind} data-opx-task={t.id}>
@@ -645,15 +772,11 @@ function Job({ t, onDrop }: { t: BoardTask; onDrop: (id: string) => void }) {
         </span>
         <div className="opx-g">
           <h2 className="opx-jt">{title}</h2>
+          {/* (the stamp alone — owner, 2026-12-09: "remove the word that appear besides the badge") */}
           <div className="opx-jr">
             <span className="opx-stamp" data-tone={stamp.tone}>
               {stamp.word}
             </span>
-            {line && line !== title ? (
-              <span className="opx-js" data-opx-line>
-                {line}
-              </span>
-            ) : null}
           </div>
         </div>
         {t.state === "next" ? (
@@ -739,17 +862,6 @@ function Mark({ st }: { st: "done" | "now" | "todo" }) {
   );
 }
 
-function Hint({ label, onClick, children, pressed, tone, name }: { label: string; onClick: () => void; children: ReactNode; pressed?: boolean; tone?: "rec"; name: string }) {
-  return (
-    <button type="button" className="opx-hint" aria-pressed={pressed} onClick={onClick} data-opx-hint={name}>
-      <span className="opx-ib" data-tone={tone}>
-        {children}
-      </span>
-      {label}
-    </button>
-  );
-}
-
 // ── sheets (hand-rolled, as everywhere in JobFlex) ───────────────────────────
 
 function SheetFrame({ title, onClose, children, name }: { title: string; onClose: () => void; children: ReactNode; name: string }) {
@@ -798,53 +910,6 @@ function SheetFrame({ title, onClose, children, name }: { title: string; onClose
         <div className="opx-bs-b">{children}</div>
       </section>
     </>
-  );
-}
-
-function TypeSheet({ change, start, lang, onClose, onSend }: { change: boolean; start: string; lang: string; onClose: () => void; onSend: (text: string) => void }) {
-  const [text, setText] = useState(start);
-  const box = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    box.current?.focus();
-  }, []);
-  const go = () => {
-    const t = text.trim();
-    if (t) onSend(t);
-  };
-  return (
-    <SheetFrame name="type" title={change ? "What should change?" : "Type a request"} onClose={onClose}>
-      <label className="opx-field">
-        <span>{change ? "Say what should be different" : "Your request"}</span>
-        <textarea
-          ref={box}
-          rows={3}
-          value={text}
-          maxLength={1200}
-          enterKeyHint="send"
-          placeholder={change ? "Send it by email only…" : "Send the Smith proposal…"}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              go();
-            }
-          }}
-          data-opx-box
-        />
-      </label>
-      <p className="opx-note">
-        A look-up is answered at once. A change is read back first and waits for your OK.
-        {lang !== "en-US" ? ` You speak ${SPEECH_LANGS.find((l) => l.code === lang)?.label ?? "English"} to it.` : ""}
-      </p>
-      <div className="opx-acts two">
-        <button type="button" className="opx-btn" onClick={onClose}>
-          Cancel
-        </button>
-        <button type="button" className="opx-btn pri" disabled={!text.trim()} onClick={go} data-opx-send>
-          Send
-        </button>
-      </div>
-    </SheetFrame>
   );
 }
 

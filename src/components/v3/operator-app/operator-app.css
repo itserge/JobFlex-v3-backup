@@ -51,6 +51,8 @@
   --opx-r: var(--r-sm);
   --opx-lift: 4px 4px 0 var(--ink);
   --opx-press: 2px 2px 0 var(--ink);
+  /* the desk's panel stands against the right edge: its hard shadow falls on the page, to the left */
+  --opx-edge: -4px 0 0 var(--ink);
   --opx-ease: var(--ease-out);
   --opx-sans: var(--font-sans), system-ui, sans-serif;
   --opx-mono: var(--font-mono);
@@ -165,7 +167,7 @@
   width: 2px;
   height: 1.05em;
   margin-left: 3px;
-  background: var(--opx-bad);
+  background: var(--opx-accent);
   vertical-align: -0.15em;
   animation: opx-blink 1s steps(2) infinite;
 }
@@ -551,37 +553,91 @@
   flex-direction: column;
   gap: 10px;
 }
+/* A message points at its side (owner, 2026-12-09: "like messages have … on the card make the same"): its corner by
+   the tail is square, and a sharp wedge carries the frame and the fill out of it — Blueprint's 45°, nothing rounded.
+   The wedge sits in the bubble's own margin, so its tip lines up with the cards' edge. Its two colours are the
+   bubble's own (--bub-line, --bub-fill), so a bubble that changes colour changes its wedge with it. */
 .jf-opx .opx-bub {
-  max-width: 88%;
+  --bub-line: var(--opx-ink);
+  --bub-fill: var(--opx-sheet);
+  position: relative;
+  max-width: calc(88% - 10px);
   padding: 10px 13px;
-  border: 1.5px solid var(--opx-ink);
+  border: 1.5px solid var(--bub-line);
   border-radius: var(--opx-r);
-  background: var(--opx-sheet);
+  background: var(--bub-fill);
   font-size: 16px;
   line-height: 1.45;
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+.jf-opx .opx-bub::before,
+.jf-opx .opx-bub::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+/* the frame's wedge, then the fill's, 1.5px inside it along the slope and the base */
+.jf-opx .opx-bub::before {
+  bottom: -1.5px;
+  width: 11px;
+  height: 11px;
+  background: var(--bub-line);
+}
+.jf-opx .opx-bub::after {
+  bottom: 0;
+  width: 7.4px;
+  height: 7.4px;
+  background: var(--bub-fill);
+}
 .jf-opx .opx-bub.mine {
   align-self: flex-end;
+  margin-right: 10px;
+  border-bottom-right-radius: 0;
+  transform-origin: 100% 100%;
+  animation: opx-pop 0.26s var(--opx-ease) both;
 }
-.jf-opx .opx-bub.hearing {
-  border-color: var(--opx-bad);
-  background: var(--opx-bad-soft);
-  animation: opx-in 0.2s var(--opx-ease) both;
-}
-.jf-opx .opx-bub.wait {
-  color: var(--opx-bad-ink);
+.jf-opx .opx-bub.mine::before,
+.jf-opx .opx-bub.mine::after {
+  left: 100%;
+  clip-path: polygon(0 0, 0 100%, 100% 100%);
 }
 .jf-opx .opx-bub.theirs {
+  --bub-line: var(--opx-accent);
+  --bub-fill: var(--opx-info-soft);
   align-self: flex-start;
-  border-color: var(--opx-accent);
-  background: var(--opx-info-soft);
-  animation: opx-in 0.24s var(--opx-ease) both;
+  margin-left: 10px;
+  border-bottom-left-radius: 0;
+  transform-origin: 0 100%;
+  animation: opx-pop 0.26s var(--opx-ease) both;
+}
+.jf-opx .opx-bub.theirs::before,
+.jf-opx .opx-bub.theirs::after {
+  right: 100%;
+  clip-path: polygon(100% 0, 0 100%, 100% 100%);
 }
 .jf-opx .opx-bub.theirs.bad {
-  border-color: var(--opx-bad);
-  background: var(--opx-bad-soft);
+  --bub-line: var(--opx-bad);
+  --bub-fill: var(--opx-bad-soft);
+}
+/* Listening: their message, white like every message of theirs (owner, 2026-12-09: "make my messages not red but
+   white"), filling with the words; the field under it is what shows the listening. Sent, it simply stays where it
+   stands — the same message, nothing comes in again ("listening and sending the message to be more smoother"). */
+.jf-opx .opx-bub.wait {
+  color: var(--opx-muted);
+}
+.jf-opx .opx-bub.mine.said {
+  animation: none;
+}
+@keyframes opx-pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.94);
+  }
+}
+/* (Messages shows what was said, not again how it came in) */
+.jf-opx .opx-past .opx-bub {
+  animation: none;
 }
 .jf-opx .opx-after {
   display: flex;
@@ -611,11 +667,28 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
-  animation: opx-in 0.24s var(--opx-ease) both;
 }
+/* they come in one after another, under the words that name them */
 .jf-opx .opx-cards > li {
   display: flex;
   min-width: 0;
+  animation: opx-in 0.26s var(--opx-ease) both;
+  animation-delay: 0.12s;
+}
+.jf-opx .opx-cards > li:nth-child(2) {
+  animation-delay: 0.18s;
+}
+.jf-opx .opx-cards > li:nth-child(3) {
+  animation-delay: 0.24s;
+}
+.jf-opx .opx-cards > li:nth-child(4) {
+  animation-delay: 0.3s;
+}
+.jf-opx .opx-cards > li:nth-child(n + 5) {
+  animation-delay: 0.36s;
+}
+.jf-opx .opx-past .opx-cards > li {
+  animation: none;
 }
 .jf-opx .opx-cards > li.wide {
   grid-column: 1 / -1;
@@ -808,10 +881,25 @@
   gap: 6px 10px;
   margin-top: 6px;
 }
-.jf-opx .opx-js {
-  font-size: 14px;
-  line-height: 1.4;
-  color: var(--opx-soft);
+/* Over, the card shows where it ended up for a moment and folds away (owner, 2026-12-09: "Done is done working on
+   it it should animation it disappears"): its height to nothing, the gap under it with it. */
+.jf-opx .opx-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 0.32s var(--opx-ease),
+    margin-bottom 0.32s var(--opx-ease),
+    opacity 0.2s var(--opx-ease),
+    transform 0.32s var(--opx-ease);
+}
+.jf-opx .opx-fold > * {
+  min-height: 0;
+}
+.jf-opx .opx-fold[data-fold] {
+  grid-template-rows: 0fr;
+  margin-bottom: -10px;
+  opacity: 0;
+  transform: scale(0.98);
 }
 .jf-opx .opx-jh > .opx-ib {
   margin: 0 -10px 0 0;
@@ -992,82 +1080,169 @@
   color: inherit;
 }
 
-/* ── the deck: Type · the button · Messages ───────────────────────────────── */
+/* ── the foot: one field and one button (owner, 2026-12-09: "type a question from the bottom text field … it's not
+   supposed to overflow but like being part of the screen … when scrolling up it animates shrink in height and when
+   I go fully down it opens the bigger text field … only text field … but send button there") ──
+   A part of the column, never over the conversation. The button is the microphone while the field is empty and Send
+   once something is in it; listening, the field is the listening itself, in red, with Cancel. */
 .jf-opx .opx-deck {
   flex: none;
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: start;
-  gap: 18px;
-  padding: 16px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+  padding: 12px 16px calc(14px + env(safe-area-inset-bottom, 0px));
   border-top: 1.5px solid var(--opx-ink);
+  background: var(--opx-paper);
+  transition: padding 0.24s var(--opx-ease);
 }
-.jf-opx .opx-hint,
-.jf-opx .opx-mid {
-  display: grid;
-  justify-items: center;
+.jf-opx .opx-compose {
+  display: flex;
+  align-items: flex-end;
   gap: 8px;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1.2;
+  min-height: 76px;
+  padding: 6px 6px 6px 14px;
+  border: 2px solid var(--opx-ink);
+  border-radius: var(--opx-r);
+  background: var(--opx-sheet);
+  transition:
+    min-height 0.24s var(--opx-ease),
+    border-color 0.2s var(--opx-ease),
+    background-color 0.2s var(--opx-ease),
+    box-shadow 0.2s var(--opx-ease);
 }
-.jf-opx .opx-hint {
-  justify-self: center;
-  min-width: 72px;
-  margin-top: 22px;
+.jf-opx .opx-compose:focus-within {
+  border-color: var(--opx-accent);
+  box-shadow: var(--opx-press);
 }
-.jf-opx .opx-hint[aria-pressed="true"] .opx-ib {
-  background: var(--opx-ink);
-  color: var(--opx-on);
+.jf-opx .opx-input {
+  flex: 1 1 auto;
+  align-self: stretch;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 60px;
+  max-height: 168px;
+  margin: 0;
+  padding: 10px 0;
+  overflow-y: auto;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--opx-ink);
+  caret-color: var(--opx-accent);
+  font: 500 16px/1.45 var(--opx-sans);
+  scrollbar-width: none;
+  transition: min-height 0.24s var(--opx-ease);
 }
-.jf-opx .opx-hint:active .opx-ib:not([data-tone]) {
-  background: var(--opx-accent-soft);
+.jf-opx .opx-input::placeholder {
+  color: var(--opx-muted);
+  opacity: 1;
 }
-.jf-opx .opx-mid {
-  gap: 14px;
-  min-width: 108px;
-  font-size: 14px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  text-align: center;
-}
-.jf-opx .opx-dial {
+.jf-opx .opx-go {
   flex: none;
   display: grid;
   place-items: center;
-  width: 88px;
-  height: 88px;
+  width: 48px;
+  height: 48px;
   border: 1.5px solid var(--opx-ink);
   border-radius: var(--opx-r);
   background: var(--opx-accent);
   color: var(--opx-on);
-  box-shadow: var(--opx-lift);
-  touch-action: none;
+  touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+  animation: opx-swap 0.18s var(--opx-ease) both;
   transition:
-    transform 0.14s var(--opx-ease),
-    box-shadow 0.14s var(--opx-ease),
-    background-color 0.14s var(--opx-ease);
+    width 0.24s var(--opx-ease),
+    height 0.24s var(--opx-ease),
+    background-color 0.14s var(--opx-ease),
+    transform 0.12s var(--opx-ease);
 }
-.jf-opx .opx-dial svg {
-  width: 38px;
-  height: 38px;
+.jf-opx .opx-go svg {
+  width: 22px;
+  height: 22px;
 }
-.jf-opx .opx-dial[aria-pressed="true"],
-.jf-opx .opx-dial:active {
+.jf-opx .opx-go:active:not(:disabled) {
+  transform: translate(1px, 1px);
+}
+.jf-opx .opx-go[aria-pressed="true"] {
+  border-color: var(--opx-bad);
   background: var(--opx-bad);
-  transform: translate(2px, 2px);
-  box-shadow: var(--opx-press);
 }
-.jf-opx .opx-dial:disabled {
+.jf-opx .opx-go:disabled {
   border-color: var(--opx-hair);
   background: var(--opx-paper);
   color: var(--opx-hair);
+}
+@keyframes opx-swap {
+  from {
+    transform: scale(0.8);
+    opacity: 0.4;
+  }
+}
+/* listening: the field is the listening, in red — a wave that moves while the words come in above */
+.jf-opx .opx-compose[data-on] {
+  align-items: center;
+  padding-left: 6px;
+  border-color: var(--opx-bad);
+  background: var(--opx-bad-soft);
   box-shadow: none;
-  transform: none;
+}
+.jf-opx .opx-compose[data-on] > .opx-ib {
+  color: var(--opx-bad-ink);
+}
+.jf-opx .opx-wave {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 48px;
+}
+.jf-opx .opx-wave i {
+  width: 4px;
+  height: 26px;
+  background: var(--opx-bad);
+  transform: scaleY(0.25);
+  animation: opx-wave 0.9s var(--opx-ease) infinite alternate;
+}
+.jf-opx .opx-wave i:nth-child(2) {
+  animation-delay: -0.15s;
+}
+.jf-opx .opx-wave i:nth-child(3) {
+  animation-delay: -0.45s;
+}
+.jf-opx .opx-wave i:nth-child(4) {
+  animation-delay: -0.3s;
+}
+.jf-opx .opx-wave i:nth-child(5) {
+  animation-delay: -0.6s;
+}
+.jf-opx .opx-wave i:nth-child(6) {
+  animation-delay: -0.1s;
+}
+.jf-opx .opx-wave i:nth-child(7) {
+  animation-delay: -0.5s;
+}
+@keyframes opx-wave {
+  to {
+    transform: scaleY(1);
+  }
+}
+/* scrolled up to read: one line, out of the way; back at the newest line it opens again */
+.jf-opx .opx-deck[data-low] {
+  padding-top: 8px;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+}
+.jf-opx .opx-deck[data-low] .opx-compose {
+  min-height: 52px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+.jf-opx .opx-deck[data-low] .opx-input {
+  min-height: 44px;
+}
+.jf-opx .opx-deck[data-low] .opx-go {
+  width: 44px;
+  height: 44px;
 }
 
 /* ── sheets ───────────────────────────────────────────────────────────────── */
@@ -1171,23 +1346,24 @@
 }
 
 /* ── the desk's panel (owner, 2026-12-08: "slide out like the AI helper"; 2026-12-09: "not supposed to squish the
-   JobFlex, but it's supposed to like hover the left side") ──
-   The same screen as a sheet that floats over the left side of the page, from 769px up: the page under it keeps its
-   width (nothing moves over, no html[data-assistant-open] padding — the panel marks html[data-operator-open]), and
-   stays usable to its right. An ink frame with the lift every raised Blueprint sheet has, in from the left. The
-   phone's column fills it, unframed; its sheets stay inside it. */
+   JobFlex" and "move the ai operator on the right side and it will be connected fully to the sides of the tab") ──
+   The same screen as a sheet that stands against the RIGHT edge of the window, top to bottom, from 769px up — as the
+   AI helper does — and over the page, never beside it: the page under it keeps its width (nothing moves over, no
+   html[data-assistant-open] padding — the panel marks html[data-operator-open]). One ink edge on its open side, its
+   hard shadow on the page; in from the right. The phone's column fills it, unframed; its sheets stay inside it. */
 .jf-opx.opx-panel {
-  inset: 12px auto 12px 12px;
+  inset: 0 0 0 auto;
   z-index: 58;
   display: block;
   width: 380px;
-  max-width: calc(100% - 24px);
-  border: 2px solid var(--opx-ink);
-  border-radius: var(--opx-r);
-  box-shadow: var(--opx-lift);
+  max-width: 100%;
+  border: 0;
+  border-left: 2px solid var(--opx-ink);
+  border-radius: 0;
+  box-shadow: var(--opx-edge);
   overflow: hidden;
   outline: none;
-  animation: opx-slide 0.2s var(--opx-ease) both;
+  animation: opx-slide 0.26s var(--opx-ease) both;
 }
 .jf-opx.opx-panel .opx-phone {
   width: 100%;
@@ -1199,16 +1375,15 @@
 }
 @keyframes opx-slide {
   from {
-    transform: translateX(-24px);
-    opacity: 0;
+    transform: translateX(100%);
   }
   to {
     transform: none;
-    opacity: 1;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .jf-opx,
   .jf-opx *,
   .jf-opx *::before,
   .jf-opx *::after {

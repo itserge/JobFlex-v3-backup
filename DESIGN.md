@@ -651,34 +651,59 @@ monthly" is one 12px line (weight 600) under the price.
   (22px, 900, caps) over "Proposals, your calendar, clients, money — you'll hear
   it and see it here." (16px, soft ink). Nothing else; it goes with the first
   request. A head of 44px ink-framed squares around "AI OPERATOR" in caps — close,
-  the VOICE SWITCH (a speaker; struck through when off; `role="switch"`), the menu
-  — bare paper, and the deck. The deck holds the one filled thing on the screen —
-  the button, an 88px accent square on the 4px ink offset shadow, "TAP TO TALK"
-  under it; Type to its left and Messages to its right are 44px ink-framed squares
-  with their names under them. What was asked before this visit is under
-  Messages, by day; only what still waits for an OK, or is still being worked on,
-  is already on the screen.
-  Tapped: the button turns to an arrow and says "TAP TO SEND", Type gives way to
-  Cancel, and a small message on the right — rose frame, a caret — fills with the
-  words as they are said ("Listening…" until there are any). Tapped again, it is
-  their message. A tap that is never tapped again ends by itself — nothing heard
+  MESSAGES (a list), the VOICE SWITCH (a speaker; struck through when off;
+  `role="switch"`), the menu — bare paper, and THE FOOT (owner, 2026-12-09: "type a
+  question from the bottom text field, and it's not supposed to overflow but like
+  being part of the screen … when scrolling up it animates shrink in height and
+  when I go fully down it opens the bigger text field … only text field … but send
+  button there"): one field in a 2px ink frame on the app's radius, and one 48px
+  accent square inside it on the right — no captions, no other words. The square
+  is the microphone while the field is empty (tap to talk) and an arrow, Send,
+  once something is typed; Enter sends, Shift+Enter is a new line. The field is
+  part of the column, never over the conversation: open (76px) at the newest
+  line, folding to one line (52px) over 240ms while they scroll up to read, and
+  opening again when they are back at the bottom — never while it has the caret,
+  words or the listening. Focused, its frame is the accent on the 2px ink offset.
+  It grows with what is typed to 168px, then scrolls inside. What was asked before
+  this visit is under Messages, by day; only what still waits for an OK, or is
+  still being worked on, is already on the screen.
+  Tapped: the field becomes the listening — a rose frame on the rose tint, a wave
+  of seven rose bars, ✕ Cancel on its left — and the square turns rose with an
+  arrow ("Tap to send"); a small message on the right — WHITE in its ink frame,
+  like every message of theirs (owner, 2026-12-09: "make my messages not red but
+  white"), an accent caret — fills with the words as they are said
+  ("Listening…" in soft ink until there are any). Tapped again, it is their
+  message where it stands: nothing comes in again, nothing jumps. A tap that is never tapped again ends by itself — nothing heard
   in 15 s, or 40 s in all — and then NOTHING is sent (only a tap sends). A tap
   also cuts short an answer being read out. Every answer is
   SPOKEN as well as shown — a typed request's too, kept to a sentence or two while
   the voice is on — unless the corner switch is off; off, what is being said stops
   at once. No live voice on this screen for now ("for now remove the live voice
   feature").
-  A request then reads from the bottom of the paper up, the newest by the button:
+  A request then reads from the bottom of the paper up, the newest by the field:
   their words, a white ink-framed bubble on the right; under them the CARD of what
   the Operator is doing; under the card its own words, a bubble on the left on the
   accent's 8% tint in an accent frame — "place the card above the message, so it
   looks like it's working on something"; under the words, WHAT IT IS ABOUT as small
   square cards (lib/assistant/cards: what its look-ups returned, never a figure the
-  tool did not). The working card: a white sheet in a 1.5px frame, a 44px tile
-  with the icon of its kind and nothing on its corner, a title that says what it
-  does, a stamp in outlined caps in the state's colour. While it works the frame
-  and the tile are the accent and a bar runs along its foot; done, they are ink
-  again. Never "step 3 of 4": a build lists its own steps with ticks. The card and
+  tool did not). A MESSAGE POINTS AT ITS SIDE (owner, 2026-12-09: "like messages
+  have … on the card make the same"): its corner on that side is square and a
+  sharp 45° wedge carries its frame and fill out of it — theirs at the bottom
+  right, the Operator's at the bottom left — in the bubble's own colours, sitting
+  in a 10px margin so the tip lines up with the cards' edge. Nothing rounded. A
+  message comes in from its own corner (6px and 94% to whole, 260ms); the mini
+  cards come in one after another, 60ms apart. The working card: a white sheet in
+  a 1.5px frame, a 44px tile with the icon of its kind and nothing on its corner,
+  a title that says what it does, and the stamp ALONE on the line under it — in
+  outlined caps in the state's colour, no words beside it (owner, 2026-12-09:
+  "remove the word that appear besides the badge"). While it works the frame and
+  the tile are the accent and a bar runs along its foot. THE CARD IS THERE ONLY
+  WHILE IT MATTERS — working, waiting its turn, waiting for an OK, or didn't go:
+  once it is over it says DONE for 0.9 s and then folds away, its height to
+  nothing over 320ms (owner, 2026-12-09: "after the Checked unsigned proposals and
+  schedule · Done is done working on it it should animation it disappears"); a
+  request that was over before it was drawn (Messages, a visit opened again) has
+  none. Never "step 3 of 4": a build lists its own steps with ticks. The card and
   the message never say the same line twice — where the read-back is the message,
   the card has the change's name ("Send proposal") and its facts. A plain answer
   that looked nothing up has no card.
@@ -698,15 +723,27 @@ monthly" is one 12px line (weight 600) under the price.
   proposal ↗" links and never suggested next requests ("Send it", "Did they open
   it?") under an answer. A change waits under its message with Do it · Change ·
   Cancel (and four boxes for the PIN when it is money); a request that got no
-  answer offers Try again — a way back, not a next request.
+  answer offers Try again — a way back, not a next request. A YES OR A NO IS A
+  MESSAGE OF ITS OWN (owner, 2026-12-09: "buttons like push or do it are supposed
+  to create new message instead of working with existing card from the top
+  messages, to make it easier for person to navigate what's happening"): Do it or
+  Cancel — tapped or said — goes in at the bottom as their message ("Do it"),
+  with the card of the change working under it and then what it did ("Sent … to
+  …") and its cards; the read-back above settles where it is, its words kept, its
+  buttons and card gone (lib/assistant/board `split` — the desk's conversation
+  only; the board keeps its cards in place). A PIN that did not match brings the
+  buttons back under the newest message. Change puts the caret in the field
+  ("What should change?").
   Reading sizes: 16px for every message, card title and fact, 14px the smallest
   line, 12px only inside a stamp and a mini card's kind. Colour is state and
   nothing else: the accent for the button, Do it, working, and the Operator's own
-  words; amber for what needs an OK; green for done; rose for the person talking
-  and for what didn't go. Everything else is ink on paper. Things come in over
-  200–240ms and stop under Reduce Motion. No pause button anywhere: a request
+  words; amber for what needs an OK; green for done; rose for the listening
+  field and for what didn't go — never for their own messages, which are white.
+  Everything else is ink on paper. Things come in over
+  200–260ms (a card that is over folds away over 320ms) and all of it stops under
+  Reduce Motion, the panel's slide too. No pause button anywhere: a request
   cannot be paused, so none pretends to — one still waiting its turn can be taken
-  out of the line. Sheets (type a request, the menu) are the in-house bottom sheet.
+  out of the line. The menu is the in-house bottom sheet; typing is the field.
   A phone-sized column at any width: from 560px a 440px column in a 2px ink frame
   (and full-bleed when it is opened by name on something narrower:
   `/operator?look=talk`).
@@ -714,25 +751,28 @@ monthly" is one 12px line (weight 600) under the price.
   tokens in the stylesheet's first rule, and no rule after it names a literal
   (qa/tests/logic/assistant-board.check.ts holds that). A platform admin's while it
   is tested (CLAUDE.md).
-  ON A LAPTOP IT FLOATS OVER THE LEFT SIDE (owner, 2026-12-08: "the way I want the
-  AI operator appear on laptop is slide out like the AI helper, but on mobile it
-  will be screen appearing on the website"; 2026-12-09: "AI operator is not
-  supposed to squish the job flex, but it's supposed to like hover the left
-  side"): the sidebar's AI Operator row and the corner plate open this same
-  conversation as a sheet over the page's left side — 380px wide, 12px clear of
-  the window's top, left and bottom edges, a 2px ink frame on the app's radius with
-  the 4px ink offset every raised sheet has, in from 24px to the left over 200ms
-  (none under Reduce Motion). The page under it does NOT move or narrow (it marks
-  `html[data-operator-open]`, which pads nothing — never `data-assistant-open`,
-  which is the old panel's and pushes the page); it stays usable to its right, and
-  the corner's Operator plate steps out while it is up. Inside, the column fills
-  the sheet unframed; the head is "AI OPERATOR", the voice switch, the menu
-  square, and ✕ to close (Esc closes it too, after an open sheet). Each opening
-  starts as the page does. A page it offers opens in the page beside it, and the
-  panel stays; Settings in its menu the same. A question handed to it (a project
-  card's ask chip) opens Type with the question in the box, for them to send. No
-  new tab. A phone keeps the full screen: the board at `/operator`, in the same
-  tab.
+  ON A LAPTOP IT STANDS AGAINST THE RIGHT EDGE (owner, 2026-12-08: "the way I want
+  the AI operator appear on laptop is slide out like the AI helper, but on mobile
+  it will be screen appearing on the website"; 2026-12-09: "AI operator is not
+  supposed to squish the job flex" and "move the ai operator on the right side and
+  it will be connected fully to the sides of the tab"): the sidebar's AI Operator
+  row and the corner plate open this same conversation as a sheet against the
+  window's right edge, top to bottom — 380px wide, flush to the top, right and
+  bottom, square, one 2px ink edge on its open side with its hard shadow on the
+  page (-4px, as the AI helper's), in from the right over 260ms (none under Reduce
+  Motion). It stands OVER the page: the page under it does NOT move or narrow (it
+  marks `html[data-operator-open]`, which pads nothing — never
+  `data-assistant-open`, which is the old panel's and pushes the page) and stays
+  usable to its left; the corner's Operator plate steps out and the Help corner
+  stands left of it while it is up. It shares the right edge with SmartHelp: either
+  opening closes the other. Inside, the column fills the sheet unframed; the head
+  is "AI OPERATOR", Messages, the voice switch, the menu square, and ✕ to close
+  (Esc closes it too, after an open sheet; in the field with words, Esc clears
+  them first). Each opening starts as the page does. A page it offers opens in the
+  page beside it, and the panel stays; Settings in its menu the same. A question
+  handed to it (a project card's ask chip) waits in the field with the caret, for
+  them to send. No new tab. A phone keeps the full screen: the board at
+  `/operator`, in the same tab.
 - The Operator on a phone: THE BOARD (owner, 2026-12-07, with his own design
   "Your business, in motion." — "here is the design how it's supposed to look
   like. Only for the mobile version, and this is the design that will go later

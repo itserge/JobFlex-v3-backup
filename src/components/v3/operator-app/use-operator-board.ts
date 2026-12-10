@@ -116,7 +116,7 @@ export function useOperatorBoard(state: AssistantState): OperatorBoard {
   const { feed, pending, turn, busy, building } = state;
   // A yes or a no said or typed is on its way like one that was tapped: the change's card says so.
   const onWay = answering ?? (pending && feed?.awaiting && isAnswerLine(pending) ? feed.awaiting.id : null);
-  const board = useMemo(() => boardFrom({ feed, pending, turn, queue, answering: onWay, busy: busy || building }), [feed, pending, turn, queue, onWay, busy, building]);
+  const board = useMemo(() => boardFrom({ feed, pending, turn, queue, answering: onWay, busy: busy || building, split: true }), [feed, pending, turn, queue, onWay, busy, building]);
 
   return { board, request, drop, answer, answering: onWay };
 }

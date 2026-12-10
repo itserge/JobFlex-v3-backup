@@ -364,12 +364,16 @@ body {
 /* The Help corner (components/v3/support-widget: its plate, then the composer
    it opens) stands left of SmartHelp's panel while the panel is up, so it never
    sits on the panel's ask box. The Assistant's desk panel (components/v3/
-   assistant, 2026-11-04) takes the same edge and the same rule. */
+   assistant, 2026-11-04) takes the same edge and the same rule, and so does the
+   Operator's (operator-app, 2026-12-09), which stands over the page and pads
+   nothing. */
 @media (min-width: 769px) {
   html[data-smarthelp-open] .jfsup,
   html[data-smarthelp-open] .jfsup-fab.jfsup-fab,
   html[data-assistant-open] .jfsup,
-  html[data-assistant-open] .jfsup-fab.jfsup-fab {
+  html[data-assistant-open] .jfsup-fab.jfsup-fab,
+  html[data-operator-open] .jfsup,
+  html[data-operator-open] .jfsup-fab.jfsup-fab {
     right: calc(380px + 22px);
   }
 }

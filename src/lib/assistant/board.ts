@@ -80,6 +80,9 @@ export interface BoardTask {
   action: FeedAction | null;
   /** This card's change is the one read-back that takes Do it / Cancel now. */
   waiting: boolean;
+  /** The desk's conversation (`BoardInput.split`): its change was answered further down, where the yes or the no is a
+   *  message of its own — here it is settled: its words stay, its card and its buttons go. */
+  answered?: boolean;
   /** A build under way: its step, and how far along (`at` of `of`). */
   progress: { label: string; at: number; of: number; names?: readonly string[] } | null;
   /** What it looked up or did, in the tools' own short names. */
@@ -438,6 +441,10 @@ interface Draft {
   at: string;
   outs: FeedMessage[];
   action: FeedAction | null;
+  /** Its change was answered by a message of its own (`BoardInput.split`). */
+  answered?: boolean;
+  /** It IS that message: a yes or a no, with what it did under it (`BoardInput.split`). */
+  reply?: boolean;
 }
 
 function stateOf(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardState {
@@ -525,10 +532,24 @@ function finish(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardTa
   // The newest reply is the card's answer (a build says "On it…" first and its result later); a change's own words
   // when it has run.
   const last = d.outs[d.outs.length - 1] ?? null;
-  const state = stateOf(d, waiting, stale);
+  // (answered further down: settled here, with the words it read back — what the yes or the no did is told there)
+  const state = d.answered ? "done" : stateOf(d, waiting, stale);
   // (a desk call's news — how it went — replaces its "calling now" once it comes)
-  const news = laterNews(a, d.outs);
-  const said = state === "needs" ? (a?.readback ?? last?.body ?? null) : news ? news : a && (a.status === "DONE" || a.status === "FAILED") && a.result ? a.result : (last?.body ?? a?.readback ?? null);
+  const news = d.answered ? null : laterNews(a, d.outs);
+  const ran = news ? news : a && (a.status === "DONE" || a.status === "FAILED") && a.result ? a.result : null;
+  const said = d.answered
+    ? // (the read-back keeps the words it read back; an earlier yes keeps what came back to it — "That PIN isn't right")
+      d.reply
+      ? (last?.body ?? a?.readback ?? null)
+      : (a?.readback ?? last?.body ?? null)
+    : // (a yes or a no of its own says what it did — never the read-back again; still waiting, what came back to it)
+      d.reply
+      ? state === "needs"
+        ? (last?.body ?? null)
+        : (ran ?? last?.body ?? null)
+      : state === "needs"
+        ? (a?.readback ?? last?.body ?? null)
+        : (ran ?? last?.body ?? a?.readback ?? null);
   const text = state === "failed" && !said ? "No answer came back. Ask again." : said ? cardText(said) : null;
   const kind = kindOf(a, tools, records);
   const opens = state === "working" || state === "off" ? [] : opensFor(records, text, a ? [] : tools, a?.link ?? null, kind);
@@ -553,10 +574,12 @@ function finish(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardTa
     line: text ? firstLine(text) : null,
     action: a,
     waiting: state === "needs",
-    progress: progressOf(a),
+    ...(d.answered ? { answered: true } : {}),
+    progress: d.answered ? null : progressOf(a),
     steps: (a && !tools.length ? [a.tool] : tools).map((t) => ({ label: TOOL_LABEL[t] ?? t, done: true })),
     opens,
-    cards: state === "working" || state === "off" ? [] : cardsFor({ cards: d.outs.flatMap((m) => m.cards ?? []), records, action: a, text, built: builtOf(d.outs) }),
+    // (settled above a yes or a no of its own: its records are shown once, under what the yes did)
+    cards: state === "working" || state === "off" || d.answered ? [] : cardsFor({ cards: d.outs.flatMap((m) => m.cards ?? []), records, action: a, text, built: builtOf(d.outs) }),
     next: nextFor(base),
     show: showFor(base),
     made,
@@ -585,6 +608,11 @@ export interface BoardInput {
   answeringAll?: ReadonlySet<string>;
   /** The names this page gave to requests the conversation now has: message id → `BoardLive.key`. */
   alias?: ReadonlyMap<string, string>;
+  /** THE DESK'S CONVERSATION (owner, 2026-12-09: "buttons like … do it are supposed to create new message instead of
+   *  working with existing card from the top messages, to make it easier for person to navigate what's happening"):
+   *  a yes or a no — tapped or said — is a message of its own at the bottom, and what it does is told under it; the
+   *  read-back it answers settles where it is. Not on the board, whose cards keep their place. */
+  split?: boolean;
   now?: Date;
 }
 
@@ -604,7 +632,7 @@ export interface BoardLive {
 
 /** The conversation, the request that is out and the ones in line — as the board's cards, newest first. */
 export function boardFrom(input: BoardInput): Board {
-  const { feed, pending = null, turn = null, queue = [], answering = null, busy = false } = input;
+  const { feed, pending = null, turn = null, queue = [], answering = null, busy = false, split = false } = input;
   const now = input.now ?? new Date();
   // Every read-back still waiting (one, unless requests were asked side by side); a conversation read before the
   // list existed names only the newest.
@@ -615,11 +643,41 @@ export function boardFrom(input: BoardInput): Board {
    *  back in another order than they were asked still land on their own card. */
   const byMessage = new Map<string, Draft>();
   let current: Draft | null = null;
-  for (const m of feed?.messages ?? []) {
+  const lines = feed?.messages ?? [];
+  /** Did this yes or no really answer that change? A tap only ever answers a read-back (buttons are on nothing else) —
+   *  once per read-back, or again after a PIN that did not match; a said "yes" / "ok thanks" only when the change still
+   *  waits, or its answer names the change. Anything else after a change that is over is a request of its own. */
+  const answers = (i: number, to: Draft): boolean => {
+    const a = to.action;
+    if (!a) return false;
+    if (isTapLine(lines[i].body)) return !to.answered && (!to.reply || to.outs.length > 0);
+    if (to.answered || to.reply) return false;
+    if (a.status === "AWAITING" || waitingIds.has(a.id)) return true;
+    const next = lines.slice(i + 1).find((x) => x.direction === "OUT");
+    return Boolean(next && (next.about === a.id || next.action?.id === a.id));
+  };
+  for (const [i, m] of lines.entries()) {
     if (m.direction === "IN") {
       if (isAnswerLine(m.body, Boolean(drafts[drafts.length - 1]?.action))) {
         // What follows answers the last card that carries a change (its Done, its "OK — I won't do it").
-        current = [...drafts].reverse().find((d) => d.action) ?? current;
+        const to = [...drafts].reverse().find((d) => d.action) ?? null;
+        if (split && to?.action && !answers(i, to)) {
+          // (the desk: not an answer after all — a request of its own)
+          current = { id: m.id, asked: m.body, at: m.createdAt, outs: [], action: null };
+          drafts.push(current);
+          byMessage.set(m.id, current);
+          continue;
+        }
+        if (split && to?.action) {
+          // The desk: the yes or the no is a message of its own, and the change's news lands under it from now on.
+          to.answered = true;
+          current = { id: m.id, asked: m.body, at: m.createdAt, outs: [], action: to.action, reply: true };
+          drafts.push(current);
+          byMessage.set(m.id, current);
+          byAction.set(to.action.id, current);
+          continue;
+        }
+        current = to ?? current;
         continue;
       }
       current = { id: m.id, asked: m.body, at: m.createdAt, outs: [], action: null };
@@ -648,6 +706,8 @@ export function boardFrom(input: BoardInput): Board {
   const alias = input.alias ?? null;
   const answeringAll = input.answeringAll ?? null;
   const onWay = (id: string | undefined) => Boolean(id && (id === answering || answeringAll?.has(id)));
+  /** A yes or a no that is out right now (tapped: "Do it" / "Cancel"; said: "yes, send it"). */
+  const answerOut = pending !== null && answering !== null && isAnswerLine(pending, true);
   /** A request of this page that the conversation already has a line for. */
   const liveOf = new Map<string, BoardLive>();
   for (const l of lives ?? []) if (l.inId && l.state === "out") liveOf.set(l.inId, l);
@@ -692,8 +752,19 @@ export function boardFrom(input: BoardInput): Board {
     // "working" for a while, then it didn't go. Before the board: only the newest, while a request is out.
     const stale = lives ? now.getTime() - new Date(d.at).getTime() >= OUT_FOR_MS : !(busy && d.id === lastId);
     const t = { ...finish(d, waitingIds, stale), uid };
-    // A yes or a no on its way: the card stays where it is, its buttons at rest, until the answer is back.
-    if (onWay(d.action?.id)) return { ...t, chip: "On it", waiting: false, next: [] };
+    if (onWay(d.action?.id)) {
+      if (split) {
+        // The desk: the yes or the no, out — its own message works on it, its buttons at rest until it is back…
+        // (one that already had its answer — a PIN that did not match — settles like a read-back: the new tap is below)
+        if (d.reply && !(answerOut && t.waiting && d.outs.length > 0)) return { ...t, state: t.state === "needs" ? ("working" as const) : t.state, chip: "On it", waiting: false, next: [] };
+        // …and the read-back it answers settles at once (the yes or the no goes out below it, just after this list);
+        // tapped while another request is still out, it rests until its turn comes.
+        if (!answerOut) return { ...t, chip: "On it", waiting: false, next: [] };
+        return t.waiting ? { ...t, state: "done" as const, answered: true, waiting: false, next: [], cards: [] } : t;
+      }
+      // A yes or a no on its way: the card stays where it is, its buttons at rest, until the answer is back.
+      return { ...t, chip: "On it", waiting: false, next: [] };
+    }
     return t;
   });
 
@@ -731,8 +802,13 @@ export function boardFrom(input: BoardInput): Board {
       }
     }
   } else {
-    // The request that is out now — unless it is a yes or a no (that one shows on its own card, above).
-    if (pending && !answering && !isAnswerLine(pending, waitingIds.size > 0)) tasks.push(liveTask({ id: "live", uid: "live", asked: pending, at: now.toISOString() }, turn));
+    // The request that is out now — unless it is a yes or a no (that one shows on its own card, above; on the desk, as a
+    // message of its own below, its change's card under it).
+    // (until the conversation has the yes or the no as a line of its own)
+    const holder = split && answerOut ? ([...drafts].reverse().find((d) => d.action?.id === answering) ?? null) : null;
+    const change = holder && (!holder.reply || (holder.outs.length > 0 && waitingIds.has(holder.action?.id ?? ""))) ? holder.action : null;
+    if (change && pending) tasks.push({ ...liveTask({ id: "live", uid: "live", asked: pending, at: now.toISOString() }, null), action: change, kind: kindOf(change, [], []), chip: "On it" });
+    else if (pending && (split || !answering) && !isAnswerLine(pending, waitingIds.size > 0)) tasks.push(liveTask({ id: "live", uid: "live", asked: pending, at: now.toISOString() }, turn));
     for (const q of queue) {
       tasks.push({ id: q.id, uid: q.id, asked: q.text, title: titleOf(q.text), state: "next", kind: "answer", chip: "Next", text: null, line: null, action: null, waiting: false, progress: null, steps: [], opens: [], cards: [], next: [], show: null, made: null, pop: false, at: now.toISOString(), ms: null });
     }

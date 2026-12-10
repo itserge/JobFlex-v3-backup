@@ -13,17 +13,24 @@
 // supposed to be hold, but it's supposed to be tap … I wanted to respond to me … with the text and with the voice … in
 // the corner … the turn off voice … this individual square where it shows the things I ask … I do not want to see those
 // little link texts like open proposal … the respond buttons like send it or did they open it." 2026-12-09: "AI
-// operator is not supposed to squish the job flex, but it's supposed to like hover the left side.")
+// operator is not supposed to squish the job flex" — and the same day: "move the ai operator on the right side and it
+// will be connected fully to the sides … remove the word that appear besides the badge … after the Checked … Done …
+// it should animation it disappears … type a question from the bottom text field … only text field … but send button
+// there … buttons like push or do it are supposed to create new message instead of working with existing card from
+// the top messages".)
 //
-// On a phone-sized screen, signed in as a platform admin: the screen opens with one short line of what to ask, and the
-// button; a look-up typed in is their words, a working card that says what it is checking, then the answer UNDER the
-// card and what it is about as small cards, each the way to its page — no line of links, no suggested next requests; a
-// change is read back and waits with Do it, Change and Cancel — Do it sends it, and its card is the proposal; a request
+// On a phone-sized screen, signed in as a platform admin: the screen opens with one short line of what to ask, and at
+// its foot one field and one button; a look-up typed in is their words, a working card that says what it is checking
+// (its stamp alone), then the answer UNDER the card and what it is about as small cards, each the way to its page — no
+// line of links, no suggested next requests — and once it is over the card folds away; a change is read back and
+// waits with Do it, Change and Cancel — Do it is a message of its own at the bottom that sends it, its card the
+// proposal, and the read-back above settles; a request
 // asked while another is out waits its turn (and can be taken out of the line, never asked); Messages keeps every
 // request; opened again, the screen is as it opened; the speaker in the corner turns the voice off and on. The button
 // TAPPED listens and shows a small message that fills with the words; tapped again, what was said is a request like a
 // typed one. Signed out, the page is the sign-in; the crew never sees it. Its menu leads back to the Operator before.
-// On a laptop, the sidebar's AI Operator row opens it over the page's left side, and the page under it does not move.
+// On a laptop, the sidebar's AI Operator row opens it against the window's right edge, top to bottom, over the page —
+// and the page under it does not move.
 //
 // Wants on the stand: QA_BASE_URL, QA_PASS_OWNER (qa@acme.test a platform admin), QA Co with a "Smith roof
 // replacement" proposal, the fake model (qa/fixtures/assistant-fake-openai.ts) behind OPENAI_BASE_URL — its address
@@ -78,14 +85,13 @@ const view = async (page: Page) => (await page.locator(ROOT).getAttribute("data-
 /** This visit's newest request. */
 const newest = (page: Page) => page.locator(`${ROOT} [data-opx-thread='now'] [data-opx-turn]`).last();
 
-/** One request typed into the sheet the Type button opens. */
+/** One request typed into the field at the foot, and sent with the button that turned into Send. */
 async function type(page: Page, text: string) {
-  await page.locator(`${ROOT} [data-opx-hint='type']`).click();
   const box = page.locator(`${ROOT} [data-opx-box]`);
   await box.waitFor({ timeout: 30_000 });
   await box.fill(text);
   await page.locator(`${ROOT} [data-opx-send]`).click();
-  await page.locator(`${ROOT} [data-opx-sheet='type']`).waitFor({ state: "detached", timeout: 15_000 });
+  await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".jf-opx [data-opx-box]")?.value === "", undefined, { timeout: 15_000 });
 }
 /** …and waited for: the newest request is that one, and no longer working. */
 async function settled(page: Page, asked: string, timeout = 120_000) {
@@ -122,8 +128,12 @@ async function main() {
 
   // ── the screen as it opens ──
   const HELLO = /^Tap and ask Proposals, your calendar, clients, money — you’ll hear it and see it here\.$/;
-  check("the screen opens with one short line of what to ask, and the button", HELLO.test(await words(page, `${ROOT} .opx-body`)) && /Tap to talk/i.test(await words(page, `${ROOT} [data-opx-deck]`)), await words(page, `${ROOT} .opx-body`));
-  check("…no live voice: Type, the button, Messages", (await words(page, `${ROOT} [data-opx-deck]`)).replace(/\s+/g, " ").toLowerCase() === "type tap to talk messages", await words(page, `${ROOT} [data-opx-deck]`));
+  check("the screen opens with one short line of what to ask, and the button", HELLO.test(await words(page, `${ROOT} .opx-body`)) && (await page.locator(`${ROOT} [data-opx-mic]`).getAttribute("aria-label")) === "Tap to talk", await words(page, `${ROOT} .opx-body`));
+  check("…its foot is one field and one button — no captions, no live voice", (await words(page, `${ROOT} [data-opx-deck]`)) === "" && (await page.locator(`${ROOT} [data-opx-deck] textarea[data-opx-box]`).count()) === 1 && (await page.locator(`${ROOT} [data-opx-deck] button`).count()) === 1, await words(page, `${ROOT} [data-opx-deck]`));
+  await page.locator(`${ROOT} [data-opx-box]`).fill("x");
+  check("…the button is Send once something is typed, the microphone again once it is empty", (await page.locator(`${ROOT} [data-opx-send]`).count()) === 1 && (await page.locator(`${ROOT} [data-opx-mic]`).count()) === 0);
+  await page.locator(`${ROOT} [data-opx-box]`).fill("");
+  check("…Messages is a square in the head", (await page.locator(`${ROOT} .opx-hd [data-opx-messages]`).count()) === 1);
   check("…and the voice's switch in the corner, on", (await page.locator(`${ROOT} .opx-hd [data-opx-mute]`).getAttribute("aria-checked")) === "true");
   const fits = await page.evaluate(() => ({ w: document.documentElement.scrollWidth, v: window.innerWidth }));
   check("a phone's width: nothing scrolls sideways", fits.w <= fits.v, fits);
@@ -148,9 +158,11 @@ async function main() {
   await shot(page, "2-working");
   await fake({ pieceMs: 40 });
   const today = await settled(page, "What needs my attention today");
-  check("answered: the card is done and says what was checked", (await today.getAttribute("data-state")) === "done" && /Checked /.test(await today.locator(".opx-jt").innerText()) && /^done$/i.test(await today.locator(".opx-stamp").innerText()), await today.innerText());
-  const order = await today.evaluate((el) => [...el.children].map((c) => (c.matches(".opx-bub.mine") ? "mine" : c.matches(".opx-job") ? "card" : c.matches("[data-opx-answer]") ? "answer" : "rest")).join(" "));
-  check("…in order: their words, the card, the answer", order.startsWith("mine card answer"), order);
+  const doneSeen = await today.locator("[data-opx-task] .opx-stamp", { hasText: /^done$/i }).waitFor({ timeout: 1500 }).then(() => true).catch(() => false);
+  await today.locator("[data-opx-task]").waitFor({ state: "detached", timeout: 5_000 }).catch(() => {});
+  check("answered: the card says Done a moment, then folds away", (await today.getAttribute("data-state")) === "done" && (await today.locator("[data-opx-task]").count()) === 0, { doneSeen, words: await today.innerText() });
+  const order = await today.evaluate((el) => [...el.children].map((c) => (c.matches(".opx-bub.mine") ? "mine" : c.matches(".opx-fold") ? "card" : c.matches("[data-opx-answer]") ? "answer" : "rest")).join(" "));
+  check("…what is left: their words, then the answer", order.startsWith("mine answer"), order);
   check("…with no line of links and no suggested next requests under it", (await today.locator("[data-opx-open-record], [data-opx-next]").count()) === 0, await today.innerText());
   const firstCard = today.locator("a[data-opx-card]").first();
   if (await firstCard.count()) {
@@ -171,8 +183,10 @@ async function main() {
   check("opened again, what waits for their OK is on the screen — and nothing else", (await page.locator(`${ROOT} [data-opx-turn]`).count()) === 1, await words(page, `${ROOT} .opx-body`));
   await need.locator("[data-opx-do]").click();
   await need.waitFor({ state: "detached", timeout: 30_000 });
-  const sent = await page.waitForFunction(() => document.querySelector(".jf-opx [data-opx-turn]")?.getAttribute("data-state") === "done", undefined, { timeout: 120_000 }).then(() => newest(page));
-  check("Do it: it is done, and the card says so", /^(done|set)$/i.test(await sent.locator(".opx-stamp").innerText()), await sent.innerText());
+  const sent = await settled(page, "Do it");
+  check("Do it is a message of its own at the bottom, and what it did is told under it", (await sent.getAttribute("data-state")) === "done" && (await sent.locator(".opx-bub.mine").innerText()) === "Do it" && /sent/i.test(await sent.locator("[data-opx-answer]").innerText()), await sent.innerText());
+  const readBack = page.locator(`${ROOT} [data-opx-thread='now'] [data-opx-turn][data-answered]`);
+  check("…the read-back above it settles: its words stay, its buttons and its card go", (await readBack.count()) === 1 && /Smith/.test(await readBack.innerText()) && (await readBack.locator("[data-opx-need], [data-opx-task]").count()) === 0, await words(page, `${ROOT} .opx-body`));
   const sentCard = sent.locator("a[data-opx-card='proposal']").first();
   check("…its card is the proposal itself, by its name, on its own page", /^\/dashboard\/proposals\/[A-Za-z0-9_-]+$/.test((await sentCard.getAttribute("href")) ?? "") && /Smith/.test(await sentCard.innerText()), await sentCard.getAttribute("href"));
   check("…and offers no next request ('Did they open it?' is not a button)", (await sent.locator("[data-opx-next], [data-opx-open-record]").count()) === 0, await sent.innerText());
@@ -202,11 +216,11 @@ async function main() {
   check("a schedule's cards are its visits and jobs, each on its own page", tomorrowHrefs.every((h) => /^\/dashboard\/(jobs\/|visits\/|calendar$)/.test(h)), tomorrowHrefs);
 
   // ── Messages keeps them all; the screen opened again is empty again ──
-  await page.locator(`${ROOT} [data-opx-hint='messages']`).click();
+  await page.locator(`${ROOT} [data-opx-messages]`).click();
   const past = page.locator(`${ROOT} [data-opx-thread='all']`);
   await past.waitFor({ timeout: 15_000 });
   const kept = (await past.innerText()).replace(/\s+/g, " ");
-  check("Messages keeps every request: their words, the card and the answer", (await view(page)) === "all" && /What needs my attention today/.test(kept) && /Send the Smith proposal/.test(kept) && /What's on tomorrow/.test(kept) && (await past.locator("[data-opx-task][data-state='done']").count()) >= 3, kept.slice(-300));
+  check("Messages keeps every request: their words and the answer — a card that is over is not drawn again", (await view(page)) === "all" && /What needs my attention today/.test(kept) && /Send the Smith proposal/.test(kept) && /What's on tomorrow/.test(kept) && (await past.locator("[data-opx-turn][data-state='done']").count()) >= 3 && (await past.locator("[data-opx-turn][data-state='done'] [data-opx-task]").count()) === 0, kept.slice(-300));
   check("…and the one taken out of the line was never asked", !/client named Smith/i.test(kept));
   await shot(page, "7-messages");
   await page.locator(`${ROOT} [data-opx-back]`).click();
@@ -239,10 +253,10 @@ async function main() {
   const mic = page.locator(`${ROOT} [data-opx-mic]`);
   await mic.click();
   await page.locator(`${ROOT}[data-opx-on]`).waitFor({ timeout: 30_000 });
-  check("a tap listens: a small message, the button says Tap to send, Cancel beside it", /Tap to send/i.test(await words(page, `${ROOT} [data-opx-deck]`)) && (await page.locator(`${ROOT} [data-opx-hint='cancel']`).count()) === 1 && (await page.locator(`${ROOT} [data-opx-hearing]`).count()) === 1, await words(page, `${ROOT} [data-opx-deck]`));
-  await page.locator(`${ROOT} [data-opx-hint='cancel']`).click();
+  check("a tap listens: a small message, the field is the listening, the button is Send, Cancel beside it", (await mic.getAttribute("title")) === "Tap to send" && (await page.locator(`${ROOT} [data-opx-stop]`).count()) === 1 && (await page.locator(`${ROOT} [data-opx-deck] .opx-wave`).count()) === 1 && (await page.locator(`${ROOT} [data-opx-hearing]`).count()) === 1, await mic.getAttribute("title"));
+  await page.locator(`${ROOT} [data-opx-stop]`).click();
   await page.locator(`${ROOT}[data-opx-on]`).waitFor({ state: "detached", timeout: 15_000 });
-  check("…Cancel stops listening and sends nothing", (await page.locator(`${ROOT} [data-opx-turn]`).count()) === 0 && /Tap to talk/i.test(await words(page, `${ROOT} [data-opx-deck]`)), await words(page, `${ROOT} .opx-body`));
+  check("…Cancel stops listening and sends nothing", (await page.locator(`${ROOT} [data-opx-turn]`).count()) === 0 && (await mic.getAttribute("aria-label")) === "Tap to talk", await words(page, `${ROOT} .opx-body`));
   if (WAV) {
     // Tapped: the ears are on, a small message fills with the words; tapped again, it is sent.
     await fake({ reset: true, text: "How many proposals are waiting?", pieceMs: 40 });
@@ -281,7 +295,7 @@ async function main() {
   check("on a desk it is the same column, in the middle", box !== null && Math.round(box.width) === 440 && Math.abs(box.x + box.width / 2 - 720) < 2, box);
   if (SHOTS) await wide.screenshot({ path: path.join(SHOTS, "13-desk.png") });
 
-  // ── on a laptop, from the sidebar: over the page's left side, and the page does not move (2026-12-09) ──
+  // ── on a laptop, from the sidebar: against the right edge, top to bottom, and the page does not move (2026-12-09) ──
   await wide.goto(`${BASE}/dashboard`, NAV);
   const door = wide.locator("button[data-opx-door]").first();
   await door.waitFor({ timeout: 120_000 });
@@ -297,9 +311,15 @@ async function main() {
   const marks = await wide.evaluate(() => ({ op: document.documentElement.hasAttribute("data-operator-open"), old: document.documentElement.hasAttribute("data-assistant-open") }));
   // (the shell scales the whole page on some widths — the panel's own width is its CSS one, 380px)
   const cssWidth = await panelBox.evaluate((el) => Math.round(parseFloat(getComputedStyle(el).width)));
-  check("the sidebar's AI Operator opens it over the page's left side", pb !== null && pb.x <= 16 && cssWidth === 380 && marks.op && !marks.old, { pb, cssWidth, marks });
+  const edge = await panelBox.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { right: Math.round(document.documentElement.clientWidth - r.right), top: Math.round(r.top), bottom: Math.round(window.innerHeight - r.bottom) };
+  });
+  check("the sidebar's AI Operator opens it against the window's right edge, top to bottom", pb !== null && edge.right === 0 && edge.top === 0 && edge.bottom === 0 && cssWidth === 380 && marks.op && !marks.old, { pb, edge, cssWidth, marks });
   check("…and the page under it keeps its width — nothing is pushed", after.pad === before.pad && Math.abs(after.w - before.w) < 1, { before, after });
   check("…the corner's Operator plate steps out while it is up", (await wide.locator(".jfsup-fab--op").first().isVisible().catch(() => false)) === false);
+  const helpAt = await wide.evaluate(() => [...document.querySelectorAll<HTMLElement>(".jfsup, .jfsup-fab")].map((el) => getComputedStyle(el).right));
+  check("…and the Help corner stands left of it, never under it", helpAt.length > 0 && helpAt.every((r) => r === "402px"), helpAt);
   if (SHOTS) await wide.screenshot({ path: path.join(SHOTS, "14-laptop-panel.png") });
   await wide.keyboard.press("Escape");
   await panelBox.waitFor({ state: "detached", timeout: 15_000 });

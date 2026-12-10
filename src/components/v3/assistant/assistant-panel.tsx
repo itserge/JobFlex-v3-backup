@@ -16,9 +16,11 @@
 // new screen (`app`, ./assistant-row useAssistantDoorAnswer — platform admins while it is tested) this panel IS that
 // screen (operator-app, given `panel`), by the same row, plate and event — no new tab. A record it offers opens on the
 // page beside it and the panel stays. On a phone it is still the full screen: /operator.
-// IT FLOATS OVER THE LEFT SIDE (owner, 2026-12-09: "AI operator is not supposed to squish the job flex, but it's
-// supposed to like hover the left side"): that panel never moves the page — it marks html[data-operator-open], not
-// data-assistant-open, so globals.css pads nothing — and stands over the page's left side (operator-app.css).
+// IT STANDS OVER THE PAGE (owner, 2026-12-09: "AI operator is not supposed to squish the job flex"), AGAINST THE RIGHT
+// EDGE, top to bottom (the same day: "move the ai operator on the right side and it will be connected fully to the
+// sides"): that panel never moves the page — it marks html[data-operator-open], not data-assistant-open, so
+// globals.css pads nothing (it only moves the Help corner left of it) — and shares the right edge with SmartHelp,
+// each closing the other (operator-app.css).
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
@@ -59,7 +61,7 @@ export function AssistantRoot() {
   const state = useAssistant();
   const { load, warm } = state;
   const [open, setOpen] = useState(false);
-  // (`at` tells one hand-over from the next, so the same question handed twice still opens the typing sheet)
+  // (`at` tells one hand-over from the next, so the same question handed twice is put in the field again — never sent)
   const [prefill, setPrefill] = useState<{ text: string; at: number } | null>(null);
   // Tasks (2026-11-05): the week's changes in place of the conversation, while the button is on.
   const [showTasks, setShowTasks] = useState(false);
@@ -104,7 +106,7 @@ export function AssistantRoot() {
   }, [showing, showTasks, app, loadTasks]);
 
   // The page moves over for the desk panel (globals.css), only while it is drawn — not for the new Operator's, which
-  // floats over the left side and moves nothing.
+  // stands over the page against the right edge and moves nothing.
   useEffect(() => {
     const root = document.documentElement;
     const mark = app ? "data-operator-open" : "data-assistant-open";
