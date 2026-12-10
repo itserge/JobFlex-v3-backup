@@ -38,6 +38,9 @@ export interface RenewalBill {
   attempted: boolean;
   nextTry: number | null;
   paidAt: number | null;
+  /** What of the money taken went back since (refunded, or lost to a chargeback) — for lib/revenueStay, which does
+   *  not count a month whose payment was returned in full. Absent = nothing went back. */
+  refundedCents?: number;
 }
 
 /** One Stripe subscription, the fields this needs. */
@@ -56,6 +59,10 @@ export interface RenewalSub {
   cancelReason: string | null;
   /** What it bills a month (the subscriber row's amount), for "coming up". */
   monthlyCents: number;
+  /** When the subscription was made, and whether it is billed by the year — for lib/revenueStay (a plan made after a
+   *  renewal day is a return; a yearly plan has no renewal day a month on). Absent = not known. */
+  created?: number;
+  yearly?: boolean;
 }
 
 export interface RenewalTally {

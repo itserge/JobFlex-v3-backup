@@ -125,6 +125,14 @@
 .root .toolsBlock td { padding:12px 16px; }
 .root .toolsBlock th { padding:12px 16px; }
 .root .toolsNote { margin:0; font-size:13px; color:var(--ink-soft); }
+/* AFTER A PAID MONTH (./renewals-section, 2026-12-09): the second month in one sentence, and the notes under its table. */
+.root .stayStory { margin:0 0 14px; font-size:15px; font-weight:700; line-height:1.5; max-width:980px; }
+/* Eight columns with long names: the headings may take two lines, so the table fits its sheet without scrolling. */
+.root .stayTable th { white-space:normal; vertical-align:bottom; line-height:1.35; }
+.root .stayTable td:nth-child(2) { min-width:150px; }
+.root .toolsBlock .tableWrap + .toolsNote { margin-top:12px; }
+.root .toolsBlock .toolsNote + .toolsNote { margin-top:6px; }
+.root .toolsBlock td small + small { margin-top:2px; }
 .root .toolsCards article { padding:12px 0; border-bottom:1px solid var(--ink-line); font-size:13px; }
 .root .toolsCards article:last-child { border-bottom:0; }
 .root .toolsCards article>div { display:flex; justify-content:space-between; gap:12px; align-items:baseline; }
