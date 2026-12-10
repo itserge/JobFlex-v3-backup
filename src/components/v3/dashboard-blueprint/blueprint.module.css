@@ -682,6 +682,11 @@
   align-items: start;
 }
 .bp :global(.grid-11 .card) { padding-bottom: 18px; display: flex; flex-direction: column; }
+/* A card in these grids may be narrower than its longest one-line row: a job
+   title is one line ending in "…", and a grid column otherwise grows to that
+   line's full width and pushes the card past the window's edge. */
+.bp :global(.grid-11 > *),
+.bp :global(.grid-23 > *) { min-width: 0; }
 .bp :global(.list--fill) { flex: 1; min-height: 0; }
 
 /* REVENUE TREND — graph paper */
