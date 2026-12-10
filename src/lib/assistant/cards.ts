@@ -302,7 +302,13 @@ const BUILDERS: Record<string, (d: Row) => (MiniCard | null)[]> = {
     return c ? [clientCard(c)] : [];
   },
   crew: (d) => rows(d.workers).map(workerCard),
-  reminders: (d) => rows(d.reminders).map((r) => card("reminder", idOf(r.id), text(r.what), { status: "Set", tone: "info", foot: text(r.when, 40) })),
+  // (and `later`: the AI desk's calls and the texts or emails set for a later time — lib/assistant/remind)
+  reminders: (d) => [...rows(d.reminders), ...rows(d.later)].map((r) => card("reminder", idOf(r.id), text(r.what), { status: "Set", tone: "info", foot: text(r.when, 40) })),
+  // "How's my business?": the last thirty days as the overview says them ("collected $X, expenses $Y, profit $Z (N% margin)").
+  business_overview: (d) => {
+    const m = /^collected (.+?), expenses (.+?), profit (.+?)(?: \((-?\d+)% margin\))?$/.exec(text(d.last30Days, 200) ?? "");
+    return m ? [moneyCard("Last 30 days", [{ k: "Collected", v: m[1] }, { k: "Expenses", v: m[2] }, { k: "Profit", v: m[3] }, { k: "Margin", v: m[4] ? `${m[4]}%` : null }], { href: "/dashboard/financials" })] : [];
+  },
   project_status: (d) => {
     if (Array.isArray(d.several)) return rows(d.several, 6).map((r) => projectCard(r));
     const m = obj(d.money);
