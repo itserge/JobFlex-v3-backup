@@ -4,6 +4,7 @@
 .words b { color: #7ee2a0; font-weight: 800; }
 .link { appearance: none; border: 0; background: none; padding: 2px 0; color: #fff; font: inherit; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .link:hover { color: #7ee2a0; }
+.form { display: contents; }
 .link[disabled] { opacity: .6; cursor: default; }
 .hide { appearance: none; width: 26px; height: 26px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.14); color: #fff; font: 700 15px/1 var(--font-sans, Inter, system-ui, sans-serif); cursor: pointer; }
 .hide:hover { background: rgba(255, 255, 255, 0.28); }

@@ -5,7 +5,7 @@ import bcrypt from "bcryptjs";
 import { db } from "@/lib/db";
 import { accessRole, fullAccessFor } from "@/lib/fullAccessRule";
 import { clientIp, rateLimitShared, MINUTE } from "@/lib/rateLimit";
-import { DEMO_PROVIDER, DEMO_VISIT_MS } from "@/lib/investorDemoShared";
+import { DEMO_ADMIN_BACK, DEMO_GUEST_EMAIL, DEMO_PROVIDER, DEMO_VISIT_MS } from "@/lib/investorDemoShared";
 
 /** The database did not answer during sign-in. Reaches the browser as
  *  `error=CredentialsSignin&code=db` — a retry, not a wrong password. */
@@ -151,14 +151,21 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     Credentials({
       id: DEMO_PROVIDER,
       name: "Investor guest",
-      credentials: { token: { label: "Link", type: "text" } },
+      credentials: { token: { label: "Link", type: "text" }, ticket: { label: "Ticket", type: "text" } },
       async authorize(raw) {
         const token = String(raw?.token ?? "");
-        if (!token) return null;
+        const ticket = String(raw?.ticket ?? "");
+        if (!token && !ticket) return null;
         const ip = await clientIp();
         const byIp = await rateLimitShared(`investor-guest:ip:${ip}`, 20, 10 * MINUTE);
         if (!byIp.ok) return null;
-        const { guestForInvestorLink } = await import("@/lib/investorDemo");
+        const { guestForAdminTicket, guestForInvestorLink } = await import("@/lib/investorDemo");
+        // AN ADMIN'S OWN LOOK (2026-12-10): Admin → Investors mints a one-time ticket (the action checks the admin);
+        // the visit goes back there, and needs no investor link.
+        if (ticket) {
+          const viaAdmin = await guestForAdminTicket(ticket);
+          return viaAdmin ? { id: viaAdmin.id, email: viaAdmin.email, name: viaAdmin.name, demoBack: DEMO_ADMIN_BACK } : null;
+        }
         const guest = await guestForInvestorLink(token);
         if (!guest) return null;
         return { id: guest.id, email: guest.email, name: guest.name, demoBack: `/investors/${token}` };
@@ -359,6 +366,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           token.role = accessRole(m?.role, fullAccessFor(dbUser, m));
           token.orgName = m?.organization?.name ?? null;
           token.orgCheckedAt = Date.now();
+          // THE DEMO COMPANY'S GUEST IS LOOK-ONLY HOWEVER IT CAME TO BE SIGNED IN (lib/demoLock): a session of that
+          // account which its own sign-in did not stamp is stamped here — with hours already up and nowhere to go
+          // back to, so its first request ends it.
+          if (dbUser.email === DEMO_GUEST_EMAIL && token.demo !== true) {
+            token.demo = true;
+            token.demoUntil = 0;
+            token.demoBack = null;
+          }
         }
       }
 

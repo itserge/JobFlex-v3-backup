@@ -21,10 +21,11 @@ import { LivePlatformPanel } from "@/components/v3/admin-investors/live-platform
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "JobFlex Admin · Investors" };
 
-export default async function AdminInvestorsPage({ searchParams }: { searchParams: Promise<{ review?: string; adjust?: string }> }) {
+export default async function AdminInvestorsPage({ searchParams }: { searchParams: Promise<{ review?: string; adjust?: string; platform?: string }> }) {
   // ?review=<id>: a request a text or an email pointed to (2026-10-20) — brought into view.
   // ?adjust=1: the hand controls for the spend and the counting (2026-10-25) — otherwise the page keeps them out of sight.
-  const { review, adjust } = await searchParams;
+  // ?platform=<word>: back from the admin's own look at the live platform when it could not open (2026-12-10).
+  const { review, adjust, platform } = await searchParams;
   await requirePlatformAdmin();
   const report = await investorReport({ refreshMeta: true });
   // The shared link is printed with the site's public address.
@@ -45,7 +46,7 @@ export default async function AdminInvestorsPage({ searchParams }: { searchParam
       origin={origin}
       readersByLink={readersByLink}
       adjust={adjust === "1"}
-      livePlatform={<LivePlatformPanel key="live-platform" initial={demo} tryUrl={linkBase} />}
+      livePlatform={<LivePlatformPanel key="live-platform" initial={demo} notice={platform} />}
       pitch={<PitchWordsPanel key="pitch" initial={pitch} linkBase={linkBase} deckLinks={deckLinks} origin={origin} />}
       audience={<InvestorAudience key="audience" visitors={visitors} offers={offers} liveLinks={report.settings.links.filter((l) => l.enabled).map((l) => l.madeAt)} approveReaders={report.settings.approveReaders} review={typeof review === "string" ? review.slice(0, 40) : undefined} />}
     />
