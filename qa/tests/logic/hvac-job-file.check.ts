@@ -95,6 +95,8 @@ ok("a year from before plates were read is left out", unitLine({ kind: "split-ac
   ok("sold and everything missing is on order: 'Waiting for the parts', mark what arrives", wait.title === "Waiting for the parts" && /waits for parts: 2 on order\. Mark what arrives on the Parts card/.test(wait.words));
   const shelf = whatNow({ step: "sold", left: 0 }, facts({ parts: ready }));
   ok("sold and the parts are on the shelf: the day is the thing to do, and the card says the parts are in", shelf.title === "Do the work" && /The parts are on the shelf\./.test(shelf.words) && does(shelf.acts)[0] === "day" && !does(shelf.acts).includes("parts"));
+  const riding = whatNow({ step: "sold", left: 0 }, facts({ parts: { ...ready, onTruck: true } }));
+  ok("…a truck carries one of them: 'on hand', not 'on the shelf' — and the steps are the same", /The parts are on hand\./.test(riding.words) && !/on the shelf/.test(riding.words) && riding.title === shelf.title && states("sold", { ...ready, onTruck: true }) === states("sold", ready));
   ok("…taken, or nothing to say: no word about parts", !/parts/i.test(whatNow({ step: "sold", left: 0 }, facts({ parts: taken })).words) && !/parts/i.test(whatNow({ step: "sold", left: 0 }, facts()).words));
   const sched = whatNow({ step: "scheduled", left: 0 }, facts({ parts: waiting }));
   ok("on the calendar and still short: the day stands, the card says what is missing, and offers the parts", sched.title === "The work is on the calendar" && /Set for Dec 12\. Parts are still missing: 1 to get · 1 on order\./.test(sched.words) && does(sched.acts).join(",") === "workDone,parts,day" && sched.acts[0].primary === true && !sched.acts[1].primary);

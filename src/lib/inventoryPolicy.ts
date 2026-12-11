@@ -19,6 +19,7 @@
 
 import { db } from "@/lib/db";
 import type { StockItem, TradeId } from "@/lib/inventory";
+import { elsewhereOf } from "@/lib/inventoryTrucksServer";
 
 export const STOCK_POLICY_EVENT = "INVENTORY_STOCK_POLICY";
 
@@ -59,8 +60,11 @@ export async function recordStockPolicy(organizationId: string, trade: TradeId, 
 
 type ItemRow = { id: string; name: string; key: string; unit: string; onHand: number; reorderPoint: number | null; supplierId: string | null; supplierSku?: string | null; supplier?: { name: string } | null };
 
-/** Item rows as the arithmetic reads them, the policy applied. */
-export function withPolicy(items: readonly ItemRow[], policy: StockPolicy): StockItem[] {
+/**
+ * Item rows as the arithmetic reads them, the policy applied. `elsewhere` is what the trucks carry of each item
+ * (lib/inventoryTrucksServer); an item no truck carries gets no such field and reads exactly as before.
+ */
+export function withPolicy(items: readonly ItemRow[], policy: StockPolicy, elsewhere?: ReadonlyMap<string, number>): StockItem[] {
   return items.map((i) => ({
     id: i.id,
     name: i.name,
@@ -72,6 +76,7 @@ export function withPolicy(items: readonly ItemRow[], policy: StockPolicy): Stoc
     supplierName: i.supplier?.name ?? null,
     supplierSku: i.supplierSku ?? null,
     stocked: !policy.perJob.has(i.key),
+    ...((elsewhere?.get(i.id) ?? 0) > 0 ? { elsewhere: elsewhere?.get(i.id) } : {}),
   }));
 }
 
@@ -81,9 +86,10 @@ export function withPolicy(items: readonly ItemRow[], policy: StockPolicy): Stoc
  * "loaded", the daily check.
  */
 export async function stockItemsOf(organizationId: string, trade: TradeId): Promise<StockItem[]> {
-  const [items, policy] = await Promise.all([
+  const [items, policy, elsewhere] = await Promise.all([
     db.inventoryItem.findMany({ where: { organizationId, trade }, orderBy: { name: "asc" }, include: { supplier: { select: { name: true } } } }),
     stockPolicyOf(organizationId, trade),
+    elsewhereOf(organizationId, trade),
   ]);
-  return withPolicy(items, policy);
+  return withPolicy(items, policy, elsewhere);
 }

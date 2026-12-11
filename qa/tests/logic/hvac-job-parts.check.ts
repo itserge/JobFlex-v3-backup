@@ -2,7 +2,7 @@
 // what is on its way, what is still to get — and the words for it. Pure.
 //   npx tsx --tsconfig tsconfig.json qa/tests/logic/hvac-job-parts.check.ts
 import { pickList, stockKey, type StockItem } from "../../../src/lib/inventory";
-import { isContended, needByItem, orderGroups, orderLineWords, partLines, partsFact, partsSummary, partsWords, takePreview, waitWords, waitsForParts, type PartOrder } from "../../../src/lib/hvac/jobParts";
+import { bestSource, coveredWords, heldOf, isContended, needByItem, orderGroups, orderLineWords, partLines, partlyWords, partsFact, partsSummary, partsWords, takePreview, takeSources, waitWords, waitsForParts, type PartOrder, type TruckStock } from "../../../src/lib/hvac/jobParts";
 
 let passes = 0;
 let failures = 0;
@@ -99,8 +99,10 @@ const order = (lines: Array<[string, number]>): PartOrder => ({ id: "po1", suppl
 
 // ── the question before "Take from stock" ──
 {
-  ok("all on the shelf: both lines leave it, nothing stays open", JSON.stringify(takePreview(read([["Dual run capacitor", 1], ["Condenser fan motor", 1]]))) === JSON.stringify({ take: 2, left: 0 }));
-  ok("one short: it is said that one stays open", JSON.stringify(takePreview(read([["Dual run capacitor", 1], ["Contactor, 2-pole", 1], ["Whole-house humidifier", 1]]))) === JSON.stringify({ take: 1, left: 1 }));
+  const both = takePreview(read([["Dual run capacitor", 1], ["Condenser fan motor", 1]]));
+  ok("all on the shelf: both lines leave it, nothing stays open", both.take === 2 && both.left === 0 && both.fromShop === 2 && both.fromTruck === 0, both);
+  const oneShort = takePreview(read([["Dual run capacitor", 1], ["Contactor, 2-pole", 1], ["Whole-house humidifier", 1]]));
+  ok("one short: it is said that one stays open", oneShort.take === 1 && oneShort.left === 1, oneShort);
   ok("nothing on the shelf: nothing to take", takePreview(read([["Contactor, 2-pole", 1]])).take === 0);
 }
 
@@ -129,6 +131,51 @@ const order = (lines: Array<[string, number]>): PartOrder => ({ id: "po1", suppl
   const r = partsFact({ ...base, lines: read([["Dual run capacitor", 2]]) });
   ok("all on the shelf: ready", r?.state === "ready" && r.words === "", r);
   ok("taken for the job: taken, whatever the shelf says now", partsFact({ ...base, takenAt: "2026-12-10T18:00:00.000Z", lines: read([["Contactor, 2-pole", 1]]) })?.state === "taken");
+}
+
+// ── trucks: a part that rides on a truck is on hand for the job (lib/inventoryTrucks, 2026-12-11) ──
+{
+  const t1: TruckStock = { id: "t1", name: "Truck 1", stock: [{ itemId: "con", onHand: 2 }, { itemId: "mot", onHand: 1 }] };
+  const t2: TruckStock = { id: "t2", name: "Truck 2", stock: [{ itemId: "con", onHand: 1 }, { itemId: "pad", onHand: 0 }] };
+  const onTrucks = (lines: Array<[string, number]>, trucks: TruckStock[] = [t1, t2], orders: PartOrder[] = []) => partLines(rows(lines), shelf, orders, new Map(), trucks);
+  ok("with no truck a line reads exactly as it did", JSON.stringify(partLines(rows([["Dual run capacitor", 1], ["Contactor, 2-pole", 2]]), shelf, [], new Map(), [])) === JSON.stringify(read([["Dual run capacitor", 1], ["Contactor, 2-pole", 2]])) && read([["Dual run capacitor", 1]])[0].trucks.length === 0);
+  const [con] = onTrucks([["Contactor, 2-pole", 2]]);
+  ok("a part the shelf does not have and a truck does: on hand, nothing to get", con.onHand === 0 && con.have === 2 && con.toGet === 0 && heldOf(con) === 3 && JSON.stringify(con.trucks) === JSON.stringify([{ locationId: "t1", name: "Truck 1", onHand: 2 }, { locationId: "t2", name: "Truck 2", onHand: 1 }]), con);
+  ok("…its pill names the truck that covers it", coveredWords(con) === "On Truck 1 · 2 there", coveredWords(con));
+  const [three] = onTrucks([["Contactor, 2-pole", 3]]);
+  ok("…two trucks cover it together: both are named", three.have === 3 && coveredWords(three) === "2 on Truck 1 · 1 on Truck 2", coveredWords(three));
+  const [mot] = onTrucks([["Condenser fan motor", 2]]);
+  ok("the shelf and a truck together: both places are said", mot.have === 2 && mot.toGet === 0 && coveredWords(mot) === "1 on the shelf · 1 on Truck 1", coveredWords(mot));
+  const [cap] = onTrucks([["Dual run capacitor", 1]]);
+  ok("a part the shelf covers by itself stays 'On the shelf'", coveredWords(cap) === "On the shelf · 3 there" && cap.trucks.length === 0);
+  const [four] = onTrucks([["Contactor, 2-pole", 5]]);
+  ok("more than the company holds: the rest is to get, and what is on hand is said", four.have === 3 && four.toGet === 2 && partlyWords(four) === "3 of 5 · 2 on Truck 1 · 1 on Truck 2", partlyWords(four));
+  ok("…one truck alone, in short words; no truck, as before", partlyWords(onTrucks([["Contactor, 2-pole", 5]], [t1])[0]) === "2 of 5 on Truck 1" && partlyWords(read([["Condenser fan motor", 3]])[0]) === "1 of 3 on the shelf" && partlyWords(read([["Contactor, 2-pole", 1]])[0]) === "Not on the shelf");
+  ok("a truck that carries none of a part is not named", onTrucks([["Condenser pad", 1]])[0].trucks.length === 0 && onTrucks([["Condenser pad", 1]])[0].toGet === 1);
+
+  const sum = partsSummary(onTrucks([["Dual run capacitor", 1], ["Contactor, 2-pole", 2]]));
+  ok("the job does not wait for a part a truck carries", sum.ready === 2 && sum.onTruck === 1 && !waitsForParts(sum), sum);
+  ok("…and the card says where: on hand, some on a truck", partsWords(sum) === "All 2 parts are on hand (1 on the shelf, 1 on a truck).", partsWords(sum));
+  ok("…one part, on a truck", partsWords(partsSummary(onTrucks([["Contactor, 2-pole", 1]]))) === "The part is on a truck.", partsWords(partsSummary(onTrucks([["Contactor, 2-pole", 1]]))));
+  ok("…some on hand, some to get", partsWords(partsSummary(onTrucks([["Contactor, 2-pole", 1], ["Condenser pad", 1]]))) === "1 of 2 parts on hand · 1 to get.", partsWords(partsSummary(onTrucks([["Contactor, 2-pole", 1], ["Condenser pad", 1]]))));
+  ok("with no truck the card's words are the old ones", partsSummary(read([["Dual run capacitor", 1]])).onTruck === 0 && partsWords(partsSummary(read([["Dual run capacitor", 1], ["Condenser fan motor", 1]]))) === "All 2 parts are on the shelf.");
+
+  const base = { stockItems: shelf.length, linked: true, takenAt: null as string | null };
+  const fact = partsFact({ ...base, lines: onTrucks([["Contactor, 2-pole", 2]]) });
+  ok("ready thanks to a truck: the strip's fact says so", fact?.state === "ready" && fact.onTruck === true, fact);
+  ok("ready from the shelf alone: no such mark", partsFact({ ...base, lines: read([["Dual run capacitor", 1]]) })?.onTruck === undefined);
+
+  // where to take from
+  const job = onTrucks([["Dual run capacitor", 1], ["Contactor, 2-pole", 2], ["Condenser fan motor", 2]]);
+  const src = takeSources(job);
+  ok("the places offered: the shop first, then each truck that carries one of the job's parts", src.map((x) => x.name).join(" | ") === "The shop | Truck 1 | Truck 2" && src[0].id === null, src.map((x) => x.name));
+  ok("the shop alone: what the shelf has, the rest stays open", src[0].take === 2 && src[0].left === 2 && src[0].fromTruck === 0 && src[0].fromShop === 2, src[0]);
+  ok("Truck 1: its parts first, the shelf for the rest — everything is covered", src[1].take === 3 && src[1].left === 0 && src[1].fromTruck === 2 && src[1].fromShop === 2, src[1]);
+  ok("Truck 2: one contactor of two, so one line stays open", src[2].take === 3 && src[2].left === 2 && src[2].fromTruck === 1, src[2]);
+  ok("the place that leaves the least open is offered first", bestSource(src)?.id === "t1");
+  ok("…the shop on a tie", bestSource(takeSources(onTrucks([["Dual run capacitor", 1]])))?.id === null);
+  ok("a company with no truck is offered the shelf alone", takeSources(read([["Dual run capacitor", 1]])).length === 1 && JSON.stringify(takePreview(read([["Dual run capacitor", 1], ["Contactor, 2-pole", 1]]), null)) === JSON.stringify(takePreview(read([["Dual run capacitor", 1], ["Contactor, 2-pole", 1]]))));
+  ok("a part other sold jobs want is weighed against the shelf and the trucks together", !isContended(partLines(rows([["Contactor, 2-pole", 1]]), shelf, [], new Map([["con", 2]]), [t1, t2])[0]) && isContended(partLines(rows([["Contactor, 2-pole", 1]]), shelf, [], new Map([["con", 3]]), [t1, t2])[0]));
 }
 
 console.log(`\n${passes} passed, ${failures} failed`);

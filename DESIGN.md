@@ -2554,6 +2554,42 @@ and one rule reads it everywhere ([purchaseOrders](src/lib/purchaseOrders.ts)):
 this card and the Inventory page's "Orders on the way" in every trade list only
 what is still coming, and "Receive all" there puts only that on the shelf.
 
+Trucks (2026-12-11, part 3 — piece 3;
+[hvac-trucks](src/components/v3/hvac-home/hvac-trucks.tsx), styles in the home's
+module; admins only for now). The HVAC Stock page has a sixth section after
+Stock · Orders · Jobs & proposals · Suppliers · Activity: "Trucks", a pill like
+the others with the number of trucks; `?section=trucks` opens it. A title
+"Trucks" with one grey line, and "Add a truck" as the small filled button at the
+right; with no truck, a dashed empty card ("No truck yet") with the same button.
+Each truck is a white card: the truck icon on blue (slate while it is empty),
+its name in 800, one grey line ("6 parts of 2 kinds · $184"), and four small
+buttons — "Load from the shop", "Count a part", "Rename", "Remove". Under them
+the truck's parts, one row a part: the name with the shop's count in grey
+("· 3 in the shop"), a blue pill "2 on the truck", then "Back to the shop" and
+"Count". A button that changes something asks first in the blue-tinted box
+under the list: for loading, the part (a select that offers only what the shop
+has, with how many) and "How many"; for a count, the part and "On the truck
+now"; one field for bringing back; the name; "Remove <name>?". Loading and
+counting keep their box open with its fields cleared — a truck is filled one
+part after another — and close with "Done". What was done stays in the card's
+green line ("2 × Hot-surface igniter loaded on Truck 1. 3 left in the shop.");
+a refusal is said in rose inside the box, right above its button. A truck that
+still carries parts cannot be removed: its box says why and has no yes. Counts
+are said plainly — the unit only when it is not "each". The shop's shelf stays
+the stock list's own count; a truck is a second count beside it
+([inventoryTrucks](src/lib/inventoryTrucks.ts)). On the Stock list a row whose
+part rides on a truck says so in its grey line ("+2 on trucks"), and what a
+truck carries is not shown as short or ordered again. On the job file's Parts
+card a part on a truck is on hand: its pill names the place ("On Truck 1 · 2
+there"), the card's line says "on hand (1 on the shelf, 1 on a truck)", and
+"Take from stock" offers the places as two-line tiles under its question — "The
+shop" and each truck that carries one of the job's parts, with what each gives
+("2 part lines", "1 part line · 1 not there") — the one that covers the most
+chosen, outlined in blue on a blue tint. The question says what comes from
+where ("2 from Truck 1 and 1 from the shop's shelf"). Taken parts say where
+from ("1 taken from Truck 1"), and leftovers go back to the truck they came
+off.
+
 The quick repair (the same design, 2026-12-10;
 [hvac-quick-repair](src/components/v3/hvac-home/hvac-quick-repair.tsx), styles
 in the home's module; `/dashboard/hvac-estimator/repair`, admins only for now —
