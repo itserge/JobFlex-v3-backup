@@ -3,6 +3,7 @@
 // The trade comes from the address, never from a switch: a roofer's page
 // shows the roof book and the roof stock and nothing else.
 
+import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 import { isLimitedRole, NoOrgError, requireOrg, UnauthorizedError } from "@/lib/orgContext";
 import { loadInventoryPage, parseTab } from "@/lib/inventoryPage";
@@ -16,11 +17,14 @@ import type { StockExtra } from "./inventory-stock";
 type Search = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
+/** What a page can add to the Stock tab: one more section (the HVAC Trucks), and a panel under an item's form in its sheet (the HVAC suppliers of a part). */
+export type StockExtras = { section?: StockExtra; item?: ReactNode };
+
 /**
- * `stockExtra` — one more section on the Stock tab, worked out by the page that mounts this one from the company
- * and whether its people may write the stock (the HVAC workspace's Trucks). Left out, the page is as it was.
+ * `stockExtras` — what the page that mounts this one adds to the Stock tab, worked out from the company and
+ * whether its people may write the stock (the HVAC workspace). Left out, the page is as it was.
  */
-export async function TradeInventoryPage({ trade, searchParams, stockExtra }: { trade: TradeId; searchParams: Promise<Search>; stockExtra?: (ctx: { organizationId: string; userId: string; canWriteStock: boolean }) => Promise<StockExtra | null> }) {
+export async function TradeInventoryPage({ trade, searchParams, stockExtras }: { trade: TradeId; searchParams: Promise<Search>; stockExtras?: (ctx: { organizationId: string; userId: string; canWriteStock: boolean }) => Promise<StockExtras | null> }) {
   const sp = await searchParams;
   let organizationId: string;
   let role: string;
@@ -42,6 +46,6 @@ export async function TradeInventoryPage({ trade, searchParams, stockExtra }: { 
   }
   const tab = parseTab(one(sp.tab), trade);
   const data = await loadInventoryPage(organizationId, trade, tab);
-  const extra = stockExtra && tab === "stock" ? await stockExtra({ organizationId, userId: user.id, canWriteStock: !isLimitedRole(role) }) : null;
-  return <InventoryContent key={`${trade}-${tab}`} data={data} canEditBook={canEditBook(role)} canWriteStock={!isLimitedRole(role)} stockExtra={extra ?? undefined} />;
+  const extras = stockExtras && tab === "stock" ? await stockExtras({ organizationId, userId: user.id, canWriteStock: !isLimitedRole(role) }) : null;
+  return <InventoryContent key={`${trade}-${tab}`} data={data} canEditBook={canEditBook(role)} canWriteStock={!isLimitedRole(role)} stockExtra={extras?.section} stockItemExtra={extras?.item} />;
 }

@@ -20,7 +20,7 @@ import { ago, dayOf, materialsOf, moveLabel, qty, statusLabel, stockStatus, useR
 import type { BoardOrder, BoardProposal, TradeBoardData } from "@/lib/inventoryBoard";
 import type { StockFacts } from "@/lib/inventoryDashboard";
 import { pickList, type StockRow } from "@/lib/inventory";
-import { cx, Empty, Filters, Sheet, STAMP_TONE, useHandheld, useUrlParam } from "./inventory-shared";
+import { cx, Empty, Filters, Sheet, STAMP_TONE, StockItemContext, useHandheld, useUrlParam } from "./inventory-shared";
 
 export type StockSlots = { primary: HTMLElement | null; toolbar: HTMLElement | null };
 /**
@@ -35,7 +35,7 @@ const SECTIONS: Array<{ id: StockSection; label: string }> = [
   { id: "stock", label: "Stock" }, { id: "orders", label: "Orders" }, { id: "proposals", label: "Jobs & proposals" }, { id: "suppliers", label: "Suppliers" }, { id: "activity", label: "Activity" },
 ];
 
-export function InventoryStock({ data, facts, canWrite, slots, extra }: { data: TradeBoardData; facts: StockFacts; canWrite: boolean; slots: StockSlots; extra?: StockExtra }) {
+export function InventoryStock({ data, facts, canWrite, slots, extra, itemExtra }: { data: TradeBoardData; facts: StockFacts; canWrite: boolean; slots: StockSlots; extra?: StockExtra; /** A panel under the item's form in its sheet, while an item is being edited; it reads which item from StockItemContext. */ itemExtra?: ReactNode }) {
   const w = useRoofingInventory({ data, facts, canWrite });
   // The extra section is chosen in the URL (?section=): a link can open it, and a refresh keeps it.
   const [section, setSection] = useUrlParam("section");
@@ -101,7 +101,10 @@ export function InventoryStock({ data, facts, canWrite, slots, extra }: { data: 
 
       {canWrite && w.itemPanel && (
         <Sheet id="inv-stock-sheet-title" kicker={w.itemPanel.mode === "add" ? "New item" : w.itemPanel.mode === "receive" ? "Receive stock" : w.itemPanel.mode === "count" ? "Count the shelf" : "Item"} title={w.itemPanel.mode === "add" ? "Add item" : w.data.rows.find((r) => r.id === w.itemPanel?.itemId)?.name ?? "Item"} onClose={() => w.setItemPanel(null)}>
-          <InventoryItemForm key={`${w.itemPanel.mode}:${w.itemPanel.itemId ?? ""}`} workspace={w} compact />
+          {/* The form takes its fields once, when it opens. A panel beside it can change the item's supplier (the
+              HVAC "Suppliers of this part"): the key follows it, so the form then opens again on what is saved. */}
+          <InventoryItemForm key={`${w.itemPanel.mode}:${w.itemPanel.itemId ?? ""}:${itemExtra ? supplyKey(w, w.itemPanel.itemId) : ""}`} workspace={w} compact />
+          {itemExtra && w.itemPanel.mode === "edit" && w.itemPanel.itemId ? <StockItemContext.Provider value={w.itemPanel.itemId}>{itemExtra}</StockItemContext.Provider> : null}
         </Sheet>
       )}
       {canWrite && (w.supplierOpen || w.supplierEdit) && (
@@ -204,6 +207,12 @@ function PerJobFold({ w, cols, handheld, list }: { w: InventoryWorkspace; cols?:
     {w.showPerJob && list(w.folded)}
   </>;
 }
+
+/** An item's supplier, part number and cost as one string: what the item form shows of its supply. */
+const supplyKey = (w: InventoryWorkspace, itemId: string | null | undefined) => {
+  const r = w.data.rows.find((x) => x.id === itemId);
+  return r ? `${r.supplierId ?? ""}|${r.supplierSku ?? ""}|${w.facts.items[r.id]?.lastCost ?? ""}` : "";
+};
 
 // (`elsewhere` — what the company's trucks carry of it, lib/inventoryTrucks; absent for a company with no truck.)
 const specsOf = (r: StockRow) => [r.supplierName, r.supplierSku, r.unit, (r.elsewhere ?? 0) > 0 ? `+${qty(r.elsewhere ?? 0)} on trucks` : null].filter(Boolean).join(" · ");

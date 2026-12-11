@@ -3,13 +3,19 @@
 // What the Inventory page's parts share: the class joiner, the handheld
 // switch, the sheet and the empty state (owner, 2026-09-29).
 
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { X } from "lucide-react";
 import { OverlayPortal } from "@/components/v3/blueprint-shell/overlay-layer";
 import styles from "./inventory.module.css";
 
 export const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).map((n) => styles[n as string] ?? n).join(" ");
+
+/**
+ * The stock item whose sheet is open — for a panel a page adds under the item's form (inventory-stock `itemExtra`:
+ * the HVAC workspace's "Suppliers of this part", 2026-12-11). null outside an item's sheet.
+ */
+export const StockItemContext = createContext<string | null>(null);
 
 const HANDHELD = "(max-width: 768px)";
 const subscribe = (cb: () => void) => { const q = window.matchMedia(HANDHELD); q.addEventListener("change", cb); return () => q.removeEventListener("change", cb); };

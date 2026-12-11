@@ -50,7 +50,7 @@ const GROUP_ORDER: Record<TradeId, string[]> = {
 };
 const FENCE_COLORS = ["#c4914a", "#a86e2d", "#7c5a3a", "#d9d3c4", "#f0ede6", "#5f6b73", "#2f3a44", "#8a4b2f", "#3b6b3b", "#b9b0a2"];
 
-export type InventoryContentProps = { data: InventoryPageData; canEditBook: boolean; canWriteStock: boolean; /** One more section on the Stock tab (inventory-stock StockExtra): the HVAC workspace's Trucks. */ stockExtra?: StockExtra };
+export type InventoryContentProps = { data: InventoryPageData; canEditBook: boolean; canWriteStock: boolean; /** One more section on the Stock tab (inventory-stock StockExtra): the HVAC workspace's Trucks. */ stockExtra?: StockExtra; /** A panel under an item's form in its sheet (inventory-stock `itemExtra`): the HVAC workspace's suppliers of a part. */ stockItemExtra?: ReactNode };
 
 const hrefFor = (trade: TradeId, tab: InventoryTab, hash = ""): Route => inventoryHref(trade, tab, hash) as Route;
 /** The estimator a trade's inventory sits under, for the kicker. */
@@ -66,7 +66,7 @@ function priceText(r: { price: number | null; unit: string }): string {
   return r.unit === "%" ? `${r.price.toLocaleString("en-US", { maximumFractionDigits: 2 })}%` : usd2(r.price);
 }
 
-export function InventoryContent({ data, canEditBook, canWriteStock, stockExtra }: InventoryContentProps) {
+export function InventoryContent({ data, canEditBook, canWriteStock, stockExtra, stockItemExtra }: InventoryContentProps) {
   const { trade, tab } = data;
   const tabs: InventoryTab[] = trade === "hvac" ? ["book", "stock", "services"] : ["book", "stock"];
   const [sheet, setSheet] = useState<SheetState | null>(null);
@@ -114,7 +114,7 @@ export function InventoryContent({ data, canEditBook, canWriteStock, stockExtra 
       </div>
 
       {tab === "book" && <PriceBook data={data} rows={rows} canEdit={canEditBook} sheet={sheet} setSheet={setSheet} />}
-      {tab === "stock" && (data.stock ? <InventoryStock key={trade} data={data.stock.data} facts={data.stock.facts} canWrite={canWriteStock} slots={{ primary: primarySlot, toolbar: toolbarSlot }} extra={stockExtra} /> : <Empty text={`No ${trade} board yet`} />)}
+      {tab === "stock" && (data.stock ? <InventoryStock key={trade} data={data.stock.data} facts={data.stock.facts} canWrite={canWriteStock} slots={{ primary: primarySlot, toolbar: toolbarSlot }} extra={stockExtra} itemExtra={stockItemExtra} /> : <Empty text={`No ${trade} board yet`} />)}
       {tab === "services" && data.book.trade === "hvac" && <HvacServicesContent card={data.book.card} factor={data.book.factor} place={data.book.place} embedded />}
     </>
   );

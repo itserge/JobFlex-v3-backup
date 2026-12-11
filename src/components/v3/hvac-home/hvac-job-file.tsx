@@ -39,6 +39,7 @@ import { loadJobMaterials, receivePurchaseOrder, returnJobMaterials, seedTradeIt
 import { setProposalInventoryLink } from "@/actions/inventoryLink";
 import { inventoryHref } from "@/lib/inventory";
 import { bestSource, coveredWords, isContended, orderGroups, orderLineWords, partlyWords, partsFact, partsSummary, partsWords, takeSources, waitsForParts, type PartOrder } from "@/lib/hvac/jobParts";
+import { priceWords } from "@/lib/inventorySuppliers";
 import { CLOSEOUT_CHECKS, carriedSpecs, closeoutProblems, requiredChecks, swapNote, type PlateRead } from "@/lib/hvac/closeout";
 import { EQUIPMENT_KINDS } from "@/lib/equipment";
 import { PhotoUnreadableError, photoDataUrlForAction } from "@/lib/imageShrink";
@@ -317,6 +318,9 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
   };
   const partsSum = parts ? partsSummary(parts.lines) : null;
   const toOrder = parts ? orderGroups(parts.lines, parts.suppliers) : { groups: [], noSupplier: [] };
+  // How many of the missing parts more than one supplier sells (lib/inventorySuppliers): the card then says the
+  // buttons are a choice, not two orders to send.
+  const sameParts = (() => { const seen = new Map<string, number>(); for (const g of toOrder.groups) for (const l of g.lines) seen.set(l.itemId, (seen.get(l.itemId) ?? 0) + 1); return [...seen.values()].filter((c) => c > 1).length; })();
   // Where the parts can be taken from (lib/hvac/jobParts): the shop's shelf, and each truck that carries one of
   // them. A company with no truck has the shelf alone, and the card asks nothing new.
   const sources = parts ? takeSources(parts.lines) : [];
@@ -668,12 +672,13 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
                 <div className={cx("now-acts")}>
                   {canTake ? <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => { setPartsSaid(null); setPartsAsk("take"); }} data-hvac-parts-take><PackageCheck />Take from stock</button> : null}
                   {toOrder.groups.map((g) => (
-                    <button key={g.supplierId} type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy || !g.canEmail} title={g.canEmail ? undefined : `${g.supplierName} has no email yet`} onClick={() => { setPartsSaid(null); setPartsAsk(`order:${g.supplierId}`); }} data-hvac-parts-order={g.supplierId}>
-                      <Send />Order from {g.supplierName} · {n(g.lines.length, "part")}
+                    <button key={g.supplierId} type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy || !g.canEmail} title={g.canEmail ? undefined : `${g.supplierName} has no email yet`} onClick={() => { setPartsSaid(null); setPartsAsk(`order:${g.supplierId}`); }} data-hvac-parts-order={g.supplierId} data-hvac-parts-order-main={g.main ? "yes" : "no"}>
+                      <Send />Order from {g.supplierName} · {n(g.lines.length, "part")}{g.total != null ? ` · ${priceWords(g.total)}` : ""}
                     </button>
                   ))}
                 </div>
               )}
+              {partsOpen && sameParts ? <p className={cx("card-sub", "pt-note")} data-hvac-parts-choice>More than one supplier sells {sameParts === 1 ? "one of these parts" : "these parts"}. Each button says what its order comes to at the prices on file. A part ordered from one is not ordered from the other.</p> : null}
               {partsOpen && toOrder.groups.some((g) => !g.canEmail) ? <p className={cx("card-sub", "pt-note")} data-hvac-parts-noemail>{toOrder.groups.filter((g) => !g.canEmail).map((g) => g.supplierName).join(", ")} {toOrder.groups.filter((g) => !g.canEmail).length === 1 ? "has" : "have"} no email yet. Add it on the Inventory page to order from here.</p> : null}
               {partsOpen && toOrder.noSupplier.length ? <p className={cx("card-sub", "pt-note")} data-hvac-parts-nosupplier>No supplier is set for: {toOrder.noSupplier.join(", ")}. Set one on the Inventory page to order by email.</p> : null}
 
@@ -704,7 +709,7 @@ export function HvacJobFile({ file, timeZone }: { file: JobFile; /** The company
               )}
               {partsOpen && toOrder.groups.filter((g) => partsAsk === `order:${g.supplierId}`).map((g) => (
                 <div key={g.supplierId} className={cx("ask")} role="group" aria-label={`Order from ${g.supplierName}`} data-hvac-parts-ask="order">
-                  <p><b>Send this order to {g.supplierName} by email?</b> {g.lines.map((l) => `${l.quantity} × ${l.name}`).join(", ")}. The email says it is for this job. When it arrives, press Received.</p>
+                  <p><b>Send this order to {g.supplierName} by email?</b> {g.lines.map((l) => `${l.quantity} × ${l.name}${l.sku ? ` (no. ${l.sku})` : ""}${l.cost != null ? ` at ${priceWords(l.cost)}` : ""}`).join(", ")}. {g.total != null ? `At the prices on file it comes to ${priceWords(g.total)}. ` : ""}The email says it is for this job. When it arrives, press Received.</p>
                   <div className={cx("now-acts")}>
                     <button type="button" className={cx("btn", "btn-primary", "btn-sm")} disabled={!!busy} onClick={() => void orderFrom(g.supplierId)} data-hvac-parts-yes>{busy === `parts-order:${g.supplierId}` ? "Sending…" : "Send the order"}</button>
                     <button type="button" className={cx("btn", "btn-ghost", "btn-sm")} disabled={!!busy} onClick={() => setPartsAsk(null)}>Not yet</button>

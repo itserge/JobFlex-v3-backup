@@ -2634,6 +2634,34 @@ One press loads everything the shop has, all of it or none; the card's green
 line says how many parts were loaded and how many are still short. A refill
 never takes anything off a truck.
 
+Several suppliers for one part (2026-12-11, part 3 — piece 5;
+[hvac-part-suppliers](src/components/v3/hvac-home/hvac-part-suppliers.tsx) with
+its own style module; admins only for now). On the HVAC Stock page a part's
+side sheet has one more panel under its form, set off by a hairline:
+"Suppliers of this part" in 800 with one grey line, then a white rounded list.
+The first row is the main supplier — the one in the form above, as it always
+was — with a blue pill "Main supplier" and a grey line, "no. CT-2P-40 · $22.00
+each". Each other supplier is a row of its own: the name, a pill that says how
+its price stands against the main one's (green "$2.50 less", amber "$1.00
+more", none when a price is not known), a grey line with its own part number,
+its price and the day of that price ("price of Dec 10"), and three small
+buttons — "Make it the main one", "Change", "Remove". Under the list, "Add
+another supplier"; it is greyed, with one grey sentence, when every supplier
+the company has is already on the part. A button that changes something asks
+first in the blue-tinted box: the supplier on a row of its own, then "Their
+part number" and "Their price for one" side by side, to add; the last two to
+change; a question for the other two that says what changes and what does not
+("The count on your shelf and the part's history do not change"). What was
+done stays in the panel's green line; a refusal is said in rose inside the
+box. Making another supplier the main one swaps the two, and the form above
+opens again on the new one. A price is said for one unit — "$19.50 each",
+"$1.20 per ft". On the job file's Parts card each supplier that sells a
+missing part has its own order button, the main suppliers' first, each with
+what its order comes to at the prices on file ("Order from Northside Supply ·
+2 parts · $52.00"); when more than one supplier sells the same part, one grey line says
+the buttons are a choice. The question before an order names that supplier's
+own part numbers and prices, and the email carries them.
+
 The quick repair (the same design, 2026-12-10;
 [hvac-quick-repair](src/components/v3/hvac-home/hvac-quick-repair.tsx), styles
 in the home's module; `/dashboard/hvac-estimator/repair`, admins only for now —
