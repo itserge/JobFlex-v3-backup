@@ -1,0 +1,52 @@
+HV .btn-danger { color: var(--hv-red); border-color: #efc2c2; }
+HV .btn-danger:hover { background: var(--hv-red-soft); border-color: #e39d9d; }
+
+/* The sections: a grey track, the one you are on is its white piece. */
+HV .trade { gap: 2px; padding: 3px; height: 42px; border: 0; border-radius: 12px; background: #e9edf2; overflow: visible; }
+HV .trade-btn { border-left: 0; border-radius: 9px; background: transparent; color: #475467; font-size: 13.5px; letter-spacing: 0; }
+HV .trade-btn:hover { background: rgba(255, 255, 255, 0.55); color: var(--hv-ink); }
+HV .trade-btn.on, HV .trade-btn.on:hover { background: #fff; color: var(--hv-blue); box-shadow: 0 1px 3px rgba(16, 24, 40, 0.18); }
+HV .trade-btn b { color: #7b8594; }
+HV .trade-btn.on b { color: var(--hv-blue); }
+HV .seg-btn { height: 38px; border-radius: 999px; font-size: 13px; }
+HV .seg-btn:hover { border-color: #b6cbee; color: var(--hv-ink); }
+HV .seg-btn.on, HV .seg-btn.on:hover { background: var(--hv-blue); border-color: var(--hv-blue); color: #fff; }
+HV .seg2 .seg-btn { height: 36px; font-size: 13px; }
+
+/* The figures: each its own tile. */
+HV .kpi-grid { gap: 10px; border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
+HV .kpi { border: 1px solid var(--hv-line); border-radius: 14px; background: #fff; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04); }
+HV .kpi:last-child { border-right: 1px solid var(--hv-line); }
+HV a.kpi:hover, HV button.kpi:hover { background: #f8fafd; border-color: #b6cbee; }
+HV .kpi-val.warn { color: var(--hv-amber-ink); }
+HV .kpi-lbl { font-weight: 600; }
+
+HV .card { border-radius: 18px; box-shadow: var(--hv-shadow); overflow: clip; }
+HV .card-title { font-size: 16.5px; }
+HV .sel:focus-visible, HV .in:focus-visible, HV .sel-w:focus-visible, HVL .in:focus-visible, HVL .sel-w:focus-visible { outline: none; border-color: var(--hv-blue); box-shadow: 0 0 0 4px rgba(27, 94, 194, 0.15); }
+HV .btn-row:hover { border-color: #b6cbee; background: #f4f8ff; box-shadow: none; }
+HV .check, HV .lines, HVL .lines, HVL .check { border-radius: 12px; overflow: hidden; }
+HV .sup { border-radius: 14px; }
+HV .note { border-radius: 11px; }
+HV .note-ok { border-color: #bfe5cd; background: var(--hv-green-soft); color: var(--hv-green-ink); }
+HV .note-err { border-color: #f3c4c4; background: var(--hv-red-soft); color: var(--hv-red-ink); }
+HV .cov-track { border-radius: 999px; overflow: hidden; }
+HV .feed time { border-radius: 9px; background: #f6f8fb; }
+
+/* A sheet from the side: no ink edge, round corners where it meets the page. */
+HVL .sh { border-left: 0; border-radius: 18px 0 0 18px; box-shadow: -24px 0 48px -24px rgba(16, 24, 40, 0.45); }
+HVL .sh-h { border-bottom: 1px solid var(--hv-line); }
+HVL .sh-x { border-radius: 10px; }
+HVL .sh-x:hover { background: #f4f8ff; border-color: #b6cbee; }
+HVL .sh-f { border-top: 1px solid var(--hv-line); border-radius: 0 0 0 18px; }
+HVL .btn { border-color: var(--hv-line-strong); box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); }
+HVL .btn:hover { background: #f4f8ff; border-color: #b6cbee; box-shadow: var(--hv-lift); }
+HVL .btn-primary { background: linear-gradient(180deg, #2c72da 0%, #1b5ec2 100%); border-color: #17509f; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 18px -10px rgba(27, 94, 194, 0.85); }
+HVL .btn-primary:hover { background: linear-gradient(180deg, #357ce6 0%, #2067cf 100%); border-color: #17509f; }
+HVL .btn-danger { color: var(--hv-red); border-color: #efc2c2; }
+@media (max-width: 768px) {
+  /* on a phone the three sections are one row to swipe, as in the classic look */
+  HV .trade { height: auto; overflow-x: auto; }
+  HVL .sh { border-radius: 18px 18px 0 0; }
+  HVL .sh-f { border-radius: 0; }
+}

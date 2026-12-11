@@ -64,6 +64,24 @@ export type PlanPage = {
    * legible enough to say what is on the sheet, without the full close-ups.
    */
   glance: () => Promise<string[]>;
+  /**
+   * A part of the sheet drawn sharp, for measuring off the drawing (lib/plans/closetsClient): a square `sizeIn`
+   * inches of sheet across, centred `cxIn`, `cyIn` inches from the sheet's top-left corner, at `ppi` pixels an inch.
+   * Null for a photo: with no sheet size there is no scale to measure by.
+   */
+  crop: (opts: { cxIn: number; cyIn: number; sizeIn: number; ppi: number }) => Promise<SheetCrop | null>;
+};
+
+export type SheetCrop = {
+  gray: { w: number; h: number; px: Uint8Array };
+  /** Where the crop's own corner is on the sheet, inches. */
+  x0In: number;
+  y0In: number;
+  ppi: number;
+  /** A part of the crop as a JPEG, no bigger than `maxPx` on its long side. */
+  picture: (x: number, y: number, w: number, h: number, maxPx: number) => string;
+  /** Let the bitmap go. */
+  free: () => void;
 };
 
 type PdfJs = typeof import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -149,7 +167,13 @@ async function pdfPages(file: File, start: number, onPage?: () => void): Promise
     const textItems: TextItem[] = [];
     for (const it of tc.items) {
       if (!("str" in it) || !it.str || !it.str.trim()) continue;
-      textItems.push({ str: it.str, x: it.transform[4], y: it.transform[5] });
+      // Also where it sits on the sheet as looked at: the viewport turns the PDF's own axes (and a rotated page).
+      const [ax, ay] = vp1.convertToViewportPoint(it.transform[4], it.transform[5]);
+      const m = vp1.transform;
+      const vx = it.transform[0] * m[0] + it.transform[1] * m[2];
+      const vy = it.transform[0] * m[1] + it.transform[1] * m[3];
+      const vl = Math.hypot(vx, vy) || 1;
+      textItems.push({ str: it.str, x: it.transform[4], y: it.transform[5], at: [ax, ay], dir: [vx / vl, vy / vl], len: it.width, high: it.height });
     }
     const thumbScale = THUMB_PX / Math.max(vp1.width, vp1.height);
     const tvp = page.getViewport({ scale: thumbScale });
@@ -197,6 +221,42 @@ async function pdfPages(file: File, start: number, onPage?: () => void): Promise
         c.width = c.height = 0;
         return out;
       },
+      crop: async ({ cxIn, cyIn, sizeIn, ppi }) => {
+        const scale = ppi / 72;
+        const fullW = Math.round(vp1.width * scale);
+        const fullH = Math.round(vp1.height * scale);
+        const side = Math.max(16, Math.round(sizeIn * ppi));
+        const x0 = Math.max(0, Math.min(fullW - 16, Math.round(cxIn * ppi - side / 2)));
+        const y0 = Math.max(0, Math.min(fullH - 16, Math.round(cyIn * ppi - side / 2)));
+        const cw = Math.max(16, Math.min(side, fullW - x0));
+        const ch = Math.max(16, Math.min(side, fullH - y0));
+        // Only this part of the page is painted: the viewport is slid so the crop's corner is the canvas's.
+        const vp = page.getViewport({ scale, offsetX: -x0, offsetY: -y0 });
+        const c = document.createElement("canvas");
+        c.width = cw;
+        c.height = ch;
+        const g = c.getContext("2d", { willReadFrequently: true })!;
+        g.fillStyle = "#fff";
+        g.fillRect(0, 0, cw, ch);
+        await drawPage(page, g, vp);
+        const rgba = g.getImageData(0, 0, cw, ch).data;
+        const px = new Uint8Array(cw * ch);
+        for (let i = 0, j = 0; i < px.length; i++, j += 4) px[i] = (rgba[j] * 77 + rgba[j + 1] * 150 + rgba[j + 2] * 29) >> 8;
+        return {
+          gray: { w: cw, h: ch, px },
+          x0In: x0 / ppi,
+          y0In: y0 / ppi,
+          ppi,
+          picture: (x, y, w, h, maxPx) => {
+            const bx = Math.max(0, Math.min(cw - 1, Math.round(x)));
+            const by = Math.max(0, Math.min(ch - 1, Math.round(y)));
+            return canvasJpeg(scaledCanvas(c, cw, ch, maxPx, bx, by, Math.max(1, Math.min(cw - bx, Math.round(w))), Math.max(1, Math.min(ch - by, Math.round(h)))), 0.8);
+          },
+          free: () => {
+            c.width = c.height = 0;
+          },
+        };
+      },
       render: async (opts) => {
         // A scan, or CAD lettering drawn as lines (no text layer), needs the close-ups — and
         // so does any big sheet: a text layer often carries only a table while the notes
@@ -241,6 +301,7 @@ async function imagePage(file: File, start: number): Promise<PlanPage> {
     widthIn: null,
     heightIn: null,
     glance: async () => [canvasJpeg(scaledCanvas(bmp, bmp.width, bmp.height, GLANCE_PX), 0.6)],
+    crop: async () => null,
     render: async () => {
       // A photo of a sheet: quarters, from the photo at up to 3,000 px.
       const c = scaledCanvas(bmp, bmp.width, bmp.height, 3000);

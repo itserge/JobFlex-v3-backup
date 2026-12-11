@@ -2,10 +2,16 @@ import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { readAdminCookie } from "@/lib/adminAuth";
 import { isServerActionRequest, noteTrialLock } from "@/lib/trialLock";
+import { noteDemoRequest } from "@/lib/demoLock";
+import { DEMO_GUEST_EMAIL } from "@/lib/investorDemoShared";
+import { registerPhoneGateSession } from "@/lib/phoneGate";
 import { isTrialWriteLocked } from "@/lib/trialState";
 import { noteRequestOrg } from "@/lib/trialMeter";
 import { ROLE_ROUTE_GATES, isPathAllowed } from "@/lib/roleRoutes";
 import { accessRole, hasFullAccess } from "@/lib/fullAccess";
+
+// "Confirm your phone first" (lib/phoneGate) asks who is signed in through this module's own session reader.
+registerPhoneGateSession(auth);
 
 export class UnauthorizedError extends Error {
   constructor(message = "Unauthorized") {
@@ -44,6 +50,14 @@ export async function requireUser() {
   if (!fresh) throw new UnauthorizedError();
   if (fresh.credentialVersion !== (session.user.credentialVersion ?? 0)) {
     throw new UnauthorizedError("Session expired — please sign in again");
+  }
+  // A READER OF THE INVESTOR LINK, looking at the demo company as its guest (lib/investorDemo, 2026-12-10): the request
+  // is look-only (lib/demoLock refuses its writes and sends), and the visit must still be open — the door, the link it
+  // came through, its hours. One that is over is sent back to the link.
+  if (session.user.demo || session.user.email === DEMO_GUEST_EMAIL) {
+    await noteDemoRequest();
+    const { holdDemoOpen } = await import("@/lib/investorDemo");
+    await holdDemoOpen({ id: session.user.id, until: session.user.demoUntil, back: session.user.demoBack });
   }
   return session.user;
 }

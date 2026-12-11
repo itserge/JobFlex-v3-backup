@@ -16,6 +16,14 @@ export function emailWords(f: SignupFacts["email"]): string {
   return `${base}${f.corrected ? " · address corrected after sign-up" : ""}${f.bounced ? " · a letter came back" : ""}`;
 }
 
+/** "Phone: confirmed / not yet" (lib/phoneConfirm, owner 2026-12-10). */
+export function phoneWords(f: SignupFacts["phone"]): string | null {
+  if (!f || f.state === "not-asked") return null;
+  if (f.state === "waiting") return "Phone: not yet";
+  const how = f.via === "signup" ? " · by the sign-up's text" : f.via === "call" ? " · by a call" : " · by text";
+  return `Phone: confirmed${how}${f.at ? ` · ${shortDay(f.at)}` : ""}`;
+}
+
 export function setupWords(f: SignupFacts["setup"]): string {
   if (f.state === "done") return `${SETUP_LABEL.done}${f.at ? ` · ${shortDay(f.at)}` : ""}`;
   if (f.state === "not-asked") return SETUP_LABEL["not-asked"];
@@ -53,6 +61,11 @@ export function SignupCell({ f }: { f: SignupFacts }) {
         {f.email.corrected ? " · corrected" : ""}
         {f.email.bounced ? " · bounced" : ""}
       </div>
+      {f.phone && f.phone.state !== "not-asked" ? (
+        <div className={t.fact} data-fact="phone" data-tone={f.phone.state === "waiting" ? "warn" : undefined}>
+          {f.phone.state === "confirmed" ? "Phone: confirmed" : "Phone: not yet"}
+        </div>
+      ) : null}
       <div className={t.fact} data-fact="setup" data-tone={setupTone}>
         {f.setup.state === "done" ? "Setup window done" : f.setup.state === "open-seen" ? "Setup window open" : f.setup.state === "open-unseen" ? "Setup window waiting" : "No setup window"}
       </div>
@@ -74,6 +87,7 @@ export function SignupDetail({ f }: { f: SignupFacts }) {
         <li>{browserWords(f.browser)}</li>
         <li>{cardCheckWords(f.card)}</li>
         <li>{emailWords(f.email)}</li>
+        {phoneWords(f.phone) ? <li data-phone-detail>{phoneWords(f.phone)}</li> : null}
         <li>{setupWords(f.setup)}</li>
         {f.repeat ? (
           <li data-repeat-detail>

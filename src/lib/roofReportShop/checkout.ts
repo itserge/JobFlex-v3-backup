@@ -2,8 +2,9 @@ import "server-only";
 
 // A PACK OF ROOF REPORTS, PAID (2026-11-19, owner: "make sure the Stripe connected"). The AI desk's minute pack
 // (lib/aiDesk/packs) applied to a buyer with no account: Stripe Checkout in payment mode, card only, the price built
-// from ./shared's tariff (never a Stripe price id to keep in step). The buyer's page is made BEFORE the payment — its
-// link is where Stripe sends them back — and stays empty until the money is in.
+// from ./shared's tariff (never a Stripe price id to keep in step). The buyer's page is made BEFORE the payment — Stripe
+// sends them back to it (through /roof-report/paid and /roof-report/thanks, for Meta's Purchase) — and stays empty
+// until the money is in.
 //
 // The pack lands on the balance from two doors, whichever opens first: the buyer's own page when they come back from
 // Stripe (finishReportCheckout), and Stripe's webhook (completeFromReportSession — the buyer who closes the tab still
@@ -21,7 +22,8 @@ import type Stripe from "stripe";
 import { getStripeClient, isStripeEnabled } from "@/lib/sdk/stripe";
 import { sendEmail } from "@/lib/sdk/resend";
 import { CARD_ONLY_CHECKOUT } from "@/lib/stripeCheckoutCard";
-import { REPORT_PURPOSE, REPORT_SHOP_PATH, dollars, isWalletToken, packById, walletPath, type ReportPack, type ReportPurchase, type ReportWallet } from "./shared";
+import { capiReportPurchase, keepReportVisitor, reportPurchaseEventId, reportVisitor } from "@/lib/ads/capi";
+import { REPORT_PAID_PATH, REPORT_PURPOSE, REPORT_SHOP_PATH, dollars, isWalletToken, packById, walletPath, type ReportPack, type ReportPurchase, type ReportWallet } from "./shared";
 import { readReportPacks } from "./prices";
 import { createWallet, landPurchase, readWallet } from "./store";
 
@@ -61,6 +63,8 @@ export async function startReportCheckout(input: { packId: string; email: string
   wallet ??= await createWallet({ email: input.email, company: input.company, mode });
   const metadata: Record<string, string> = { jf_purpose: REPORT_PURPOSE, wallet: wallet.token, walletRef: wallet.ref, pack: pack.id, reports: String(pack.reports), priceCents: String(pack.cents) };
   const back = `${input.baseUrl}${walletPath(wallet.token)}`;
+  // Meta's Purchase needs the buyer as this request sees them; kept on our side by session (lib/ads/capi).
+  const visitor = await reportVisitor(REPORT_SHOP_PATH);
   const params: Stripe.Checkout.SessionCreateParams = {
     mode: "payment",
     ...CARD_ONLY_CHECKOUT,
@@ -78,7 +82,8 @@ export async function startReportCheckout(input: { packId: string; email: string
     payment_intent_data: { description: describe(pack), metadata, receipt_email: wallet.email },
     metadata,
     client_reference_id: wallet.ref,
-    success_url: `${back}?paid=1&session_id={CHECKOUT_SESSION_ID}`,
+    // Through /roof-report/paid → /roof-report/thanks (the browser's Purchase: the buyer's page has no Pixel) → the page.
+    success_url: `${input.baseUrl}${REPORT_PAID_PATH}?w=${wallet.token}&session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: input.token ? `${back}?checkout=cancelled` : `${input.baseUrl}${REPORT_SHOP_PATH}?checkout=cancelled#buy`,
   };
   const bucket = Math.floor(Date.now() / 900_000);
@@ -86,6 +91,7 @@ export async function startReportCheckout(input: { packId: string; email: string
   try {
     const session = await withIdempotencyRetry(() => stripe.checkout.sessions.create(params, { idempotencyKey: `jf-roof-report-checkout-${salt}` }));
     if (!session.url) return { ok: false, error: "Stripe did not open its payment page. Please try again." };
+    await keepReportVisitor(session.id, visitor);
     return { ok: true, url: session.url };
   } catch (err) {
     console.error("[roof-report-shop] checkout not opened:", err instanceof Error ? err.message : err);
@@ -105,7 +111,11 @@ async function land(session: Stripe.Checkout.Session, mode: "live" | "test", bas
   const purchase: ReportPurchase = { session: session.id, wallet: wallet.ref, email: wallet.email, company: wallet.company.name, pack: pack.id, reports: pack.reports, cents: session.amount_total ?? pack.cents, at: new Date().toISOString(), mode };
   const landed = await landPurchase(token, pack, purchase);
   if (!landed.wallet) return { status: "invalid" };
-  if (landed.added) await sendLink(landed.wallet, pack, purchase.cents, baseUrl).catch((err) => console.warn("[roof-report-shop] the link was not sent by email:", err instanceof Error ? err.message : err));
+  if (landed.added) {
+    await sendLink(landed.wallet, pack, purchase.cents, baseUrl).catch((err) => console.warn("[roof-report-shop] the link was not sent by email:", err instanceof Error ? err.message : err));
+    // Meta's Purchase from the server, once: the door that landed the pack sends it (never throws).
+    await capiReportPurchase(session, mode === "live");
+  }
   return { status: "added", already: !landed.added, wallet: landed.wallet, reports: pack.reports };
 }
 
@@ -123,6 +133,19 @@ export async function finishReportCheckout(token: string, sessionId: string, bas
   if (session.payment_status !== "paid") return { status: "pending" };
   if (!refId(session.payment_intent)) return { status: "invalid" };
   return land(session, mode, baseUrl);
+}
+
+/** The way back from Stripe (/roof-report/paid): the buyer's page, and — when paid — the browser's Purchase for
+ *  /roof-report/thanks. Lands nothing (the buyer's page does). Null when the session is not a report pack's. */
+export async function paidReturn(token: string, sessionId: string): Promise<{ back: string; purchase: { e: string; v: number; c: string; n: number } | null } | null> {
+  if (!/^cs_[A-Za-z0-9_]+$/.test(sessionId) || !isWalletToken(token)) return null;
+  const { stripe } = await getStripeClient();
+  const session = await stripe.checkout.sessions.retrieve(sessionId).catch(() => null);
+  if (!session || session.metadata?.jf_purpose !== REPORT_PURPOSE || session.metadata.wallet !== token) return null;
+  const back = `${walletPath(token)}?paid=1&session_id=${encodeURIComponent(sessionId)}`;
+  if (session.payment_status !== "paid") return { back, purchase: null };
+  const cents = session.amount_total ?? 0;
+  return { back, purchase: cents > 0 ? { e: reportPurchaseEventId(session.id), v: cents / 100, c: (session.currency ?? "usd").toUpperCase(), n: Number(session.metadata.reports) || 1 } : null };
 }
 
 /** The webhook's checkout.session.completed: true when the session was a report pack (handled, or not ours to take further). */

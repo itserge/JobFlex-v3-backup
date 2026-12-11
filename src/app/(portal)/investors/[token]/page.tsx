@@ -33,6 +33,7 @@ import { PitchDeck } from "@/components/v3/investor-deck/pitch-deck";
 import { VcOfferButton } from "@/components/v3/investor-gate/investor-gate";
 import { longDate } from "@/lib/investorModel";
 import { InvestorTop, investorReader } from "./reader";
+import { investorDemoOpen } from "@/lib/investorDemo";
 import s from "./investors-public.module.css";
 
 export const dynamic = "force-dynamic";
@@ -44,7 +45,7 @@ export default async function InvestorsPublicPage({ params, searchParams }: { pa
   const door = await investorReader(token, { openWord, countVisit: true });
   if ("door" in door) return door.door;
   // The reader's copy: the page's own figures, nothing that carries the no-card days' money (2026-10-25).
-  const [report, plans, pitch] = await Promise.all([investorReport().then(forReaders), getPlanCatalog().catch(() => []), readInvestorPitch()]);
+  const [report, plans, pitch, livePlatform] = await Promise.all([investorReport().then(forReaders), getPlanCatalog().catch(() => []), readInvestorPitch(), investorDemoOpen()]);
   const data = buildPitchData(token, report, plans, pitch);
   const ask = data.words.ask;
   const visitor = door.visitor;
@@ -68,6 +69,17 @@ export default async function InvestorsPublicPage({ params, searchParams }: { pa
 
         {/* The pitch, as a film. */}
         <InvestorFilm deckHref="#deck" tourHref={`/investors/${token}/tour`} />
+
+        {/* The app itself (owner, 2026-12-10, lib/investorDemo): one press, no password, inside the demo company. */}
+        {livePlatform ? (
+          <section className={s.live} data-live-platform aria-label="The live platform">
+            <div>
+              <h2 className={s.liveTitle}>See the platform itself</h2>
+              <p className={s.liveSub}>Open JobFlex with no password and click through every tool, inside a demo company with made-up clients, proposals and jobs. Look only: nothing is saved, sent or charged.</p>
+            </div>
+            <a className={s.liveBtn} href={`/investors/${token}/platform`} data-live-platform-link>Open the live platform</a>
+          </section>
+        ) : null}
 
         {/* The deck, right here. */}
         <section className={s.block} id="deck" data-deck-inline aria-label="The pitch deck">

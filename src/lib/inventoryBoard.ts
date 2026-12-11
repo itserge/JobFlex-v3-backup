@@ -29,6 +29,8 @@ import { proposalTrade } from "@/lib/inventoryTrade";
 import { inventoryLinkOf } from "@/lib/inventoryPick";
 import { stockPolicyOf, withPolicy } from "@/lib/inventoryPolicy";
 import { defaultStocked, type StockChoice } from "@/lib/inventoryStockDefaults";
+import { orderIsOpen, orderOnItsWay, parseOrder } from "@/lib/purchaseOrders";
+import { elsewhereOf } from "@/lib/inventoryTrucksServer";
 
 export type BoardProposal = {
   id: string;
@@ -57,6 +59,7 @@ export type BoardOrder = {
   sentAt: string;
   /** Ordered for one job's per-job materials, when it was. */
   jobId: string | null;
+  /** What is STILL ON ITS WAY: an order can arrive in pieces (lib/purchaseOrders), and what is in is not listed. */
   lines: Array<{ id?: string; name: string; quantity: number }>;
 };
 
@@ -141,18 +144,22 @@ async function tradeProposals(organizationId: string, wanted: readonly TradeId[]
 
 export async function loadTradeBoard(organizationId: string, trade: string): Promise<TradeBoardData | null> {
   if (!isTradeId(trade)) return null;
-  const [proposals, items, suppliers, sent, policy] = await Promise.all([
+  const [proposals, items, suppliers, sent, policy, elsewhere] = await Promise.all([
     tradeProposals(organizationId, [trade]),
     db.inventoryItem.findMany({ where: { organizationId, trade }, orderBy: { name: "asc" }, include: { supplier: { select: { name: true } } } }),
     db.supplier.findMany({ where: { organizationId }, orderBy: { name: "asc" }, include: { _count: { select: { items: true } } } }),
     db.activityEvent.findMany({ where: { organizationId, kind: "PURCHASE_ORDER_SENT", meta: { contains: `"trade":"${trade}"` } }, orderBy: { createdAt: "desc" }, take: 20, select: { id: true, createdAt: true, meta: true } }),
     stockPolicyOf(organizationId, trade),
+    // What the trucks carry (lib/inventoryTrucks): the company's to use, so it is not "low" or ordered again.
+    elsewhereOf(organizationId, trade),
   ]);
+  // An order's lines here are what is STILL ON ITS WAY: an order that arrived in part (lib/purchaseOrders) shows
+  // what is left of it, so nothing that is already on the shelf is listed, counted or received a second time.
   const orders: BoardOrder[] = sent
     .map((e) => {
-      const meta = JSON.parse(e.meta ?? "{}") as { supplierId?: string; jobId?: string; receivedAt?: string; lines?: Array<{ id?: string; name: string; quantity: number }> };
-      if (meta.receivedAt) return null;
-      return { id: e.id, supplier: suppliers.find((s) => s.id === meta.supplierId)?.name ?? "Supplier", supplierId: meta.supplierId ?? null, sentAt: e.createdAt.toISOString(), jobId: meta.jobId ?? null, lines: meta.lines ?? [] };
+      const meta = parseOrder(e.meta);
+      if (!orderIsOpen(meta)) return null;
+      return { id: e.id, supplier: suppliers.find((s) => s.id === meta.supplierId)?.name ?? "Supplier", supplierId: meta.supplierId ?? null, sentAt: e.createdAt.toISOString(), jobId: meta.jobId ?? null, lines: orderOnItsWay(meta).map((l) => ({ ...(l.id ? { id: l.id } : {}), name: l.name, quantity: l.quantity })) };
     })
     .filter((o): o is BoardOrder => !!o);
   const list: BoardProposal[] = proposals.map(({ row: p, inferred, linked, saved }) => ({
@@ -170,7 +177,7 @@ export async function loadTradeBoard(organizationId: string, trade: string): Pro
     // A fence package line becomes the posts, rails and pickets it was priced from.
     lines: explodeLines(trade, p.lineItems.map((l) => ({ name: l.name, quantity: l.quantity, unit: l.measurementType })), saved),
   }));
-  const stock: StockItem[] = withPolicy(items, policy);
+  const stock: StockItem[] = withPolicy(items, policy, elsewhere);
   // Sold work still to load reserves the shelf; open work is the forecast.
   // Only work that draws on the warehouse reserves or forecasts the shelf.
   const sold = list.filter((p) => p.linked && p.status === "ACCEPTED" && !p.loaded);
@@ -234,7 +241,7 @@ export async function lowStockCounts(organizationId: string): Promise<Record<Tra
     const ofTradeItems = items.filter((i) => i.trade === trade);
     if (!ofTradeItems.length) continue;
     // An item bought per job is never low (lib/inventory stockRows).
-    const stock = withPolicy(ofTradeItems, await stockPolicyOf(organizationId, trade));
+    const stock = withPolicy(ofTradeItems, await stockPolicyOf(organizationId, trade), await elsewhereOf(organizationId, trade));
     const ofTrade = proposals.filter((p) => p.trade === trade && p.linked);
     const sold = ofTrade.filter((p) => p.row.status === "ACCEPTED" && !p.row.jobs[0]?.materialsLoadedAt).map((p) => ({ lines: explodeLines(trade, p.row.lineItems, p.saved) }));
     const open = ofTrade.filter((p) => OPEN.includes(p.row.status)).map((p) => ({ lines: explodeLines(trade, p.row.lineItems, p.saved) }));

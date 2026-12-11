@@ -25,6 +25,8 @@ import { recordStockPolicy, stockItemsOf, stockPolicyOf } from "@/lib/inventoryP
 import { defaultStocked } from "@/lib/inventoryStockDefaults";
 import { NoOrgError, requireManager, requireRouteAccess, UnauthorizedError, isWorkerRole } from "@/lib/orgContext";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
+import { parseOrder, receiveOrder } from "@/lib/purchaseOrders";
+import { issueFromPlaces, outByTruck, q2, returnSplit } from "@/lib/inventoryTrucks";
 
 type Fail = { ok: false; error: string };
 const fail = (err: unknown): Fail =>
@@ -262,8 +264,11 @@ export async function sendPurchaseOrder(input: { trade: string; supplierId: stri
  * The crew loaded the truck: every tracked line on the job's pick list leaves
  * the warehouse, the job is stamped, and the sold proposal's reservation is
  * released by that stamp. The office may do it too. Done once per job.
+ *
+ * `from` (2026-12-11, truck stock — lib/inventoryTrucks): a truck whose own count the parts are taken from first,
+ * the shop's shelf giving the rest. Without it nothing here differs from before: the shelf alone.
  */
-export async function loadJobMaterials(jobId: string): Promise<{ ok: true; taken: number; untracked: number } | Fail> {
+export async function loadJobMaterials(jobId: string, from?: { locationId: string }): Promise<{ ok: true; taken: number; untracked: number; /** Lines the chosen truck gave something of. */ fromTruck?: number } | Fail> {
   try {
     const ctx = await requireRouteAccess("/dashboard/jobs");
     const { organizationId } = ctx;
@@ -299,17 +304,38 @@ export async function loadJobMaterials(jobId: string): Promise<{ ok: true; taken
     const saved = job.proposal.trade === "fence" ? (await savedTakeoffsFor(organizationId, [job.proposal.id])).get(job.proposal.id) : null;
     const rows = pickList(stock, explodeLines(job.proposal.trade, job.proposal.lineItems.map((l) => ({ name: l.name, quantity: l.quantity, unit: l.measurementType })), saved));
     const tracked = rows.filter((r) => r.itemId);
+    // The truck the parts come from first, when one is named: this company's, of this trade, still in service.
+    const truck = from?.locationId
+      ? await db.inventoryLocation.findFirst({ where: { id: from.locationId, organizationId, trade: job.proposal.trade, archivedAt: null }, select: { id: true, name: true, stock: { where: { onHand: { gt: 0 } }, select: { itemId: true, onHand: true } } } })
+      : null;
+    if (from?.locationId && !truck) return { ok: false, error: "That truck is not on this company." };
     // Every item leaves the warehouse only as far as it was there (lib/inventory
-    // issueFromShelf): the count never goes below zero, the rest is bought.
-    const { taken, short } = issueFromShelf(rows);
+    // issueFromShelf): the count never goes below zero, the rest is bought. With a
+    // truck named, each line is the truck's first and the shelf's for the rest
+    // (lib/inventoryTrucks issueFromPlaces) — the same rule over two places.
+    const places = truck ? issueFromPlaces(rows, new Map(truck.stock.map((s) => [s.itemId, s.onHand]))) : null;
+    const shelf = issueFromShelf(rows);
+    const taken = places ? places.taken.map((r) => ({ ...r, take: q2(r.fromTruck + r.fromShop) })) : shelf.taken.map((r) => ({ ...r, fromTruck: 0, fromShop: r.take }));
+    const short = places ? places.short : shelf.short;
     // The price the stock leaves at (stage D): the item's last cost today,
     // stamped on the movement so the job's cost does not move when the price
     // does later (lib/jobCost).
     const priceOf = new Map((await db.inventoryItem.findMany({ where: { id: { in: taken.map((r) => r.itemId) }, organizationId }, select: { id: true, lastCost: true } })).map((i) => [i.id, i.lastCost]));
     await db.$transaction([
       ...taken.flatMap((r) => [
-        db.inventoryMovement.create({ data: { itemId: r.itemId!, kind: "PICKED", quantity: -r.take, jobId: job.id, proposalId: job.proposal!.id, actorId: ctx.user.id, unitCost: priceOf.get(r.itemId!) ?? null } }),
-        db.inventoryItem.update({ where: { id: r.itemId! }, data: { onHand: { decrement: r.take } } }),
+        // What the truck gave: its own count goes down, the shop's shelf does not.
+        ...(truck && r.fromTruck > 0
+          ? [
+              db.inventoryMovement.create({ data: { itemId: r.itemId!, kind: "PICKED", quantity: -r.fromTruck, jobId: job.id, proposalId: job.proposal!.id, actorId: ctx.user.id, unitCost: priceOf.get(r.itemId!) ?? null, locationId: truck.id, note: `From ${truck.name}` } }),
+              db.inventoryLocationStock.update({ where: { locationId_itemId: { locationId: truck.id, itemId: r.itemId! } }, data: { onHand: { decrement: r.fromTruck } } }),
+            ]
+          : []),
+        ...(r.fromShop > 0
+          ? [
+              db.inventoryMovement.create({ data: { itemId: r.itemId!, kind: "PICKED", quantity: -r.fromShop, jobId: job.id, proposalId: job.proposal!.id, actorId: ctx.user.id, unitCost: priceOf.get(r.itemId!) ?? null } }),
+              db.inventoryItem.update({ where: { id: r.itemId! }, data: { onHand: { decrement: r.fromShop } } }),
+            ]
+          : []),
       ]),
       db.job.update({ where: { id: job.id }, data: { materialsLoadedAt: new Date() } }),
     ]);
@@ -319,12 +345,12 @@ export async function loadJobMaterials(jobId: string): Promise<{ ok: true; taken
       organizationId,
       actorId: ctx.user.id,
       kind: TRAIL_KINDS.MATERIALS,
-      summary: `Loaded ${tracked.length} of ${rows.length} materials for ${job.title}${short ? ` — ${plural(short, "line")} short on the shelf, the rest to buy` : ""}`,
+      summary: `Loaded ${tracked.length} of ${rows.length} materials for ${job.title}${truck && taken.some((r) => r.fromTruck > 0) ? ` — ${plural(taken.filter((r) => r.fromTruck > 0).length, "line")} from ${truck.name}` : ""}${short ? ` — ${plural(short, "line")} short on the shelf, the rest to buy` : ""}`,
       proposalId: job.proposal.id,
       clientId: job.clientId,
-      meta: { jobId: job.id, taken: tracked.length, untracked: rows.length - tracked.length, short, trade: job.proposal.trade, lines: taken.map((r) => ({ itemId: r.itemId, quantity: r.take })) },
+      meta: { jobId: job.id, taken: tracked.length, untracked: rows.length - tracked.length, short, trade: job.proposal.trade, lines: taken.map((r) => ({ itemId: r.itemId, quantity: r.take })), ...(truck ? { locationId: truck.id, fromTruck: taken.filter((r) => r.fromTruck > 0).map((r) => ({ itemId: r.itemId, quantity: r.fromTruck })) } : {}) },
     });
-    return { ok: true, taken: tracked.length, untracked: rows.length - tracked.length };
+    return { ok: true, taken: tracked.length, untracked: rows.length - tracked.length, ...(truck ? { fromTruck: taken.filter((r) => r.fromTruck > 0).length } : {}) };
   } catch (err) {
     return fail(err);
   }
@@ -334,14 +360,19 @@ export async function loadJobMaterials(jobId: string): Promise<{ ok: true; taken
  * Leftovers back on the shelf after the job: each line is what came back,
  * never more than was taken. The crew on the job or the office.
  */
-export async function returnJobMaterials(jobId: string, lines: Array<{ itemId: string; quantity: number }>): Promise<{ ok: true; returned: number } | Fail> {
+export async function returnJobMaterials(jobId: string, lines: Array<{ itemId: string; quantity: number }>): Promise<{ ok: true; returned: number; /** Of those, the lines that went back to a truck they came off. */ toTrucks?: number } | Fail> {
   try {
     const ctx = await requireRouteAccess("/dashboard/jobs");
     const job = await db.job.findFirst({ where: { id: jobId, organizationId: ctx.organizationId }, select: { id: true, title: true, proposalId: true, clientId: true, materialsLoadedAt: true, assignments: { select: { worker: { select: { userId: true } } } } } });
     if (!job) return { ok: false, error: "Job not found" };
     if (isWorkerRole(ctx.role) && !job.assignments.some((a) => a.worker.userId === ctx.user.id)) return { ok: false, error: "You are not on this job" };
     if (!job.materialsLoadedAt) return { ok: false, error: "Nothing was loaded for this job yet" };
-    const moves = await db.inventoryMovement.findMany({ where: { jobId: job.id, kind: { in: ["PICKED", "USED", "RETURNED"] } }, orderBy: { createdAt: "asc" }, select: { itemId: true, kind: true, quantity: true, unitCost: true } });
+    const moves = await db.inventoryMovement.findMany({ where: { jobId: job.id, kind: { in: ["PICKED", "USED", "RETURNED"] } }, orderBy: { createdAt: "asc" }, select: { itemId: true, kind: true, quantity: true, unitCost: true, locationId: true } });
+    // What came off a truck goes back to that truck first (lib/inventoryTrucks) — as far as it gave, and only
+    // while the truck is still in service; the rest, and everything of a job no truck gave to, is the shop's.
+    const fromTrucks = outByTruck(moves);
+    const truckIds = [...new Set([...fromTrucks.values()].flat().map((o) => o.locationId))];
+    const inService = new Set(truckIds.length ? (await db.inventoryLocation.findMany({ where: { id: { in: truckIds }, organizationId: ctx.organizationId, archivedAt: null }, select: { id: true } })).map((t) => t.id) : []);
     const taken = new Map<string, number>();
     // What left for the job left at a price; leftovers come back at the same
     // one, so a return takes off the job exactly what the issue put on.
@@ -354,14 +385,25 @@ export async function returnJobMaterials(jobId: string, lines: Array<{ itemId: s
     }
     const writes = [];
     let returned = 0;
+    let toTrucks = 0;
     for (const l of lines) {
       const room = taken.get(l.itemId) ?? 0;
       const qty = Math.min(Math.max(0, money(l.quantity)), Math.max(0, room));
       if (!qty) continue;
-      writes.push(
-        db.inventoryMovement.create({ data: { itemId: l.itemId, kind: "RETURNED", quantity: qty, jobId: job.id, actorId: ctx.user.id, note: "Leftovers back", unitCost: issuedAt.get(l.itemId) ?? null } }),
-        db.inventoryItem.update({ where: { id: l.itemId }, data: { onHand: { increment: qty } } }),
-      );
+      const back = returnSplit(qty, (fromTrucks.get(l.itemId) ?? []).filter((o) => inService.has(o.locationId)));
+      if (back.toTrucks.length) toTrucks++;
+      for (const t of back.toTrucks) {
+        writes.push(
+          db.inventoryMovement.create({ data: { itemId: l.itemId, kind: "RETURNED", quantity: t.quantity, jobId: job.id, actorId: ctx.user.id, note: "Leftovers back", unitCost: issuedAt.get(l.itemId) ?? null, locationId: t.locationId } }),
+          db.inventoryLocationStock.upsert({ where: { locationId_itemId: { locationId: t.locationId, itemId: l.itemId } }, create: { locationId: t.locationId, itemId: l.itemId, onHand: t.quantity }, update: { onHand: { increment: t.quantity } } }),
+        );
+      }
+      if (back.toShop > 0) {
+        writes.push(
+          db.inventoryMovement.create({ data: { itemId: l.itemId, kind: "RETURNED", quantity: back.toShop, jobId: job.id, actorId: ctx.user.id, note: "Leftovers back", unitCost: issuedAt.get(l.itemId) ?? null } }),
+          db.inventoryItem.update({ where: { id: l.itemId }, data: { onHand: { increment: back.toShop } } }),
+        );
+      }
       returned++;
     }
     if (writes.length) await db.$transaction(writes);
@@ -372,47 +414,64 @@ export async function returnJobMaterials(jobId: string, lines: Array<{ itemId: s
         organizationId: ctx.organizationId,
         actorId: ctx.user.id,
         kind: TRAIL_KINDS.MATERIALS,
-        summary: `Returned leftovers from ${job.title} — ${plural(returned, "material")} back on the shelf`,
+        summary: `Returned leftovers from ${job.title} — ${plural(returned, "material")} back ${toTrucks ? "where they came from (the truck first)" : "on the shelf"}`,
         proposalId: job.proposalId,
         clientId: job.clientId,
-        meta: { jobId: job.id, returned },
+        meta: { jobId: job.id, returned, ...(toTrucks ? { toTrucks } : {}) },
       });
     }
-    return { ok: true, returned };
+    return { ok: true, returned, ...(toTrucks ? { toTrucks } : {}) };
   } catch (err) {
     return fail(err);
   }
 }
 
-/** The order arrived: every line of a sent purchase order is received, and the order is marked. */
-export async function receivePurchaseOrder(eventId: string): Promise<{ ok: true; received: number } | Fail> {
+/**
+ * An order arrived — all of it, or some of it (2026-12-10: parts come in pieces). With no `part`, everything still
+ * on its way is received and the order is closed, as "Received" always did. With `part`, only those quantities go
+ * on the shelf and the order stays open for the rest; it closes by itself when the last of it is in. The rule —
+ * never more than is on its way, never a line twice — is lib/purchaseOrders, which every list of orders reads too.
+ *
+ * The order's record is swapped only if nobody changed it meanwhile, in the same transaction as the shelf, so two
+ * people pressing at once cannot put the same part on the shelf twice.
+ */
+export async function receivePurchaseOrder(eventId: string, part?: Array<{ itemId: string; quantity: number }>): Promise<{ ok: true; /** Lines put on the shelf now. */ received: number; /** Lines still on their way. */ left: number } | Fail> {
   try {
     const { organizationId, user } = await requireManager();
     const ev = await db.activityEvent.findFirst({ where: { id: eventId, organizationId, kind: "PURCHASE_ORDER_SENT" } });
     if (!ev) return { ok: false, error: "That order is not on this company" };
-    const meta = JSON.parse(ev.meta ?? "{}") as { trade?: string; supplierId?: string; jobId?: string | null; lines?: Array<{ id: string; quantity: number }>; receivedAt?: string };
-    if (meta.receivedAt) return { ok: false, error: "Already received" };
-    const lines = (meta.lines ?? []).filter((l) => l.quantity > 0);
-    const items = await db.inventoryItem.findMany({ where: { id: { in: lines.map((l) => l.id) }, organizationId }, select: { id: true } });
+    const meta = parseOrder(ev.meta);
+    const before = (meta.receipts ?? []).length;
+    const got = receiveOrder(meta, part ? part.map((p) => ({ id: p.itemId, quantity: p.quantity })) : null, new Date().toISOString(), user.id);
+    if (!got.ok) return { ok: false, error: got.error };
+    const items = await db.inventoryItem.findMany({ where: { id: { in: got.put.map((l) => l.id) }, organizationId }, select: { id: true } });
     const known = new Set(items.map((i) => i.id));
-    const writes = lines
-      .filter((l) => known.has(l.id))
-      .flatMap((l) => [
-        db.inventoryMovement.create({ data: { itemId: l.id, kind: "RECEIVED", quantity: l.quantity, note: "Purchase order received", actorId: user.id } }),
-        db.inventoryItem.update({ where: { id: l.id }, data: { onHand: { increment: l.quantity } } }),
-      ]);
-    await db.$transaction([...writes, db.activityEvent.update({ where: { id: ev.id }, data: { meta: JSON.stringify({ ...meta, receivedAt: new Date().toISOString() }) } })]);
+    const onShelf = got.put.filter((l) => known.has(l.id));
+    const note = !got.whole ? "Purchase order received in part" : before ? "Purchase order received — the rest" : "Purchase order received";
+    // The shelf's history goes in one statement and each count in one more, inside a window long enough for an
+    // order of many lines: a transaction that ran out of time would leave an order nobody could receive.
+    await db.$transaction(async (tx) => {
+      const swapped = await tx.activityEvent.updateMany({ where: { id: ev.id, organizationId, meta: ev.meta }, data: { meta: JSON.stringify(got.meta) } });
+      if (swapped.count !== 1) throw new Error("This order was changed a moment ago. Look at it again.");
+      if (onShelf.length) await tx.inventoryMovement.createMany({ data: onShelf.map((l) => ({ itemId: l.id, kind: "RECEIVED", quantity: l.quantity, note, actorId: user.id })) });
+      for (const l of onShelf) await tx.inventoryItem.update({ where: { id: l.id }, data: { onHand: { increment: l.quantity } } });
+    }, { maxWait: 10_000, timeout: 30_000 });
     if (meta.trade) refreshBoards();
-    const received = writes.length / 2;
+    const received = onShelf.length;
     const supplier = meta.supplierId ? await db.supplier.findFirst({ where: { id: meta.supplierId, organizationId }, select: { name: true } }) : null;
+    const from = supplier ? ` from ${supplier.name}` : "";
     await logActivity({
       organizationId,
       actorId: user.id,
       kind: TRAIL_KINDS.STOCK,
-      summary: `Received the purchase order${supplier ? ` from ${supplier.name}` : ""} — ${plural(received, "item")} on the shelf`,
-      meta: { purchaseOrderEventId: ev.id, trade: meta.trade, jobId: meta.jobId ?? undefined, received, lines: lines.filter((l) => known.has(l.id)) },
+      summary: !got.whole
+        ? `Received part of the purchase order${from} — ${plural(received, "item")} on the shelf, ${plural(got.left, "line")} still on the way`
+        : before
+          ? `Received the rest of the purchase order${from} — ${plural(received, "item")} on the shelf`
+          : `Received the purchase order${from} — ${plural(received, "item")} on the shelf`,
+      meta: { purchaseOrderEventId: ev.id, trade: meta.trade, jobId: meta.jobId ?? undefined, received, left: got.left, lines: onShelf },
     });
-    return { ok: true, received };
+    return { ok: true, received, left: got.left };
   } catch (err) {
     return fail(err);
   }

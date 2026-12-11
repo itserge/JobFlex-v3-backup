@@ -17,7 +17,9 @@ export async function createJobFromProposalInternal(proposalId: string) {
   if (!proposal) throw new Error("Not found");
   const { organizationId } = proposal;
 
-  const existing = await db.job.findFirst({ where: { organizationId, proposalId } });
+  // The proposal's job is its WORK job. A come-back (kind REPAIR, 2026-11-09) hangs on the same proposal and is
+  // not it: until 2026-12-10 a proposal whose only job was a come-back got that come-back handed back from here.
+  const existing = await db.job.findFirst({ where: { organizationId, proposalId, kind: { not: "REPAIR" } }, orderBy: { createdAt: "asc" } });
   if (existing) {
     // The sale may still want its project (Automatic projects, 2026-11-05) — idempotent, never throws.
     await projectForSoldProposal(proposal.id);

@@ -23,14 +23,25 @@ import { pickList, type StockRow } from "@/lib/inventory";
 import { cx, Empty, Filters, Sheet, STAMP_TONE, useHandheld, useUrlParam } from "./inventory-shared";
 
 export type StockSlots = { primary: HTMLElement | null; toolbar: HTMLElement | null };
+/**
+ * One more section beside the stock's own five, drawn by whoever mounts the page — the HVAC workspace's Trucks
+ * (components/v3/hvac-home/hvac-trucks, 2026-12-11). Its tab stands last; `?section=<id>` opens it on arrival.
+ * A page that passes none is exactly the page it was.
+ */
+export type StockExtra = { id: string; label: string; count: number; body: ReactNode };
 
 const STOCK_FILTERS = new Set(["ALL", "ORDER", "RESERVED", "STOCKED", "IDLE", "EMPTY", "PERJOB"]);
 const SECTIONS: Array<{ id: StockSection; label: string }> = [
   { id: "stock", label: "Stock" }, { id: "orders", label: "Orders" }, { id: "proposals", label: "Jobs & proposals" }, { id: "suppliers", label: "Suppliers" }, { id: "activity", label: "Activity" },
 ];
 
-export function InventoryStock({ data, facts, canWrite, slots }: { data: TradeBoardData; facts: StockFacts; canWrite: boolean; slots: StockSlots }) {
+export function InventoryStock({ data, facts, canWrite, slots, extra }: { data: TradeBoardData; facts: StockFacts; canWrite: boolean; slots: StockSlots; extra?: StockExtra }) {
   const w = useRoofingInventory({ data, facts, canWrite });
+  // The extra section is chosen in the URL (?section=): a link can open it, and a refresh keeps it.
+  const [section, setSection] = useUrlParam("section");
+  const extraOn = !!extra && section === extra.id;
+  /** Go to one of the stock's own sections — and out of the extra one, when it is the one on the screen. */
+  const go = (id: StockSection) => { w.setTab(id); if (extraOn) setSection(""); };
   // The state filter lives in the URL (?group=): read once on arrival, written on every pick.
   const [urlFilter, setUrlFilter] = useUrlParam("group");
   useEffect(() => { if (urlFilter && urlFilter !== w.filter && STOCK_FILTERS.has(urlFilter)) w.setFilter(urlFilter as StockFilter); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -38,17 +49,17 @@ export function InventoryStock({ data, facts, canWrite, slots }: { data: TradeBo
   const handheld = useHandheld();
   const [orderOpen, setOrderOpen] = useState(false);
   const counts: Record<StockSection, number> = { stock: w.rows.length, orders: w.data.orders.length + w.needs.length, proposals: w.data.proposals.length, suppliers: w.data.suppliers.length, activity: w.facts.recent.length };
-  const addMaterials = () => { if (w.data.catalog.length) w.setSetupOpen(true); else w.setItemPanel({ mode: "add" }); w.setTab("stock"); };
+  const addMaterials = () => { if (w.data.catalog.length) w.setSetupOpen(true); else w.setItemPanel({ mode: "add" }); go("stock"); };
 
   return (
     <section aria-label={`${w.tradeLabel} stock`} aria-busy={w.pending}>
       {canWrite && slots.primary && createPortal(
-        <button type="button" className={cx("btn", "btn-primary")} onClick={() => { w.setTab("stock"); w.setItemPanel({ mode: "add" }); }}><Plus className={cx("ic")} aria-hidden="true" />Add item</button>,
+        <button type="button" className={cx("btn", "btn-primary")} onClick={() => { go("stock"); w.setItemPanel({ mode: "add" }); }}><Plus className={cx("ic")} aria-hidden="true" />Add item</button>,
         slots.primary,
       )}
       {canWrite && slots.toolbar && createPortal(
         <>
-          {w.data.catalog.length > 0 && <button type="button" className={cx("btn", "btn-ghost")} onClick={() => { w.setTab("stock"); w.setSetupOpen(true); }}>What we stock</button>}
+          {w.data.catalog.length > 0 && <button type="button" className={cx("btn", "btn-ghost")} onClick={() => { go("stock"); w.setSetupOpen(true); }}>What we stock</button>}
           <button type="button" className={cx("btn", "btn-ghost")} onClick={() => w.setSupplierOpen(true)}>Add supplier</button>
         </>,
         slots.toolbar,
@@ -57,8 +68,8 @@ export function InventoryStock({ data, facts, canWrite, slots }: { data: TradeBo
       <div className={cx("kpi-grid")} data-stock-kpis>
         <div className={cx("kpi")}><div className={cx("kpi-val")}>{w.stocked}</div><div className={cx("kpi-lbl")}>in stock</div></div>
         <div className={cx("kpi")}><div className={cx("kpi-val")}>{usd(w.facts.value)}</div><div className={cx("kpi-lbl")}>stock value</div></div>
-        <button type="button" className={cx("kpi")} onClick={() => w.setTab("orders")}><div className={cx("kpi-val", w.needs.length > 0 && "warn")}>{w.needs.length}</div><div className={cx("kpi-lbl")}>to order <ArrowRight className={cx("ic")} aria-hidden="true" /></div></button>
-        <button type="button" className={cx("kpi")} onClick={() => { w.setTab("proposals"); w.setPtab("SOLD"); }}><div className={cx("kpi-val", "accent")}>{w.data.pipeline.sold}</div><div className={cx("kpi-lbl")}>jobs to load <ArrowRight className={cx("ic")} aria-hidden="true" /></div></button>
+        <button type="button" className={cx("kpi")} onClick={() => go("orders")}><div className={cx("kpi-val", w.needs.length > 0 && "warn")}>{w.needs.length}</div><div className={cx("kpi-lbl")}>to order <ArrowRight className={cx("ic")} aria-hidden="true" /></div></button>
+        <button type="button" className={cx("kpi")} onClick={() => { go("proposals"); w.setPtab("SOLD"); }}><div className={cx("kpi-val", "accent")}>{w.data.pipeline.sold}</div><div className={cx("kpi-lbl")}>jobs to load <ArrowRight className={cx("ic")} aria-hidden="true" /></div></button>
       </div>
 
       {(w.error || w.note) && (
@@ -67,17 +78,26 @@ export function InventoryStock({ data, facts, canWrite, slots }: { data: TradeBo
 
       <nav className={cx("seg2")} aria-label="Stock sections">
         {SECTIONS.map((s) => (
-          <button key={s.id} type="button" className={cx("seg-btn", w.tab === s.id && "on")} aria-current={w.tab === s.id ? "page" : undefined} onClick={() => w.setTab(s.id)}>
+          <button key={s.id} type="button" className={cx("seg-btn", !extraOn && w.tab === s.id && "on")} aria-current={!extraOn && w.tab === s.id ? "page" : undefined} onClick={() => go(s.id)}>
             {s.label}{counts[s.id] > 0 && <span className={cx("n")}>{counts[s.id]}</span>}
           </button>
         ))}
+        {extra && (
+          <button type="button" className={cx("seg-btn", extraOn && "on")} aria-current={extraOn ? "page" : undefined} onClick={() => setSection(extra.id)} data-stock-section={extra.id}>
+            {extra.label}{extra.count > 0 && <span className={cx("n")}>{extra.count}</span>}
+          </button>
+        )}
       </nav>
 
-      {w.tab === "stock" && <StockSchedule w={w} handheld={handheld} addMaterials={addMaterials} pickFilter={pickFilter} />}
-      {w.tab === "orders" && <Orders w={w} handheld={handheld} addMaterials={addMaterials} onNew={() => setOrderOpen(true)} />}
-      {w.tab === "proposals" && <Jobs w={w} />}
-      {w.tab === "suppliers" && <Suppliers w={w} />}
-      {w.tab === "activity" && <Activity w={w} />}
+      {extraOn && extra ? extra.body : (
+        <>
+          {w.tab === "stock" && <StockSchedule w={w} handheld={handheld} addMaterials={addMaterials} pickFilter={pickFilter} />}
+          {w.tab === "orders" && <Orders w={w} handheld={handheld} addMaterials={addMaterials} onNew={() => setOrderOpen(true)} />}
+          {w.tab === "proposals" && <Jobs w={w} />}
+          {w.tab === "suppliers" && <Suppliers w={w} />}
+          {w.tab === "activity" && <Activity w={w} />}
+        </>
+      )}
 
       {canWrite && w.itemPanel && (
         <Sheet id="inv-stock-sheet-title" kicker={w.itemPanel.mode === "add" ? "New item" : w.itemPanel.mode === "receive" ? "Receive stock" : w.itemPanel.mode === "count" ? "Count the shelf" : "Item"} title={w.itemPanel.mode === "add" ? "Add item" : w.data.rows.find((r) => r.id === w.itemPanel?.itemId)?.name ?? "Item"} onClose={() => w.setItemPanel(null)}>
@@ -185,7 +205,8 @@ function PerJobFold({ w, cols, handheld, list }: { w: InventoryWorkspace; cols?:
   </>;
 }
 
-const specsOf = (r: StockRow) => [r.supplierName, r.supplierSku, r.unit].filter(Boolean).join(" · ");
+// (`elsewhere` — what the company's trucks carry of it, lib/inventoryTrucks; absent for a company with no truck.)
+const specsOf = (r: StockRow) => [r.supplierName, r.supplierSku, r.unit, (r.elsewhere ?? 0) > 0 ? `+${qty(r.elsewhere ?? 0)} on trucks` : null].filter(Boolean).join(" · ");
 
 function StockTableRow({ x, n, w, dim }: { x: InventoryRow; n: number; w: InventoryWorkspace; dim?: boolean }) {
   const r = x.r;

@@ -24,6 +24,7 @@ import { accountDeletionPlan, removeUserRow, retireOrganization, unwindOrganizat
 import { refusal, refused, type ActionResult } from "@/lib/actionResult";
 import { clearOwnerNameDue } from "@/lib/ownerName";
 import { deskFollowsAccountName } from "@/lib/aiDesk/numbers";
+import { confirmedPhoneOf } from "@/lib/phoneConfirm";
 
 const SETTINGS_PATH = "/dashboard/settings";
 
@@ -49,9 +50,11 @@ export async function updateProfile(raw: unknown) {
   const user = await requireUser();
   const data = profileSchema.parse(raw);
   const before = await db.user.findUnique({ where: { id: user.id }, select: { name: true } });
+  // A mobile confirmed by a code changes only by a new code (actions/phoneConfirm, owner 2026-12-10): the box is ignored.
+  const confirmed = await confirmedPhoneOf(user.id).catch(() => null);
   await db.user.update({
     where: { id: user.id },
-    data: { name: orNull(data.name), phone: orNull(data.phone) },
+    data: confirmed ? { name: orNull(data.name) } : { name: orNull(data.name), phone: orNull(data.phone) },
   });
   // A name of one's own typed here (not the company's stand-in saved back as it was): the dashboard stops asking for
   // it (lib/ownerName).

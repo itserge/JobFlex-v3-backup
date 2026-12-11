@@ -19,6 +19,7 @@
 // directory coexist. Node/TS extension resolution takes the FILE for
 // `@/lib/settings`, and this module is only ever reached by its full path.
 
+import { confirmedPhoneOf } from "@/lib/phoneConfirm";
 import { db } from "@/lib/db";
 import { accountDeletionPlan } from "@/lib/accountDeletion";
 import { appBaseUrl } from "@/lib/appUrl";
@@ -192,6 +193,10 @@ export async function loadSettingsData(ctx: SettingsOrgContext, opts: { billingL
       name: me?.name ?? user.name ?? "",
       email: me?.email ?? user.email ?? "",
       phone: me?.phone ?? "",
+      // The mobile confirmed by a code (lib/phoneConfirm, owner 2026-12-10): shown read-only, changed only by a new code.
+      confirmedPhone: await confirmedPhoneOf(user.id)
+        .then((c) => c?.phone ?? null)
+        .catch(() => null),
       role: roleLabel(role),
       roleBadge: roleLabel(role),
       canEditBusiness: isOwnerOrManager(role),

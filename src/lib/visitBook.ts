@@ -21,7 +21,7 @@ const ORG_SELECT = { id: true, name: true, slug: true, timezone: true, logoUrl: 
 export async function fileEquipmentFromModel(organizationId: string, clientId: string, existing: { kind?: string; tons?: number; fuel?: string; refrigerant?: string; yearMade?: number; brand?: string; model?: string } | null | undefined): Promise<boolean> {
   if (!existing || !existing.kind || existing.kind === "none") return false;
   const kind = existing.kind as EquipmentKind;
-  const had = await db.clientEquipment.findFirst({ where: { organizationId, clientId, kind }, select: { id: true, source: true } });
+  const had = await db.clientEquipment.findFirst({ where: { organizationId, clientId, kind, removedAt: null }, select: { id: true, source: true } });
   const data = { kind, tons: existing.tons ?? null, fuel: existing.fuel ?? null, refrigerant: existing.refrigerant ?? null, yearMade: existing.yearMade ?? null, brand: existing.brand ?? null, model: existing.model ?? null };
   if (had) {
     if (had.source !== "estimator") return false;
@@ -54,7 +54,7 @@ export async function loadVisit(appointmentId: string, organizationId: string): 
     include: { client: true, lead: { select: { name: true, email: true, phone: true, address: true, city: true, state: true } }, planVisit: { include: { plan: { select: { name: true } } } }, report: true, proposal: { select: { id: true, title: true, trade: true } }, organization: { select: { timezone: true } } },
   });
   if (!a) return null;
-  const equipment = a.clientId ? await db.clientEquipment.findMany({ where: { organizationId, clientId: a.clientId }, orderBy: { createdAt: "asc" } }) : [];
+  const equipment = a.clientId ? await db.clientEquipment.findMany({ where: { organizationId, clientId: a.clientId, removedAt: null }, orderBy: { createdAt: "asc" } }) : [];
   const report = a.report;
   const kind: VisitKind = report ? (report.kind as VisitKind) : visitKindFromTitle(a.title);
   const client = a.client
@@ -120,7 +120,7 @@ export interface SaveReportInput {
 export async function saveVisitReport(input: SaveReportInput): Promise<{ id: string; summary: string }> {
   const a = await db.appointment.findFirst({ where: { id: input.appointmentId, organizationId: input.organizationId }, select: { id: true, clientId: true, planVisit: { select: { id: true } } } });
   if (!a) throw new Error("Visit not found");
-  const equipment = a.clientId ? await db.clientEquipment.findMany({ where: { organizationId: input.organizationId, clientId: a.clientId }, orderBy: { createdAt: "asc" }, take: 1 }) : [];
+  const equipment = a.clientId ? await db.clientEquipment.findMany({ where: { organizationId: input.organizationId, clientId: a.clientId, removedAt: null }, orderBy: { createdAt: "asc" }, take: 1 }) : [];
   const unit = equipment[0] ?? null;
   const readings = Object.fromEntries(Object.entries(input.readings).filter(([, v]) => v.trim().length).map(([k, v]) => [k, v.trim().slice(0, 80)]));
   const findings = sortFindings([...readingFindings(readings, input.kind), ...findingsFromLines(input.techFindings)]);
@@ -206,7 +206,7 @@ export async function loadPublicReport(token: string): Promise<PublicReport | nu
     const off = !!(f?.ok && Number.isFinite(n) && (n < f.ok[0] || n > f.ok[1]));
     return { label: f?.label ?? key, value, unit: f?.unit, ok: f?.ok, off };
   });
-  const equipment = r.client ? await db.clientEquipment.findMany({ where: { organizationId: r.organizationId, clientId: r.client.id }, orderBy: { createdAt: "asc" } }) : [];
+  const equipment = r.client ? await db.clientEquipment.findMany({ where: { organizationId: r.organizationId, clientId: r.client.id, removedAt: null }, orderBy: { createdAt: "asc" } }) : [];
   let bookingEnabled = false;
   try {
     bookingEnabled = !r.organization.bookingSettingsJson || (JSON.parse(r.organization.bookingSettingsJson) as { enabled?: boolean }).enabled !== false;

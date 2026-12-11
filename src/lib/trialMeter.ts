@@ -27,6 +27,7 @@
 // lib/rateLimit's shared windows): two presses at once cannot both take the
 // last use, and no schema change was needed. It is never deleted, so a used
 // trial stays used.
+import { phoneRefuse } from "@/lib/phoneGateHook";
 import { db } from "@/lib/db";
 import { cardlessTrialState } from "@/lib/trialState";
 import { TRIAL_CAPS, TRIAL_CAP_KEYS, trialCapHref, trialCapMessage, type TrialCapKey } from "@/lib/trialCaps";
@@ -35,6 +36,7 @@ import { unitCents, type PaidService } from "@/lib/paidApiCosts";
 import { recordApiSpend, type ApiSpendEntry } from "@/lib/apiSpend";
 
 import { TRIAL_ENDED_MESSAGE as ENDED_MESSAGE } from "@/lib/trialLock";
+import { refuseInDemo } from "@/lib/demoLock";
 
 export type TrialMeter = {
   /** Uses counted against each ceiling. */
@@ -163,6 +165,8 @@ export async function takeTrialCap(
     coveredBy?: TrialCapKey[];
   } = {},
 ): Promise<TrialGate> {
+  // An owner who still owes a confirmed phone spends nothing (lib/phoneGate: thrown, "Confirm your phone first").
+  await phoneRefuse();
   const scope = await trialCapScope(orgId);
   if (scope === "none") return { ok: true, counted: false, refund: NOTHING };
   if (scope === "ended") return { ok: false, failure: trialCapFailure(key, true), ended: true };
@@ -240,6 +244,8 @@ export class TrialCapError extends Error {
 
 /** takeTrialCap that throws TrialCapError on a refusal. */
 export async function enforceTrialCap(orgId: string, key: TrialCapKey, opts: { dedupe?: string } = {}) {
+  // A guest of the demo company (lib/demoLock) spends nothing.
+  await refuseInDemo();
   const gate = await takeTrialCap(orgId, key, opts);
   if (!gate.ok) throw new TrialCapError(key, gate.ended);
   return gate;

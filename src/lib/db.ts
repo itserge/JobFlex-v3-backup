@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { withAccelerate } from "@prisma/extension-accelerate";
 import { assertWriteAllowed } from "@/lib/trialLock";
+import { assertDemoWrite, refuseInDemo } from "@/lib/demoLock";
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
@@ -72,13 +73,26 @@ function queryTimer(): QueryTimer | undefined {
 /* THE CARD-LESS TRIAL'S WRITE LOCK (2026-10-01). Past a card-less trial
    with no card, a server action may read but not write (lib/trialLock): the
    check is here, on the one client every action shares, so no action has to
-   remember it. Outside a noted request it costs one header read per write. */
+   remember it. Outside a noted request it costs one header read per write.
+
+   THE INVESTORS' LOOK-ONLY VISIT (2026-12-10, lib/demoLock) is refused here too, for the same reason: a guest of the
+   demo company opens everything and changes nothing — every write of a guest's request, a raw statement included,
+   whichever page, action or route it came from. A read costs one set lookup. */
 function withTrialWriteLock(client: PrismaClient): PrismaClient {
   return client.$extends({
     query: {
+      async $executeRaw({ args, query }) {
+        await refuseInDemo();
+        return query(args);
+      },
+      async $executeRawUnsafe({ args, query }) {
+        await refuseInDemo();
+        return query(args);
+      },
       $allModels: {
         async $allOperations({ model, operation, args, query }) {
           await assertWriteAllowed(model, operation);
+          await assertDemoWrite(model, operation, args);
           const timed = queryTimer();
           if (!timed) return query(args);
           const t0 = performance.now();

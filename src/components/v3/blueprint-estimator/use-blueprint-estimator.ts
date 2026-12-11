@@ -6,7 +6,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { clientErrorText } from "@/lib/staleDeploy";
-import { askPlan, getPlanPriceChecks, measurePlanSheet, planHvacLoadAction, readPlanSheet, skimPlanSheet, startPlanSession } from "@/actions/planEstimator";
+import { askPlan, getPlanPriceChecks, locatePlanClosets, measurePlanSheet, planHvacLoadAction, readPlanSheet, skimPlanSheet, startPlanSession } from "@/actions/planEstimator";
+import { CLOSET_ASK, closetSizeRow, closetsOnly, type Closet } from "@/lib/plans/closets";
 import { planEnvelopeOf } from "@/lib/plans/hvacEnvelope";
 import { convertEstimateToProposal, saveEstimate } from "@/actions/advancedEstimator";
 import type { pricePlanTrade } from "@/actions/advancedEstimator";
@@ -141,13 +142,17 @@ export const WORK_STEPS = ["Reading your plans", "Working out the job", "Measuri
 export const PRICING_STEP = 3;
 /** The same card when only the sizes are wanted — nothing is priced. */
 export const MEASURE_STEPS = ["Reading your plans", "Finding what you asked for", "Measuring it on the sheets", "Putting the sizes together"];
+/** …when the closets are wanted: found by reading, measured off the drawing itself (lib/plans/closets). */
+export const CLOSET_STEPS = ["Reading your plans", "Finding the closets", "Measuring each one off the drawing", "Drawing them with their sizes"];
 /** …and when the materials are wanted. */
 export const MATERIAL_STEPS = ["Reading your plans", "Finding what you asked for", "Measuring it on the sheets", "Working out the materials"];
 
-/** One tap opens the sizes on that part of the house — no AI beyond the reading (2026-10-21). */
+/** One tap opens the sizes on that part of the house — no AI beyond the reading (2026-10-21). "Closets" is the one
+ *  that does more: each floor plan is looked at for its closets and each closet measured off the drawing. */
 export const SIZE_ASKS: Array<{ label: string; focus: SectionKey | null }> = [
   { label: "Everything", focus: null },
   { label: "Rooms & square feet", focus: "rooms" },
+  { label: "Closets", focus: "closets" },
   { label: "Floor areas", focus: "areas" },
   { label: "Windows", focus: "windows" },
   { label: "Doors", focus: "doors" },
@@ -626,7 +631,8 @@ export function useBlueprintEstimator({ smartProposalHref = "/dashboard/advanced
    * name, sq ft, anything — so I need an estimate or the sizes and measurements"). Every sheet read, then the report
    * (lib/plans/measureReport) — nothing priced. A typed request ("the master closet", "baseboard in linear feet") is
    * planned and measured on the sheets that show it, the way a job's measures are; a chip (`focus`) only opens the
-   * report on that part of the house. `asked` null: the chip, not the box.
+   * report on that part of the house. `asked` null: the chip, not the box. Closets — the chip, or the word in a
+   * request — are found and measured off the drawings (lib/plans/closets), beside whatever else was asked.
    */
   async function runMeasure(asked: string | null, focus: SectionKey | null = null) {
     const req = (asked ?? "").trim();
@@ -652,7 +658,44 @@ export function useBlueprintEstimator({ smartProposalHref = "/dashboard/advanced
       }
       let takeoff = computeTakeoff(sheets);
       let measured: { request: string; rows: FoundRow[] } | null = null;
-      if (req && takeoff.house.levels.length) {
+      let closets: Closet[] = [];
+      let closetNotes: string[] = [];
+      // CLOSETS (owner, 2026-12-09: "extract the size and perimeter of closets per plan and draw each separately with
+      // its sizes"): the chip, or a request that names them. They are not measured the way a job's quantities are —
+      // a floor plan writes no size for a closet, and a reading of "the closet's size" comes back with the
+      // dimension strings of the room next door. Each is found on its sheet and measured off the drawing at its
+      // scale. A request for the closets alone ends there; one that asks for more ("the master closet and the
+      // baseboard") has the rest measured as before.
+      const closetsAlone = focus === "closets" || (!!req && closetsOnly(req));
+      const wantClosets = closetsAlone || (!!req && CLOSET_ASK.test(req));
+      if (wantClosets) {
+        setWorkSteps(CLOSET_STEPS);
+        setStep(1);
+        setWorking({ title: "Closets", measuring: [] });
+        const { measureClosets } = await import("@/lib/plans/closetsClient");
+        const ran = await measureClosets({
+          pages: pagesRef.current,
+          sheets,
+          alive,
+          onProgress: (words) => {
+            if (!alive()) return;
+            if (/measuring|checking/.test(words)) setStep(2);
+            setWorking({ title: "Closets", measuring: [words] });
+          },
+          locate: async (p, sheet) => {
+            const { overview, tiles } = await p.render();
+            const images = fitImages(overview, tiles);
+            const res = await locatePlanClosets({ token: tok, page: p.page, pages: pagesRef.current.length, sheetTitle: sheet.title || null, textLayer: formatTextLayer(p.textItems), images: images.map((url) => ({ url })) });
+            // A look that failed is said on the report — never passed off as a sheet with no closets.
+            return res.ok ? { closets: res.closets, scale: res.scale } : { closets: [], scale: null, failed: failText(res) };
+          },
+        });
+        if (!alive()) return;
+        closets = ran.closets;
+        closetNotes = ran.problems;
+      }
+      if (req && !closetsAlone && takeoff.house.levels.length) {
+        setWorkSteps(MEASURE_STEPS);
         setStep(1);
         const lite = liteOf(sheets);
         const job = await askPlan({ token: tok, request: `Measure from the plans (sizes only, nothing priced): ${req}`, house: houseBriefOf(takeoff.house), sheets: lite, items: takeoff.items });
@@ -664,10 +707,11 @@ export function useBlueprintEstimator({ smartProposalHref = "/dashboard/advanced
         if (!alive()) return;
         const found = applyFocus(job.scope, reads, takeoff.items);
         takeoff = computeTakeoff(sheets, {}, {}, found.measured);
-        measured = { request: req, rows: found.rows };
+        // A closet's own size is the closets card's to give (off the drawing), not a row read from the strings.
+        measured = { request: req, rows: closets.some((c) => c.outline) ? found.rows.filter((r) => !closetSizeRow(r.label)) : found.rows };
       }
       setStep(3);
-      setSizes({ report: measureReport(takeoff, sheets, measured), request: req, focus });
+      setSizes({ report: measureReport(takeoff, sheets, measured, closets, closetNotes), request: req, focus: closetsAlone ? "closets" : focus });
       setStage("sizes");
     } catch (e) {
       if (!alive()) return;

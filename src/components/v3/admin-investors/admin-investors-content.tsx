@@ -23,7 +23,7 @@ const todayLocal = () => {
 };
 const when = (iso: string) => new Date(iso).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
 
-export function AdminInvestorsContent({ initial, origin, audience, pitch, adjust = false, readersByLink = {} }: { initial: InvestorReport; origin: string; /** How many readers came through each link, by its making time (2026-11-04). */ readersByLink?: Record<string, number>; /** Who opened the link and their offers (2026-10-13), drawn by the page. */ audience?: ReactNode; /** The pitch deck's own words (2026-10-25), drawn by the page under the controls. */ pitch?: ReactNode; /** ?adjust=1 — the hand controls (budget, booked days, start/launch day, horizon), otherwise out of sight (owner, 2026-10-25: "remove this"). */ adjust?: boolean }) {
+export function AdminInvestorsContent({ initial, origin, audience, pitch, livePlatform, adjust = false, readersByLink = {} }: { initial: InvestorReport; origin: string; /** The live platform for readers (2026-12-10), drawn by the page under the shared links. */ livePlatform?: ReactNode; /** How many readers came through each link, by its making time (2026-11-04). */ readersByLink?: Record<string, number>; /** Who opened the link and their offers (2026-10-13), drawn by the page. */ audience?: ReactNode; /** The pitch deck's own words (2026-10-25), drawn by the page under the controls. */ pitch?: ReactNode; /** ?adjust=1 — the hand controls (budget, booked days, start/launch day, horizon), otherwise out of sight (owner, 2026-10-25: "remove this"). */ adjust?: boolean }) {
   const [report, setReport] = useState(initial);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -252,6 +252,7 @@ export function AdminInvestorsContent({ initial, origin, audience, pitch, adjust
         {closedCount ? <p className={s.hint}>{closedCount} closed {closedCount === 1 ? "link shows" : "links show"} &ldquo;This link is not active&rdquo;.</p> : null}
       </section>
 
+      {livePlatform}
       {pitch}
     </div>
   );

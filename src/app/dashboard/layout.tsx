@@ -78,6 +78,7 @@ import { compWelcomeSeen } from "@/lib/compPlan/welcome";
 import { CompWelcome } from "@/components/v3/comp-welcome/comp-welcome";
 import { emailFixView, type EmailFixView } from "@/lib/emailFix";
 import { EmailConfirmWindow, EmailRibbon } from "@/components/v3/email-ribbon/email-ribbon";
+import { DemoPill } from "@/components/v3/investor-demo/demo-pill";
 
 /** Membership.role is a raw enum-ish string ("OWNER", "INSTALLER"). The
  *  sidebar shows it to a human, so title-case it. */
@@ -165,8 +166,11 @@ export default async function DashboardBlueprintLayout({
   // "We can't deliver email to your address" (lib/emailFix, 2026-12-02): the person's address came back as not existing,
   // or was never confirmed. A failed read costs the ribbon, never the page.
   let emailFix: EmailFixView | null = null;
+  // A reader of the investor link, looking at the demo company (lib/investorDemo): the link to go back to.
+  let demo: { back: string | null } | null = null;
   try {
     const ctx = await requireOrg();
+    if (ctx.user.demo) demo = { back: ctx.user.demoBack ?? null };
     role = ctx.role;
     organizationId = ctx.organizationId;
     userId = ctx.user.id;
@@ -316,6 +320,7 @@ export default async function DashboardBlueprintLayout({
 
   return (
     <>
+      {demo ? <DemoPill back={demo.back} /> : null}
       {/* Outside the shell: on a phone the mapped handheld pages replace `children`, and this must mount on both. */}
       <MetaPixelHint pixel={pixel} />
       {startTrial ? <MetaStartTrial event={startTrial} pixelId={pixel} /> : null}

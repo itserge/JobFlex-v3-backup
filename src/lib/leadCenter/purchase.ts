@@ -33,6 +33,7 @@
 // support". A platform admin can refund from the Lead Center with a reason;
 // that goes to Stripe, to the record and to the organization's activity log.
 import "server-only";
+import { phoneRefuse } from "@/lib/phoneGateHook";
 import type Stripe from "stripe";
 import { createHash } from "node:crypto";
 import { db } from "@/lib/db";
@@ -229,6 +230,7 @@ function describe(offer: PricedOffer): string {
 
 /** What the shop's Accept does next: confirm a card, go to Checkout, or nothing to pay. */
 export async function startPurchase(buyer: Buyer, offerId: string, baseUrl: string): Promise<PurchaseStep> {
+  await phoneRefuse(); // owner 2026-12-10: no purchase before the phone is confirmed
   const offer = await loadPricedOffer(buyer, offerId);
   const early = await gate(offer);
   if (early) return early;
@@ -315,6 +317,7 @@ async function withIdempotencyRetry<T>(fn: () => Promise<T>): Promise<T> {
  * the lead at once; 3-D Secure or a decline sends the shop to Checkout.
  */
 export async function chargeCardOnFile(buyer: Buyer, offerId: string, baseUrl: string): Promise<PurchaseStep> {
+  await phoneRefuse(); // owner 2026-12-10: no purchase before the phone is confirmed
   const offer = await loadPricedOffer(buyer, offerId);
   const early = await gate(offer);
   if (early) return early;

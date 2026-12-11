@@ -167,6 +167,7 @@ model Organization {
   overheads              MonthlyOverhead[]
   suppliers              Supplier[]
   inventoryItems         InventoryItem[]
+  inventoryLocations     InventoryLocation[]
   servicePlanTemplates   ServicePlanTemplate[]
   servicePlans           ServicePlan[]
   servicePlanVisits      ServicePlanVisit[]
@@ -4479,6 +4480,9 @@ model HvacEstimate {
   permitJson        String?
   /// What was actually quoted or installed, JSON {tons, price, model, notes} — the calibration loop.
   actualJson        String?
+  /// The installation's closeout, JSON (2026-12-10, lib/hvac/closeout): what was put in (model, serials, warranty),
+  /// the unit it replaced, the checks ticked and the start-up readings. Written once, from the job file.
+  closeoutJson      String?
   /// The engine's nominal size when saved (tons × systems), for calibration without parsing engineJson.
   sizedTons         Float?
   /// What was priced (src/lib/hvac/jobs.ts): replace-system, water-heater, …
@@ -4559,18 +4563,58 @@ model InventoryItem {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  supplier     Supplier?           @relation(fields: [supplierId], references: [id], onDelete: SetNull)
-  movements    InventoryMovement[]
+  organization  Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  supplier      Supplier?                @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  movements     InventoryMovement[]
+  /// What of it rides on trucks (InventoryLocationStock). `onHand` above stays the shop's own shelf.
+  locationStock InventoryLocationStock[]
 
   @@unique([organizationId, trade, key])
   @@index([organizationId, trade])
 }
 
+/// A place stock rides outside the shop: a truck (2026-12-11, HVAC parts piece 3). The shop itself is not a row —
+/// it is the item's own `onHand`, as it always was, so a company with no truck reads exactly as before.
+model InventoryLocation {
+  id             String    @id @default(cuid())
+  organizationId String
+  /// "hvac" | "roof" | "fence" | "deck" — the stock list the truck carries parts of.
+  trade          String
+  name           String
+  /// Set when the truck is retired: it leaves every list, its history stays.
+  archivedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  stock        InventoryLocationStock[]
+
+  @@index([organizationId, trade])
+}
+
+/// How many of one item one truck carries.
+model InventoryLocationStock {
+  id         String   @id @default(cuid())
+  locationId String
+  itemId     String
+  onHand     Float    @default(0)
+  /// What the truck should carry of it (its refill line); null = none set.
+  target     Float?
+  updatedAt  DateTime @updatedAt
+
+  location InventoryLocation @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  item     InventoryItem     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([locationId, itemId])
+  @@index([itemId])
+}
+
 model InventoryMovement {
   id         String   @id @default(cuid())
   itemId     String
-  /// RECEIVED | PICKED | USED | RETURNED | ADJUST
+  /// RECEIVED | PICKED | USED | RETURNED | ADJUST | MOVED
+  /// MOVED = between the shop and a truck (`locationId`), signed from the shop's shelf like the rest: negative
+  /// left the shop for the truck, positive came back.
   kind       String
   /// Signed: received and returned add, picked and used take away.
   quantity   Float
@@ -4584,6 +4628,10 @@ model InventoryMovement {
   /// cost does not drift when the price changes later. Null on older rows —
   /// they read the item's lastCost, else 0 (lib/jobCost).
   unitCost   Float?
+  /// The truck the movement touched (InventoryLocation.id); null = the shop's shelf only. On PICKED, RETURNED and
+  /// ADJUST it means the truck's count changed and the shop's did not. Plain text, so the history outlives a
+  /// truck that was retired.
+  locationId String?
 
   item InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
 
@@ -4711,7 +4759,11 @@ model ClientEquipment {
   filterSize         String?
   location           String?
   notes              String?
-  source             String    @default("typed") // typed | nameplate | estimator | visit
+  source             String    @default("typed") // typed | nameplate | estimator | visit | install
+  /// Taken out of service (2026-12-10, the HVAC job file's closeout): the unit stays on the file as history and is
+  /// no longer offered for new work. `replacedById` is the unit that took its place, when one did.
+  removedAt          DateTime?
+  replacedById       String?
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 

@@ -1,0 +1,50 @@
+HV .page-sub { color: rgba(255, 255, 255, 0.86); font-size: 14px; }
+
+/* The five steps on one line: a white strip; the step in hand has the blue number. */
+HV .rail { overflow: hidden; border-radius: 16px; box-shadow: var(--hv-shadow); }
+HV .st { border-radius: 18px; box-shadow: var(--hv-shadow); }
+HV .st-h { border-radius: 17px 17px 0 0; }
+HV .st:not(.st-open) > .st-h { border-radius: 17px; }
+HV .st-n { border-radius: 9px; border-color: var(--hv-line-strong); color: var(--hv-muted); }
+HV .st-open .st-n, HV .rail-i.on .st-n { background: linear-gradient(180deg, #2c72da, #1b5ec2); border-color: #1b5ec2; color: #fff; box-shadow: 0 6px 12px -8px rgba(27, 94, 194, 0.9); }
+HV .st-done:not(.st-open) .st-n, HV .rail-i.done:not(.on) .st-n { background: var(--hv-green); border-color: var(--hv-green); color: #fff; }
+HV .st-locked .st-n, HV .rail-i.locked .st-n { border-style: dashed; border-color: #b6bdc9; color: #98a2b3; background: transparent; box-shadow: none; }
+HV .st-title { font-size: 16.5px; }
+HV .rail-i.on .rail-s { color: var(--hv-blue); text-transform: none; letter-spacing: 0; }
+HV .st-edit:hover { background: var(--hv-blue); color: #fff; }
+
+/* The running figures beside the steps. */
+HV .sum { border-radius: 18px; box-shadow: var(--hv-shadow); }
+HV .sum-k { border-bottom: 1px solid var(--hv-line); font-size: 15px; }
+HV .sum-p dd { color: var(--hv-blue-deep); }
+
+/* A choice — the kind of work, the system, the tier: a white tile; the chosen one has the blue edge. */
+HV .job { box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04); }
+HV .job:hover { border-color: #b6cbee; box-shadow: var(--hv-lift); }
+HV .job.on, HV .job.on:hover { border-color: var(--hv-blue); background: var(--hv-sky); box-shadow: inset 0 0 0 1px var(--hv-blue); }
+HV .job-ic { border-color: var(--hv-line); border-radius: 9px; color: #475467; }
+HV .job.on .job-ic { border-color: #cfe0fb; background: #fff; color: var(--hv-blue); }
+HV .job-stamp, HV .tier .job-stamp, HV .kind .job-stamp { border-radius: 50%; }
+HV .tier.on, HV .kind.on { background: var(--hv-sky); box-shadow: inset 0 0 0 2px var(--hv-blue); }
+
+/* Where a figure came from, and how a check stands: pills. */
+HV .chip { padding: 2px 9px; border-radius: 999px; border-width: 1px; text-align: center; font-weight: 700; }
+HV .chip-measured, HV .chip-plan { color: var(--hv-blue); background: var(--hv-sky); border-color: #cfe0fb; }
+HV .chip-read { color: #344054; background: #eef1f5; border-color: #dfe4ea; }
+HV .chip-stated { color: #fff; background: #344054; border-color: #344054; }
+HV .chip-default { color: #7b8594; background: #fff; border-style: dashed; border-color: #c3cad6; }
+HV .chip-pass { color: var(--hv-green-ink); background: var(--hv-green-soft); border-color: #cdecd9; }
+HV .chip-fix { color: var(--hv-red-ink); background: var(--hv-red-soft); border-color: #f3c4c4; }
+HV .chip-verify { color: var(--hv-amber-ink); background: var(--hv-amber-soft); border-color: #f5e1ad; }
+HV .stamp { border-radius: 999px; padding: 3px 10px; background: var(--hv-sky); color: var(--hv-blue-deep); }
+
+/* Fields. */
+HV .in:focus, HV .sel:focus, HV .ta:focus { outline: none; border-color: var(--hv-blue); box-shadow: 0 0 0 4px rgba(27, 94, 194, 0.15); }
+HV .drop:hover, HV .drop.over { border-color: var(--hv-blue); background: #f5f9ff; }
+HV .stage-bar { height: 8px; border: 0; border-radius: 999px; background: #edf0f4; overflow: hidden; }
+HV .stage-fill { border-radius: 999px; background: linear-gradient(90deg, #1b5ec2, #4a9eff); }
+HV .call { border-radius: 12px; }
+HV .call.warn { border-color: #f5e1ad; }
+HV .call.bad { border-color: #f3c4c4; }
+HV .call.info { border-color: #cfe0fb; }
+HV .link { font-size: 13px; font-weight: 700; }

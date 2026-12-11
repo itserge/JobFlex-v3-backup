@@ -22,6 +22,7 @@ import { leadsWaitingFor } from "@/lib/leadQueue";
 import { customPageGate } from "@/components/v3/upgrade-gate/custom-page-gate";
 import { hasFullAccess } from "@/lib/fullAccess";
 import { HvacHome } from "@/components/v3/hvac-home/hvac-home";
+import { boardTotals } from "@/lib/hvac/jobBoard";
 import { loadHomeClients, loadHvacJobs } from "@/lib/hvac/jobBoardServer";
 import { JOBS, type JobKind } from "@/lib/hvac/jobs";
 import { SERVICE_MENU } from "@/lib/hvac/serviceMenu";
@@ -67,9 +68,10 @@ export default async function HvacEstimatorPage({
   const orgId = (await db.user.findUnique({ where: { id: session.user.id }, select: { activeOrgId: true } }))?.activeOrgId;
   // THE HVAC HOME (2026-12-10; the HVAC workspace, part 1). The people with the new look — a platform admin with a
   // seat, the rule Deck Studio's new look uses (lib/fullAccess) — land on the home: the nine kinds of work, the
-  // customer, the leads waiting and "My HVAC jobs". A link that names a kind of work (`?job=`, a tile on the home),
-  // a customer, a saved estimate (`?estimate=`, a row of the job list) or `?classic=1` opens the estimator, and so
-  // does a lead handed over from its page. Everyone else keeps the estimator exactly as it was.
+  // customer and the leads waiting. A link that names a kind of work (`?job=`, a tile on the home), a customer, a
+  // saved estimate (`?estimate=`, opened from a job) or `?classic=1` opens the estimator, and so does a lead handed
+  // over from its page. Everyone else keeps the estimator exactly as it was. The six buttons on top of the page and
+  // the look the estimator wears for these people come from ./layout.tsx.
   const newLook = orgId ? await hasFullAccess(orgId, session.user.id).catch(() => false) : false;
   const jobParam = one(params.job);
   const initialJob: JobKind | undefined = JOBS.some((j) => j.id === jobParam) ? (jobParam as JobKind) : undefined;
@@ -93,12 +95,9 @@ export default async function HvacEstimatorPage({
   // the work this page is for, listed under the stepper. Never an error.
   const leads = orgId ? await leadsWaitingFor(orgId, "hvac").catch(() => []) : [];
   if (newLook && orgId && !wantsEstimator && !seed) {
-    const [clients, jobs, org] = await Promise.all([
-      loadHomeClients(orgId),
-      loadHvacJobs(orgId),
-      db.organization.findUnique({ where: { id: orgId }, select: { timezone: true } }).catch(() => null),
-    ]);
-    return <HvacHome clients={clients} jobs={jobs} leads={leads} timeZone={org?.timezone ?? undefined} serviceTasks={SERVICE_MENU.length} />;
+    // The job list itself is the page under "My HVAC jobs" (./jobs); the home keeps its three figures.
+    const [clients, jobs] = await Promise.all([loadHomeClients(orgId), loadHvacJobs(orgId)]);
+    return <HvacHome clients={clients} totals={boardTotals(jobs)} leads={leads} serviceTasks={SERVICE_MENU.length} />;
   }
   return (
     <>

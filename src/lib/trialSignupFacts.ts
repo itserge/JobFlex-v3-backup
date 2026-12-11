@@ -78,6 +78,17 @@ export type EmailFact = {
   bounced: boolean;
 };
 
+/** The owner's mobile, confirmed by a code (lib/phoneConfirm, owner 2026-12-10). confirmed: a code typed back in the
+ *  window or Settings, or the sign-up by text's own. waiting: asked, not yet. not-asked: an account from before the
+ *  boundary (PHONE_CONFIRM_SINCE) — nothing is asked of it. */
+export type PhoneFact = { state: "confirmed"; via: "sms" | "call" | "signup"; at: string | null } | { state: "waiting" } | { state: "not-asked" };
+
+export function phoneFactOf(input: { asked: boolean; path: SignupPath; confirmed: { via: "sms" | "call" | "signup"; at: string | null } | null }): PhoneFact {
+  if (input.confirmed) return { state: "confirmed", via: input.confirmed.via, at: input.confirmed.at };
+  if (input.path === "phone") return { state: "confirmed", via: "signup", at: null };
+  return input.asked ? { state: "waiting" } : { state: "not-asked" };
+}
+
 export function emailFactOf(input: { email: string | null; emailVerified: string | null; confirmAsked: boolean; path: SignupPath; signupEmail: string | null; bounced: boolean }): EmailFact {
   const now = (input.email ?? "").trim().toLowerCase();
   const then = (input.signupEmail ?? "").trim().toLowerCase();
@@ -239,6 +250,8 @@ export type SignupFacts = {
   adminTrial: boolean;
   card: CardCheck | null;
   email: EmailFact;
+  /** Absent on rows worked out before the phone rule. */
+  phone?: PhoneFact;
   setup: SetupWindow;
   browser: SignupBrowser | null;
   repeat: RepeatTrial | null;

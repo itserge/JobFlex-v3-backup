@@ -8,6 +8,7 @@ import { investorLinkOpen, readInvestorSettings } from "@/lib/investors";
 import { visitorForLink, type InvestorVisitor } from "@/lib/investorVisitors";
 import { INVESTING_KINDS, mayRead, statusOf } from "@/lib/investorGate";
 import { requirePlatformAdmin } from "@/lib/orgContext";
+import { investorDemoOpen } from "@/lib/investorDemo";
 import { InvestorGate, InvestorWaiting, VcOfferButton } from "@/components/v3/investor-gate/investor-gate";
 import s from "./investors-public.module.css";
 
@@ -59,16 +60,20 @@ export async function investorReader(token: string, opts: { openWord?: string; c
   return { visitor };
 }
 
-export type InvestorPage = "figures" | "pitch" | "tour";
+export type InvestorPage = "figures" | "pitch" | "tour" | "platform";
 const PAGES: Array<{ key: InvestorPage; label: string; path: string }> = [
   { key: "figures", label: "Figures", path: "" },
   { key: "pitch", label: "Pitch deck", path: "/pitch" },
   { key: "tour", label: "Platform tour", path: "/tour" },
 ];
+/** The fourth page (owner, 2026-12-10, lib/investorDemo): the app itself, opened with no password inside the demo
+ *  company — shown while an admin has that door open. */
+const PLATFORM_PAGE = { key: "platform" as const, label: "Live platform", path: "/platform" };
 
-/** The greeting with the offer button, then the three pages. */
-export function InvestorTop({ token, visitor, page }: { token: string; visitor: InvestorVisitor; page: InvestorPage }) {
+/** The greeting with the offer button, then the pages. */
+export async function InvestorTop({ token, visitor, page }: { token: string; visitor: InvestorVisitor; page: InvestorPage }) {
   const lead = INVESTING_KINDS.has(visitor.kind);
+  const pages = (await investorDemoOpen()) || page === "platform" ? [...PAGES, PLATFORM_PAGE] : PAGES;
   return (
     <>
       <div className={s.vcBar} data-vc-bar>
@@ -79,7 +84,7 @@ export function InvestorTop({ token, visitor, page }: { token: string; visitor: 
         <VcOfferButton token={token} visitor={{ name: visitor.name, company: visitor.company, kind: visitor.kind, email: visitor.email, phone: visitor.phone }} lead={lead} />
       </div>
       <nav className={s.pages} aria-label="Investor pages" data-investor-pages>
-        {PAGES.map((p) => (
+        {pages.map((p) => (
           <Link key={p.key} href={`/investors/${token}${p.path}`} className={s.pageTab} aria-current={p.key === page ? "page" : undefined} data-page-tab={p.key}>
             {p.label}
           </Link>

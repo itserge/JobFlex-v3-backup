@@ -33,6 +33,7 @@ import { Sprite } from "@/components/v3/blueprint-shell/sprite";
 import { TrialRibbon } from "@/components/v3/trial-card/trial-card";
 import { PaymentRibbon } from "@/components/v3/payment-ribbon/payment-ribbon";
 import { TrafficContext } from "@/components/providers/traffic-context";
+import { DemoPill } from "@/components/v3/investor-demo/demo-pill";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const session = await auth();
@@ -174,6 +175,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   return (
     <SessionProvider>
+      {/* A reader of the investor link, looking at the demo company (lib/investorDemo): the mark that says so. */}
+      {session.user.demo ? <DemoPill back={session.user.demoBack ?? null} /> : null}
       {/* Role, plan and org id for the error reporter ($exception) — nothing personal. */}
       <TrafficContext role={activeRole} plan={subscription?.plan ?? null} organizationId={activeOrgId} userId={session.user.id} />
       <div className="flex">

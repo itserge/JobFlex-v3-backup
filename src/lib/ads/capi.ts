@@ -28,7 +28,8 @@ import { cookies, headers } from "next/headers";
 import { db } from "@/lib/db";
 import { accessKeyFor } from "@/lib/ads/accounts";
 import { livePixel, pixelMap } from "@/lib/ads/pixelMap";
-import { orgPixel } from "@/lib/ads/visitorPixel";
+import { orgPixel, requestPixel } from "@/lib/ads/visitorPixel";
+import { isPixelId } from "@/lib/ads/pixelPick";
 import { graphPost, MetaGraphError } from "@/lib/ads/metaGraph";
 import { CONSENT_COOKIE, REGION_COOKIE, consentFromCookies } from "@/lib/consent";
 
@@ -92,7 +93,11 @@ export async function targetFor(organizationId: string): Promise<{ accountId: st
     const acq = await db.acquisition.findUnique({ where: { organizationId }, select: { pixelId: true } }).catch(() => null);
     px = acq?.pixelId ? await livePixel(acq.pixelId, `company ${organizationId} (first ad)`) : (await pixelMap()).d;
   }
-  // The account that owns it and has it on the site (the first connected, when two share a Pixel).
+  return accountForPixel(px);
+}
+
+/** The account (with its key) that owns this Pixel and has it on the site (the first connected, when two share it). */
+async function accountForPixel(px: string): Promise<{ accountId: string; pixelId: string; key: string } | { skip: string }> {
   const account = await db.adAccount.findFirst({ where: { pixelId: px, pixelEnabled: true }, orderBy: { createdAt: "asc" } });
   if (!account || !account.pixelId) return { skip: "no Pixel for this company" };
   if (!account.capiEnabled) return { skip: "server events are off for this account" };
@@ -198,6 +203,86 @@ export async function capiPurchaseForInvoice(invoice: { id?: string | null; amou
       custom: { value: Math.round(cents) / 100, currency: (invoice.currency ?? "usd").toUpperCase(), content_name: sub.plan.toLowerCase() },
     });
   } catch {
+    return "failed";
+  }
+}
+
+/* A ROOF REPORT PACK, BOUGHT (2026-12-10, owner: "Результатом считается покупка репорта … когда они вводят данные,
+   переходят к покупке, и осуществляют ее"): a Purchase to the buyer's Pixel. The buyer has no company, so the visitor
+   (consent, Pixel, _fbp / _fbc, IP, user agent) is read at the "Buy" click and kept ON OUR SIDE by Checkout Session
+   (SyncState `capi:rrv:<session>` — never in Stripe's metadata), and the Purchase goes from the server when the pack
+   lands — once, from whichever door lands it (lib/roofReportShop/checkout). The browser's copy is sent from
+   /roof-report/thanks (the buyer's own page is a key page with no Pixel, lib/keyPages) with the same event id — a hash
+   of the session, never the session itself, which leads to the buyer's page. Same account rules as above: that
+   Pixel's account with server events on and a key, else no server copy. */
+
+const RRV = (sessionId: string) => `capi:rrv:${sessionId}`;
+interface ReportVisitor { px: string; fbp: string | null; fbc: string | null; ip: string | null; ua: string | null; url: string | null }
+
+/** The Purchase's event id for a report pack: the same in the browser and from the server. */
+export const reportPurchaseEventId = (sessionId: string): string => `rr-${createHash("sha256").update(sessionId).digest("hex").slice(0, 32)}`;
+
+/** The "Buy" request's visitor, or null without marketing consent. Read before the response. Never throws. */
+export async function reportVisitor(path: string): Promise<ReportVisitor | null> {
+  try {
+    const v = await capiVisitor(path);
+    if (!v.marketing) return null;
+    const px = (await requestPixel()) ?? (await pixelMap()).d;
+    return { px, fbp: v.fbp, fbc: v.fbc, ip: v.ip, ua: v.ua, url: v.url };
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps the visitor for the session's Purchase (and drops ones whose payment never came, after 2 days). Never throws. */
+export async function keepReportVisitor(sessionId: string, v: ReportVisitor | null): Promise<void> {
+  if (!v) return;
+  try {
+    const cursor = JSON.stringify(v);
+    await db.syncState.upsert({ where: { key: RRV(sessionId) }, create: { key: RRV(sessionId), cursor }, update: { cursor } });
+    await db.syncState.deleteMany({ where: { key: { startsWith: "capi:rrv:" }, updatedAt: { lt: new Date(Date.now() - 2 * 86_400_000) } } });
+  } catch (err) {
+    console.warn("[capi] report buyer not kept:", err instanceof Error ? err.message.slice(0, 200) : err);
+  }
+}
+
+/** The pack's Purchase from the server, once per landed pack (the caller's guard). Never throws. */
+export async function capiReportPurchase(session: { id: string; amount_total: number | null; currency: string | null; customer_email?: string | null; metadata: Record<string, string> | null }, live: boolean): Promise<string> {
+  try {
+    const row = await db.syncState.findUnique({ where: { key: RRV(session.id) }, select: { cursor: true } });
+    if (!row) return "skipped"; // no consent at the click (or older than this rule)
+    await db.syncState.deleteMany({ where: { key: RRV(session.id) } });
+    const v = JSON.parse(row.cursor) as ReportVisitor;
+    if (!isPixelId(v.px)) return "skipped";
+    if (!live && !capiTestMoneyAllowed()) return "skipped";
+    const cents = session.amount_total ?? 0;
+    if (cents <= 0) return "skipped";
+    const target = await accountForPixel(await livePixel(v.px, "report buyer"));
+    if ("skip" in target) return "skipped";
+    const userData: Record<string, unknown> = {};
+    if (session.customer_email) userData.em = [sha(session.customer_email)];
+    if (v.fbp && FBP.test(v.fbp)) userData.fbp = v.fbp;
+    if (v.fbc && FBC.test(v.fbc)) userData.fbc = v.fbc;
+    if (v.ip) userData.client_ip_address = v.ip;
+    if (v.ua) userData.client_user_agent = v.ua;
+    const event: Record<string, unknown> = {
+      event_name: "Purchase", event_time: Math.floor(Date.now() / 1000), event_id: reportPurchaseEventId(session.id),
+      action_source: "website", user_data: userData, ...(v.url ? { event_source_url: v.url } : {}),
+      custom_data: { value: Math.round(cents) / 100, currency: (session.currency ?? "usd").toUpperCase(), content_name: "roof-report", content_type: "product", num_items: Number(session.metadata?.reports) || 1 },
+    };
+    const form: Record<string, string> = { data: JSON.stringify([event]) };
+    const testCode = process.env.META_CAPI_TEST_CODE?.trim();
+    if (testCode && /^TEST\d{3,10}$/.test(testCode)) form.test_event_code = testCode;
+    try {
+      await graphPost(`${target.pixelId}/events`, form, target.key);
+      await note(target.accountId, "Purchase", null);
+      return "sent";
+    } catch (e) {
+      await note(target.accountId, "Purchase", e instanceof MetaGraphError ? e.message : "Meta did not answer.");
+      return "failed";
+    }
+  } catch (err) {
+    console.warn("[capi] report purchase not sent:", err instanceof Error ? err.message.slice(0, 200) : err);
     return "failed";
   }
 }

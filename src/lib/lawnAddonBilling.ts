@@ -32,6 +32,7 @@ import {
   isLawnAddonLine,
   lawnAddonOn,
   lawnAddonTermCents,
+  lawnComesWithPlan,
   lawnTrialWords,
   parseLawnAddonRecord,
   type LawnAddonInterval,
@@ -69,13 +70,15 @@ export async function lawnAddonHeld(organizationId: string, externalSubId?: stri
 
 /**
  * WHETHER A CLASSIC SHOP HOLDS THE TOOL NOW (lib/lawn/access asks): its add-on is on its live subscription, or it is
- * in its trial (a Classic trial holds every tool, as it holds Deck Studio). A plan that ended holds nothing; a shop
- * on the new plans is not answered here.
+ * in its trial (a Classic trial holds every tool, as it holds Deck Studio), or its plan was given by hand — the tool
+ * comes with that one, as its Subscription page says (lib/lawnAddon lawnComesWithPlan). A plan that ended holds
+ * nothing; a shop on the new plans is not answered here.
  */
 export async function classicLawnOpen(organizationId: string): Promise<boolean> {
-  const row = await db.subscription.findUnique({ where: { organizationId }, select: { plan: true, status: true, trialEndsAt: true, externalSubId: true } });
+  const row = await db.subscription.findUnique({ where: { organizationId }, select: { plan: true, status: true, trialEndsAt: true, externalSubId: true, provider: true } });
   if (!row || isToolsSlug(row.plan) || onFreePlan(row)) return false;
   if (row.status === "TRIALING") return true;
+  if (lawnComesWithPlan(row)) return true;
   return lawnAddonOn(await readLawnAddonRecord(organizationId), row.externalSubId);
 }
 
@@ -158,7 +161,7 @@ export async function lawnAddonView(organizationId: string, deps?: Deps): Promis
   }
   if (row.status === "TRIALING") return { kind: "trial", monthCents: month };
   if (await hasFullAccess(organizationId).catch(() => false)) return { kind: "included" };
-  if (row.provider === "MANUAL") return { kind: "included" };
+  if (lawnComesWithPlan(row)) return { kind: "included" };
   const ready = await liveSubscription(organizationId, true, deps);
   if (!ready.ok) return { kind: "offer", termCents: month, interval: "MONTH", canAdd: false, reason: ready.error };
   const interval = termOf(ready.sub);

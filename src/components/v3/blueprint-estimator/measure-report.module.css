@@ -101,6 +101,33 @@
 .mr.mr .checks ul { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.5; color: var(--mr-soft); }
 .mr.mr .fine { margin: 0; font-size: 12px; line-height: 1.5; color: var(--mr-muted); max-width: 90ch; }
 
+/* the closets: each on a card of its own — its plan with the sizes, the piece of the sheet it was measured on */
+.mr.mr .closets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 430px), 1fr)); gap: 12px; margin: 4px 0 8px; }
+.mr.mr .closet { container-type: inline-size; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--mr-line); border-radius: var(--mr-r); background: var(--mr-paper); }
+/* side by side only where each has room for its lettering: in a card under about 600px the drawing sits over the plan */
+@container (max-width: 600px) {
+  .mr.mr .closetBody { grid-template-columns: minmax(0, 1fr); }
+}
+.mr.mr .closetHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.mr.mr .closetHead b { font-size: 15px; }
+.mr.mr .closetBody { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: center; justify-items: center; }
+.mr.mr .closetPlan { display: block; width: 100%; height: auto; min-width: 0; background: var(--mr-band); border: 1px solid var(--mr-line); border-radius: var(--mr-r); }
+.mr.mr .closetWalls { fill: var(--mr-paper); stroke: var(--mr-ink); stroke-width: 3; stroke-linejoin: miter; }
+.mr.mr .closetGap { stroke: var(--mr-paper); stroke-width: 5; }
+.mr.mr .closetDoor { stroke: var(--mr-blue); stroke-width: 1.5; stroke-dasharray: 5 3; }
+.mr.mr .closetText { font-family: var(--mr-mono); font-size: 12px; font-weight: 700; fill: var(--mr-ink); }
+.mr.mr .closetDoorText { font-family: var(--mr-mono); font-size: 11px; font-weight: 700; fill: var(--mr-blue); }
+.mr.mr .closetSheet { position: relative; width: 100%; min-width: 0; border: 1px solid var(--mr-line); border-radius: var(--mr-r); overflow: hidden; background: #fff; line-height: 0; }
+.mr.mr .closetSheet img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.mr.mr .closetSheet svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mr.mr .closetSheet polygon { fill: rgba(24, 84, 160, 0.12); stroke: var(--mr-blue); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.mr.mr .closetFacts { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 0; margin: 0; border-top: 1px solid var(--mr-ink); border-bottom: 1px solid var(--mr-line); }
+.mr.mr .closetFacts > div { padding: 6px 8px 6px 0; min-width: 0; }
+.mr.mr .closetFacts dt { font-family: var(--mr-mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--mr-muted); }
+.mr.mr .closetFacts dd { margin: 2px 0 0; font-size: 14.5px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mr.mr .closetNote { margin: 0; font-size: 13px; line-height: 1.45; color: var(--mr-soft); overflow-wrap: anywhere; }
+.mr.mr .closetSrc { margin: 0; font-size: 12px; color: var(--mr-ok); font-weight: 600; }
+
 /* the materials (materials-view): an editable measurement, extra on top, the deck's size */
 .mr.mr .count { font-weight: 500; font-size: 13px; color: var(--mr-muted); }
 .mr.mr .qtyEdit { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
@@ -148,4 +175,5 @@
   .mr.mr .room > :nth-child(5) { font-size: 12.5px; color: var(--mr-soft); }
   .mr.mr .room > :nth-child(6) { grid-column: 2; }
   .mr.mr .rowHead { display: none; }
+  .mr.mr .closetBody { grid-template-columns: minmax(0, 1fr); }
 }

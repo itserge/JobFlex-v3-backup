@@ -38,10 +38,23 @@ export function equipmentLine(e: { kind: string; brand?: string | null; model?: 
     [e.brand, e.model].filter(Boolean).join(" ") || null,
     e.tons ? `${e.tons} ton` : null,
     e.refrigerant || null,
-    e.yearMade ? `${e.yearMade}${age !== null ? ` (${age} year${age === 1 ? "" : "s"})` : ""}` : age !== null ? `${age} years old` : null,
+    // With no year made, the install day speaks: in its first year the month it went in, after that its age.
+    e.yearMade ? `${e.yearMade}${age ? ` (${age} year${age === 1 ? "" : "s"})` : ""}` : age === null ? null : age < 1 && e.installedAt ? `installed ${e.installedAt.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })}` : `${age} year${age === 1 ? "" : "s"} old`,
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+/**
+ * The warranty still running on a unit, on one line — "parts until Dec 9, 2036 · labor until Dec 9, 2028" — or
+ * null when none is (2026-12-10: the HVAC closeout records the dates; the customer's file and the next repair
+ * read them here). A warranty runs through its last day.
+ */
+export function warrantyLine(e: { warrantyPartsUntil?: Date | null; warrantyLaborUntil?: Date | null }, now = new Date()): string | null {
+  const running = (d: Date | null | undefined): d is Date => !!d && d.getTime() + 12 * 3600 * 1000 > now.getTime();
+  const day = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  const parts = [running(e.warrantyPartsUntil) ? `parts until ${day(e.warrantyPartsUntil)}` : null, running(e.warrantyLaborUntil) ? `labor until ${day(e.warrantyLaborUntil)}` : null].filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
 }
 
 /** What the age says, in the office's words, for the client page and the report. */

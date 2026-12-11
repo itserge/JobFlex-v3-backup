@@ -1,0 +1,53 @@
+/* "Your mobile phone" (phone-step.tsx, owner 2026-12-10): the country beside the number. Everything else is the setup
+   sheet's (phone-setup-sheet.module.css). Two classes on every rule (the shell's reset, CLAUDE.md). */
+
+.row.row { display: flex; gap: 8px; margin: 0; }
+
+/* The country: the native list (a phone's own wheel, typed letters on a desk) laid over a short face — "US +1". */
+.cc.cc {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-width: 96px;
+  height: 48px;
+  margin: 0;
+  padding: 0 12px;
+  border: 2px solid var(--ink);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  transition: box-shadow 0.14s var(--ease-out);
+}
+.cc.cc:focus-within { box-shadow: 4px 4px 0 var(--ink); }
+.cc.cc svg { margin-left: auto; color: var(--ink-soft); }
+.cc .pick {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: 16px;
+  cursor: pointer;
+  appearance: none;
+}
+
+.row .num { flex: 1 1 auto; min-width: 0; font-variant-numeric: tabular-nums; }
+
+/* "Call me with the code" made the main way when the number takes no texts. */
+.alt.alt { display: block; width: 100%; min-height: 48px; margin: 10px 0 0; padding: 0 18px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); color: var(--ink); font: inherit; font-size: 13px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer; box-shadow: 3px 3px 0 var(--ink); transition: background 0.14s var(--ease-out), transform 0.1s var(--ease-out), box-shadow 0.1s var(--ease-out); }
+.alt.alt:hover:not([disabled]) { background: var(--paper); }
+.alt.alt:active:not([disabled]) { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
+.alt.alt:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.alt.alt[disabled] { opacity: 0.6; cursor: progress; }
+
+/* The links under the code stack on a narrow phone, one 44-px row each. */
+.stack.stack { display: grid; justify-items: start; gap: 0; margin: 10px 0 0; }

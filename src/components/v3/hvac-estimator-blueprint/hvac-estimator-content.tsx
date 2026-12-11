@@ -21,11 +21,11 @@ export function HvacEstimatorContent({ aiEnabled, initialAddress, leads, webHvac
           <div className={s.kicker}>Estimators · HVAC</div>
           <h1 className={s["page-title"]}>HVAC estimator</h1>
         </div>
-        {homeHref ? (
+        {/* Opened from a job's row or file: the way back to that job's file (2026-12-10). The way back to the
+            home is the workspace's own row of buttons, on top of the page (hvac-shell). */}
+        {homeHref && initialEstimateId ? (
           <div className={s["page-actions"]}>
-            {/* Opened from a job's row or file: the way back to that job's file (2026-12-10). */}
-            {initialEstimateId ? <Link href={`${homeHref}/job/${encodeURIComponent(initialEstimateId)}` as Route} className={`${s.btn} ${s["btn-ghost"]}`} data-hvac-to-file>Job file</Link> : null}
-            <Link href={homeHref as Route} className={`${s.btn} ${s["btn-ghost"]}`} data-hvac-to-home>← HVAC home</Link>
+            <Link href={`${homeHref}/job/${encodeURIComponent(initialEstimateId)}` as Route} className={`${s.btn} ${s["btn-ghost"]}`} data-hvac-to-file>Job file</Link>
           </div>
         ) : null}
       </div>

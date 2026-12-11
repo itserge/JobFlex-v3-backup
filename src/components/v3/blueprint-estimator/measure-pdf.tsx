@@ -3,7 +3,9 @@
 // the fonts are not part of the page (the manual proposal's file does the same, bp-pdf-file.tsx). Letter, portrait:
 // the plan's name and address, the headline figures, what was asked, every room by floor, then each part of the house
 // as a table — each figure with where it came from and its sheet — and "Page n of N" with the plan's name at the foot.
-import { Document, Font, Page, Text, View, pdf, StyleSheet } from "@react-pdf/renderer";
+import { Document, Font, G, Image, Line, Page, Polygon, Svg, Text, View, pdf, StyleSheet } from "@react-pdf/renderer";
+import { CLOSET_KIND_WORD, closetWallFt, closetWhere, feetInches, type Closet } from "@/lib/plans/closets";
+import { closetDrawing } from "@/lib/plans/closetDrawing";
 import { MEASURE_SOURCE_WORD, type MeasureReport, type MeasureRow, type RoomRow } from "@/lib/plans/measureReport";
 
 const INK = "#111317";
@@ -122,6 +124,81 @@ function Rooms({ rooms }: { rooms: RoomRow[] }) {
   );
 }
 
+/** One closet: its own plan with the sizes, the piece of the sheet it was measured on, and its figures. Kept whole on a page. */
+function ClosetBlock({ c }: { c: Closet }) {
+  const o = c.outline;
+  const where = closetWhere(c);
+  const d = o ? closetDrawing(o, c.doors, { max: 170, pad: 34 }) : null;
+  const pic = c.picture && c.pictureSize ? { src: c.picture, k: Math.min(170 / c.pictureSize[0], 190 / c.pictureSize[1]) } : null;
+  return (
+    <View wrap={false} style={{ marginTop: 9, paddingTop: 7, borderTopWidth: 0.6, borderTopColor: RULE }}>
+      <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+        <View style={{ flexGrow: 1, flexShrink: 1, paddingRight: 8 }}>
+          <Text style={{ fontSize: 10.5, fontWeight: 800 }}>{c.name}</Text>
+          <Text style={st.note}>{[CLOSET_KIND_WORD[c.kind] !== c.name ? CLOSET_KIND_WORD[c.kind] : null, where || null].filter(Boolean).join(" · ") || "On the floor plan"}</Text>
+        </View>
+        <Text style={st.pages}>p. {c.page}</Text>
+      </View>
+      {o && d ? (
+        <View style={{ flexDirection: "row", marginTop: 5 }}>
+          <Svg width={d.w} height={d.h} viewBox={`0 0 ${d.w} ${d.h}`} style={{ backgroundColor: BAND }}>
+            <Polygon points={d.points} fill="#ffffff" stroke={INK} strokeWidth={2} />
+            {d.doors.map((x, i) => (
+              <G key={`d${i}`}>
+                <Line x1={x.x0} y1={x.y0} x2={x.x1} y2={x.y1} stroke="#ffffff" strokeWidth={3.5} />
+                <Line x1={x.x0} y1={x.y0} x2={x.x1} y2={x.y1} stroke={ACCENT} strokeWidth={1} strokeDasharray="4 2.5" />
+                <G transform={`translate(${x.label.x}, ${x.label.y}) rotate(${x.label.rotate})`}>
+                  <Text x={0} y={2.6} textAnchor="middle" style={{ fontFamily: "Mono", fontSize: 7.5 }} fill={ACCENT}>
+                    {x.label.text}
+                  </Text>
+                </G>
+              </G>
+            ))}
+            {d.walls.map((x, i) => (
+              <G key={`w${i}`} transform={`translate(${x.x}, ${x.y}) rotate(${x.rotate})`}>
+                <Text x={0} y={2.8} textAnchor="middle" style={{ fontFamily: "Mono", fontSize: 8 }} fill={INK}>
+                  {x.text}
+                </Text>
+              </G>
+            ))}
+          </Svg>
+          <View style={{ flexGrow: 1, flexShrink: 1, paddingLeft: 10 }}>
+            <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+              {[
+                ["Overall", `${feetInches(o.widthFt)} × ${feetInches(o.depthFt)}`],
+                ["Floor", `${(Math.round(o.areaSqFt * 10) / 10).toLocaleString("en-US")} sq ft`],
+                ["Perimeter", feetInches(o.perimeterFt)],
+                ["Wall to hang on", feetInches(closetWallFt(c))],
+              ].map(([k, v]) => (
+                <View key={k} style={{ width: "50%", paddingBottom: 5 }}>
+                  <Text style={st.sumLabel}>{k}</Text>
+                  <Text style={{ fontSize: 9.5, fontWeight: 600, marginTop: 1 }}>{v}</Text>
+                </View>
+              ))}
+            </View>
+            <Text style={{ fontSize: 8, color: SOFT }}>Walls: {o.edges.filter((e) => e.lengthFt >= 0.33).map((e) => feetInches(e.lengthFt)).join(" · ")}</Text>
+            {c.doors.length ? <Text style={{ fontSize: 8, color: SOFT, marginTop: 2 }}>Openings: {c.doors.map((x) => `${feetInches(x.widthFt)}${x.tag ? ` (door tagged ${x.tag})` : ""}`).join(" · ")}</Text> : null}
+            <Text style={{ fontSize: 7, color: MUTED, marginTop: 3 }}>
+              {MEASURE_SOURCE_WORD.scaled}
+              {c.scale ? ` at ${c.scale}` : ""}
+              {c.scaleChecked ? " · scale checked against the door tags" : " · scale not checked"}
+              {o.rectangular ? "" : " · not a plain rectangle"}
+            </Text>
+            {pic && c.pictureSize ? (
+              // The piece of the sheet it was measured on, to check by eye. (Sized in points: a percentage leaves
+              // react-pdf drawing the picture at its own pixels and cutting it off.)
+              // eslint-disable-next-line jsx-a11y/alt-text
+              <Image src={pic.src} style={{ marginTop: 5, width: Math.round(c.pictureSize[0] * pic.k * 0.62), height: Math.round(c.pictureSize[1] * pic.k * 0.62), objectFit: "contain" }} />
+            ) : null}
+          </View>
+        </View>
+      ) : (
+        <Text style={st.check}>Found on the plan, not measured: {c.why ?? "its walls could not be made out"}. Measure it on site.</Text>
+      )}
+    </View>
+  );
+}
+
 /** What the file is: the sizes (default), or a materials list. */
 export type PdfHeading = { kicker: string; fileWord: string };
 const SIZES_HEADING: PdfHeading = { kicker: "Sizes & measurements · from the plans", fileWord: "sizes and measurements" };
@@ -145,6 +222,18 @@ function MeasureFile({ report, plan, date, heading }: { report: MeasureReport; p
             </View>
           ))}
         </View>
+
+        {report.closets.length ? (
+          <View>
+            <Text style={st.h2} minPresenceAhead={120}>
+              Closets
+            </Text>
+            <Text style={st.note}>Each is scaled off the drawing at the scale written under it, wall face to wall face as drawn. A door opening is a dashed break with its width.</Text>
+            {report.closets.map((c) => (
+              <ClosetBlock key={c.id} c={c} />
+            ))}
+          </View>
+        ) : null}
 
         {report.asked && report.asked.rows.length ? (
           <View>

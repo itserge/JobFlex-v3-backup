@@ -89,3 +89,59 @@
   .w.w .footActs button { flex: 1; }
 }
 .w.w.compact .head h3 { font-size: 17px; }
+
+/* ===== THE MODERN LOOK =====
+   WRITTEN BY scripts/hvac-look/gen.cjs — do not edit this block by hand.
+   Inside the HVAC workspace's frame (hvac-shell.tsx — the people with the new look only) these rules wear the
+   workspace's look: hvac-one-look.css says the dashboard's tokens again in its palette, and this block says the
+   rest — sentence case for caps, the text face for mono, slate lines for ink borders, soft shadows for hard ones.
+   The first part repeats, in the same order, every rule above for those properties only, so inside the frame it
+   replaces them whole and the layout stays the classic one. The second part is this stylesheet's own pieces, from
+   scripts/hvac-look/*.extra.css. Outside the frame nothing here matches.
+   Changed a rule above? Run: node scripts/hvac-look/gen.cjs */
+
+:global(.jf-blueprint .content .hv-one) .w.w, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w { font-family: var(--font-sans); }
+:global(.jf-blueprint .content .hv-one) .w.w .head h3, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .head h3 { font-size: 18px; font-weight: 800; letter-spacing: -0.012em; }
+:global(.jf-blueprint .content .hv-one) .w.w .head p, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .head p { font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .w.w .close, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .close { border: 1px solid var(--ink-line); border-radius: var(--r-sm); background: transparent; }
+:global(.jf-blueprint .content .hv-one) .w.w .close:hover, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .close:hover { background: var(--paper); }
+:global(.jf-blueprint .content .hv-one) .w.w .steps li, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .steps li { border: 1px solid var(--hv-line); border-radius: var(--r-sm); background: #fff; }
+:global(.jf-blueprint .content .hv-one) .w.w .steps li b, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .steps li b { border-radius: 50%; background: var(--ink); font-size: 13px; font-weight: 800; }
+:global(.jf-blueprint .content .hv-one) .w.w .steps strong, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .steps strong { font-size: 13px; font-weight: 800; }
+:global(.jf-blueprint .content .hv-one) .w.w .steps span, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .steps span { font-size: 12px; }
+:global(.jf-blueprint .content .hv-one) .w.w .legend, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .legend { font-size: 12px; font-weight: 650; }
+:global(.jf-blueprint .content .hv-one) .w.w .legend i, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .legend i { border: 1px solid var(--hv-line-strong); border-radius: 8px; background: #fff; }
+:global(.jf-blueprint .content .hv-one) .w.w .legend .boxOn, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .legend .boxOn { background: var(--accent); border-color: var(--accent); }
+:global(.jf-blueprint .content .hv-one) .w.w .note, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .note { border-left: 3px solid var(--accent); background: var(--accent-soft); font-size: 12.5px; }
+:global(.jf-blueprint .content .hv-one) .w.w .search, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .search { border: 1px solid var(--ink-muted); border-radius: var(--r-sm); background: #fff; }
+:global(.jf-blueprint .content .hv-one) .w.w .search input, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .search input { border: 0; background: transparent; font-size: 14px; }
+:global(.jf-blueprint .content .hv-one) .w.w .bulk button, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .bulk button, :global(.jf-blueprint .content .hv-one) .w.w .groupActs button, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .groupActs button { border: 1px solid var(--ink-line); border-radius: var(--r-sm); background: #fff; font-size: 12px; font-weight: 650; }
+:global(.jf-blueprint .content .hv-one) .w.w .bulk button:hover, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .bulk button:hover, :global(.jf-blueprint .content .hv-one) .w.w .groupActs button:hover, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .groupActs button:hover { border-color: var(--accent); }
+:global(.jf-blueprint .content .hv-one) .w.w .groups, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .groups { border-top: 1px solid var(--hv-line); }
+:global(.jf-blueprint .content .hv-one) .w.w .none, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .none { font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .w.w .group + .group, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .group + .group { border-top: 1px solid var(--ink-line); }
+:global(.jf-blueprint .content .hv-one) .w.w .groupHead, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .groupHead { background: var(--paper); }
+:global(.jf-blueprint .content .hv-one) .w.w .groupHead h4, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .groupHead h4 { font-size: 12.5px; font-weight: 800; }
+:global(.jf-blueprint .content .hv-one) .w.w .groupHead h4 span, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .groupHead h4 span { font-size: 12.5px; font-weight: 500; }
+:global(.jf-blueprint .content .hv-one) .w.w .rows li + li, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .rows li + li { border-top: 1px solid var(--ink-line); }
+:global(.jf-blueprint .content .hv-one) .w.w .row:hover, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .row:hover { background: var(--accent-soft); }
+:global(.jf-blueprint .content .hv-one) .w.w .row input, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .row input { border: 0; }
+:global(.jf-blueprint .content .hv-one) .w.w .box, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .box { border: 1px solid var(--hv-line-strong); border-radius: 8px; background: #fff; }
+:global(.jf-blueprint .content .hv-one) .w.w .row[data-on] .box, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .row[data-on] .box { background: var(--accent); border-color: var(--accent); }
+:global(.jf-blueprint .content .hv-one) .w.w .name, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .name { font-size: 13.5px; font-weight: 650; }
+:global(.jf-blueprint .content .hv-one) .w.w .row:not([data-on]) .name, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .row:not([data-on]) .name { font-weight: 500; }
+:global(.jf-blueprint .content .hv-one) .w.w .meta, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .meta { font-size: 12.5px; font-weight: 650; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .w.w .meta small, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .meta small { font-size: 12.5px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .w.w .meta em, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .meta em { font-weight: 400; letter-spacing: 0; text-transform: none; }
+:global(.jf-blueprint .content .hv-one) .w.w .foot, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .foot { border-top: 1px solid var(--hv-line); background: var(--paper-deep); }
+:global(.jf-blueprint .content .hv-one) .w.w .foot p, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .foot p { font-size: 13px; }
+:global(.jf-blueprint .content .hv-one) .w.w .foot p b, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .foot p b { font-weight: 800; }
+:global(.jf-blueprint .content .hv-one) .w.w .primary, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .primary, :global(.jf-blueprint .content .hv-one) .w.w .secondary, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .secondary { border: 1px solid var(--hv-line); border-radius: var(--r-sm); font-size: 13px; font-weight: 750; }
+:global(.jf-blueprint .content .hv-one) .w.w .primary, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .primary { background: var(--accent); }
+:global(.jf-blueprint .content .hv-one) .w.w .primary:hover:not(:disabled), :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .primary:hover:not(:disabled) { background: var(--accent-ink); }
+:global(.jf-blueprint .content .hv-one) .w.w .secondary, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .secondary { background: var(--paper-deep); }
+:global(.jf-blueprint .content .hv-one) .w.w .secondary:hover:not(:disabled), :global(.hv-one-root .jf-blueprint .inv-layer) .w.w .secondary:hover:not(:disabled) { background: var(--paper); }
+:global(.jf-blueprint .content .hv-one) .w.w.compact .head h3, :global(.hv-one-root .jf-blueprint .inv-layer) .w.w.compact .head h3 { font-size: 17px; }
+
+/* — this page's own pieces — */
+

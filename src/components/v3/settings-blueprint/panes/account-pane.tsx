@@ -20,6 +20,8 @@
 // again while debugging signup; it is slated for removal at launch.
 
 import { useState } from "react";
+import { ChangePhoneButton } from "@/components/v3/email-ribbon/phone-step";
+import { showPhone } from "@/lib/phoneConfirmShared";
 
 import { signOut } from "next-auth/react";
 
@@ -135,7 +137,15 @@ export function AccountPane({ data }: PaneProps) {
               <Field label={PROFILE_LABELS.email} value={a.email} disabled />
               <ChangeEmailButton email={a.email} className="btn btn-ghost btn-sm" />
             </div>
-            <Field label={PROFILE_LABELS.phone} value={phone} onChange={setPhone} />
+            {a.confirmedPhone ? (
+              /* The mobile confirmed by a code changes only by a new code (owner, 2026-12-10 — actions/phoneConfirm). */
+              <div className="fld-email" data-confirmed-phone>
+                <Field label={`${PROFILE_LABELS.phone} · confirmed`} value={showPhone(a.confirmedPhone)} disabled />
+                <ChangePhoneButton phone={a.confirmedPhone} className="btn btn-ghost btn-sm" />
+              </div>
+            ) : (
+              <Field label={PROFILE_LABELS.phone} value={phone} onChange={setPhone} />
+            )}
           </div>
         </div>
         <SaveBar watch={[name, phone]} onSave={() => updateProfile({ name, phone })} />

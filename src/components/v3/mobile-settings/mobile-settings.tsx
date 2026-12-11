@@ -58,6 +58,8 @@ import { QuickBooksConnection } from "@/components/v3/settings-blueprint/panes/q
 // keystroke and an observer would replay the entrance each time a digit lands.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ChangePhoneButton } from "@/components/v3/email-ribbon/phone-step";
+import { showPhone } from "@/lib/phoneConfirmShared";
 import type { ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -456,7 +458,15 @@ function AccountPane({ data }: { data: SettingsData }) {
           <Field label={PROFILE_LABELS.email} value={a.email} disabled />
           {/* The address changes only through a code to the new one (owner, 2026-12-02 — actions/emailFix). */}
           <ChangeEmailButton email={a.email} className="mst-btn mst-btn--ghost mst-secAct" />
-          <Field label={PROFILE_LABELS.phone} value={phone} onChange={setPhone} inputMode="tel" />
+          {a.confirmedPhone ? (
+            <>
+              {/* The mobile confirmed by a code changes only by a new code (owner, 2026-12-10 — actions/phoneConfirm). */}
+              <Field label={`${PROFILE_LABELS.phone} · confirmed`} value={showPhone(a.confirmedPhone)} disabled />
+              <ChangePhoneButton phone={a.confirmedPhone} className="mst-btn mst-btn--ghost mst-secAct" />
+            </>
+          ) : (
+            <Field label={PROFILE_LABELS.phone} value={phone} onChange={setPhone} inputMode="tel" />
+          )}
         </div>
         <SaveBar onSave={() => updateProfile({ name, phone })} />
       </section>

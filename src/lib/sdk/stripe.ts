@@ -3,6 +3,7 @@ import Stripe from "stripe";
 import { IntegrationDisabledError } from "./base";
 import { getStripeMode, stripeKeyFor, type StripeMode } from "@/lib/stripeMode";
 import { mockStripeClient } from "./stripeMock";
+import { refuseInDemo } from "@/lib/demoLock";
 
 /**
  * THE DEVELOPMENT STAND-IN (lib/sdk/stripeMock). With STRIPE_MOCK_FILE set,
@@ -59,6 +60,8 @@ export function isStripeEnabled() {
  * what makes the /admin/integrations switch actually decide where payments go.
  */
 export async function getStripeClient(): Promise<{ stripe: Stripe; mode: StripeMode }> {
+  // A guest of the demo company (lib/demoLock) starts no checkout and moves no money: Stripe is not asked at all.
+  await refuseInDemo();
   const mode = await getStripeMode();
   const mock = mockIfEnabled();
   if (mock) return { stripe: mock, mode };

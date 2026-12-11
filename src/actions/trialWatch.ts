@@ -22,7 +22,7 @@ import type Stripe from "stripe";
 import { getStripe, isStripeEnabled } from "@/lib/sdk/stripe";
 import { CARD_EXPAND, paymentCardsFor, type PaymentCard } from "@/lib/paymentCard";
 import { STRIPE_MAX_PAGES, STRIPE_PAGE_SIZE } from "@/components/v3/admin-subscribers/billing-metrics";
-import { browserOf, cardCheckOf, emailFactOf, repeatOf, setupWindowOf, signupPathOf, type RepeatParty, type SignupFacts } from "@/lib/trialSignupFacts";
+import { browserOf, cardCheckOf, emailFactOf, phoneFactOf, repeatOf, setupWindowOf, signupPathOf, type RepeatParty, type SignupFacts } from "@/lib/trialSignupFacts";
 
 /** Where a company's card stands on a card-less trial (lib/cardlessTrial):
  *  null for a company that did not start one (a card-first signup). */
@@ -241,6 +241,8 @@ export async function getTrialWatch(): Promise<TrialWatchData> {
   const { cardHoldsSince } = await import("@/lib/signupCardHold");
   const { bouncedAmong } = await import("@/lib/mailBounce");
   const { confirmAsked } = await import("@/lib/emailConfirm");
+  const { confirmedPhonesAmong, phoneAsked } = await import("@/lib/phoneConfirm");
+  const phonesConfirmed = await confirmedPhonesAmong(ownerIds).catch(() => new Map<string, { phone: string; at: string; via: "sms" | "call" | "signup" }>());
   const { readCompRecords } = await import("@/lib/compPlan/server");
   const { isPostHogEnabled, signupBrowsers } = await import("@/lib/posthog");
   const [marks, phoneRows, doneRows, holds, bounced, compRecords, trail, everyone, acquired] = await Promise.all([
@@ -307,6 +309,7 @@ export async function getTrialWatch(): Promise<TrialWatchData> {
       adminTrial: marked.has(`adminTrial:${r.id}`),
       card: cardCheckOf(r.id, holds),
       email,
+      phone: phoneFactOf({ asked: !!u && phoneAsked(u.createdAt), path, confirmed: u ? (phonesConfirmed.get(u.id) ?? null) : null }),
       setup: setupWindowOf({ path, nameDue: !!u && marked.has(`ownerNameDue:${u.id}`), phoneSetupDue: marked.has(`phoneSetup:${r.id}`), email, finishedAt: finishedAt.get(r.id) ?? null, asked: path === "phone" || (path === "email" && asked), views: r.views }),
       browser: seen ? browserOf(seen.ua, seen.device) : null,
       repeat: self ? repeatOf(self, parties) : null,

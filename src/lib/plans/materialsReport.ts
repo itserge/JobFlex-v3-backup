@@ -141,6 +141,7 @@ export function materialsAsReport(r: MaterialsReport, meta: { name: string | nul
     sheets: meta.sheets,
     summary,
     rooms: [],
+    closets: [],
     sections,
     asked: r.asked.length && r.request ? { request: r.request, rows: r.asked } : null,
     checks: [

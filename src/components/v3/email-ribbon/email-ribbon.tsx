@@ -11,6 +11,9 @@
 //   · EmailRibbon — a confirmed address that letters now come back from (lib/mailBounce): "We can't deliver email to your
 //     address — check your email", a ribbon on the desk, a dock on a phone; its button opens the window, closable;
 //   · ChangeEmailButton — Settings → Account: a new address, only through a code to it.
+// The owner's mobile phone (owner, 2026-12-10; lib/phoneConfirm): when it is owed, the mandatory window goes on to the
+// step "Your mobile phone" (phone-step.tsx) right after the email's code, in the same window ("Step 1 of 2" / "Step 2 of
+// 2"), or is that step alone once the address is confirmed.
 //
 // The code is checked on the server only (actions/emailFix → lib/signupOtp checkConfirmCode). The code field is the
 // sign-up's own (one-time-code autofill, a whole code pasted at once); "Resend code" after 30 s. PostHog hears
@@ -31,6 +34,7 @@ import type { EmailFixView } from "@/lib/emailFix";
 import t from "../trial-card/trial-card.module.css";
 import s from "@/components/company-setup/phone-setup-sheet.module.css";
 import e from "./email-ribbon.module.css";
+import { PhoneStepSheet } from "./phone-step";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const TROUBLE = "Couldn't send it. Try again in a minute.";
@@ -118,12 +122,15 @@ export function ChangeEmailButton({ email, className }: { email: string; classNa
   );
 }
 
-/** The mandatory window, mounted by the dashboard layout while the address is unconfirmed. */
+/** The mandatory window, mounted by the dashboard layout while the address is unconfirmed or the owner's phone is owed.
+ *  The email's code first, then the phone — in the same window, the second step shown at once (no second slide in). */
 export function EmailConfirmWindow({ view }: { view: EmailFixView }) {
-  return <EmailConfirmSheet view={{ ...view, mandatory: true }} />;
+  const [phoneNow, setPhoneNow] = React.useState(false);
+  if (view.state === "phone" || phoneNow) return <PhoneStepSheet key="phone" mandatory step={phoneNow ? "Step 2 of 2" : null} instant={phoneNow} />;
+  return <EmailConfirmSheet view={{ ...view, mandatory: true }} onConfirmed={view.askPhone ? () => setPhoneNow(true) : undefined} />;
 }
 
-function EmailConfirmSheet({ view, onClose }: { view: EmailFixView; onClose?: () => void }) {
+function EmailConfirmSheet({ view, onClose, onConfirmed }: { view: EmailFixView; onClose?: () => void; onConfirmed?: () => void }) {
   const router = useRouter();
   const mandatory = view.mandatory;
   const bounced = view.state === "bounced";
@@ -258,6 +265,12 @@ function EmailConfirmSheet({ view, onClose }: { view: EmailFixView; onClose?: ()
     trackTraffic(TRAFFIC_EVENTS.emailConfirmVerified, props);
     if (r.changed) trackTraffic(TRAFFIC_EVENTS.emailConfirmChanged, props);
     toast.success("Email confirmed", r.changed ? `Sign in with ${r.email} from now on.` : `We'll write to ${r.email}.`);
+    if (onConfirmed) {
+      // The phone is owed too: the same window turns to its step.
+      onConfirmed();
+      router.refresh();
+      return;
+    }
     setOn(false);
     window.setTimeout(() => {
       onClose?.();
@@ -339,7 +352,7 @@ function EmailConfirmSheet({ view, onClose }: { view: EmailFixView; onClose?: ()
             </svg>
           </button>
         ) : null}
-        <p className={s.kick}>{bounced ? "Email bounced" : changing ? "Your email" : "One last step"}</p>
+        <p className={s.kick}>{bounced ? "Email bounced" : changing ? "Your email" : view.askPhone ? "Step 1 of 2" : "One last step"}</p>
         <h2 className={s.h} id="efxTitle">
           {title}
         </h2>

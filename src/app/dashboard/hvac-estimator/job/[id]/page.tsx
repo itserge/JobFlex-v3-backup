@@ -32,8 +32,8 @@ export default async function HvacJobFilePage({ params }: { params: Promise<{ id
   const orgId = (await db.user.findUnique({ where: { id: session.user.id }, select: { activeOrgId: true } }))?.activeOrgId;
   if (!orgId) notFound();
   if (!(await hasFullAccess(orgId, session.user.id).catch(() => false))) redirect(`/dashboard/hvac-estimator?estimate=${encodeURIComponent(id)}`);
-  const file = await loadHvacJobFile(orgId, id);
-  if (!file) notFound();
   const org = await db.organization.findUnique({ where: { id: orgId }, select: { timezone: true } }).catch(() => null);
+  const file = await loadHvacJobFile(orgId, id, org?.timezone?.trim() || "UTC");
+  if (!file) notFound();
   return <HvacJobFile file={file} timeZone={org?.timezone ?? undefined} />;
 }

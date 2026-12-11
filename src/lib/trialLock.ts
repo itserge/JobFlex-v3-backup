@@ -17,6 +17,8 @@
 // throws and nothing is ever locked. No database import here: lib/db imports
 // this module.
 
+import { phoneWriteCheck } from "@/lib/phoneGateHook";
+
 /** What the owner reads when a write is refused. */
 export const TRIAL_ENDED_MESSAGE = "Your free trial has ended. Add a card to keep working — everything you made is still here.";
 
@@ -102,7 +104,13 @@ const WRITE_OPERATIONS = new Set([
 
 /** Called by the database client before every model operation. */
 export async function assertWriteAllowed(model: string | undefined, operation: string): Promise<void> {
-  if (!model || !WRITE_OPERATIONS.has(operation) || WRITABLE_WHEN_LOCKED.has(model)) return;
-  const h = await requestHeaders();
-  if (h && noted.has(h)) throw new TrialEndedError();
+  if (!model || !WRITE_OPERATIONS.has(operation)) return;
+  if (!WRITABLE_WHEN_LOCKED.has(model)) {
+    const h = await requestHeaders();
+    if (h && noted.has(h)) throw new TrialEndedError();
+  }
+  // "Confirm your phone first" (owner, 2026-12-10): the same guard, for an owner who still owes a confirmed phone
+  // (lib/phoneGate — its own list of models that stay writable), found through lib/phoneGateHook: lib/db is reached
+  // from client bundles and lib/phoneGate reads next/headers, so it is never imported here.
+  await phoneWriteCheck(model);
 }

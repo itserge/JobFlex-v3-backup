@@ -10,10 +10,16 @@ import { readHvacNameplate } from "@/actions/hvacEstimator";
 import { deleteClientEquipment, saveClientEquipment } from "@/actions/equipment";
 import { EQUIPMENT_KINDS, equipmentFromNameplate } from "@/lib/equipment";
 
-export type EquipmentRow = { id: string; kind: string; line: string; advice: string | null; filterSize: string | null; location: string | null; serial: string | null; source: string };
+export type EquipmentRow = { id: string; kind: string; line: string; advice: string | null; filterSize: string | null; location: string | null; serial: string | null; source: string; /** The warranty still running, on one line (lib/equipment warrantyLine). */ warranty?: string | null; /** Taken out of service: kept as history. */ removed?: boolean };
 
 const IN: React.CSSProperties = { font: "inherit", fontSize: 13, padding: "6px 8px", border: "1.5px solid var(--ink)", borderRadius: "var(--radius)", background: "#fff", width: "100%" };
 const LBL: React.CSSProperties = { display: "block", fontSize: 10.5, fontWeight: 800, letterSpacing: "0.16em", textTransform: "uppercase", color: "var(--muted)", marginBottom: 3 };
+
+/** The panel's count: the units in service, and how many were replaced ("1 unit · 1 replaced"). */
+export function equipmentCount(rows: EquipmentRow[]): string {
+  const gone = rows.filter((r) => r.removed).length, live = rows.length - gone;
+  return `${live} unit${live === 1 ? "" : "s"}${gone ? ` · ${gone} replaced` : ""}`;
+}
 
 export function EquipmentPanel({ clientId, rows }: { clientId: string; rows: EquipmentRow[] }) {
   const [open, setOpen] = useState(rows.length === 0);
@@ -50,12 +56,13 @@ export function EquipmentPanel({ clientId, rows }: { clientId: string; rows: Equ
       ) : (
         <ul style={{ listStyle: "none", margin: "0 0 10px", padding: 0, display: "grid", gap: 8 }}>
           {rows.map((r) => (
-            <li key={r.id} data-equipment-row style={{ display: "flex", gap: 10, alignItems: "flex-start", justifyContent: "space-between" }}>
+            <li key={r.id} data-equipment-row={r.removed ? "replaced" : "active"} style={{ display: "flex", gap: 10, alignItems: "flex-start", justifyContent: "space-between" }}>
               <div>
-                <div style={{ fontWeight: 800 }}>{r.line}</div>
+                <div style={r.removed ? { fontWeight: 600, color: "var(--muted)" } : { fontWeight: 800 }}>{r.line}</div>
                 <div style={{ fontFamily: "var(--font-mono)", fontSize: 11.5, color: "var(--muted)" }}>
-                  {[r.serial ? `S/N ${r.serial}` : null, r.filterSize ? `filter ${r.filterSize}` : null, r.location, r.source === "estimator" ? "from the HVAC estimate" : r.source === "nameplate" ? "from the nameplate" : r.source === "visit" ? "from a visit" : null].filter(Boolean).join(" · ")}
+                  {[r.serial ? `S/N ${r.serial}` : null, r.filterSize ? `filter ${r.filterSize}` : null, r.location, r.source === "estimator" ? "from the HVAC estimate" : r.source === "nameplate" ? "from the nameplate" : r.source === "visit" ? "from a visit" : r.source === "install" ? "installed by us" : null].filter(Boolean).join(" · ")}
                 </div>
+                {r.warranty && <div style={{ marginTop: 3, color: "var(--success-dark, #1f6b3a)", fontWeight: 600 }} data-equipment-warranty>Under warranty: {r.warranty}</div>}
                 {r.advice && <div style={{ marginTop: 3, color: "var(--warning, #b88420)" }}>{r.advice}</div>}
               </div>
               <form action={deleteClientEquipment.bind(null, r.id)}><button type="submit" className="btn btn-ghost btn--sm" title="Remove">Remove</button></form>
