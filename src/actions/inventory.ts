@@ -236,12 +236,22 @@ export async function sendPurchaseOrder(input: { trade: string; supplierId: stri
     if (!wanted.size) return { ok: false, error: "Nothing to order" };
     const items = await db.inventoryItem.findMany({ where: { id: { in: [...wanted.keys()] }, organizationId, trade: input.trade } });
     if (!items.length) return { ok: false, error: "Those items are not on this company" };
+    // The part number on the order is the supplier's own, when it is known (2026-12-11, several suppliers for one
+    // part — lib/inventorySuppliers): for a part this supplier is not the main supplier of, the number kept with it
+    // as another supplier. A part with no such number keeps the item's own, as before; the lookup is only made
+    // when the order holds such a part, and a table that cannot be read changes nothing.
+    const notMain = items.filter((it) => it.supplierId !== supplier.id).map((it) => it.id);
+    const theirs = new Map<string, string>();
+    if (notMain.length) {
+      const rows = await db.inventoryItemSupplier.findMany({ where: { supplierId: supplier.id, itemId: { in: notMain } }, select: { itemId: true, sku: true } }).catch(() => []);
+      for (const r of rows) if (r.sku?.trim()) theirs.set(r.itemId, r.sku.trim());
+    }
     const text = purchaseOrderText({
       company: org.name ?? "Our company",
       supplier: supplier.name,
       trade: input.trade,
       note: input.note ?? (job ? `For the job: ${job.title}.` : undefined),
-      lines: items.map((it) => ({ name: it.name, sku: it.supplierSku, unit: it.unit, quantity: wanted.get(it.id) ?? 0 })),
+      lines: items.map((it) => ({ name: it.name, sku: theirs.get(it.id) ?? it.supplierSku, unit: it.unit, quantity: wanted.get(it.id) ?? 0 })),
     });
     await sendOrgEmail(org, { mailClass: "transactional", to: supplier.email, subject: text.subject, html: text.html });
     await db.activityEvent.create({

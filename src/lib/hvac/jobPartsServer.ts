@@ -14,6 +14,8 @@ import { inventoryLinkOf } from "@/lib/inventoryPick";
 import { presetItems } from "@/lib/inventoryPresets";
 import { jobCostOf } from "@/lib/jobCost";
 import { orderIsOpen, orderIsPartial, orderOnItsWay, parseOrder } from "@/lib/purchaseOrders";
+import { partOffers } from "@/lib/inventorySuppliers";
+import { otherSuppliersOf } from "@/lib/inventorySuppliersServer";
 import { outByTruck } from "@/lib/inventoryTrucks";
 import { trucksOf } from "@/lib/inventoryTrucksServer";
 import { needByItem, partLines, partsSummary, waitWords, waitsForParts, type PartLine, type PartOrder } from "./jobParts";
@@ -105,7 +107,7 @@ async function trucksThatGave(organizationId: string, jobId: string): Promise<Ma
 export async function loadJobParts(organizationId: string, input: { proposalId: string; materials: readonly StockLine[]; jobId: string | null; takenAt: Date | null }): Promise<JobParts | null> {
   if (!input.materials.length) return null;
   try {
-    const [items, link, suppliers, events, cost, claims, trucks, gave] = await Promise.all([
+    const [items, link, suppliers, events, cost, claims, trucks, gave, alsoSoldBy, lastCosts] = await Promise.all([
       stockItemsOf(organizationId, "hvac"),
       inventoryLinkOf(organizationId, [input.proposalId]),
       db.supplier.findMany({ where: { organizationId }, orderBy: { name: "asc" }, select: { id: true, name: true, email: true } }),
@@ -118,17 +120,31 @@ export async function loadJobParts(organizationId: string, input: { proposalId: 
       input.takenAt ? Promise.resolve([]) : trucksOf(organizationId, "hvac"),
       // Once taken: which trucks gave to this job, per part.
       input.takenAt && input.jobId ? trucksThatGave(organizationId, input.jobId) : Promise.resolve(new Map<string, Array<{ name: string; quantity: number }>>()),
+      // Every supplier a part can be bought from, and what it costs at its main one (lib/inventorySuppliers) —
+      // only while there is still something to order. Neither read ever throws.
+      input.takenAt ? Promise.resolve(new Map()) : otherSuppliersOf(organizationId, "hvac"),
+      input.takenAt ? Promise.resolve([]) : db.inventoryItem.findMany({ where: { organizationId, trade: "hvac" }, select: { id: true, lastCost: true } }).catch(() => []),
     ]);
     const names = new Map(suppliers.map((s) => [s.id, s.name]));
     const orders = input.jobId ? (openOrders(events, (id) => (id && names.get(id)) || "the supplier", new Set([input.jobId])).get(input.jobId) ?? []) : [];
+    const known = suppliers.map((s) => ({ id: s.id, name: s.name, hasEmail: !!s.email?.trim() }));
+    const costOf = new Map(lastCosts.map((i) => [i.id, i.lastCost]));
+    const supplyOf = new Map(items.map((i) => [i.id, { supplierId: i.supplierId, supplierSku: i.supplierSku ?? null, lastCost: costOf.get(i.id) ?? null }]));
+    /** A line with the suppliers its part can be bought from; a part with no supplier at all is left as it is. */
+    const withOffers = (l: PartLine): PartLine => {
+      const supply = l.itemId ? supplyOf.get(l.itemId) : undefined;
+      if (!l.itemId || !supply) return l;
+      const offers = partOffers(supply, alsoSoldBy.get(l.itemId) ?? [], known);
+      return offers.length ? { ...l, offers } : l;
+    };
     return {
       stockItems: items.length,
       standardParts: items.length ? null : presetItems("hvac").length,
       linked: link.get(input.proposalId) !== false,
       takenAt: input.takenAt ? input.takenAt.toISOString() : null,
-      lines: partLines(pickList(items, input.materials), items, orders, needByItem(items, claims), trucks),
+      lines: partLines(pickList(items, input.materials), items, orders, needByItem(items, claims), trucks).map(withOffers),
       orders,
-      suppliers: suppliers.map((s) => ({ id: s.id, name: s.name, hasEmail: !!s.email?.trim() })),
+      suppliers: known,
       out: (cost?.stockLines ?? []).map((l) => ({ itemId: l.itemId, name: l.name, unit: l.unit, quantity: Math.round((l.taken - l.returned) * 100) / 100, ...(gave.get(l.itemId)?.length ? { from: gave.get(l.itemId) } : {}) })).filter((l) => l.quantity > 0),
     };
   } catch {

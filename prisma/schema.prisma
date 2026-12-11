@@ -4541,6 +4541,8 @@ model Supplier {
   organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   items        InventoryItem[]
   orders       ProjectOrder[]
+  /// The parts this supplier also sells, beside the ones it is the main supplier of (InventoryItemSupplier).
+  alsoSells    InventoryItemSupplier[]
 
   @@index([organizationId])
 }
@@ -4568,9 +4570,35 @@ model InventoryItem {
   movements     InventoryMovement[]
   /// What of it rides on trucks (InventoryLocationStock). `onHand` above stays the shop's own shelf.
   locationStock InventoryLocationStock[]
+  /// The other suppliers it can be bought from (InventoryItemSupplier). `supplierId`, `supplierSku` and `lastCost`
+  /// above stay the MAIN supplier's, as they always were.
+  otherSuppliers InventoryItemSupplier[]
 
   @@unique([organizationId, trade, key])
   @@index([organizationId, trade])
+}
+
+/// One more supplier a part can be bought from, beside its main one (2026-12-11, HVAC parts piece 5): that
+/// supplier's own part number and what the part cost there, with the day that price was said. The part's main
+/// supplier is NOT a row here — it stays on the item itself — so an item with no row reads exactly as before.
+/// Making another supplier the main one swaps the two; the stock record is one and the same throughout.
+model InventoryItemSupplier {
+  id         String    @id @default(cuid())
+  itemId     String
+  supplierId String
+  /// The supplier's own part number for it.
+  sku        String?
+  /// What one unit cost there, and when that price was recorded; null = not known.
+  cost       Float?
+  costAt     DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  item     InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  supplier Supplier      @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@unique([itemId, supplierId])
+  @@index([supplierId])
 }
 
 /// A place stock rides outside the shop: a truck (2026-12-11, HVAC parts piece 3). The shop itself is not a row —

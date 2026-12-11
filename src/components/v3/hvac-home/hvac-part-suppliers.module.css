@@ -1,0 +1,44 @@
+/* SUPPLIERS OF ONE PART (2026-12-11; HVAC parts, piece 5) — the panel under a part's form in the Stock page's
+   side sheet (hvac-part-suppliers.tsx). The sheet is drawn in the shell's overlay layer, outside `.content`, so
+   these rules stand on their own root; the colours are the HVAC workspace's (hvac-one-look.css declares the
+   palette for the layer), each with the value it has there as its fallback. */
+.ps { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--hv-line, #e4e7ec); font-family: var(--font, inherit); color: var(--hv-ink, #101828); }
+.ps .ps-t { margin: 0; font-size: 16.5px; font-weight: 800; letter-spacing: -0.01em; text-transform: none; color: var(--hv-ink, #101828); }
+.ps .ps-sub { margin: 4px 0 0; max-width: 64ch; font-size: 13px; line-height: 1.5; color: var(--hv-muted, #667085); }
+.ps .ps-list { list-style: none; margin: 14px 0 0; padding: 0; border: 1px solid var(--hv-line, #e4e7ec); border-radius: 13px; overflow: hidden; background: #fff; }
+.ps .ps-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; padding: 12px 14px; }
+.ps .ps-row + .ps-row { border-top: 1px solid var(--hv-line-soft, #eef1f5); }
+.ps .ps-who { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 220px; }
+.ps .ps-who b { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 14.5px; font-weight: 700; color: var(--hv-ink, #101828); overflow-wrap: anywhere; }
+.ps .ps-who small { font-size: 13px; color: var(--hv-muted, #667085); font-variant-numeric: tabular-nums; }
+.ps .ps-tag { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border: 1px solid #cfe0fb; border-radius: 999px; background: var(--hv-sky, #eef4ff); color: var(--hv-blue, #1b5ec2); font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.ps .ps-less { border-color: #cdecd9; background: var(--hv-green-soft, #e8f7ee); color: var(--hv-green-ink, #14693d); }
+.ps .ps-more { border-color: #f5e1ad; background: var(--hv-amber-soft, #fff6df); color: var(--hv-amber-ink, #8a5a00); }
+.ps .ps-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.ps .ps-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; padding: 0 14px; border: 1px solid var(--hv-line-strong, #d0d5dd); border-radius: 10px; background: #fff; color: var(--hv-ink, #101828); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; text-transform: none; letter-spacing: 0; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); transition: background 0.15s ease, border-color 0.15s ease; }
+.ps .ps-btn svg { width: 16px; height: 16px; flex-shrink: 0; }
+.ps .ps-btn:hover { background: #f4f8ff; border-color: #b6cbee; }
+.ps .ps-btn:focus-visible { outline: none; border-color: var(--hv-blue, #1b5ec2); box-shadow: 0 0 0 4px rgba(27, 94, 194, 0.15); }
+.ps .ps-btn:disabled { opacity: 0.55; cursor: default; }
+.ps .ps-primary { border-color: #17509f; background: linear-gradient(180deg, #2c72da 0%, #1b5ec2 100%); color: #fff; }
+.ps .ps-primary:hover { background: linear-gradient(180deg, #357ce6 0%, #2067cf 100%); border-color: #17509f; }
+.ps .ps-none { margin: 14px 0 0; padding: 14px; border: 1.5px dashed #cfd6e0; border-radius: 13px; background: #fafbfc; font-size: 13px; line-height: 1.5; color: var(--hv-muted, #667085); }
+.ps .ps-add { margin-top: 12px; }
+.ps .ps-ask { margin-top: 14px; padding: 16px; border: 1px solid #cfe0fb; border-radius: 14px; background: #f5f9ff; }
+.ps .ps-ask p { margin: 0; max-width: 68ch; font-size: 14px; line-height: 1.55; color: var(--hv-text, #344054); }
+.ps .ps-ask p b { color: var(--hv-ink, #101828); }
+.ps .ps-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; align-items: end; }
+.ps .ps-wide { grid-column: 1 / -1; }
+.ps .ps-fld { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12.5px; font-weight: 600; color: #475467; }
+.ps .ps-in { width: 100%; min-width: 0; height: 44px; padding: 0 12px; border: 1px solid var(--hv-line-strong, #d0d5dd); border-radius: 11px; background: #fff; color: var(--hv-ink, #101828); font: inherit; font-size: 14.5px; font-weight: 500; }
+.ps .ps-in::placeholder { color: #98a2b3; }
+.ps .ps-in:focus { outline: none; border-color: var(--hv-blue, #1b5ec2); box-shadow: 0 0 0 4px rgba(27, 94, 194, 0.15); }
+.ps .ps-row-acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.ps .ps-said { margin: 12px 0 0; padding: 10px 13px; border-radius: 11px; font-size: 13.5px; font-weight: 600; line-height: 1.45; }
+.ps .ps-ok { border: 1px solid #bfe5cd; background: var(--hv-green-soft, #e8f7ee); color: var(--hv-green-ink, #14693d); }
+.ps .ps-bad { border: 1px solid #f3c4c4; background: var(--hv-red-soft, #fdecec); color: #9a2a2a; }
+@media (max-width: 640px) {
+  .ps .ps-form { grid-template-columns: 1fr; }
+  .ps .ps-acts, .ps .ps-row-acts { width: 100%; }
+  .ps .ps-acts .ps-btn, .ps .ps-row-acts .ps-btn { flex: 1 1 auto; }
+}

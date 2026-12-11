@@ -6,6 +6,7 @@
 // repeats, so the two cannot disagree. Pure: no database, no clock.
 
 import { stockKey, type PickRow, type StockLine } from "@/lib/inventory";
+import type { PartOffer } from "@/lib/inventorySuppliers";
 import { takeSplit } from "@/lib/inventoryTrucks";
 import type { PartsFact } from "./jobFile";
 
@@ -48,6 +49,9 @@ export type PartLine = {
   toGet: number;
   supplierId: string | null;
   supplierName: string | null;
+  /** Every supplier the part can be bought from, the main one first (lib/inventorySuppliers partOffers). Left out
+   *  when only the main supplier is known — the line then orders as it always did. */
+  offers?: PartOffer[];
 };
 
 const r2 = (n: number) => Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
@@ -185,11 +189,24 @@ export function partsFact(p: { stockItems: number; linked: boolean; takenAt: str
   return waitsForParts(s) ? { state: "waiting", toGet: s.toGet, onOrder: s.onOrder, words: waitWords(s) } : { state: "ready", toGet: 0, onOrder: 0, words: "", ...(s.onTruck ? { onTruck: true } : {}) };
 }
 
-export type OrderGroup = { supplierId: string; supplierName: string; canEmail: boolean; lines: Array<{ itemId: string; name: string; unit: string; quantity: number }> };
+export type OrderGroup = {
+  supplierId: string;
+  supplierName: string;
+  canEmail: boolean;
+  /** The main supplier of at least one of its parts. False = it sells these parts as another supplier only. */
+  main: boolean;
+  /** `sku` and `cost` are THIS supplier's own for the part (lib/inventorySuppliers); null = not known. */
+  lines: Array<{ itemId: string; name: string; unit: string; quantity: number; sku: string | null; cost: number | null }>;
+  /** What the order comes to at this supplier's prices; null when one of them is not known. */
+  total: number | null;
+};
 
 /**
- * What can be ordered by email now: the lines still to get, by their supplier — whole units, never less than one.
- * A line whose part has no supplier set cannot be ordered here; its name comes back in `noSupplier`.
+ * What can be ordered by email now: the lines still to get, by supplier — whole units, never less than one. A part
+ * with several suppliers is offered by each of them: its main supplier's group, and the group of every other
+ * supplier that sells it (the main suppliers' groups first). Ordering a part from one of them puts it on order, and
+ * it is then offered by no one. A line whose part has no supplier at all cannot be ordered here; its name comes
+ * back in `noSupplier`.
  */
 export function orderGroups(lines: readonly PartLine[], suppliers: ReadonlyArray<{ id: string; name: string; hasEmail: boolean }>): { groups: OrderGroup[]; noSupplier: string[] } {
   const known = new Map(suppliers.map((s) => [s.id, s]));
@@ -197,13 +214,22 @@ export function orderGroups(lines: readonly PartLine[], suppliers: ReadonlyArray
   const noSupplier: string[] = [];
   for (const l of lines) {
     if (!l.itemId || !(l.toGet > 0)) continue;
-    const sup = l.supplierId ? known.get(l.supplierId) : undefined;
-    if (!sup) { noSupplier.push(l.name); continue; }
-    const g = groups.get(sup.id) ?? { supplierId: sup.id, supplierName: sup.name, canEmail: sup.hasEmail, lines: [] };
-    g.lines.push({ itemId: l.itemId, name: l.name, unit: l.unit, quantity: Math.max(1, Math.ceil(l.toGet - 1e-9)) });
-    groups.set(sup.id, g);
+    // A line read without its offers has its main supplier alone, as before several suppliers.
+    const main = l.supplierId ? known.get(l.supplierId) : undefined;
+    const offers: Array<Pick<PartOffer, "supplierId" | "supplierName" | "canEmail" | "main" | "sku" | "cost">> = l.offers?.length
+      ? l.offers
+      : main ? [{ supplierId: main.id, supplierName: main.name, canEmail: main.hasEmail, main: true, sku: null, cost: null }] : [];
+    if (!offers.length) { noSupplier.push(l.name); continue; }
+    const quantity = Math.max(1, Math.ceil(l.toGet - 1e-9));
+    for (const o of offers) {
+      const g = groups.get(o.supplierId) ?? { supplierId: o.supplierId, supplierName: o.supplierName, canEmail: o.canEmail, main: false, lines: [], total: 0 };
+      g.main = g.main || o.main;
+      g.lines.push({ itemId: l.itemId, name: l.name, unit: l.unit, quantity, sku: o.sku, cost: o.cost });
+      g.total = g.total == null || o.cost == null ? null : r2(g.total + o.cost * quantity);
+      groups.set(o.supplierId, g);
+    }
   }
-  return { groups: [...groups.values()].sort((a, b) => a.supplierName.localeCompare(b.supplierName)), noSupplier };
+  return { groups: [...groups.values()].sort((a, b) => Number(b.main) - Number(a.main) || a.supplierName.localeCompare(b.supplierName)), noSupplier };
 }
 
 /**
