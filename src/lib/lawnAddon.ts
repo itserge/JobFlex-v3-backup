@@ -71,6 +71,17 @@ export function lawnAddonOn(record: LawnAddonRecord | null, externalSubId: strin
   return !!record && !!externalSubId && record.subId === externalSubId;
 }
 
+/**
+ * A CLASSIC PLAN GIVEN BY HAND (an admin's grant — nothing on Stripe) has no subscription a line could be added to, so
+ * the tool comes with the plan. ONE RULE for what the Subscription page says and for what opens the tool
+ * (lib/lawnAddonBilling lawnAddonView and classicLawnOpen): until 2026-12-10 only the first asked it — a company on
+ * such a plan read "included" on its Subscription page, saw Yard and Lawn Works in its menu, and its page answered
+ * "This page could not be found". A free or ended plan is turned away before this is asked.
+ */
+export function lawnComesWithPlan(sub: { provider?: string | null }): boolean {
+  return sub.provider === "MANUAL";
+}
+
 /** What the Subscription page's row and the tool's own page show a Classic shop. */
 export type LawnAddonView =
   /** Not a Classic shop with a paid plan: nothing is offered here (the new plans sell it as a tool; a plan that
@@ -80,7 +91,7 @@ export type LawnAddonView =
   | { kind: "held"; termCents: number; interval: LawnAddonInterval }
   /** A Classic trial holds every tool: open now, an add-on after the trial. */
   | { kind: "trial"; monthCents: number }
-  /** Open without it: a platform admin, a complimentary grant. */
+  /** Open without it: a platform admin's company, a plan given by hand (lawnComesWithPlan). */
   | { kind: "included" }
   /** To add: the price per term; `canAdd` false with the reason when it can't go on from here. */
   | { kind: "offer"; termCents: number; interval: LawnAddonInterval; canAdd: boolean; reason: string | null };

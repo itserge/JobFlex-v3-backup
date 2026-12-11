@@ -14,9 +14,12 @@ import {
   lawnAddonOn,
   lawnAddonTermCents,
   lawnAddonWords,
+  lawnComesWithPlan,
   lawnTrialWords,
   parseLawnAddonRecord,
 } from "../../../src/lib/lawnAddon";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { DECK_ADDON_KIND, isAddonLine, isDeckAddonLine, planLine, planLines } from "../../../src/lib/deckAddon";
 import { toolById, toolKind } from "../../../src/lib/toolPlans/shared";
 
@@ -48,6 +51,19 @@ check("a stored record reads back: its subscription, its line, its term and its 
 check("a record with no term is monthly; one with no price has none", parseLawnAddonRecord(JSON.stringify({ subId: "s", itemId: "i" }))?.interval === "MONTH" && !("cents" in (parseLawnAddonRecord(JSON.stringify({ subId: "s", itemId: "i", cents: 0 })) ?? { cents: 1 })));
 check("a record that names no subscription or no line is no record", parseLawnAddonRecord(JSON.stringify({ subId: "", itemId: "i" })) === null && parseLawnAddonRecord(JSON.stringify({ subId: "s" })) === null && parseLawnAddonRecord("not json") === null && parseLawnAddonRecord(null) === null);
 check("it opens the tool on the subscription it was bought on — never on another, never with none", lawnAddonOn(rec, "sub_1") && !lawnAddonOn(rec, "sub_2") && !lawnAddonOn(rec, null) && !lawnAddonOn(null, "sub_1"));
+
+// A PLAN GIVEN BY HAND (2026-12-10: "check why yard and lawn doesn't work — 404"): the Subscription page said the tool
+// was included while the tool's own page answered not-found, because only one of the two asked the rule.
+check("a plan given by hand comes with the tool; a plan bought on Stripe, or one that names no provider, does not", lawnComesWithPlan({ provider: "MANUAL" }) && !lawnComesWithPlan({ provider: "STRIPE" }) && !lawnComesWithPlan({ provider: null }) && !lawnComesWithPlan({}));
+{
+  const billing = readFileSync(path.join(__dirname, "../../../src/lib/lawnAddonBilling.ts"), "utf8");
+  const open = billing.slice(billing.indexOf("export async function classicLawnOpen"), billing.indexOf("export async function lawnAddonMonthCents"));
+  const view = billing.slice(billing.indexOf("export async function lawnAddonView"));
+  check("what opens the tool asks that rule — after a free or ended plan is turned away, with the provider read", /provider: true/.test(open) && /onFreePlan\(row\)\) return false;[\s\S]*if \(lawnComesWithPlan\(row\)\) return true;/.test(open));
+  check("…and what the Subscription page says asks the same one, so the two cannot part again", /if \(lawnComesWithPlan\(row\)\) return \{ kind: "included" \};/.test(view) && !/provider === "MANUAL"/.test(billing));
+  const door = readFileSync(path.join(__dirname, "../../../src/app/dashboard/lawn-estimator/lawn-gate.tsx"), "utf8");
+  check("the page's door opens for whoever holds the tool before it thinks of an offer or a not-found", /if \(await lawnOpenFor\(user, organizationId\)\) return \{ kind: "open" \};[\s\S]*lawnAddonView\(organizationId\)/.test(door));
+}
 
 console.log(bad ? `\n${bad} FAILED` : "\nall ok");
 process.exit(bad ? 1 : 0);
