@@ -199,6 +199,12 @@ const HOW = {
     "A proposal's estimate detail: materials and labor lines, subtotal, tax and the total due",
     "The client's proposal: the total and the proposal accepted",
   ]),
+  // Yard and Lawn Works' own film (advertisement/landscape, 2026-11-17): the 18 s, 27 s and 38 s frames of the 16:9 cut.
+  landscaping: shots("landscaping", [
+    "Yard and Lawn Works: the lawn and a bed traced on the aerial photo inside the lot line, each area measured",
+    "Yard and Lawn Works: the one-time job and the regular service each priced, the ground to clear and the price lines",
+    "The client's proposal: the lawn job, the total and the Accept proposal button",
+  ]),
   dashboard: shots("default", [
     "Proposals: the total value of open proposals and the list with each one's status",
     "The calendar: a month of jobs and visits, each with its crew",
@@ -415,19 +421,29 @@ export const LANDING_VARIANTS: Record<LandingVariantKey, LandingVariant | null> 
     visual: "smart",
     scenario: "concrete",
   },
+  // THE LAWN & LANDSCAPE LANDING (owner, 2026-11-25 "it's wrong that it refers to landscaping estimates … strong
+  // hook, strong CTA"; 2026-12-11 "do it"): the Yard and Lawn Works ads (lawns, beds, regular service, measured from
+  // the address) land here, so the first screen says what they say and plays the tool's own film. The headline is
+  // the tool's own ("Price a yard in 2 minutes" on its first screen); the button stays the trial's (CLAUDE.md).
   landscaping: {
-    h1: ["The full yard proposal.", "From what you describe."],
-    title: "Stop Spending Hours on Landscaping Estimates.",
-    pitch: "Start with the yard you describe. Price grading, pavers, retaining walls, sod and labor, and create a customer-ready proposal.",
-    points: ["Estimate from what you describe", "Materials, labor & pricing", "Professional proposals"],
-    proof: SMART_PROOF,
-    how: HOW.smart,
-    kicker: "Smart Proposal",
-    lede: LEDE.smart,
-    sub: "Grading, pavers, retaining wall, sod and labor — priced line by line.",
-    primaryCta: "Start free — estimate a yard",
+    h1: ["Price the Yard in 2 Minutes.", "Get Paid All Season."],
+    title: "Price the Yard in 2 Minutes. Get Paid All Season.",
+    titleLine: "Type the address and trace the lawn, beds and ground to clear on the aerial photo. Price a one-time job or a regular service paid every month, and send a proposal your client signs on their phone.",
+    pitch: "Start with an address. Trace the lawn, beds and ground to clear on the aerial photo, price a one-time job or a regular service, and send a customer-ready proposal.",
+    points: ["Measured on the aerial photo", "One-time job or regular service", "Proposals your client signs"],
+    proof: [
+      { value: "No drive-out", label: "lawn, beds and clearing traced on the photo" },
+      { value: "Monthly", label: "regular service priced per month" },
+      PROOF.signPay,
+    ],
+    how: HOW.landscaping,
+    kicker: "Yard and Lawn Works",
+    lede: LEDE.address,
+    sub: "Mowing, beds and mulch, clearing — measured from the address, priced at your rates, sent to your client.",
+    primaryCta: "Start free — price a yard",
     showcaseSlide: "smart",
     visual: "smart",
+    film: "landscape",
     scenario: "landscaping",
   },
   flooring: {
