@@ -50,7 +50,7 @@ export type JobFile = {
   /** The newest photos on that job (lib/jobMedia: the rows the job's own page and the crew's gallery hold), and how many there are. */
   photos: Array<{ id: string; src: string; kind: string; caption: string | null; video: boolean }>;
   photoCount: number;
-  /** A sold job's parts against the company's stock (lib/hvac/jobParts); null before the yes, or with no part on the proposal. */
+  /** The job's parts against the company's stock (lib/hvac/jobParts), from its proposal on; null with no proposal, no part on it, or a proposal that closed unsold. */
   parts: JobParts | null;
   /** Today, and the day the job is on the calendar, as the company's calendar reads them (YYYY-MM-DD). */
   today: string;
@@ -183,9 +183,12 @@ export async function loadHvacJobFile(organizationId: string, estimateId: string
       ])
     : [[], 0];
 
-  // The parts, from the customer's yes on: the proposal's material lines against the stock (lib/hvac/jobPartsServer).
-  const sold = !!p && !p.canceledAt && (p.status === "ACCEPTED" || p.status === "COMPLETED" || p.status === "PAID");
-  const parts = p && sold
+  // The parts: the proposal's material lines against the stock (lib/hvac/jobPartsServer). They are read from the
+  // proposal on, not only from the yes: the strip shows its "Parts" step as soon as there is a proposal, so the
+  // number of steps does not change at the moment the customer says yes. The Parts card itself still shows from
+  // the yes on (the component decides). A proposal that closed unsold has no parts to wait for.
+  const live = !!p && !p.canceledAt && p.status !== "DECLINED" && p.status !== "EXPIRED" && p.status !== "ARCHIVED";
+  const parts = p && live
     ? await loadJobParts(organizationId, { proposalId: p.id, materials: materialLines(p.lineItems.filter((l) => l.materialCost > 0)), jobId: job?.id ?? null, takenAt: job?.materialsLoadedAt ?? null })
     : null;
 

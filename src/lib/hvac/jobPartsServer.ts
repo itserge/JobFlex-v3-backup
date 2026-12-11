@@ -13,6 +13,7 @@ import { stockItemsOf } from "@/lib/inventoryPolicy";
 import { inventoryLinkOf } from "@/lib/inventoryPick";
 import { presetItems } from "@/lib/inventoryPresets";
 import { jobCostOf } from "@/lib/jobCost";
+import { orderIsOpen, orderIsPartial, orderOnItsWay, parseOrder } from "@/lib/purchaseOrders";
 import { needByItem, partLines, partsSummary, waitWords, waitsForParts, type PartLine, type PartOrder } from "./jobParts";
 
 export type JobParts = {
@@ -25,17 +26,13 @@ export type JobParts = {
   /** When the parts were taken from the shelf for this job — once per job. */
   takenAt: string | null;
   lines: PartLine[];
-  /** Orders sent for this job that have not arrived. */
+  /** Orders sent for this job with something still on its way. */
   orders: PartOrder[];
   suppliers: Array<{ id: string; name: string; hasEmail: boolean }>;
   /** What is out on the job from the shelf now: taken, less what came back. */
   out: Array<{ itemId: string; name: string; unit: string; quantity: number }>;
 };
 
-type OrderMeta = { supplierId?: string; jobId?: string | null; receivedAt?: string; lines?: Array<{ id?: string; name?: string; quantity?: number }> };
-const metaOf = (json: string | null): OrderMeta => {
-  try { return JSON.parse(json ?? "{}") as OrderMeta; } catch { return {}; }
-};
 const unitOf = (measurementType: string | null | undefined) => (measurementType ?? "each").toLowerCase().replace("_", " ");
 
 /** A proposal's material lines as the stock reads them. */
@@ -45,13 +42,15 @@ export const materialLines = (rows: ReadonlyArray<{ name: string; quantity: numb
 function openOrders(events: ReadonlyArray<{ id: string; createdAt: Date; meta: string | null }>, supplierName: (id: string | undefined) => string, jobIds: ReadonlySet<string>): Map<string, PartOrder[]> {
   const out = new Map<string, PartOrder[]>();
   for (const e of events) {
-    const m = metaOf(e.meta);
-    if (m.receivedAt || !m.jobId || !jobIds.has(m.jobId)) continue;
+    // What is still on its way: an order that arrived in part keeps only what is left of it (lib/purchaseOrders).
+    const m = parseOrder(e.meta);
+    if (!orderIsOpen(m) || !m.jobId || !jobIds.has(m.jobId)) continue;
     const order: PartOrder = {
       id: e.id,
       supplier: supplierName(m.supplierId),
       sentAt: e.createdAt.toISOString(),
-      lines: (m.lines ?? []).filter((l) => Number(l.quantity) > 0).map((l) => ({ itemId: typeof l.id === "string" ? l.id : null, name: String(l.name ?? "Part"), quantity: Number(l.quantity) })),
+      partial: orderIsPartial(m),
+      lines: orderOnItsWay(m).map((l) => ({ itemId: l.id, name: l.name, quantity: l.quantity, ordered: l.ordered, received: l.received })),
     };
     out.set(m.jobId, [...(out.get(m.jobId) ?? []), order]);
   }

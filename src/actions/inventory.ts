@@ -25,6 +25,7 @@ import { recordStockPolicy, stockItemsOf, stockPolicyOf } from "@/lib/inventoryP
 import { defaultStocked } from "@/lib/inventoryStockDefaults";
 import { NoOrgError, requireManager, requireRouteAccess, UnauthorizedError, isWorkerRole } from "@/lib/orgContext";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
+import { parseOrder, receiveOrder } from "@/lib/purchaseOrders";
 
 type Fail = { ok: false; error: string };
 const fail = (err: unknown): Fail =>
@@ -384,35 +385,52 @@ export async function returnJobMaterials(jobId: string, lines: Array<{ itemId: s
   }
 }
 
-/** The order arrived: every line of a sent purchase order is received, and the order is marked. */
-export async function receivePurchaseOrder(eventId: string): Promise<{ ok: true; received: number } | Fail> {
+/**
+ * An order arrived — all of it, or some of it (2026-12-10: parts come in pieces). With no `part`, everything still
+ * on its way is received and the order is closed, as "Received" always did. With `part`, only those quantities go
+ * on the shelf and the order stays open for the rest; it closes by itself when the last of it is in. The rule —
+ * never more than is on its way, never a line twice — is lib/purchaseOrders, which every list of orders reads too.
+ *
+ * The order's record is swapped only if nobody changed it meanwhile, in the same transaction as the shelf, so two
+ * people pressing at once cannot put the same part on the shelf twice.
+ */
+export async function receivePurchaseOrder(eventId: string, part?: Array<{ itemId: string; quantity: number }>): Promise<{ ok: true; /** Lines put on the shelf now. */ received: number; /** Lines still on their way. */ left: number } | Fail> {
   try {
     const { organizationId, user } = await requireManager();
     const ev = await db.activityEvent.findFirst({ where: { id: eventId, organizationId, kind: "PURCHASE_ORDER_SENT" } });
     if (!ev) return { ok: false, error: "That order is not on this company" };
-    const meta = JSON.parse(ev.meta ?? "{}") as { trade?: string; supplierId?: string; jobId?: string | null; lines?: Array<{ id: string; quantity: number }>; receivedAt?: string };
-    if (meta.receivedAt) return { ok: false, error: "Already received" };
-    const lines = (meta.lines ?? []).filter((l) => l.quantity > 0);
-    const items = await db.inventoryItem.findMany({ where: { id: { in: lines.map((l) => l.id) }, organizationId }, select: { id: true } });
+    const meta = parseOrder(ev.meta);
+    const before = (meta.receipts ?? []).length;
+    const got = receiveOrder(meta, part ? part.map((p) => ({ id: p.itemId, quantity: p.quantity })) : null, new Date().toISOString(), user.id);
+    if (!got.ok) return { ok: false, error: got.error };
+    const items = await db.inventoryItem.findMany({ where: { id: { in: got.put.map((l) => l.id) }, organizationId }, select: { id: true } });
     const known = new Set(items.map((i) => i.id));
-    const writes = lines
-      .filter((l) => known.has(l.id))
-      .flatMap((l) => [
-        db.inventoryMovement.create({ data: { itemId: l.id, kind: "RECEIVED", quantity: l.quantity, note: "Purchase order received", actorId: user.id } }),
-        db.inventoryItem.update({ where: { id: l.id }, data: { onHand: { increment: l.quantity } } }),
-      ]);
-    await db.$transaction([...writes, db.activityEvent.update({ where: { id: ev.id }, data: { meta: JSON.stringify({ ...meta, receivedAt: new Date().toISOString() }) } })]);
+    const onShelf = got.put.filter((l) => known.has(l.id));
+    const note = !got.whole ? "Purchase order received in part" : before ? "Purchase order received — the rest" : "Purchase order received";
+    // The shelf's history goes in one statement and each count in one more, inside a window long enough for an
+    // order of many lines: a transaction that ran out of time would leave an order nobody could receive.
+    await db.$transaction(async (tx) => {
+      const swapped = await tx.activityEvent.updateMany({ where: { id: ev.id, organizationId, meta: ev.meta }, data: { meta: JSON.stringify(got.meta) } });
+      if (swapped.count !== 1) throw new Error("This order was changed a moment ago. Look at it again.");
+      if (onShelf.length) await tx.inventoryMovement.createMany({ data: onShelf.map((l) => ({ itemId: l.id, kind: "RECEIVED", quantity: l.quantity, note, actorId: user.id })) });
+      for (const l of onShelf) await tx.inventoryItem.update({ where: { id: l.id }, data: { onHand: { increment: l.quantity } } });
+    }, { maxWait: 10_000, timeout: 30_000 });
     if (meta.trade) refreshBoards();
-    const received = writes.length / 2;
+    const received = onShelf.length;
     const supplier = meta.supplierId ? await db.supplier.findFirst({ where: { id: meta.supplierId, organizationId }, select: { name: true } }) : null;
+    const from = supplier ? ` from ${supplier.name}` : "";
     await logActivity({
       organizationId,
       actorId: user.id,
       kind: TRAIL_KINDS.STOCK,
-      summary: `Received the purchase order${supplier ? ` from ${supplier.name}` : ""} — ${plural(received, "item")} on the shelf`,
-      meta: { purchaseOrderEventId: ev.id, trade: meta.trade, jobId: meta.jobId ?? undefined, received, lines: lines.filter((l) => known.has(l.id)) },
+      summary: !got.whole
+        ? `Received part of the purchase order${from} — ${plural(received, "item")} on the shelf, ${plural(got.left, "line")} still on the way`
+        : before
+          ? `Received the rest of the purchase order${from} — ${plural(received, "item")} on the shelf`
+          : `Received the purchase order${from} — ${plural(received, "item")} on the shelf`,
+      meta: { purchaseOrderEventId: ev.id, trade: meta.trade, jobId: meta.jobId ?? undefined, received, left: got.left, lines: onShelf },
     });
-    return { ok: true, received };
+    return { ok: true, received, left: got.left };
   } catch (err) {
     return fail(err);
   }
