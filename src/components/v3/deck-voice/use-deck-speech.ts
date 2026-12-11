@@ -69,6 +69,7 @@
 
 import * as React from "react";
 import { holdMic } from "@/lib/micOwner";
+import { noteLevel } from "@/lib/micLevel";
 import { OTHER_SCRIPT, cleanHeard } from "@/lib/assistant/heard";
 import { startHoldCaptions } from "./hold-captions";
 import { LIVE_RUNGS, modelRefused, openLiveEars, type LiveEars, type LivePass, type LiveReport, type LiveWords } from "./live-ears";
@@ -1319,6 +1320,8 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
         let sum = 0;
         for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
         rms = Math.sqrt(sum / buf.length);
+        // (how loud, for a screen that draws it — lib/micLevel; nothing else reads it)
+        noteLevel(rms);
         // A meter that reads exactly nothing is not hearing the microphone — yet: timed takes until it reads
         // something, and the meter again from then on. (2026-11-13: it used to be given up for the whole
         // conversation. A Mac's microphone can hand over pure silence until somebody speaks — a headset, the

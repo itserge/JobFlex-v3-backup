@@ -52,7 +52,9 @@
   --opx-lift: 4px 4px 0 var(--ink);
   --opx-press: 2px 2px 0 var(--ink);
   /* the desk's panel stands against the right edge: its hard shadow falls on the page, to the left */
-  --opx-edge: -4px 0 0 var(--ink);
+  /* the page under the desk's panel: a little darker, out of focus (owner, 2026-12-10) */
+  --opx-scrim: color-mix(in srgb, var(--ink) 26%, transparent);
+  --opx-blur: 3px;
   --opx-ease: var(--ease-out);
   --opx-sans: var(--font-sans), system-ui, sans-serif;
   --opx-mono: var(--font-mono);
@@ -629,6 +631,26 @@
 .jf-opx .opx-bub.mine.said {
   animation: none;
 }
+/* What is heard comes in softly (owner, 2026-12-10: "when the text card appears when I say stuff … it should appear
+   more smoothly"): the message rises in, and each word fades in as it is heard. */
+.jf-opx .opx-bub.mine.hearing {
+  animation: opx-rise 0.34s var(--opx-ease) both;
+}
+.jf-opx .opx-bub.hearing .opx-w {
+  animation: opx-word 0.32s var(--opx-ease) both;
+}
+@keyframes opx-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+@keyframes opx-word {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+  }
+}
 @keyframes opx-pop {
   from {
     opacity: 0;
@@ -941,9 +963,83 @@
   border-top: 1px solid var(--opx-line);
 }
 
-/* Messages: everything asked, by day */
+/* What the conversation held when it opened is drawn still: only what comes now moves. */
+.jf-opx .opx-was *,
+.jf-opx .opx-was *::before,
+.jf-opx .opx-was *::after {
+  animation: none;
+}
+
+/* Conversations: the five kept, the open one first (owner, 2026-12-10) */
 .jf-opx .opx-thread[data-opx-thread="all"] {
-  gap: 20px;
+  gap: 14px;
+  margin-top: 0;
+}
+.jf-opx .opx-newconv {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  border: 1.5px solid var(--opx-ink);
+  border-radius: var(--opx-r);
+  background: var(--opx-accent);
+  color: var(--opx-on);
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: var(--opx-press);
+}
+.jf-opx .opx-newconv svg {
+  width: 18px;
+  height: 18px;
+}
+.jf-opx .opx-newconv:disabled {
+  opacity: 0.5;
+}
+.jf-opx .opx-convs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.jf-opx .opx-conv {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 14px;
+  border: 1.5px solid var(--opx-ink);
+  border-radius: var(--opx-r);
+  background: var(--opx-sheet);
+  color: var(--opx-ink);
+  text-align: left;
+}
+.jf-opx .opx-conv[aria-current] {
+  border-color: var(--opx-accent);
+  background: var(--opx-info-soft);
+}
+.jf-opx .opx-conv:disabled {
+  opacity: 0.5;
+}
+.jf-opx .opx-conv-t {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.jf-opx .opx-conv-s {
+  font-size: 13px;
+  color: var(--opx-muted);
+  font-variant-numeric: tabular-nums;
+}
+.jf-opx .opx-convnote {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--opx-muted);
 }
 .jf-opx .opx-past {
   display: flex;
@@ -1227,6 +1323,25 @@
     transform: scaleY(1);
   }
 }
+/* As loud as the voice (owner, 2026-12-10: "when I speak the line becomes longer"): --lv is the microphone's level,
+   0–1, set every 40ms; the middle bars reach the furthest. Where no level can be read the slow wave above stays. */
+.jf-opx .opx-wave[data-live] i {
+  --k: 0.55;
+  animation: none;
+  transform: scaleY(calc(0.18 + var(--lv, 0) * var(--k)));
+  transition: transform 70ms linear;
+}
+.jf-opx .opx-wave[data-live] i:nth-child(2),
+.jf-opx .opx-wave[data-live] i:nth-child(6) {
+  --k: 0.68;
+}
+.jf-opx .opx-wave[data-live] i:nth-child(3),
+.jf-opx .opx-wave[data-live] i:nth-child(5) {
+  --k: 0.76;
+}
+.jf-opx .opx-wave[data-live] i:nth-child(4) {
+  --k: 0.82;
+}
 /* scrolled up to read: one line, out of the way; back at the newest line it opens again */
 .jf-opx .opx-deck[data-low] {
   padding-top: 8px;
@@ -1358,9 +1473,9 @@
   width: 380px;
   max-width: 100%;
   border: 0;
-  border-left: 2px solid var(--opx-ink);
+  border-left: 1px solid var(--opx-ink);
   border-radius: 0;
-  box-shadow: var(--opx-edge);
+  box-shadow: none;
   overflow: hidden;
   outline: none;
   animation: opx-slide 0.26s var(--opx-ease) both;
@@ -1370,8 +1485,29 @@
   height: 100%;
   border: 0;
 }
+/* Its head's line runs on from JobFlex's own top bar: the same height, the same 2px ink line (owner, 2026-12-10: "the
+   line of the AI operator should be inline with the nav bar of JobFlex" — the bar is the dashboard's --topbar-h). */
 .jf-opx.opx-panel .opx-hd {
-  padding-top: 12px;
+  height: var(--topbar-h, 62px);
+  padding-top: 0;
+  padding-bottom: 0;
+  border-bottom-width: 2px;
+}
+/* The page under it: a little darker and out of focus, coming in with the panel; a click on it closes the panel. */
+.jf-opx.opx-scrim {
+  inset: 0;
+  z-index: 57;
+  display: block;
+  background: var(--opx-scrim);
+  -webkit-backdrop-filter: blur(var(--opx-blur));
+  backdrop-filter: blur(var(--opx-blur));
+  cursor: default;
+  animation: opx-dim 0.26s var(--opx-ease) both;
+}
+@keyframes opx-dim {
+  from {
+    opacity: 0;
+  }
 }
 @keyframes opx-slide {
   from {

@@ -17,7 +17,8 @@ import { MADE_UP, OTHER_SCRIPT, cleanHeard } from "../../../src/lib/assistant/he
 import { cleanClientTimes } from "../../../src/lib/assistant/traceShape";
 import { speechParts } from "../../../src/components/v3/deck-voice/use-deck-speech";
 import { metaOf, packMeta, type AssistantFeed, type FeedAction, type FeedMessage, type WorkItem } from "../../../src/lib/assistant/shared";
-import { CARDS_KEPT, CARD_TOOLS, RECORD_HREF, calledOff, cardsFor, cardsFrom, cleanCards, keepCards, mergeCards, toneOf } from "../../../src/lib/assistant/cards";
+import { CARDS_KEPT, CARD_TOOLS, RECORD_HREF, asksForOne, calledOff, cardsFor, cardsFrom, cleanCards, keepCards, mergeCards, toneOf } from "../../../src/lib/assistant/cards";
+import { BEGINNING, parseThreads, spansWhere, startThread, switchThread, threadRows } from "../../../src/lib/assistant/threadsShared";
 import { EMPTY_TURN, takeEvent, type LiveTurn } from "../../../src/lib/assistant/stream";
 import { APP_HREF, CLASSIC_HREF, MOBILE_HREF, operatorHref } from "../../../src/components/v3/assistant/events";
 
@@ -359,7 +360,10 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   check("a tap that is never tapped again ends by itself, and sends nothing", /const TAP_IDLE_MS = 15_000;/.test(voice) && /const TAP_MAX_MS = 40_000;/.test(voice) && /tapRef\.current\.cancel\(\);/.test(voice) && /cancel: holdCancel/.test(voice) && !/TAP_[A-Z]+_MS[\s\S]{0,300}speech\.stop\(\)/.test(voice));
   // (owner, 2026-12-06: "when you come in, there's gonna be empty screen … remove need you working done today … things to say")
   // (owner, 2026-12-08: "if the AI operator is empty, first it will show tap, speak, ask about … but it's supposed to be really short")
-  check("the screen opens with one short line of what to ask — no counts, no headline, no list of things to say — and only what waits for their OK or is still being worked on", /data-opx-hello/.test(app) && /Tap and ask/.test(app) && !/opx-fbar|opx-big|opx-try|TRY_SAYING|Just say the word|Things to say/.test(app) && /t\.state === "needs" \|\| t\.state === "working" \|\| t\.state === "next"\) keep\.add\(t\.id\)/.test(app));
+  // (owner, 2026-12-10: the last five conversations are kept, and it opens on the one open — never empty while it loads)
+  check("an empty conversation shows one short line of what to ask — no counts, no headline, no list of things to say — and only once it has loaded", /data-opx-hello/.test(app) && /Tap and ask/.test(app) && !/opx-fbar|opx-big|opx-try|TRY_SAYING|Just say the word|Things to say/.test(app) && /\{turns\.length \|\| talking \? null : feed \? \(/.test(app) && /data-opx-loading/.test(app));
+  check("it opens on the conversation open now, whole, what was there drawn still", /const turns = board\.tasks\.slice\(0, shownEarlier\)\.reverse\(\);/.test(app) && !/opened\.past/.test(app) && /className=\{atOpen\?\.has\(t\.id\) \? "opx-was" : undefined\}/.test(app));
+  check("…and a panel opened again starts from the conversation last read on the page", /let lastFeed: AssistantFeed \| null = null;/.test(src("src/components/v3/assistant/use-assistant.ts")) && /useState<AssistantFeed \| null>\(\(\) => lastFeed\)/.test(src("src/components/v3/assistant/use-assistant.ts")));
   const turn = app.slice(app.indexOf("function Turn("), app.indexOf("function Job("));
   check("a request reads: their words, the card of what is being done, the Operator's words, then what it is about", turn.indexOf('opx-bub mine') > 0 && turn.indexOf('opx-bub mine') < turn.indexOf("<Job ") && turn.indexOf("<Job ") < turn.indexOf("data-opx-answer") && turn.indexOf("data-opx-answer") < turn.indexOf("<Cards "));
   // (owner, 2026-12-08: "I do not want to see those little link texts like open proposal … and I also don't want to see the respond buttons like send it or did they open it")
@@ -382,7 +386,7 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   check("the desk's conversation splits a yes from its read-back; the board does not", /split: true \}\)/.test(src("src/components/v3/operator-app/use-operator-board.ts")) && !/split:/.test(src("src/components/v3/operator-app/use-operator-many.ts")));
   // (owner, 2026-12-09: "move the ai operator on the right side and it will be connected fully to the sides of the tab")
   const panelSrc = src("src/components/v3/assistant/assistant-panel.tsx");
-  check("on a laptop it stands over the page against the right edge, top to bottom: nothing under it moves", /const mark = app \? "data-operator-open" : "data-assistant-open";/.test(panelSrc) && /\.jf-opx\.opx-panel \{\s+inset: 0 0 0 auto;[\s\S]{0,120}width: 380px;[\s\S]{0,60}border: 0;\s+border-left: 2px solid var\(--opx-ink\);\s+border-radius: 0;/.test(src("src/components/v3/operator-app/operator-app.css")) && /@keyframes opx-slide \{\s+from \{\s+transform: translateX\(100%\);/.test(src("src/components/v3/operator-app/operator-app.css")) && !/html\[data-operator-open\][^{]*\{[^}]*padding/.test(src("src/app/globals.css")) && /html\[data-operator-open\] \.jfsup-fab\.jfsup-fab \{\s+right: calc\(380px \+ 22px\);/.test(src("src/app/globals.css")) && /html\[data-operator-open\] \.jfsup-fab\.jfsup-fab--op/.test(src("src/components/v3/support-widget/support-widget.css")) && !/beside/.test(app.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")));
+  check("on a laptop it stands over the page against the right edge, top to bottom: nothing under it moves", /const mark = app \? "data-operator-open" : "data-assistant-open";/.test(panelSrc) && /\.jf-opx\.opx-panel \{\s+inset: 0 0 0 auto;[\s\S]{0,120}width: 380px;[\s\S]{0,60}border: 0;\s+border-left: 1px solid var\(--opx-ink\);\s+border-radius: 0;\s+box-shadow: none;/.test(src("src/components/v3/operator-app/operator-app.css")) && /@keyframes opx-slide \{\s+from \{\s+transform: translateX\(100%\);/.test(src("src/components/v3/operator-app/operator-app.css")) && !/html\[data-operator-open\][^{]*\{[^}]*padding/.test(src("src/app/globals.css")) && /html\[data-operator-open\] \.jfsup-fab\.jfsup-fab \{\s+right: calc\(380px \+ 22px\);/.test(src("src/app/globals.css")) && /html\[data-operator-open\] \.jfsup-fab\.jfsup-fab--op/.test(src("src/components/v3/support-widget/support-widget.css")) && !/beside/.test(app.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")));
   check("the words fill in while they are said, and can never cost the request: a recorder of its own, shown and not sent", /holdWords: true/.test(voice) && /if \(\(m\.how === "hold" && h\.current\.holdWords\) \|\| \(m\.how === "live" && h\.current\.snap\)\)/.test(ears) && /if \(media\.current === m\) h\.current\.onInterim\(words\);/.test(ears) && /new MediaRecorder\(stream/.test(captions) && !/onFinal|onError/.test(captions));
 }
 
@@ -654,3 +658,45 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
 
 console.log(bad ? `\n${bad} FAILED` : "\nall passed");
 process.exit(bad ? 1 : 0);
+
+// ── the panel over the page, the conversations kept, one card for one record, the wave as loud as the voice
+//    (owner, 2026-12-10) ──
+{
+  const css = src("src/components/v3/operator-app/operator-app.css");
+  const app = src("src/components/v3/operator-app/operator-app.tsx");
+  check("the page under the panel is a little darker and out of focus, and a click on it closes the panel", /\.jf-opx\.opx-scrim \{[\s\S]{0,200}background: var\(--opx-scrim\);[\s\S]{0,120}backdrop-filter: blur\(var\(--opx-blur\)\);/.test(css) && /\{panel \? <div className="jf-opx opx-scrim" aria-hidden onClick=\{panel\.close\} data-opx-scrim \/> : null\}/.test(app));
+  check("the panel's head line runs on from JobFlex's top bar", /\.jf-opx\.opx-panel \.opx-hd \{\s+height: var\(--topbar-h, 62px\);[\s\S]{0,80}border-bottom-width: 2px;/.test(css));
+  check("the wave stands as tall as the voice is loud, from the meter that already listens", /noteLevel\(rms\);/.test(src("src/components/v3/deck-voice/use-deck-speech.ts")) && /\.opx-wave\[data-live\] i \{[\s\S]{0,80}transform: scaleY\(calc\(0\.18 \+ var\(--lv, 0\) \* var\(--k\)\)\);/.test(css) && /useMicLevel\(voice\.on, wave\);/.test(app));
+  check("what is heard comes in softly, word by word", /\.opx-bub\.hearing \.opx-w \{\s+animation: opx-word/.test(css) && /className="opx-w"/.test(app));
+
+  // the conversations: five kept, the one used longest ago let go of, never the open one
+  const t0 = new Date("2026-12-10T10:00:00Z");
+  const at = (m: number) => new Date(t0.getTime() + m * 60_000);
+  const first = startThread(null, at(0), "a", "What needs me today?");
+  check("the first new conversation keeps everything said before as one, named by the last thing asked", first.state.list.length === 2 && first.state.list[0].spans[0].from === BEGINNING && first.state.list[0].spans[0].to === at(0).toISOString() && first.state.list[0].title === "What needs me today?" && first.state.current === "a" && first.dropped.length === 0, first.state);
+  const st = [1, 2, 3].reduce((acc, i) => startThread(acc.state, at(i), `n${i}`, null), first);
+  check("five are kept", st.state.list.length === 5 && st.dropped.length === 0);
+  const back = switchThread(st.state, "a", at(5));
+  check("going back to one opens it again from now, the one left closed", back.current === "a" && back.list.find((t) => t.id === "a")?.spans.at(-1)?.to === null && back.list.find((t) => t.id === "n3")?.spans.every((s) => s.to !== null) === true);
+  const six = startThread(back, at(6), "n4", null);
+  check("a sixth lets go of the one used longest ago — the first, not the one just gone back to", six.state.list.length === 5 && six.dropped.length === 1 && six.dropped[0].id === "a-0" && six.state.list.some((t) => t.id === "a"), six.dropped.map((t) => t.id));
+  const rows = threadRows(six.state, at(7));
+  check("they are listed the open one first, then the newest used", rows[0].id === "n4" && rows[0].current && rows[1].id === "a" && rows.slice(1).every((r, i, a) => i === 0 || a[i - 1].at >= r.at), rows.map((r) => r.id));
+  check("a new conversation is named by its first request at once", threadRows(six.state, at(7), "What's on tomorrow?")[0].title === "What's on tomorrow?" && threadRows(six.state, at(7))[0].title === "New conversation");
+  check("a conversation is the time it was open, as a filter", JSON.stringify(spansWhere({ id: "x", title: null, spans: [{ from: at(0).toISOString(), to: at(1).toISOString() }, { from: at(5).toISOString(), to: null }] })) === JSON.stringify({ OR: [{ createdAt: { gte: at(0), lt: at(1) } }, { createdAt: { gte: at(5) } }] }));
+  check("a stored list that makes no sense is no conversations at all — the one stream, as before", parseThreads("{") === null && parseThreads(JSON.stringify({ current: "zz", list: [] })) === null && parseThreads(JSON.stringify(six.state))?.list.length === 5);
+  check("forgetting keeps the rows the monthly command count reads", /deleteMany\(\{ where: \{ \.\.\.where, countsAsCommand: false \} \}\)/.test(src("src/lib/assistant/threads.ts")) && /updateMany\(\{ where: \{ \.\.\.where, countsAsCommand: true \}, data: \{ body: "", metaJson: null \} \}\)/.test(src("src/lib/assistant/threads.ts")));
+  check("the model reads only the conversation open now", /readThreads\(actor\)\.then\(\(threads\) =>\s+db\.assistantMessage\.findMany\(\{\s+where: \{ \.\.\.messagesWhere\(actor, threads\), id: \{ not: inbound\.id \} \}/.test(src("src/lib/assistant/engine.ts")));
+
+  // one record asked for, one card (owner: "when I asked to show last accepted proposal it showed all cards of proposal")
+  const hits = cardsFrom("find", { proposals: [
+    { id: "p1", title: "Patel Residence — Roof Replacement", client: "Rohan Patel", status: "ACCEPTED", total: 18444 },
+    { id: "p2", title: "Diaz — Kitchen Remodel Quote", client: "Elena Diaz", status: "SENT", total: 45368 },
+    { id: "p3", title: "Lee Fence", client: "Kim Lee", status: "VIEWED", total: 4250 },
+  ] });
+  const shown = (text: string, asked: string | null) => cardsFor({ cards: hits, records: [], action: null, text, asked }).map((c) => c.id).join();
+  check("an answer that names a record in its own words shows that record alone", shown("Your last accepted one was the Patel roof, signed Dec 2.", null) === "p1", shown("Your last accepted one was the Patel roof, signed Dec 2.", null));
+  check("…or by its price", shown("That one came to $18,444 and was accepted on Tuesday.", null) === "p1");
+  check("a request for ONE shows one, even when the words name none", shown("Here it is.", "show me the last accepted proposal") === "p1" && asksForOne("my latest estimate") && !asksForOne("my last three proposals") && !asksForOne("show my last proposals"));
+  check("a request for several still shows them all", shown("Here are your newest three.", "my latest 3 proposals") === "p1,p2,p3");
+}

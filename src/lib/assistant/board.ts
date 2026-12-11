@@ -579,7 +579,7 @@ function finish(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardTa
     steps: (a && !tools.length ? [a.tool] : tools).map((t) => ({ label: TOOL_LABEL[t] ?? t, done: true })),
     opens,
     // (settled above a yes or a no of its own: its records are shown once, under what the yes did)
-    cards: state === "working" || state === "off" || d.answered ? [] : cardsFor({ cards: d.outs.flatMap((m) => m.cards ?? []), records, action: a, text, built: builtOf(d.outs) }),
+    cards: state === "working" || state === "off" || d.answered ? [] : cardsFor({ cards: d.outs.flatMap((m) => m.cards ?? []), records, action: a, text, built: builtOf(d.outs), asked: d.asked }),
     next: nextFor(base),
     show: showFor(base),
     made,

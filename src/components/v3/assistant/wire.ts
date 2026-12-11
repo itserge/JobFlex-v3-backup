@@ -26,6 +26,15 @@ export async function feedNow(): Promise<AssistantFeed> {
   return said.feed;
 }
 
+/** A new conversation, or back to a kept one (lib/assistant/threads); the conversation then open. Throws when it
+ *  could not be done. */
+export async function conversationTo(id: "new" | string): Promise<AssistantFeed> {
+  const res = await fetch(FEED_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ conversation: id }) });
+  const said = (await res.json().catch(() => null)) as { feed?: AssistantFeed } | null;
+  if (!res.ok || !said?.feed) throw new Error("That conversation could not be opened.");
+  return said.feed;
+}
+
 /** The person's own changes of the last week, newest first. Throws when they could not be read. */
 export async function tasksNow(): Promise<FeedAction[]> {
   const res = await fetch(`${FEED_URL}?tasks=1`, { cache: "no-store" });

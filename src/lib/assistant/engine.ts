@@ -42,6 +42,8 @@ import { forgetPicks, readPicks } from "@/lib/assistant/projectsBrief";
 import { calledOff, cardsFrom, keepCards, type MiniCard } from "@/lib/assistant/cards";
 import { askText, numbersWords, type BriefPick } from "@/lib/projectOverview/brief";
 import { laterAtOf, laterSetWords } from "@/lib/assistant/later";
+import { messagesWhere, nameOpen, readThreads } from "@/lib/assistant/threads";
+import { threadRows } from "@/lib/assistant/threadsShared";
 import { APPROVAL_TTL_MS, type ActionStatus, type AssistantFeed, BUILD_STEPS, DEFAULT_SPEECH_LANG, type Fact, type FeedAction, RUNNING_STALE_MS, TOOL_LABEL, confirmPrompt, dayOf, factsOf, needsPin, nowWords, quickReply, stillAwaiting, undoWindowMs, workItemsFrom, worksetPrompt, mergeWorkItems, metaOf, packMeta, type WorkItem } from "@/lib/assistant/shared";
 
 const MAX_ROUNDS = 4;
@@ -779,12 +781,15 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   const [limit, history, built, workset, live, resolved, prefs] = await span("context", Promise.all([
     checkPlanLimit(actor.organizationId, "assistantCommands", 1, { actorId: actor.userId }),
     // (a few more than are shown: a request still being answered elsewhere is left out of this one's reading)
-    db.assistantMessage.findMany({
-      where: { organizationId: actor.organizationId, userId: actor.userId, id: { not: inbound.id } },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: HISTORY + 8,
-      select: { id: true, direction: true, body: true, createdAt: true, metaJson: true },
-    }),
+    // (the conversation open now — lib/assistant/threads: one of the five they keep, or the one stream)
+    readThreads(actor).then((threads) =>
+      db.assistantMessage.findMany({
+        where: { ...messagesWhere(actor, threads), id: { not: inbound.id } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: HISTORY + 8,
+        select: { id: true, direction: true, body: true, createdAt: true, metaJson: true },
+      }),
+    ),
     recentBuilds(actor, now).catch(() => [] as string[]),
     // The records the last turns touched (lib/assistant/workset): what "him", "it", "that job" mean.
     recallWorkset(actor).catch(() => []),
@@ -1310,18 +1315,26 @@ export async function readFeed(actor: AssistantActor, now = new Date()): Promise
   // Read together, not one after another (2026-11-13): the conversation comes back with every answer, and each of
   // these was a round trip to the database before the reply could be shown or said.
   const metered = usageOf.get(actor) ?? null;
-  const [waiting, rows, status, prefs, engine] = await Promise.all([
+  const threads = readThreads(actor);
+  const [waiting, rows, status, prefs, engine, kept] = await Promise.all([
     openWaiting(actor, now),
-    db.assistantMessage.findMany({
-      where: { organizationId: actor.organizationId, userId: actor.userId },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: 40,
-      select: { id: true, direction: true, body: true, createdAt: true, actionId: true, metaJson: true },
-    }),
+    // (the conversation open now — lib/assistant/threads)
+    threads.then((t) =>
+      db.assistantMessage.findMany({
+        where: messagesWhere(actor, t),
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 40,
+        select: { id: true, direction: true, body: true, createdAt: true, actionId: true, metaJson: true },
+      }),
+    ),
     metered ? null : checkPlanLimit(actor.organizationId, "assistantCommands", 1, { actorId: actor.userId }).catch(() => null),
     readPrefs(actor.organizationId, actor.userId).catch(() => null),
     operatorEngine(actor.organizationId, actor.userId),
+    threads,
   ]);
+  // A conversation is named by its first request, the first time it has one.
+  const firstAsked = [...rows].reverse().find((r) => r.direction === "IN" && r.body.trim())?.body ?? null;
+  if (kept) void nameOpen(actor, kept, firstAsked);
   const ids = [...new Set(rows.map((r) => r.actionId).filter((x): x is string => Boolean(x)))];
   const actions = ids.length ? await db.assistantAction.findMany({ where: { id: { in: ids }, organizationId: actor.organizationId } }) : [];
   const byId = new Map(actions.map((a) => [a.id, feedAction(a)]));
@@ -1339,5 +1352,6 @@ export async function readFeed(actor: AssistantActor, now = new Date()): Promise
     fast: engine === "new",
     liveVoice: liveVoiceFor(engine, prefs?.voice),
     say: prefs?.say ?? null,
+    conversations: kept ? threadRows(kept, now, firstAsked) : [],
   };
 }

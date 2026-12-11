@@ -18,7 +18,7 @@ import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { askAssistant } from "@/actions/assistant";
 // (the conversation, the week's changes and a tap's yes or no are asked for by address — ./wire, 2026-12-08: a page
 //  from an older version of the app loses its server actions when a new one goes live)
-import { answerTap, feedNow as feedByAddress, tasksNow } from "@/components/v3/assistant/wire";
+import { answerTap, feedNow as feedByAddress, tasksNow, conversationTo } from "@/components/v3/assistant/wire";
 import { DEFAULT_SPEECH_LANG, isSpeechLang, type AssistantFeed, type FeedAction, type FeedMessage, type SpeechLang } from "@/lib/assistant/shared";
 import type { SpeedReadout, TurnSpeed } from "@/lib/assistant/words";
 import { EMPTY_TURN, readLines, takeEvent, type LiveTurn, type TurnEvent } from "@/lib/assistant/stream";
@@ -76,6 +76,9 @@ export type AssistantState = {
   ask: (text: string, opts?: { spoken?: boolean; heard?: string | null; onEvent?: (ev: TurnEvent) => void; onReply?: (reply: string) => void }) => Promise<string | null>;
   /** Do it / Cancel on a read-back; the reply's words, or null. `pin`: the four digits a money card asks for. */
   answer: (actionId: string, yes: boolean, pin?: string) => Promise<string | null>;
+  /** A new conversation ("new"), or back to a kept one (lib/assistant/threads). False when it could not be done, or
+   *  while a request is out. */
+  conversation: (id: string) => Promise<boolean>;
 };
 
 const FAILED = "That didn't go through. Check your connection and try again.";
@@ -188,8 +191,14 @@ function rememberLive(live: boolean) {
   window.dispatchEvent(new Event(LIVE_EVENT));
 }
 
+/** The conversation as last read on this page (owner, 2026-12-10: "when opening AI operator when I already had a
+ *  session in there it takes time to load all the messages and for a moment it shows an empty conversation"): a panel
+ *  opened again starts from it at once, and the reading that follows brings it up to date. Memory only — gone with
+ *  the page. */
+let lastFeed: AssistantFeed | null = null;
+
 export function useAssistant(): AssistantState {
-  const [feed, setFeed] = useState<AssistantFeed | null>(null);
+  const [feed, setFeed] = useState<AssistantFeed | null>(() => lastFeed);
   const [pending, setPending] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [turn, setTurn] = useState<LiveTurn | null>(null);
@@ -252,6 +261,7 @@ export function useAssistant(): AssistantState {
 
   /** A conversation that arrived: shown, and its language setting kept on the device. */
   const takeFeed = useCallback((f: AssistantFeed) => {
+    lastFeed = f;
     feedNow.current = f;
     setFeed(f);
     rememberLang(f.lang);
@@ -267,7 +277,11 @@ export function useAssistant(): AssistantState {
         takeFeed(f);
         setError(null);
       })
-      .catch(() => setError("The AI Operator couldn't load just now. Close it and open it again."))
+      .catch(() => {
+        // (signed out, or another person on this page next: what was shown is not kept)
+        lastFeed = null;
+        setError("The AI Operator couldn't load just now. Close it and open it again.");
+      })
       .finally(() => {
         loading.current = false;
       });
@@ -460,7 +474,22 @@ export function useAssistant(): AssistantState {
     [takeFeed],
   );
 
-  return { feed, pending, busy, isBusy, turn, building, landed, error, tasks, muted, setMuted, lang, fast, liveVoice, speed, noteHandOn, noteVoiceStart, load, takeFeed, warm, loadTasks, ask, answer };
+  const conversation = useCallback(
+    async (id: string) => {
+      if (out.current) return false;
+      try {
+        takeFeed(await conversationTo(id));
+        setError(null);
+        return true;
+      } catch {
+        setError("That conversation couldn't be opened. Try again.");
+        return false;
+      }
+    },
+    [takeFeed],
+  );
+
+  return { feed, pending, busy, isBusy, turn, building, landed, error, tasks, muted, setMuted, lang, fast, liveVoice, speed, noteHandOn, noteVoiceStart, load, takeFeed, warm, loadTasks, ask, answer, conversation };
 }
 
 /** A reply as it is read out: the read-back's tap prompt becomes a spoken one, a dash range "to", money in whole

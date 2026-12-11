@@ -6,6 +6,7 @@
 import { zonedInstant, zonedParts } from "@/lib/booking";
 import { CATALOG } from "@/lib/assistant/catalog.generated";
 import { cleanCards, type MiniCard } from "@/lib/assistant/cards";
+import type { ThreadRow } from "@/lib/assistant/threadsShared";
 
 export type AssistantChannel = "app" | "sms" | "voice";
 
@@ -648,6 +649,9 @@ export interface AssistantFeed {
   /** The voice this person picked for it on the Operator's own screen (lib/assistant/prefs `say`); null = the
    *  shop's desk voice. */
   say?: string | null;
+  /** The conversations kept (lib/assistant/threadsShared), the open one first; none before the first "New
+   *  conversation" — the one stream, as before. */
+  conversations?: ThreadRow[];
 }
 
 /** A text message in the plain GSM alphabet (2026-11-05): one ×, — or curly quote turns a whole text into UCS-2,

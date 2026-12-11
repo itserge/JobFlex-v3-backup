@@ -427,11 +427,30 @@ function rankIn(reply: string | null): (c: MiniCard) => number {
     return false;
   };
   const named = (c: MiniCard) => PERSON_KINDS.has(c.kind) || /\s/.test(c.title.trim());
+  // Named in the reply's own words (owner, 2026-12-10: "when I asked to show last accepted proposal it showed all cards
+  // of proposal instead of the certain one" — "the Patel roof" is "Patel Residence — Roof Replacement"): its price, or
+  // two of its own words, as plainly as its whole name; one of them, more plainly than nothing.
+  const said2 = new Set(wordsOf(said));
+  const priced = (c: MiniCard) => Boolean(c.amount && /\d/.test(c.amount) && hit(c.amount));
+  const shared = (c: MiniCard) => new Set([...wordsOf(c.title), ...wordsOf(c.sub ?? "")].filter((w) => said2.has(w))).size;
   return (c) => {
     const t = hit(c.title);
     const s = hit(c.sub);
-    return t && (s || named(c)) ? 0 : s ? 1 : t ? 2 : 3;
+    if (t && (s || named(c))) return 0;
+    const n = shared(c);
+    return s || priced(c) || n >= 2 ? 1 : t || n === 1 ? 2 : 3;
   };
+}
+
+/** Words that tell nothing about WHICH record ("proposal", "roof replacement" is about the roof). */
+const PLAIN_WORDS = new Set(["the", "and", "for", "with", "your", "you", "was", "are", "has", "have", "this", "that", "last", "latest", "newest", "most", "recent", "proposal", "proposals", "estimate", "estimates", "quote", "quotes", "job", "jobs", "project", "projects", "residence", "house", "home", "install", "installation", "replacement", "repair", "new", "accepted", "signed", "sent", "opened", "client", "lead"]);
+const wordsOf = (s: string): string[] => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !PLAIN_WORDS.has(w));
+
+/** A request for ONE record — "show the last accepted proposal", "my newest estimate" — and not "my last three". */
+export function asksForOne(asked: string | null | undefined): boolean {
+  const a = (asked ?? "").toLowerCase();
+  if (/\b(last|latest|newest|recent)\s+(\d+|two|three|four|five|six|few|several|couple)\b/.test(a)) return false;
+  return /\b(last|latest|newest|most recent|recent)\s+(?:[a-z-]+\s+){0,2}(proposal|estimate|quote|job|client|lead|visit|invoice|project)\b(?!s)/.test(a);
 }
 
 /** The cards kept with one reply: each once, at most CARDS_KEPT. When the look-ups returned more (fifteen unsigned
@@ -473,6 +492,8 @@ export function cardsFor(t: {
   text: string | null;
   /** What a build of this request made, with its own words — the send it offered is the request's action by then. */
   built?: { id: string; words: string } | null;
+  /** Their own words: a request for ONE record ("the last accepted proposal") shows one, however many a search found. */
+  asked?: string | null;
 }): MiniCard[] {
   const all = mergeCards(t.cards, CARDS_KEPT * 2);
   const a = t.action;
@@ -496,7 +517,8 @@ export function cardsFor(t: {
   const rank = rankIn(t.text);
   const hits = all.filter((c) => c.found);
   const best = hits.length ? Math.min(...hits.map(rank)) : 3;
-  const kept = all.filter((c) => !c.found || rank(c) <= best);
+  const one = asksForOne(t.asked) && hits.length > 1 ? (hits.find((c) => rank(c) === best) ?? null) : null;
+  const kept = all.filter((c) => !c.found || (one ? c === one : rank(c) <= best));
   return kept
     .map((c, i) => ({ c, i }))
     .sort((x, y) => rank(x.c) - rank(y.c) || x.i - y.i)

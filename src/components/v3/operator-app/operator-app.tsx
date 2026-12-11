@@ -39,7 +39,7 @@
 // read as a board (lib/assistant/board). No button stops a request half way: a request cannot be stopped, so none
 // pretends to; one still waiting its turn can be taken out of the line.
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import {
   AlarmClock,
   ArrowLeft,
@@ -56,10 +56,11 @@ import {
   Hammer,
   Handshake,
   HardHat,
-  List,
   ListChecks,
   MessageSquareText,
+  MessagesSquare,
   Mic,
+  Plus,
   Receipt,
   SlidersHorizontal,
   User,
@@ -78,6 +79,8 @@ import { CARD_WORD, cardKey, type CardKind, type MiniCard } from "@/lib/assistan
 import { useOperatorBoard, type AskOpts } from "./use-operator-board";
 import { useOperatorVoice } from "./use-operator-voice";
 import { unlockVoice } from "@/components/v3/deck-voice/use-deck-speech";
+import { micLevel } from "@/lib/micLevel";
+import { THREADS_KEPT, type ThreadRow } from "@/lib/assistant/threadsShared";
 import "./operator-app.css";
 
 type Sheet = null | "menu";
@@ -95,6 +98,8 @@ const ownClick = (e: ReactMouseEvent<HTMLAnchorElement>) => e.metaKey || e.ctrlK
 type Tone = "info" | "warn" | "ok" | "bad" | "";
 
 const HISTORY_PAGE = 30;
+/** How often the wave reads the microphone's level. */
+const LEVEL_EVERY_MS = 40;
 /** The conversation keeps to its newest line unless they scrolled this far up from it. */
 const NEAR_END = 80;
 /** Scrolled up further than this, the field at the foot folds to one line; back at the newest line, it opens again. */
@@ -241,22 +246,13 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
     warm();
   }, [load, warm]);
 
-  // ── this visit: the screen opens empty. What the conversation already held is Messages' — except what still waits for
-  // their OK or is still being worked on, and whatever they asked before it had even loaded. ──
-  const [asked, setAsked] = useState(0);
-  const [opened, setOpened] = useState<{ past: ReadonlySet<string>; keep: ReadonlySet<string> } | null>(null);
-  if (feed && !opened) {
-    const keep = new Set<string>();
-    let early = asked;
-    for (const t of board.tasks) {
-      const theirs = t.asked !== null && early > 0;
-      if (theirs) early -= 1;
-      if (theirs || t.state === "needs" || t.state === "working" || t.state === "next") keep.add(t.id);
-    }
-    // (every line's id, not only the requests': an answer whose question has since fallen off the feed is not news)
-    setOpened({ past: new Set(feed.messages.map((m) => m.id)), keep });
-  }
-  const turns = (opened ? board.tasks.filter((t) => !opened.past.has(t.id) || opened.keep.has(t.id)) : board.tasks).slice().reverse();
+  // ── THE CONVERSATION OPEN NOW, whole (owner, 2026-12-10: the last five conversations are kept — lib/assistant/
+  // threads — and the Operator opens on the one open, never on an empty screen while it loads). Its newest page;
+  // "Earlier messages" goes back a page. What was there when it opened is drawn still — only what comes now moves. ──
+  const turns = board.tasks.slice(0, shownEarlier).reverse();
+  const earlier = board.tasks.length > shownEarlier;
+  const [atOpen, setAtOpen] = useState<ReadonlySet<string> | null>(null);
+  if (feed && !atOpen) setAtOpen(new Set(board.tasks.map((t) => t.id)));
 
   /** To the newest line of this visit's conversation. */
   const toEnd = () => {
@@ -266,7 +262,6 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
   };
   const ask = (text: string, opts?: AskOpts) => {
     toEnd();
-    setAsked((n) => n + 1);
     setSaid(typedNext.current ? null : text.trim());
     typedNext.current = false;
     return request(text, opts);
@@ -391,9 +386,27 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
 
   const note = voice.note ?? (error ? { text: error, bad: true } : null);
   const turn = (t: BoardTask, fresh = false) => <Turn t={t} busy={answering !== null} onAnswer={onAnswer} onChange={toChange} onDrop={drop} onSay={say} go={go} said={fresh} />;
-  const history = board.tasks.slice(0, shownEarlier).reverse();
+
+  // ── the conversations kept (owner, 2026-12-10: "the last five conversations are saved") ──
+  /** A request out, a yes on its way or the microphone on: the conversation stays where it is until it is over. */
+  const holding = state.busy || answering !== null || voice.on || board.tasks.some((t) => t.state === "working" || t.state === "next");
+  const oldest = board.tasks[board.tasks.length - 1]?.asked ?? null;
+  const convs: ThreadRow[] = feed?.conversations?.length ? feed.conversations : feed ? [{ id: "", title: oldest ?? "This conversation", at: new Date().toISOString(), current: true }] : [];
+  /** To a conversation (or a new one): its words come in, drawn still, and the screen is at its newest line. */
+  const toConversation = async (id: string) => {
+    if (holding) return;
+    if (id && !(await state.conversation(id))) return;
+    setShownEarlier(HISTORY_PAGE);
+    setAtOpen(null);
+    setDraft("");
+    setHint("ask");
+    toEnd();
+  };
+  const wave = useRef<HTMLSpanElement>(null);
+  useMicLevel(voice.on, wave);
 
   return (
+    <>
     <div
       ref={root}
       className={panel ? "jf-opx opx-panel" : "jf-opx"}
@@ -432,20 +445,20 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
               <X aria-hidden />
             </a>
           )}
-          <h1 className="opx-ttl">{all ? "Messages" : "AI Operator"}</h1>
+          <h1 className="opx-ttl">{all ? "Conversations" : "AI Operator"}</h1>
           {all ? null : (
             <button
               type="button"
               className="opx-ib"
-              aria-label="Messages"
-              title="Messages"
+              aria-label="Conversations"
+              title="Conversations"
               onClick={() => {
-                stick.current = true;
+                stick.current = false;
                 setAll(true);
               }}
               data-opx-messages
             >
-              <List aria-hidden />
+              <MessagesSquare aria-hidden />
             </button>
           )}
           <button
@@ -460,9 +473,12 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
           >
             {muted ? <VolumeX aria-hidden /> : <Volume2 aria-hidden />}
           </button>
-          <button type="button" className="opx-ib" aria-label="Menu" onClick={() => setSheet("menu")} data-opx-open="menu">
-            <SlidersHorizontal aria-hidden />
-          </button>
+          {/* (not on the Conversations list: its name needs the room — the menu is one tap back) */}
+          {all ? null : (
+            <button type="button" className="opx-ib" aria-label="Menu" onClick={() => setSheet("menu")} data-opx-open="menu">
+              <SlidersHorizontal aria-hidden />
+            </button>
+          )}
           {panel ? (
             <button type="button" className="opx-ib" aria-label="Close the AI Operator" title="Close" onClick={panel.close} data-opx-close>
               <X aria-hidden />
@@ -473,38 +489,74 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
         <main className="opx-body" ref={scroller} onScroll={onScroll}>
           {all ? (
             <div className="opx-thread" data-opx-thread="all">
-              {board.tasks.length > shownEarlier ? (
-                <button type="button" className="opx-tbtn opx-earlier" onClick={() => setShownEarlier((n) => n + HISTORY_PAGE)}>
-                  Earlier messages
-                </button>
-              ) : null}
-              {history.map((t, i) => (
-                <div className="opx-past" key={t.id}>
-                  {i === 0 || dayWord(history[i - 1].at) !== dayWord(t.at) ? <p className="opx-day">{dayWord(t.at)}</p> : null}
-                  <p className="opx-who">{clockOf(t.at)}</p>
-                  {turn(t)}
-                </div>
-              ))}
-              {history.length ? null : <p className="opx-none">{feed ? "No messages yet." : "Loading…"}</p>}
+              <button type="button" className="opx-newconv" onClick={() => void toConversation("new")} disabled={holding || !feed} data-opx-new>
+                <Plus aria-hidden />
+                New conversation
+              </button>
+              {convs.length ? (
+                <ul className="opx-convs" aria-label="Conversations kept">
+                  {convs.map((c) => (
+                    <li key={c.id || "open"}>
+                      <button
+                        type="button"
+                        className="opx-conv"
+                        aria-current={c.current ? "true" : undefined}
+                        disabled={holding && !c.current}
+                        onClick={() => void toConversation(c.current ? "" : c.id)}
+                        data-opx-conv={c.id}
+                      >
+                        <span className="opx-conv-t">{c.title}</span>
+                        <span className="opx-conv-s">{c.current ? "Open now" : `${dayWord(c.at)} · ${clockOf(c.at)}`}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="opx-none">Loading…</p>
+              )}
+              <p className="opx-convnote">The last {THREADS_KEPT} conversations are kept. Starting one more clears the one used longest ago.</p>
             </div>
           ) : (
             <div className="opx-thread" data-opx-thread="now" role="log" aria-label="Conversation" aria-busy={turns.some((t) => t.state === "working")}>
-              {/* Nothing asked yet this visit: what the button is for, in a line (owner, 2026-12-08: "it's supposed to be
-                  really short"). */}
-              {turns.length || talking ? null : (
+              {/* Nothing asked yet in this conversation: what the button is for, in a line (owner, 2026-12-08: "it's
+                  supposed to be really short"). Not before it has loaded — an empty screen there was a conversation
+                  that had not arrived yet (2026-12-10). */}
+              {turns.length || talking ? null : feed ? (
                 <div className="opx-hello" data-opx-hello>
                   <p className="opx-hello-t">Tap and ask</p>
                   <p className="opx-hello-s">Proposals, your calendar, clients, money — you&rsquo;ll hear it and see it here.</p>
                 </div>
+              ) : (
+                <p className="opx-none" data-opx-loading>
+                  Loading your conversation…
+                </p>
               )}
-              {/* (by place, not by id: a request is "live" until the conversation has it, and stays the same one) */}
-              {turns.map((t, i) => (
-                <div key={i}>{turn(t, i === turns.length - 1 && said !== null && t.asked?.trim() === said)}</div>
-              ))}
+              {earlier ? (
+                <button type="button" className="opx-tbtn opx-earlier" onClick={() => setShownEarlier((n) => n + HISTORY_PAGE)}>
+                  Earlier messages
+                </button>
+              ) : null}
+              {/* (by place from the conversation's start, not by id: a request is "live" until the conversation has it,
+                  and stays the same one) */}
+              {turns.map((t, i) => {
+                const day = i === 0 || dayWord(turns[i - 1].at) !== dayWord(t.at) ? dayWord(t.at) : null;
+                return (
+                  <div key={board.tasks.length - turns.length + i} className={atOpen?.has(t.id) ? "opx-was" : undefined}>
+                    {day && (i > 0 || earlier || turns.length > 1) ? <p className="opx-day">{day}</p> : null}
+                    {turn(t, i === turns.length - 1 && said !== null && t.asked?.trim() === said)}
+                  </div>
+                );
+              })}
               {talking ? (
                 <div className="opx-turn">
                   <p className={`opx-bub mine hearing${voice.words ? "" : " wait"}`} data-opx-hearing>
-                    {voice.words || (voice.phase === "listening" ? "Listening…" : "Writing it down…")}
+                    {/* (each word comes in softly as it is heard — owner, 2026-12-10: "it should appear more smoothly";
+                        by place, so a word already there stays still) */}
+                    {voice.words
+                      ? voice.words.split(/(\s+)/).map((w, i) => (/^\s+$/.test(w) ? w : <span key={i} className="opx-w">{w}</span>))
+                      : voice.phase === "listening"
+                        ? "Listening…"
+                        : "Writing it down…"}
                     {voice.phase === "listening" ? <i className="opx-caret" aria-hidden /> : null}
                   </p>
                 </div>
@@ -535,7 +587,7 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
                 <button type="button" className="opx-ib plain" aria-label="Cancel — send nothing" title="Cancel" onClick={voice.cancel} data-opx-stop>
                   <X aria-hidden />
                 </button>
-                <span className="opx-wave" aria-hidden>
+                <span className="opx-wave" ref={wave} aria-hidden>
                   <i />
                   <i />
                   <i />
@@ -604,7 +656,40 @@ export function OperatorApp({ panel }: { panel?: OperatorPanel } = {}) {
         ) : null}
       </div>
     </div>
+    {/* The page under the panel, a little darker and out of focus (owner, 2026-12-10); a click on it closes the panel.
+        After the panel in the page, so `.jf-opx` still finds the panel first. */}
+    {panel ? <div className="jf-opx opx-scrim" aria-hidden onClick={panel.close} data-opx-scrim /> : null}
+    </>
   );
+}
+
+/** THE WAVE FOLLOWS THE VOICE (owner, 2026-12-10: "when I speak the line becomes longer, like other voices have"): the
+ *  bars stand as tall as the microphone is loud (lib/micLevel, the meter that already listens), drawn
+ *  through one CSS number every LEVEL_EVERY_MS — nothing re-renders. Where no level can be read, the bars keep their own slow wave. */
+function useMicLevel(on: boolean, el: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const node = el.current;
+    if (!on || !node) return;
+    let lv = 0;
+    // (a short timer, not animation frames: the bars' own 70ms easing fills between readings, and it keeps going
+    // where a browser holds frames back)
+    const timer = window.setInterval(() => {
+      const now = micLevel();
+      if (now === null) {
+        node.removeAttribute("data-live");
+        return;
+      }
+      // (speech reads about 0.02–0.2: a quiet voice already moves the bars, a loud one fills them)
+      const target = Math.min(1, Math.sqrt(now * 9));
+      lv += (target - lv) * (target > lv ? 0.5 : 0.18);
+      node.style.setProperty("--lv", lv.toFixed(3));
+      node.setAttribute("data-live", "");
+    }, LEVEL_EVERY_MS);
+    return () => {
+      window.clearInterval(timer);
+      node.removeAttribute("data-live");
+    };
+  }, [on, el]);
 }
 
 // ── one request: their words, the card of what is being done, the Operator's words ──

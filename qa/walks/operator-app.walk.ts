@@ -25,8 +25,8 @@
 // line of links, no suggested next requests — and once it is over the card folds away; a change is read back and
 // waits with Do it, Change and Cancel — Do it is a message of its own at the bottom that sends it, its card the
 // proposal, and the read-back above settles; a request
-// asked while another is out waits its turn (and can be taken out of the line, never asked); Messages keeps every
-// request; opened again, the screen is as it opened; the speaker in the corner turns the voice off and on. The button
+// asked while another is out waits its turn (and can be taken out of the line, never asked); Conversations keeps every
+// request; opened again, it is the conversation as it was, and a new one is kept beside it (five at most); the speaker in the corner turns the voice off and on. The button
 // TAPPED listens and shows a small message that fills with the words; tapped again, what was said is a request like a
 // typed one. Signed out, the page is the sign-in; the crew never sees it. Its menu leads back to the Operator before.
 // On a laptop, the sidebar's AI Operator row opens it against the window's right edge, top to bottom, over the page —
@@ -215,20 +215,29 @@ async function main() {
   const tomorrowHrefs = await tomorrowCards.evaluateAll((els) => els.map((e) => e.getAttribute("href") ?? ""));
   check("a schedule's cards are its visits and jobs, each on its own page", tomorrowHrefs.every((h) => /^\/dashboard\/(jobs\/|visits\/|calendar$)/.test(h)), tomorrowHrefs);
 
-  // ── Messages keeps them all; the screen opened again is empty again ──
+  // ── the conversation is kept, and opened again whole; five conversations are kept (owner, 2026-12-10) ──
   await page.locator(`${ROOT} [data-opx-messages]`).click();
-  const past = page.locator(`${ROOT} [data-opx-thread='all']`);
-  await past.waitFor({ timeout: 15_000 });
-  const kept = (await past.innerText()).replace(/\s+/g, " ");
-  check("Messages keeps every request: their words and the answer — a card that is over is not drawn again", (await view(page)) === "all" && /What needs my attention today/.test(kept) && /Send the Smith proposal/.test(kept) && /What's on tomorrow/.test(kept) && (await past.locator("[data-opx-turn][data-state='done']").count()) >= 3 && (await past.locator("[data-opx-turn][data-state='done'] [data-opx-task]").count()) === 0, kept.slice(-300));
-  check("…and the one taken out of the line was never asked", !/client named Smith/i.test(kept));
-  await shot(page, "7-messages");
+  const list = page.locator(`${ROOT} [data-opx-thread='all']`);
+  await list.waitFor({ timeout: 15_000 });
+  check("Conversations lists the one open, with a way to start another", (await view(page)) === "all" && (await list.locator("[data-opx-conv][aria-current]").count()) === 1 && (await list.locator("[data-opx-new]").count()) === 1, (await list.innerText()).slice(0, 300));
+  await shot(page, "7-conversations");
   await page.locator(`${ROOT} [data-opx-back]`).click();
   check("…and back leads to the conversation", (await view(page)) === "now");
   await page.reload(NAV);
   await page.locator(`${ROOT} [data-opx-mic]`).waitFor({ timeout: 120_000 });
   await page.waitForLoadState("networkidle", { timeout: 60_000 }).catch(() => {});
-  check("opened again, the screen is as it opened", HELLO.test(await words(page, `${ROOT} .opx-body`)), await words(page, `${ROOT} .opx-body`));
+  const again = (await words(page, `${ROOT} .opx-body`)).replace(/\s+/g, " ");
+  check("opened again, the screen is the conversation as it was — never empty", /What needs my attention today/.test(again) && /Send the Smith proposal/.test(again) && /What's on tomorrow/.test(again) && !HELLO.test(again) && !/client named Smith/i.test(again), again.slice(-300));
+  await page.locator(`${ROOT} [data-opx-messages]`).click();
+  await page.locator(`${ROOT} [data-opx-new]`).click();
+  await page.locator(`${ROOT} [data-opx-hello]`).waitFor({ timeout: 15_000 });
+  check("a new conversation starts empty", HELLO.test(await words(page, `${ROOT} .opx-body`)));
+  await page.locator(`${ROOT} [data-opx-messages]`).click();
+  const two = page.locator(`${ROOT} [data-opx-thread='all'] [data-opx-conv]`);
+  check("…and the one before it is kept in the list", (await two.count()) === 2);
+  await two.nth(1).click();
+  await page.locator(`${ROOT} [data-opx-turn]`).first().waitFor({ timeout: 15_000 });
+  check("…and opens again with its words", /What needs my attention today/.test(await words(page, `${ROOT} .opx-body`)));
 
   // ── the voice's switch, in the corner ──
   const mute = page.locator(`${ROOT} .opx-hd [data-opx-mute]`);

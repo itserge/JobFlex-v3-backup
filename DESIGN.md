@@ -647,11 +647,13 @@ monthly" is one 12px line (weight 600) under the price.
   shows the things I ask … a mini version card of it. And I do not want to see
   those little link texts like open proposal … the respond buttons like send it or
   did they open it").
-  It opens with ONE LINE of what to ask, in the middle of the paper: "TAP AND ASK"
+  An EMPTY conversation shows ONE LINE of what to ask, in the middle of the paper: "TAP AND ASK"
   (22px, 900, caps) over "Proposals, your calendar, clients, money — you'll hear
   it and see it here." (16px, soft ink). Nothing else; it goes with the first
-  request. A head of 44px ink-framed squares around "AI OPERATOR" in caps — close,
-  MESSAGES (a list), the VOICE SWITCH (a speaker; struck through when off;
+  request, and it is never shown before the conversation has loaded ("Loading your
+  conversation…" in soft ink until then — owner, 2026-12-10: an empty screen there
+  was a conversation that had not arrived). A head of 44px ink-framed squares around "AI OPERATOR" in caps — close,
+  CONVERSATIONS (two speech bubbles), the VOICE SWITCH (a speaker; struck through when off;
   `role="switch"`), the menu — bare paper, and THE FOOT (owner, 2026-12-09: "type a
   question from the bottom text field, and it's not supposed to overflow but like
   being part of the screen … when scrolling up it animates shrink in height and
@@ -664,15 +666,31 @@ monthly" is one 12px line (weight 600) under the price.
   line, folding to one line (52px) over 240ms while they scroll up to read, and
   opening again when they are back at the bottom — never while it has the caret,
   words or the listening. Focused, its frame is the accent on the 2px ink offset.
-  It grows with what is typed to 168px, then scrolls inside. What was asked before
-  this visit is under Messages, by day; only what still waits for an OK, or is
-  still being worked on, is already on the screen.
+  It grows with what is typed to 168px, then scrolls inside. THE CONVERSATION OPEN
+  NOW IS ON THE SCREEN WHOLE (owner, 2026-12-10), its newest 30 requests with a
+  day line between days and "Earlier messages" above them for more; what was there
+  when it opened is drawn still — only what comes now moves. A panel opened again
+  shows at once what it showed last on the page, then brings it up to date.
+  THE LAST FIVE CONVERSATIONS ARE KEPT (owner, 2026-12-10: "when there is more the
+  last one used gets deleted to not use a lot of data"; lib/assistant/threads):
+  the Conversations square opens their list — an accent "+ New conversation"
+  button, then each kept one as a white 1.5px-framed row, its first request as its
+  name (16px 800) over when it was last used (13px, soft); the open one first, on
+  the accent's tint with "Open now"; one line under them says five are kept and a
+  new one clears the one used longest ago. A tap opens it. Nothing switches while a
+  request is out or the microphone is on.
   Tapped: the field becomes the listening — a rose frame on the rose tint, a wave
   of seven rose bars, ✕ Cancel on its left — and the square turns rose with an
   arrow ("Tap to send"); a small message on the right — WHITE in its ink frame,
   like every message of theirs (owner, 2026-12-09: "make my messages not red but
   white"), an accent caret — fills with the words as they are said
-  ("Listening…" in soft ink until there are any). Tapped again, it is their
+  ("Listening…" in soft ink until there are any); it rises in over 340ms and each
+  word fades in from a 3px blur as it is heard (owner, 2026-12-10: "it should
+  appear more smoothly"). THE WAVE IS AS LOUD AS THE VOICE (owner, 2026-12-10:
+  "when I speak the line becomes longer like other voices have"): the seven bars
+  stand as tall as the microphone's level (lib/micLevel, read from the meter that
+  already listens), the middle ones reaching furthest, quick to rise and slow to
+  fall; where no level can be read they keep their slow wave. Tapped again, it is their
   message where it stands: nothing comes in again, nothing jumps. A tap that is never tapped again ends by itself — nothing heard
   in 15 s, or 40 s in all — and then NOTHING is sent (only a tap sends). A tap
   also cuts short an answer being read out. Every answer is
@@ -719,7 +737,9 @@ monthly" is one 12px line (weight 600) under the price.
   4px ink offset under a pointer. A change shows only the records it is about (the
   proposal it sends, its client — a proposal it just built, from the build's own
   words); an answer at most six: a list's rows all stay, a search's hits only
-  the ones the answer names (all when it names none). Never a line of "Open
+  the ones the answer names — by name, by price, or by two of their own words
+  (all when it names none), and ONE when one was asked for ("show me the last
+  accepted proposal" — `asksForOne`; owner, 2026-12-10). Never a line of "Open
   proposal ↗" links and never suggested next requests ("Send it", "Did they open
   it?") under an answer. A change waits under its message with Do it · Change ·
   Cancel (and four boxes for the PIN when it is money); a request that got no
@@ -758,17 +778,22 @@ monthly" is one 12px line (weight 600) under the price.
   it will be connected fully to the sides of the tab"): the sidebar's AI Operator
   row and the corner plate open this same conversation as a sheet against the
   window's right edge, top to bottom — 380px wide, flush to the top, right and
-  bottom, square, one 2px ink edge on its open side with its hard shadow on the
-  page (-4px, as the AI helper's), in from the right over 260ms (none under Reduce
-  Motion). It stands OVER the page: the page under it does NOT move or narrow (it
-  marks `html[data-operator-open]`, which pads nothing — never
-  `data-assistant-open`, which is the old panel's and pushes the page) and stays
-  usable to its left; the corner's Operator plate steps out and the Help corner
+  bottom, square, one thin 1px ink edge on its open side and no shadow (owner,
+  2026-12-10: "the dark line separation to be less thick"), in from the right over
+  260ms (none under Reduce Motion). Its head is the dashboard top bar's own height
+  (`--topbar-h`, 62px) with the same 2px ink line under it, so the two lines run on
+  as one (owner, 2026-12-10: "inline with the nav bar of JobFlex"). It stands OVER
+  the page: the page under it does NOT move or narrow (it marks
+  `html[data-operator-open]`, which pads nothing — never `data-assistant-open`,
+  which is the old panel's and pushes the page); the page under it is a little
+  darker and out of focus (`--opx-scrim`, ink at 26%, a 3px blur, fading in with
+  the panel — owner, 2026-12-10: "the background to become a bit darker and
+  blurry"), and a click on it closes the panel; the corner's Operator plate steps out and the Help corner
   stands left of it while it is up. It shares the right edge with SmartHelp: either
   opening closes the other. Inside, the column fills the sheet unframed; the head
   is "AI OPERATOR", Messages, the voice switch, the menu square, and ✕ to close
   (Esc closes it too, after an open sheet; in the field with words, Esc clears
-  them first). Each opening starts as the page does. A page it offers opens in the
+  them first). Each opening shows the conversation open now. A page it offers opens in the
   page beside it, and the panel stays; Settings in its menu the same. A question
   handed to it (a project card's ask chip) waits in the field with the caret, for
   them to send. No new tab. A phone keeps the full screen: the board at
