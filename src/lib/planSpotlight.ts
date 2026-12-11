@@ -102,8 +102,13 @@ export function keptAdTool(...candidates: Array<string | null | undefined>): AdT
 
 /** The new plans' read of a visit: the link's `?tool=` (any ad key), else the landing trade's own tool. */
 export function adToolFor(input: { tool?: string | string[] | null; industry?: string | null }): AdTool | null {
-  return parseAdTool(input.tool) ?? spotlightFromTrade(input.industry) ?? null;
+  return parseAdTool(input.tool) ?? spotlightFromTrade(input.industry) ?? lawnFromTrade(input.industry) ?? null;
 }
+
+/** The lawn & landscape landing sells Yard and Lawn Works (its ads and its film, 2026-12-11), a new plans' tool — so
+ *  only the new plans read it here; Classic's spotlightFromTrade never returns it. */
+const lawnFromTrade = (industry: string | null | undefined): AdTool | undefined =>
+  industry?.trim().toLowerCase() === "landscaping" ? "lawn" : undefined;
 
 /** `?tool=` on a link: a key, or one of its spellings; anything else is nothing. */
 export function parseSpotlightTool(raw: string | string[] | null | undefined): SpotlightTool | undefined {
