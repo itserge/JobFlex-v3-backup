@@ -14,6 +14,8 @@ import { inventoryLinkOf } from "@/lib/inventoryPick";
 import { presetItems } from "@/lib/inventoryPresets";
 import { jobCostOf } from "@/lib/jobCost";
 import { orderIsOpen, orderIsPartial, orderOnItsWay, parseOrder } from "@/lib/purchaseOrders";
+import { outByTruck } from "@/lib/inventoryTrucks";
+import { trucksOf } from "@/lib/inventoryTrucksServer";
 import { needByItem, partLines, partsSummary, waitWords, waitsForParts, type PartLine, type PartOrder } from "./jobParts";
 
 export type JobParts = {
@@ -29,8 +31,9 @@ export type JobParts = {
   /** Orders sent for this job with something still on its way. */
   orders: PartOrder[];
   suppliers: Array<{ id: string; name: string; hasEmail: boolean }>;
-  /** What is out on the job from the shelf now: taken, less what came back. */
-  out: Array<{ itemId: string; name: string; unit: string; quantity: number }>;
+  /** What is out on the job now: taken, less what came back. `from` is what of it came off which truck
+   *  (lib/inventoryTrucks); absent = all of it came off the shop's shelf. */
+  out: Array<{ itemId: string; name: string; unit: string; quantity: number; from?: Array<{ name: string; quantity: number }> }>;
 };
 
 const unitOf = (measurementType: string | null | undefined) => (measurementType ?? "each").toLowerCase().replace("_", " ");
@@ -76,13 +79,33 @@ async function otherClaims(organizationId: string, proposalId: string): Promise<
 }
 
 /**
+ * What each truck still has out on a job, per part: taken from it, less what went back to it (lib/inventoryTrucks
+ * outByTruck). A retired truck keeps its name here. Never throws.
+ */
+async function trucksThatGave(organizationId: string, jobId: string): Promise<Map<string, Array<{ name: string; quantity: number }>>> {
+  const out = new Map<string, Array<{ name: string; quantity: number }>>();
+  try {
+    const moves = await db.inventoryMovement.findMany({ where: { jobId, kind: { in: ["PICKED", "USED", "RETURNED"] }, locationId: { not: null }, item: { organizationId } }, select: { itemId: true, quantity: true, locationId: true } });
+    if (!moves.length) return out;
+    const names = new Map((await db.inventoryLocation.findMany({ where: { organizationId, id: { in: [...new Set(moves.map((m) => m.locationId as string))] } }, select: { id: true, name: true } })).map((t) => [t.id, t.name]));
+    for (const [itemId, rows] of outByTruck(moves)) {
+      const named = rows.flatMap((r) => (names.has(r.locationId) ? [{ name: names.get(r.locationId) as string, quantity: r.quantity }] : []));
+      if (named.length) out.set(itemId, named);
+    }
+  } catch {
+    // no truck gave anything that can be read
+  }
+  return out;
+}
+
+/**
  * One sold job's parts; null when its proposal has no material line. `jobId` is the proposal's own job when it has
  * one — orders and what was taken hang on the job. Never throws: a missing table reads as "no stock list".
  */
 export async function loadJobParts(organizationId: string, input: { proposalId: string; materials: readonly StockLine[]; jobId: string | null; takenAt: Date | null }): Promise<JobParts | null> {
   if (!input.materials.length) return null;
   try {
-    const [items, link, suppliers, events, cost, claims] = await Promise.all([
+    const [items, link, suppliers, events, cost, claims, trucks, gave] = await Promise.all([
       stockItemsOf(organizationId, "hvac"),
       inventoryLinkOf(organizationId, [input.proposalId]),
       db.supplier.findMany({ where: { organizationId }, orderBy: { name: "asc" }, select: { id: true, name: true, email: true } }),
@@ -91,6 +114,10 @@ export async function loadJobParts(organizationId: string, input: { proposalId: 
         : Promise.resolve([]),
       input.jobId ? jobCostOf(organizationId, input.jobId) : Promise.resolve(null),
       input.takenAt ? Promise.resolve([]) : otherClaims(organizationId, input.proposalId).catch(() => []),
+      // What the company's trucks carry: a part on a truck is on hand for this job (never throws).
+      input.takenAt ? Promise.resolve([]) : trucksOf(organizationId, "hvac"),
+      // Once taken: which trucks gave to this job, per part.
+      input.takenAt && input.jobId ? trucksThatGave(organizationId, input.jobId) : Promise.resolve(new Map<string, Array<{ name: string; quantity: number }>>()),
     ]);
     const names = new Map(suppliers.map((s) => [s.id, s.name]));
     const orders = input.jobId ? (openOrders(events, (id) => (id && names.get(id)) || "the supplier", new Set([input.jobId])).get(input.jobId) ?? []) : [];
@@ -99,10 +126,10 @@ export async function loadJobParts(organizationId: string, input: { proposalId: 
       standardParts: items.length ? null : presetItems("hvac").length,
       linked: link.get(input.proposalId) !== false,
       takenAt: input.takenAt ? input.takenAt.toISOString() : null,
-      lines: partLines(pickList(items, input.materials), items, orders, needByItem(items, claims)),
+      lines: partLines(pickList(items, input.materials), items, orders, needByItem(items, claims), trucks),
       orders,
       suppliers: suppliers.map((s) => ({ id: s.id, name: s.name, hasEmail: !!s.email?.trim() })),
-      out: (cost?.stockLines ?? []).map((l) => ({ itemId: l.itemId, name: l.name, unit: l.unit, quantity: Math.round((l.taken - l.returned) * 100) / 100 })).filter((l) => l.quantity > 0),
+      out: (cost?.stockLines ?? []).map((l) => ({ itemId: l.itemId, name: l.name, unit: l.unit, quantity: Math.round((l.taken - l.returned) * 100) / 100, ...(gave.get(l.itemId)?.length ? { from: gave.get(l.itemId) } : {}) })).filter((l) => l.quantity > 0),
     };
   } catch {
     return { stockItems: 0, standardParts: null, linked: true, takenAt: input.takenAt ? input.takenAt.toISOString() : null, lines: partLines(pickList([] as StockItem[], input.materials), [], []), orders: [], suppliers: [], out: [] };
@@ -121,7 +148,8 @@ export async function loadPartsWaiting(organizationId: string, jobs: ReadonlyArr
     const items = await stockItemsOf(organizationId, "hvac");
     if (!items.length) return [];
     const ids = sold.map((j) => j.proposalId);
-    const [lines, link, work, suppliers, events] = await Promise.all([
+    const [trucks, lines, link, work, suppliers, events] = await Promise.all([
+      trucksOf(organizationId, "hvac"),
       db.lineItem.findMany({ where: { proposalId: { in: ids }, materialCost: { gt: 0 } }, select: { proposalId: true, name: true, quantity: true, measurementType: true } }),
       inventoryLinkOf(organizationId, ids),
       db.job.findMany({ where: { organizationId, proposalId: { in: ids }, kind: { not: "REPAIR" } }, orderBy: { createdAt: "asc" }, select: { id: true, proposalId: true, materialsLoadedAt: true } }),
@@ -138,7 +166,7 @@ export async function loadPartsWaiting(organizationId: string, jobs: ReadonlyArr
     for (const j of sold) {
       const job = jobOf.get(j.proposalId);
       if (link.get(j.proposalId) === false || job?.materialsLoadedAt) continue;
-      const s = partsSummary(partLines(pickList(items, byProposal.get(j.proposalId) ?? []), items, job ? (orders.get(job.id) ?? []) : []));
+      const s = partsSummary(partLines(pickList(items, byProposal.get(j.proposalId) ?? []), items, job ? (orders.get(job.id) ?? []) : [], new Map(), trucks));
       if (waitsForParts(s)) out.push({ estimateId: j.estimateId, who: j.who, words: waitWords(s) });
     }
     return out;

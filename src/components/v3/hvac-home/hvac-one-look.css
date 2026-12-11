@@ -108,6 +108,12 @@
 .jf-blueprint .content .hv-one .ptable td { border-bottom-color: var(--hv-line-soft); }
 .jf-blueprint .content .hv-one .ptable .pt-mono { font-family: var(--font); font-size: 13px; letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .jf-blueprint .content .hv-one .ptable .pt-title { font-size: 14px; }
+/* Orders on the way (the Stock page): the shared table gives its first column 38% — a proposal's title. A supplier's
+   name needs far less and the job's name far more, and the row's button stays on one line. */
+.jf-blueprint .content .hv-one section[aria-label="Orders on the way"] .ptable th:first-child { width: 15%; }
+.jf-blueprint .content .hv-one section[aria-label="Orders on the way"] .ptable th:nth-child(6) { width: 26%; }
+.jf-blueprint .content .hv-one section[aria-label="Orders on the way"] .ptable td:nth-child(2), .jf-blueprint .content .hv-one section[aria-label="Orders on the way"] .ptable td:nth-child(3) .pt-mono { white-space: normal; }
+.jf-blueprint .content .hv-one section[aria-label="Orders on the way"] .ptable td button { white-space: nowrap; }
 .jf-blueprint .content .hv-one .pgrp-name { font-size: 14px; font-weight: 800; letter-spacing: 0; text-transform: none; }
 .jf-blueprint .content .hv-one .pgrp-meta { font-family: var(--font); font-size: 12px; letter-spacing: 0; text-transform: none; }
 .jf-blueprint .content .hv-one .pt-open { border: 1px solid var(--hv-line-strong); border-radius: 9px; box-shadow: none; color: #475467; }

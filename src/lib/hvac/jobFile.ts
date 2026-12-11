@@ -26,6 +26,8 @@ export type PartsFact = null | {
   onOrder: number;
   /** "1 to get · 1 on order" while it waits; empty otherwise. */
   words: string;
+  /** Ready, and a truck carries at least one of the parts (lib/inventoryTrucks): they are "on hand", not all "on the shelf". */
+  onTruck?: boolean;
 };
 
 /** Which of the six steps is the one in hand (0–5); 6 = all done. A closed job stops where it was lost. */
@@ -98,7 +100,7 @@ export function whatNow(row: Pick<BoardRow, "step" | "left">, f: FileFacts): Wha
   // is missing and its first button goes to the Parts card, where the order and "what arrived" are.
   const waits = f.parts?.state === "waiting" ? f.parts : null;
   const toParts: NextAct = { kind: "do", what: "parts", label: "Go to the parts" };
-  const onShelf = f.parts?.state === "ready" ? " The parts are on the shelf." : "";
+  const onShelf = f.parts?.state === "ready" ? (f.parts.onTruck ? " The parts are on hand." : " The parts are on the shelf.") : "";
   switch (row.step) {
     case "estimate":
       return { title: "Finish the estimate", words: "The estimate is saved. When the price is right, make its proposal — the button is on the estimate's last step.", acts: [{ kind: "link", to: "estimate", label: "Open the estimate", primary: true }] };

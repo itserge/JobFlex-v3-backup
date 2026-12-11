@@ -76,6 +76,12 @@ export type StockItem = {
   supplierSku?: string | null;
   /** Kept on the shelf (absent = yes). False = bought for each job — never low, never restocked; on the job's shopping list instead. */
   stocked?: boolean;
+  /**
+   * What the company holds of it outside the shop — on its trucks (lib/inventoryTrucks). Absent = none. It is
+   * the company's to use, so it counts as available and is not ordered again; `onHand` stays the shop's shelf,
+   * the only place a count, a receipt or a job's load touches.
+   */
+  elsewhere?: number;
 };
 
 /** Absent counts as kept in stock, so a company that never chose reads as before. */
@@ -142,7 +148,9 @@ export function stockRows(items: readonly StockItem[], sold: readonly Demand[], 
   return items.map((it) => {
     const reserved = r2(s.total.get(it.key) ?? 0);
     const forecast = r2(o.total.get(it.key) ?? 0);
-    const available = r2(it.onHand - reserved);
+    // What the company has to give: the shop's shelf and what rides on its trucks.
+    const held = it.onHand + Math.max(0, it.elsewhere ?? 0);
+    const available = r2(held - reserved);
     // Bought per job: the shelf is not meant to hold it, so it is never low or
     // short and nothing is suggested for the shelf. What sold jobs still need
     // and open proposals would take stay readable — the per-job shopping list
@@ -153,7 +161,7 @@ export function stockRows(items: readonly StockItem[], sold: readonly Demand[], 
     const low = available < threshold || available < 0;
     // Only an item that is low or short gets an order suggested: enough to
     // cover the sold and open work and still leave the threshold on the shelf.
-    const suggestedOrder = low || short > 0 ? ceil(Math.max(0, reserved + forecast + threshold - it.onHand)) : 0;
+    const suggestedOrder = low || short > 0 ? ceil(Math.max(0, reserved + forecast + threshold - held)) : 0;
     return { ...it, reserved, available, forecast, short, threshold: r2(threshold), low, suggestedOrder };
   });
 }

@@ -6,6 +6,7 @@
 // repeats, so the two cannot disagree. Pure: no database, no clock.
 
 import { stockKey, type PickRow, type StockLine } from "@/lib/inventory";
+import { takeSplit } from "@/lib/inventoryTrucks";
 import type { PartsFact } from "./jobFile";
 
 /**
@@ -30,9 +31,12 @@ export type PartLine = {
   itemId: string | null;
   /** Kept on the shelf, bought for each job, or not on the stock list at all. */
   kind: "stock" | "perJob" | "untracked";
-  /** On the shelf now; null when the part is not on the stock list. */
+  /** On the shop's shelf now; null when the part is not on the stock list. */
   onHand: number | null;
-  /** How many of the needed ones the shelf can give this job now. */
+  /** What the company's trucks carry of it, truck by truck — only the trucks that carry some (lib/inventoryTrucks).
+   *  Empty for a company with no truck. */
+  trucks: Array<{ locationId: string; name: string; onHand: number }>;
+  /** How many of the needed ones the shelf and the trucks can give this job now. */
   have: number;
   /** On an order sent for this job that has not arrived. */
   ordered: number;
@@ -61,32 +65,65 @@ export function needByItem(items: ReadonlyArray<{ id: string; key: string }>, jo
   return out;
 }
 
-/** A part the shelf covers for this job, and that other sold jobs need more of than is left. */
-export const isContended = (l: PartLine): boolean => l.kind !== "untracked" && l.have >= l.quantity && l.others > 0 && (l.onHand ?? 0) < l.quantity + l.others;
+/** Everything the company holds of a line's part: the shop's shelf and what its trucks carry. */
+export const heldOf = (l: Pick<PartLine, "onHand" | "trucks">): number => r2(Math.max(0, l.onHand ?? 0) + l.trucks.reduce((n, t) => n + t.onHand, 0));
 
-/** The job's pick list read as the card shows it: what the shelf gives, what is on its way, what is still to get. */
-export function partLines(rows: readonly PickRow[], items: ReadonlyArray<{ id: string; supplierId: string | null; supplierName?: string | null }>, orders: readonly PartOrder[], others: ReadonlyMap<string, number> = new Map()): PartLine[] {
+/** A part the company covers for this job, and that other sold jobs need more of than is left. */
+export const isContended = (l: PartLine): boolean => l.kind !== "untracked" && l.have >= l.quantity && l.others > 0 && heldOf(l) < l.quantity + l.others;
+
+/** A company's truck as a job's parts read it: its name and what it carries. */
+export type TruckStock = { id: string; name: string; stock: ReadonlyArray<{ itemId: string; onHand: number }> };
+
+/**
+ * The job's pick list read as the card shows it: what the shelf and the trucks give, what is on its way, what is
+ * still to get. With no truck (the last argument left out) a line reads exactly as it did before trucks.
+ */
+export function partLines(rows: readonly PickRow[], items: ReadonlyArray<{ id: string; supplierId: string | null; supplierName?: string | null }>, orders: readonly PartOrder[], others: ReadonlyMap<string, number> = new Map(), trucks: readonly TruckStock[] = []): PartLine[] {
   const byId = new Map(items.map((i) => [i.id, i]));
   const onOrder = new Map<string, number>();
   for (const o of orders) for (const l of o.lines) if (l.itemId && l.quantity > 0) onOrder.set(l.itemId, (onOrder.get(l.itemId) ?? 0) + l.quantity);
   return rows.map((r) => {
-    if (!r.itemId) return { name: r.name, unit: r.unit, quantity: r.quantity, itemId: null, kind: "untracked" as const, onHand: null, have: 0, ordered: 0, others: 0, toGet: 0, supplierId: null, supplierName: null };
+    if (!r.itemId) return { name: r.name, unit: r.unit, quantity: r.quantity, itemId: null, kind: "untracked" as const, onHand: null, trucks: [], have: 0, ordered: 0, others: 0, toGet: 0, supplierId: null, supplierName: null };
     const it = byId.get(r.itemId);
-    const have = r2(Math.min(r.quantity, Math.max(0, r.onHand ?? 0)));
+    const riding = trucks.map((t) => ({ locationId: t.id, name: t.name, onHand: r2(t.stock.find((x) => x.itemId === r.itemId)?.onHand ?? 0) })).filter((t) => t.onHand > 0);
+    const have = r2(Math.min(r.quantity, heldOf({ onHand: r.onHand, trucks: riding })));
     const ordered = r2(onOrder.get(r.itemId) ?? 0);
     return {
       name: r.name, unit: r.unit, quantity: r.quantity, itemId: r.itemId, kind: r.perJob ? ("perJob" as const) : ("stock" as const),
-      onHand: r.onHand, have, ordered, others: r2(others.get(r.itemId) ?? 0), toGet: r2(Math.max(0, r.quantity - have - ordered)),
+      onHand: r.onHand, trucks: riding, have, ordered, others: r2(others.get(r.itemId) ?? 0), toGet: r2(Math.max(0, r.quantity - have - ordered)),
       supplierId: it?.supplierId ?? null, supplierName: it?.supplierName ?? null,
     };
   });
 }
 
+/**
+ * Where a covered line's part is, as its pill says it: the shelf when the shelf covers the line by itself, else the
+ * one truck that does, else the places together.
+ */
+export function coveredWords(l: PartLine): string {
+  const shop = Math.max(0, l.onHand ?? 0);
+  if (shop >= l.quantity) return `On the shelf · ${shop} there`;
+  const one = l.trucks.find((t) => t.onHand >= l.quantity);
+  if (one) return `On ${one.name} · ${one.onHand} there`;
+  return [shop > 0 ? `${shop} on the shelf` : null, ...l.trucks.map((t) => `${t.onHand} on ${t.name}`)].filter(Boolean).join(" · ");
+}
+
+/** A line the company covers only in part: "1 of 2 on the shelf", "1 of 2 on Truck 1", or "Not on the shelf". */
+export function partlyWords(l: PartLine): string {
+  if (!(l.have > 0)) return "Not on the shelf";
+  const shop = Math.max(0, l.onHand ?? 0);
+  if (!l.trucks.length) return `${l.have} of ${l.quantity} on the shelf`;
+  if (shop <= 0 && l.trucks.length === 1) return `${l.have} of ${l.quantity} on ${l.trucks[0].name}`;
+  return `${l.have} of ${l.quantity} · ${[shop > 0 ? `${shop} on the shelf` : null, ...l.trucks.map((t) => `${t.onHand} on ${t.name}`)].filter(Boolean).join(" · ")}`;
+}
+
 export type PartsSummary = {
   /** Every part line of the job. */
   lines: number;
-  /** Lines the shelf covers whole. */
+  /** Lines the shelf and the trucks cover whole. */
   ready: number;
+  /** Of those, the lines the shelf alone does not cover: a truck carries the part. 0 for a company with no truck. */
+  onTruck: number;
   /** Lines with something still to get that is not on its way. */
   toGet: number;
   /** Lines that wait for an order sent for this job. */
@@ -102,6 +139,7 @@ export function partsSummary(lines: readonly PartLine[]): PartsSummary {
   return {
     lines: lines.length,
     ready: tracked.filter((l) => l.have >= l.quantity).length,
+    onTruck: tracked.filter((l) => l.have >= l.quantity && Math.max(0, l.onHand ?? 0) < l.quantity).length,
     toGet: tracked.filter((l) => l.toGet > 0).length,
     onOrder: tracked.filter((l) => l.have < l.quantity && l.ordered > 0).length,
     untracked: lines.length - tracked.length,
@@ -120,9 +158,12 @@ export function partsWords(s: PartsSummary): string {
   if (!s.lines) return "This job's proposal has no parts on it.";
   const tracked = s.lines - s.untracked;
   if (!tracked) return `${s.lines === 1 ? "This part is" : `These ${parts(s.lines)} are`} not on your stock list, so JobFlex cannot check the shelf.`;
-  const off = `${s.contended ? ` ${s.contended === 1 ? "One part on the shelf is" : `${s.contended} parts on the shelf are`} also needed by other sold jobs.` : ""}${s.untracked ? ` ${parts(s.untracked)} ${s.untracked === 1 ? "is" : "are"} not on your stock list.` : ""}`;
-  if (s.ready === tracked) return `${tracked === 1 ? "The part is" : `All ${parts(tracked)} are`} on the shelf.${off}`;
-  const said = [`${s.ready} of ${parts(tracked)} on the shelf`, s.toGet ? `${s.toGet} to get` : null, s.onOrder ? `${s.onOrder} on order` : null].filter(Boolean).join(" · ");
+  // A part a truck carries is "on hand", not "on the shelf": the card says which, and stays as it was with no truck.
+  const held = s.onTruck ? "on hand" : "on the shelf";
+  const off = `${s.contended ? ` ${s.contended === 1 ? `One part ${held} is` : `${s.contended} parts ${held} are`} also needed by other sold jobs.` : ""}${s.untracked ? ` ${parts(s.untracked)} ${s.untracked === 1 ? "is" : "are"} not on your stock list.` : ""}`;
+  const where = !s.onTruck ? "on the shelf" : s.onTruck === s.ready ? (s.ready === 1 ? "on a truck" : "on your trucks") : `on hand (${s.ready - s.onTruck} on the shelf, ${s.onTruck} on a truck)`;
+  if (s.ready === tracked) return `${tracked === 1 ? "The part is" : `All ${parts(tracked)} are`} ${where}.${off}`;
+  const said = [`${s.ready} of ${parts(tracked)} ${s.onTruck ? "on hand" : "on the shelf"}`, s.toGet ? `${s.toGet} to get` : null, s.onOrder ? `${s.onOrder} on order` : null].filter(Boolean).join(" · ");
   return `${said}.${off}`;
 }
 
@@ -141,7 +182,7 @@ export function partsFact(p: { stockItems: number; linked: boolean; takenAt: str
   if (p.takenAt) return { state: "taken", toGet: 0, onOrder: 0, words: "" };
   const s = partsSummary(p.lines);
   if (s.lines - s.untracked <= 0) return null;
-  return waitsForParts(s) ? { state: "waiting", toGet: s.toGet, onOrder: s.onOrder, words: waitWords(s) } : { state: "ready", toGet: 0, onOrder: 0, words: "" };
+  return waitsForParts(s) ? { state: "waiting", toGet: s.toGet, onOrder: s.onOrder, words: waitWords(s) } : { state: "ready", toGet: 0, onOrder: 0, words: "", ...(s.onTruck ? { onTruck: true } : {}) };
 }
 
 export type OrderGroup = { supplierId: string; supplierName: string; canEmail: boolean; lines: Array<{ itemId: string; name: string; unit: string; quantity: number }> };
@@ -165,7 +206,37 @@ export function orderGroups(lines: readonly PartLine[], suppliers: ReadonlyArray
   return { groups: [...groups.values()].sort((a, b) => a.supplierName.localeCompare(b.supplierName)), noSupplier };
 }
 
-/** What "Take from stock" will do, for the question asked before it: how many lines leave the shelf, how many stay open. */
-export function takePreview(lines: readonly PartLine[]): { take: number; left: number } {
-  return { take: lines.filter((l) => l.have > 0).length, left: lines.filter((l) => l.kind !== "untracked" && l.have < l.quantity).length };
+/**
+ * What "Take from stock" will do, for the question asked before it: how many lines leave for the job and how many
+ * stay open. With a truck named, each line is the truck's first and the shelf's for the rest (lib/inventoryTrucks
+ * takeSplit — the rule the action applies); with none it is the shelf alone, as before trucks.
+ */
+export function takePreview(lines: readonly PartLine[], locationId: string | null = null): { take: number; left: number; /** Lines the truck gives something of. */ fromTruck: number; /** Lines the shelf gives something of. */ fromShop: number } {
+  let take = 0, left = 0, fromTruck = 0, fromShop = 0;
+  for (const l of lines) {
+    if (l.kind === "untracked") continue;
+    const s = takeSplit(l.quantity, locationId ? (l.trucks.find((t) => t.locationId === locationId)?.onHand ?? 0) : 0, l.onHand ?? 0);
+    if (s.fromTruck + s.fromShop > 0) take++;
+    if (s.fromTruck > 0) fromTruck++;
+    if (s.fromShop > 0) fromShop++;
+    if (s.short > 0) left++;
+  }
+  return { take, left, fromTruck, fromShop };
+}
+
+export type TakeSource = { /** The truck; null = the shop's shelf alone. */ id: string | null; name: string; take: number; left: number; fromTruck: number; fromShop: number };
+
+/**
+ * Where this job's parts can be taken from: the shop's shelf, and each truck that carries one of them. One entry —
+ * the shelf — for a company with no truck, so its card asks nothing new.
+ */
+export function takeSources(lines: readonly PartLine[]): TakeSource[] {
+  const trucks = new Map<string, string>();
+  for (const l of lines) for (const t of l.trucks) trucks.set(t.locationId, t.name);
+  return [{ id: null, name: "The shop", ...takePreview(lines) }, ...[...trucks].map(([id, name]) => ({ id, name, ...takePreview(lines, id) }))];
+}
+
+/** The place that leaves the fewest lines open — the shop's shelf on a tie, so nothing changes without a reason. */
+export function bestSource(sources: readonly TakeSource[]): TakeSource | null {
+  return sources.reduce<TakeSource | null>((best, s) => (!best || s.left < best.left ? s : best), null);
 }

@@ -11,11 +11,16 @@ import { INVENTORY_PATH, type TradeId } from "@/lib/inventory";
 import { deckStudioAccess } from "@/lib/deck/access";
 import { DeckComingSoon } from "@/components/v3/deck-estimator-blueprint/deck-coming-soon";
 import { InventoryContent } from "./inventory-content";
+import type { StockExtra } from "./inventory-stock";
 
 type Search = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
-export async function TradeInventoryPage({ trade, searchParams }: { trade: TradeId; searchParams: Promise<Search> }) {
+/**
+ * `stockExtra` — one more section on the Stock tab, worked out by the page that mounts this one from the company
+ * and whether its people may write the stock (the HVAC workspace's Trucks). Left out, the page is as it was.
+ */
+export async function TradeInventoryPage({ trade, searchParams, stockExtra }: { trade: TradeId; searchParams: Promise<Search>; stockExtra?: (ctx: { organizationId: string; userId: string; canWriteStock: boolean }) => Promise<StockExtra | null> }) {
   const sp = await searchParams;
   let organizationId: string;
   let role: string;
@@ -37,5 +42,6 @@ export async function TradeInventoryPage({ trade, searchParams }: { trade: Trade
   }
   const tab = parseTab(one(sp.tab), trade);
   const data = await loadInventoryPage(organizationId, trade, tab);
-  return <InventoryContent key={`${trade}-${tab}`} data={data} canEditBook={canEditBook(role)} canWriteStock={!isLimitedRole(role)} />;
+  const extra = stockExtra && tab === "stock" ? await stockExtra({ organizationId, userId: user.id, canWriteStock: !isLimitedRole(role) }) : null;
+  return <InventoryContent key={`${trade}-${tab}`} data={data} canEditBook={canEditBook(role)} canWriteStock={!isLimitedRole(role)} stockExtra={extra ?? undefined} />;
 }

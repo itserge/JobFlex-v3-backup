@@ -83,6 +83,10 @@ export function materialsOf(p: BoardProposal, rows: readonly StockRow[]): { text
   return { text: `Stock covers ${shelf.length} lines${tail}`, tone: toBuy ? "neutral" : "success" };
 }
 export function moveLabel(m: StockMove) {
+  // Trucks (lib/inventoryTrucks): a MOVED row is signed from the shop's shelf, and a truck's own count carries
+  // the truck's name in its note ("Counted on Truck 1").
+  if (m.kind === "MOVED") return m.quantity < 0 ? "To a truck" : "From a truck";
+  if (m.kind === "ADJUST" && (m.note ?? "").startsWith("Counted on ")) return "Truck counted";
   return m.kind === "RECEIVED" ? "Received" : m.kind === "PICKED" ? "Loaded" : m.kind === "USED" ? "Used" : m.kind === "RETURNED" ? "Returned" : m.note === "Counted" ? "Counted" : "Adjusted";
 }
 
