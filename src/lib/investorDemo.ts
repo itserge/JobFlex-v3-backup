@@ -25,11 +25,10 @@ import { db } from "@/lib/db";
 import { investorLinkOpen, readInvestorSettings } from "@/lib/investors";
 import { visitorForLink } from "@/lib/investorVisitors";
 import { mayRead } from "@/lib/investorGate";
-import { QA_EMAIL_DOMAIN } from "@/lib/qaEmail";
-import { DEMO_GUEST_NAME, DEMO_GUEST_ROLE, DEMO_OFF, INVESTOR_DEMO_KEY, cleanDemo, demoBackToken, demoOverPath, demoVisitState, type InvestorDemo } from "@/lib/investorDemoShared";
+import { randomBytes } from "node:crypto";
+import { hashToken } from "@/lib/tokens";
+import { DEMO_GUEST_EMAIL, DEMO_GUEST_NAME, DEMO_GUEST_ROLE, DEMO_OFF, INVESTOR_DEMO_KEY, cleanDemo, demoBackToken, demoByAdmin, demoOverPath, demoVisitState, type InvestorDemo } from "@/lib/investorDemoShared";
 
-/** The guest's address: nobody's mailbox, and a QA one (out of every statistic). */
-export const DEMO_GUEST_EMAIL = `investor-guest${QA_EMAIL_DOMAIN}`;
 /** The ad-shoot seed's own record: the company it filled is the demo company. */
 const SEED_PREFIX = "demoSeed:";
 
@@ -99,10 +98,17 @@ export async function setInvestorDemo(on: boolean, by: string | null): Promise<I
     await writeDemo({ ...before, on: false, at: now, by });
     return investorDemoView();
   }
+  const { company, guest } = await ensureGuest(before);
+  await writeDemo({ on: true, orgId: company.id, userId: guest.id, at: now, by });
+  return investorDemoView();
+}
+
+/** The demo company and its guest, made when they are not there: the guest's own account — no password, never an
+ *  admin — with one seat, in the demo company. */
+async function ensureGuest(before: InvestorDemo): Promise<{ company: DemoCompany; guest: { id: string } }> {
   const companies = await demoCompanies();
   const company = (before.orgId ? companies.find((c) => c.id === before.orgId) : undefined) ?? (companies.length === 1 ? companies[0] : undefined);
   if (!company) throw new Error(companies.length ? "More than one demo company is on this site." : "There is no demo company on this site yet.");
-  // The guest: its own account, no password, never an admin; one seat, in the demo company.
   const guest = await db.user.upsert({
     where: { email: DEMO_GUEST_EMAIL },
     create: { email: DEMO_GUEST_EMAIL, name: DEMO_GUEST_NAME, emailVerified: new Date(), activeOrgId: company.id },
@@ -115,8 +121,54 @@ export async function setInvestorDemo(on: boolean, by: string | null): Promise<I
     update: { role: DEMO_GUEST_ROLE },
   });
   await db.membership.deleteMany({ where: { userId: guest.id, organizationId: { not: company.id } } });
-  await writeDemo({ on: true, orgId: company.id, userId: guest.id, at: now, by });
-  return investorDemoView();
+  return { company, guest };
+}
+
+// ── an admin's own look (owner, 2026-12-10: "make in admin investors a link to see the platform live as well") ──
+//
+// Admin → Investors opens the demo for the admin with no investor link: the guest is made if it is not there (the
+// door to readers stays as it is), and a ticket is minted that the guest's sign-in (lib/auth) redeems — once, within
+// two minutes, kept hashed in the key→string store like the sign-up's ticket (lib/signinTicket).
+
+const TICKET_TTL_MS = 2 * 60_000;
+const ticketKey = (raw: string) => `demo-ticket:${hashToken(raw)}`;
+
+/** For an admin's request only (the caller checks): the guest in place, and a ticket to sign in as it. */
+export async function openDemoForAdmin(): Promise<string> {
+  const before = await readInvestorDemo();
+  const { company, guest } = await ensureGuest(before);
+  if (before.orgId !== company.id || before.userId !== guest.id) await writeDemo({ ...before, orgId: company.id, userId: guest.id });
+  const raw = randomBytes(32).toString("base64url");
+  await db.syncState.create({ data: { key: ticketKey(raw), cursor: JSON.stringify({ exp: Date.now() + TICKET_TTL_MS }) } });
+  return raw;
+}
+
+/** The guest, for a ticket an admin's request minted — or null. The ticket is spent by its first presentation. */
+export async function guestForAdminTicket(raw: string): Promise<{ id: string; email: string; name: string | null } | null> {
+  if (typeof raw !== "string" || raw.length < 32 || raw.length > 128) return null;
+  const key = ticketKey(raw);
+  const row = await db.syncState.findUnique({ where: { key } }).catch(() => null);
+  if (!row) return null;
+  await db.syncState.delete({ where: { key } }).catch(() => {});
+  try {
+    const rec = JSON.parse(row.cursor) as { exp?: number };
+    if (typeof rec.exp !== "number" || Date.now() > rec.exp) return null;
+  } catch {
+    return null;
+  }
+  const demo = await readInvestorDemo();
+  return demo.userId && demo.orgId ? theGuest(demo.userId, demo.orgId) : null;
+}
+
+/** The guest the door knows, and nothing more than a guest: one seat, in the demo company, no admin flag. */
+async function theGuest(userId: string, orgId: string): Promise<{ id: string; email: string; name: string | null } | null> {
+  const guest = await db.user.findUnique({
+    where: { id: userId },
+    select: { id: true, email: true, name: true, isPlatformAdmin: true, memberships: { select: { organizationId: true } } },
+  });
+  if (!guest || guest.isPlatformAdmin || guest.email !== DEMO_GUEST_EMAIL) return null;
+  if (guest.memberships.length !== 1 || guest.memberships[0].organizationId !== orgId) return null;
+  return { id: guest.id, email: guest.email, name: guest.name };
 }
 
 async function writeDemo(demo: InvestorDemo): Promise<void> {
@@ -140,14 +192,7 @@ export async function guestForInvestorLink(token: string): Promise<{ id: string;
   if (!demo.on || !demo.userId || !demo.orgId) return null;
   const [visitor, settings] = await Promise.all([visitorForLink(token), readInvestorSettings()]);
   if (!visitor || !mayRead(visitor, settings.approveReaders)) return null;
-  const guest = await db.user.findUnique({
-    where: { id: demo.userId },
-    select: { id: true, email: true, name: true, isPlatformAdmin: true, memberships: { select: { organizationId: true } } },
-  });
-  // The guest the door knows, and nothing more than a guest: one seat, in the demo company, no admin flag.
-  if (!guest || guest.isPlatformAdmin || guest.email !== DEMO_GUEST_EMAIL) return null;
-  if (guest.memberships.length !== 1 || guest.memberships[0].organizationId !== demo.orgId) return null;
-  return { id: guest.id, email: guest.email, name: guest.name };
+  return theGuest(demo.userId, demo.orgId);
 }
 
 /**
@@ -157,6 +202,6 @@ export async function guestForInvestorLink(token: string): Promise<{ id: string;
 export async function holdDemoOpen(user: { id: string; until: number | null | undefined; back: string | null | undefined }): Promise<void> {
   const token = demoBackToken(user.back);
   const [demo, linkOpen] = await Promise.all([readInvestorDemo(), token ? investorLinkOpen(token).catch(() => false) : Promise.resolve(false)]);
-  const state = demoVisitState({ demo, userId: user.id, until: user.until, linkOpen, now: Date.now() });
+  const state = demoVisitState({ demo, userId: user.id, until: user.until, linkOpen, now: Date.now(), admin: demoByAdmin(user.back) });
   if (state !== "open") redirect(demoOverPath(user.back, state) as Route);
 }

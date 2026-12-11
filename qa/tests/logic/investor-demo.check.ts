@@ -7,7 +7,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { DEMO_LOCKED_PATH, DEMO_MESSAGE, DemoLockedError, demoMayWrite, demoRequest, refuseInDemo } from "../../../src/lib/demoLock";
-import { DEMO_OFF, DEMO_VISIT_MS, cleanDemo, demoBackPath, demoBackToken, demoOverPath, demoVisitState } from "../../../src/lib/investorDemoShared";
+import { DEMO_ADMIN_BACK, DEMO_GUEST_EMAIL, DEMO_LEAVE_PATH, DEMO_OFF, DEMO_VISIT_MS, cleanDemo, demoBackPath, demoBackToken, demoByAdmin, demoOverPath, demoVisitState } from "../../../src/lib/investorDemoShared";
+import { QA_EMAIL_DOMAIN } from "../../../src/lib/qaEmail";
 
 let bad = 0;
 const check = (name: string, ok: boolean, extra: unknown = "") => {
@@ -63,12 +64,23 @@ void (async () => {
   check("a shut door outranks hours that are up", visit({ demo: DEMO_OFF, until: now - 1 }) === "closed");
   check("a visit lasts four hours", DEMO_VISIT_MS === 4 * 60 * 60_000);
 
+  // AN ADMIN'S OWN LOOK (2026-12-10: "make in admin investors a link to see the platform live as well — there is no
+  // way to look at it, only for those who have links"): from Admin → Investors, with no investor link.
+  console.log("── an admin's own look");
+  check("it goes back to Admin → Investors, and is told from a reader's visit by that", demoBackPath(DEMO_ADMIN_BACK) === "/admin/investors" && demoByAdmin(DEMO_ADMIN_BACK) && !demoByAdmin(`/investors/${TOKEN}`) && demoBackToken(DEMO_ADMIN_BACK) === null);
+  check("…no other admin page, and nothing that only starts like it", ["/admin", "/admin/investors/", "/admin/investors?x=1", "/admin/users", "https://evil.example/admin/investors"].every((v) => demoBackPath(v) === null && !demoByAdmin(v)));
+  check("it needs no open door and no link: open with the door shut", visit({ admin: true, linkOpen: false, demo: cleanDemo({ on: false, orgId: "o1", userId: "guest" }) }) === "open");
+  check("…but still the guest the door knows, and its hours", visit({ admin: true, userId: "someone-else" }) === "closed" && visit({ admin: true, until: now - 1 }) === "ended" && visit({ admin: true, until: null }) === "ended");
+  check("…and a reader's visit gains nothing from it: door shut or link closed is still closed", visit({ admin: false, demo: cleanDemo({ on: false, orgId: "o1", userId: "guest" }) }) === "closed" && visit({ linkOpen: false }) === "closed");
+  check("a look whose hours are up goes to the address that puts the admin's sign-in back", demoOverPath(DEMO_ADMIN_BACK, "ended") === DEMO_LEAVE_PATH && demoOverPath(DEMO_ADMIN_BACK, "closed") === "/api/demo/leave");
+  check("the guest's address is one of the QA domain: the demo company stays out of every statistic", DEMO_GUEST_EMAIL.endsWith(QA_EMAIL_DOMAIN) && DEMO_GUEST_EMAIL === "investor-guest@qa.jobflex.test");
+
   console.log("── every door that sends or spends asks first");
   const src = (file: string) => readFileSync(path.join(__dirname, "../../../src", file), "utf8");
   const GUARDS: Array<[string, RegExp, string]> = [
     ["lib/db.ts", /await assertDemoWrite\(model, operation, args\)/, "the database client: every model write"],
     ["lib/db.ts", /\$executeRaw\(\{ args, query \}\) \{\s*await refuseInDemo\(\);[\s\S]*\$executeRawUnsafe\(\{ args, query \}\) \{\s*await refuseInDemo\(\);/, "the database client: raw statements"],
-    ["lib/orgContext.ts", /if \(session\.user\.demo\) \{\s*await noteDemoRequest\(\);[\s\S]*await holdDemoOpen\(/, "every request of a guest: noted, and its visit held open"],
+    ["lib/orgContext.ts", /if \(session\.user\.demo \|\| session\.user\.email === DEMO_GUEST_EMAIL\) \{\s*await noteDemoRequest\(\);[\s\S]*await holdDemoOpen\(/, "every request of a guest — by its stamp or by who it is: noted, and its visit held open"],
     ["lib/sdk/openai.ts", /!== "GET"\) await refuseInDemo\(\);\s*const res = await fetch\(input, init\);/, "OpenAI: every paid request"],
     ["lib/sdk/speech.ts", /export async function makeSpeech[^{]*\{[\s\S]{0,160}await refuseInDemo\(\);/, "the voice: a whole sound"],
     ["lib/sdk/speech.ts", /export async function streamSpeech[\s\S]{0,260}await refuseInDemo\(\);/, "the voice: a stream"],
@@ -84,8 +96,15 @@ void (async () => {
   ];
   for (const [file, re, what] of GUARDS) check(`${what} (${file})`, re.test(src(file)));
   const auth = src("lib/auth.ts");
-  check("only the investor guest's sign-in stamps a session look-only", (auth.match(/token\.demo = true/g) ?? []).length === 1 && /if \(account\?\.provider === DEMO_PROVIDER && user\) \{\s*token\.demo = true;/.test(auth));
-  check("…and that sign-in asks the server who the reader is, never the browser", /id: DEMO_PROVIDER,[\s\S]{0,700}guestForInvestorLink\(token\)/.test(auth) && /visitorForLink\(token\)[\s\S]{0,200}mayRead\(visitor, settings\.approveReaders\)/.test(src("lib/investorDemo.ts")));
+  check("the guest's own sign-in stamps a session look-only", /if \(account\?\.provider === DEMO_PROVIDER && user\) \{\s*token\.demo = true;/.test(auth));
+  check("…and a session of the guest account that came any other way is stamped too, with its hours already up", (auth.match(/token\.demo = true/g) ?? []).length === 2 && /if \(dbUser\.email === DEMO_GUEST_EMAIL && token\.demo !== true\) \{\s*token\.demo = true;\s*token\.demoUntil = 0;\s*token\.demoBack = null;/.test(auth));
+  check("…that sign-in asks the server who the reader is, never the browser", /id: DEMO_PROVIDER,[\s\S]{0,1500}guestForInvestorLink\(token\)/.test(auth) && /visitorForLink\(token\)[\s\S]{0,200}mayRead\(visitor, settings\.approveReaders\)/.test(src("lib/investorDemo.ts")));
+  const enter = src("actions/investorDemo.ts");
+  check("an admin's own look: the action checks the admin before anything is made, and keeps the admin's own sign-in aside", /export async function enterDemoAsAdminAction\(\): Promise<void> \{\s*await requirePlatformAdmin\(\);[\s\S]*openDemoForAdmin\(\)[\s\S]*!session\.user\.demo\) await keepOwnSession\(\);[\s\S]*signIn\(DEMO_PROVIDER, \{ ticket, redirectTo: "\/dashboard" \}\)/.test(enter));
+  const tickets = src("lib/investorDemo.ts");
+  check("…its ticket is kept hashed, lives two minutes and is spent by its first presentation", /const TICKET_TTL_MS = 2 \* 60_000;/.test(tickets) && /`demo-ticket:\$\{hashToken\(raw\)\}`/.test(tickets) && /await db\.syncState\.delete\(\{ where: \{ key \} \}\)\.catch\(\(\) => \{\}\);\s*try \{/.test(tickets));
+  const back = src("lib/demoReturn.ts");
+  check("…and only a guest's request puts a kept sign-in back: a browser signed in as somebody is left as it is", /if \(session\?\.user && !session\.user\.demo\) \{[\s\S]{0,200}return "\/dashboard";/.test(back) && /httpOnly: true, sameSite: "lax"/.test(back));
 
   console.log(bad ? `\n${bad} FAILED` : "\nALL PASS");
   process.exit(bad ? 1 : 0);

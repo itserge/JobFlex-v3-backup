@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { readAdminCookie } from "@/lib/adminAuth";
 import { isServerActionRequest, noteTrialLock } from "@/lib/trialLock";
 import { noteDemoRequest } from "@/lib/demoLock";
+import { DEMO_GUEST_EMAIL } from "@/lib/investorDemoShared";
 import { isTrialWriteLocked } from "@/lib/trialState";
 import { noteRequestOrg } from "@/lib/trialMeter";
 import { ROLE_ROUTE_GATES, isPathAllowed } from "@/lib/roleRoutes";
@@ -49,7 +50,7 @@ export async function requireUser() {
   // A READER OF THE INVESTOR LINK, looking at the demo company as its guest (lib/investorDemo, 2026-12-10): the request
   // is look-only (lib/demoLock refuses its writes and sends), and the visit must still be open — the door, the link it
   // came through, its hours. One that is over is sent back to the link.
-  if (session.user.demo) {
+  if (session.user.demo || session.user.email === DEMO_GUEST_EMAIL) {
     await noteDemoRequest();
     const { holdDemoOpen } = await import("@/lib/investorDemo");
     await holdDemoOpen({ id: session.user.id, until: session.user.demoUntil, back: session.user.demoBack });
