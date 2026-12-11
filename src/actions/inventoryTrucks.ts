@@ -9,6 +9,9 @@
 //                      cannot move the same part twice.
 //   countTruckStock  — set what a truck carries of one part: what it had before JobFlex, or a recount. The shop's
 //                      shelf is not touched.
+//   setTruckTarget   — what a truck SHOULD carry of one part (2026-12-11, the refill). No count is touched.
+//   refillTruck      — bring a truck back to its targets from the shop's shelf, as far as the shelf has the parts:
+//                      all of it in one transaction, or none of it.
 //
 // Taking a job's parts from a truck, and bringing leftovers back to it, are in actions/inventory
 // (loadJobMaterials, returnJobMaterials), beside the shop's own.
@@ -16,7 +19,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { INVENTORY_PATHS, isTradeId } from "@/lib/inventory";
-import { countCheck, moveCheck, q2, truckNameCheck } from "@/lib/inventoryTrucks";
+import { amountWords, countCheck, moveCheck, q2, refillPlan, targetCheck, truckNameCheck } from "@/lib/inventoryTrucks";
 import { NoOrgError, requireManager, UnauthorizedError } from "@/lib/orgContext";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 
@@ -175,6 +178,90 @@ export async function countTruckStock(input: { locationId: string; itemId: strin
       });
     }
     return { ok: true, onTruck: counted.onTruck, was };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/**
+ * What a truck should carry of one part — set it, change it, or take it off (null). "Refill the truck" brings the
+ * truck back to this number. No count is touched: a part with a target and none on the truck stays on its list.
+ */
+export async function setTruckTarget(input: { locationId: string; itemId: string; target: number | null }): Promise<{ ok: true; target: number | null } | Fail> {
+  try {
+    const { organizationId, user } = await requireManager();
+    const got = await truckAndItem(organizationId, input.locationId, input.itemId);
+    if (!got.ok) return got;
+    const { truck, item } = got;
+    const wanted = targetCheck(input.target);
+    if (!wanted.ok) return wanted;
+    const key = { locationId_itemId: { locationId: truck.id, itemId: item.id } };
+    await db.$transaction(async (tx) => {
+      const live = await tx.inventoryLocation.updateMany({ where: { id: truck.id, archivedAt: null }, data: { updatedAt: new Date() } });
+      if (live.count !== 1) throw new Plain(`“${truck.name}” was removed a moment ago.`);
+      // Taking a target off a part the truck never had leaves no row behind.
+      if (wanted.target == null) await tx.inventoryLocationStock.updateMany({ where: { locationId: truck.id, itemId: item.id }, data: { target: null } });
+      else await tx.inventoryLocationStock.upsert({ where: key, create: { locationId: truck.id, itemId: item.id, onHand: 0, target: wanted.target }, update: { target: wanted.target } });
+    });
+    refresh();
+    await logActivity({
+      organizationId,
+      actorId: user.id,
+      kind: TRAIL_KINDS.STOCK,
+      summary: wanted.target == null ? `Took the target off ${item.name} on ${truck.name}` : `${truck.name} should carry ${wanted.target} ${item.unit} of ${item.name}`,
+      meta: { itemId: item.id, locationId: truck.id, trade: truck.trade, target: wanted.target },
+    });
+    return { ok: true, target: wanted.target };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/**
+ * Bring a truck back to its targets from the shop's shelf: every part under its target, as far as the shelf has it
+ * (lib/inventoryTrucks refillPlan — the list the screen showed before it asked). It moves many rows, so it is one
+ * transaction: each part leaves the shelf only if the shelf still holds that many, and if a count changed
+ * meanwhile nothing is moved and the refill is looked at again.
+ */
+export async function refillTruck(locationId: string): Promise<{ ok: true; /** Part lines loaded. */ lines: number; /** Lines the shop could not fill whole. */ short: number; moved: Array<{ itemId: string; quantity: number }> } | Fail> {
+  try {
+    const { organizationId, user } = await requireManager();
+    const truck = await db.inventoryLocation.findFirst({
+      where: { id: locationId, organizationId, archivedAt: null },
+      select: { id: true, name: true, trade: true, stock: { where: { target: { gt: 0 } }, select: { itemId: true, onHand: true, target: true, item: { select: { name: true, unit: true, onHand: true, lastCost: true, organizationId: true, trade: true } } } } },
+    });
+    if (!truck) return { ok: false, error: "That truck is not on this company." };
+    const plan = refillPlan(
+      truck.stock
+        .filter((s) => s.item.organizationId === organizationId && s.item.trade === truck.trade)
+        .map((s) => ({ itemId: s.itemId, name: s.item.name, unit: s.item.unit, onTruck: s.onHand, inShop: s.item.onHand, lastCost: s.item.lastCost, target: s.target })),
+    );
+    if (!plan.lines.length) return { ok: false, error: `${truck.name} is at its targets. There is nothing to refill.` };
+    const load = plan.lines.filter((l) => l.give > 0);
+    if (!load.length) return { ok: false, error: `The shop has none of the parts ${truck.name} is short of. They are still to buy.` };
+    await db.$transaction(
+      async (tx) => {
+        const live = await tx.inventoryLocation.updateMany({ where: { id: truck.id, archivedAt: null }, data: { updatedAt: new Date() } });
+        if (live.count !== 1) throw new Plain(`“${truck.name}” was removed a moment ago.`);
+        for (const l of load) {
+          const left = await tx.inventoryItem.updateMany({ where: { id: l.itemId, organizationId, onHand: { gte: l.give } }, data: { onHand: { decrement: l.give } } });
+          if (left.count !== 1) throw new Plain("The shop’s counts changed a moment ago. Look at the refill again.");
+          await tx.inventoryLocationStock.update({ where: { locationId_itemId: { locationId: truck.id, itemId: l.itemId } }, data: { onHand: { increment: l.give } } });
+        }
+        // Signed from the shop's shelf, like every movement.
+        await tx.inventoryMovement.createMany({ data: load.map((l) => ({ itemId: l.itemId, kind: "MOVED", quantity: -l.give, locationId: truck.id, note: `To ${truck.name} (refill)`, actorId: user.id })) });
+      },
+      { maxWait: 10_000, timeout: 30_000 },
+    );
+    refresh();
+    await logActivity({
+      organizationId,
+      actorId: user.id,
+      kind: TRAIL_KINDS.STOCK,
+      summary: `Refilled ${truck.name} from the shop — ${load.map((l) => `${amountWords(l.give, l.unit)} × ${l.name}`).join(", ").slice(0, 300)}${plan.short ? ` — ${plan.short} ${plan.short === 1 ? "part is" : "parts are"} still short` : ""}`,
+      meta: { locationId: truck.id, trade: truck.trade, lines: load.map((l) => ({ itemId: l.itemId, quantity: l.give })), short: plan.short },
+    });
+    return { ok: true, lines: load.length, short: plan.short, moved: load.map((l) => ({ itemId: l.itemId, quantity: l.give })) };
   } catch (err) {
     return fail(err);
   }

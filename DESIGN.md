@@ -2615,6 +2615,25 @@ where ("2 from Truck 1 and 1 from the shop's shelf"). Taken parts say where
 from ("1 taken from Truck 1"), and leftovers go back to the truck they came
 off.
 
+A truck's targets and its refill (2026-12-11, part 3 — piece 3b). A part on a
+truck can carry a target: how many the truck should have of it. Its row then
+has a second pill beside "2 on the truck" — grey "Target 4" at the target or
+over it, amber "Target 4 · 2 to refill" under it. A part with a target stays on
+the truck's list at zero: its first pill is grey ("0 on the truck") and it has
+no "Back to the shop". Each row has a third small button, "Target" (the target
+icon); its box has one field, "Keep on the truck", and empty takes the target
+off. "Count a part" has the same field as its third, so a truck's usual load is
+set in one go. While any part is under its target the truck's icon is amber,
+its grey line ends "· 3 to refill", and the card's first button is the filled
+"Refill the truck". Its box asks "Refill <truck> from the shop?", says in one
+sentence whether the shop has all of it, and lists each part under target as a
+row: the name with "3 under its target" in grey, and a pill — blue "3 from the
+shop", amber "1 from the shop · 2 to buy" or "Not in the shop · 2 to buy". Then
+"Yes, refill it" (not pressable when the shop has none of it) and "Not now".
+One press loads everything the shop has, all of it or none; the card's green
+line says how many parts were loaded and how many are still short. A refill
+never takes anything off a truck.
+
 The quick repair (the same design, 2026-12-10;
 [hvac-quick-repair](src/components/v3/hvac-home/hvac-quick-repair.tsx), styles
 in the home's module; `/dashboard/hvac-estimator/repair`, admins only for now —
