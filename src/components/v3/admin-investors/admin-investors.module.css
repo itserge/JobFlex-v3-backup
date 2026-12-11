@@ -60,6 +60,12 @@
 :global(.jf-blueprint .content) .auto b { color: var(--ink); font-weight: 800; }
 :global(.jf-blueprint .content) .autoBtn { margin-left: auto; }
 :global(.jf-blueprint .content) .panel[data-settled] { grid-column: 1 / -1; }
+/* The live platform for readers (./live-platform-panel, 2026-12-10): the whole row, its words at a reading width, and
+   the link to try it through wraps instead of pushing the panel wider. */
+:global(.jf-blueprint .content) .panel[data-live-platform-panel] { grid-column: 1 / -1; display: grid; gap: 10px; }
+:global(.jf-blueprint .content) .panel[data-live-platform-panel] .hint { max-width: 96ch; }
+:global(.jf-blueprint .content) .panel[data-live-platform-panel] code { overflow-wrap: anywhere; }
+:global(.jf-blueprint .content) .panel[data-live-platform-panel="open"] { box-shadow: inset 5px 0 0 #1f7a3f; }
 /* a details laid out as a grid keeps its children visible when closed (Chrome) — this one stays a block */
 :global(.jf-blueprint .content) .adjust { grid-column: 1 / -1; display: block; }
 :global(.jf-blueprint .content) .adjust > summary { padding: 2px 0; }

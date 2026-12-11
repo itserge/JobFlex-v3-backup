@@ -7,6 +7,7 @@ import { previewRecipients } from "@/lib/emailPreviewGuard";
 import type { EmailLogEntry, EmailKind } from "@/lib/emailLog";
 import type { MailClass } from "@/lib/mailBlockShared";
 import { activeCapture } from "@/lib/leadCenter/outboxContext";
+import { demoRequest } from "@/lib/demoLock";
 import { resolveSender, withHelpLine } from "@/lib/email/senders";
 
 let client: Resend | null = null;
@@ -168,6 +169,10 @@ export async function sendEmail(opts: {
   // automated checks' @qa.jobflex.test addresses. Same gate as qaTestModeOn,
   // read here without the database so this module stays importable anywhere.
   const recipients = Array.isArray(opts.to) ? opts.to : [opts.to];
+
+  // A GUEST OF THE DEMO COMPANY (lib/demoLock, 2026-12-10): a reader of the investor link looks, and nothing a guest's
+  // request does sends a letter to anyone.
+  if (await demoRequest()) return { id: "demo:skipped", skipped: true as const };
 
   // THE LEAD CENTER TEST ENVIRONMENT (lib/leadCenter/sandbox, 2026-10-29): a test-environment lead's letters are
   // recorded on the Lead Center, whole, and never sent. The mail log still gets its row, marked skipped.

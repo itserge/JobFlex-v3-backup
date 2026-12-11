@@ -5,6 +5,7 @@
 import { requirePlatformAdmin } from "@/lib/orgContext";
 import { addAdSpend, addInvestorLink, deleteAdSpend, investorReport, PLATFORMS, readInvestorSettings, saveInvestorSettings, setInvestorLinkEnabled, type InvestorReport, type InvestorSettings, type SpendPlatform } from "@/lib/investors";
 import { saveInvestorPitch, type InvestorPitch } from "@/lib/investorPitch";
+import { setInvestorDemo, type InvestorDemoView } from "@/lib/investorDemo";
 
 type Result = { ok: true; report: InvestorReport } | { ok: false; error: string };
 
@@ -95,6 +96,17 @@ export async function investorLinkAction(input: Record<string, unknown> = {}): P
     return { ok: false, error: "The link could not be changed. Try again." };
   }
   return fresh();
+}
+
+/** The live platform for the link's readers (2026-12-10, lib/investorDemo): the door opened or closed. Opening it the
+ *  first time makes the guest account and its seat in the demo company. */
+export async function investorDemoAction(input: Record<string, unknown> = {}): Promise<{ ok: true; demo: InvestorDemoView } | { ok: false; error: string }> {
+  const admin = await requirePlatformAdmin();
+  try {
+    return { ok: true, demo: await setInvestorDemo(input.on === true, admin.email ?? null) };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error && /demo company/.test(err.message) ? err.message : "The live platform could not be switched. Try again." };
+  }
 }
 
 /** An admin's yes or no on a reader of the investor link (2026-10-20): a yes opens their page and emails them their

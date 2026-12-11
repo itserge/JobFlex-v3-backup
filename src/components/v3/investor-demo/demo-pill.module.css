@@ -1,0 +1,17 @@
+/* THE DEMO MARK (./demo-pill): a dark pill floating at the bottom centre of every app page for a guest of the demo
+   company — clear of the search and the buttons at the top, above a phone's tab bar; it folds to one word. */
+.pill { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 2147483000; display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; justify-content: center; max-width: min(92vw, 760px); padding: 7px 8px 7px 14px; border: 2px solid #0a0a0a; border-radius: 999px; background: #0a0a0a; color: #fff; font: 600 12.5px/1.35 var(--font-sans, Inter, system-ui, sans-serif); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28); }
+.words b { color: #7ee2a0; font-weight: 800; }
+.link { appearance: none; border: 0; background: none; padding: 2px 0; color: #fff; font: inherit; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.link:hover { color: #7ee2a0; }
+.link[disabled] { opacity: .6; cursor: default; }
+.hide { appearance: none; width: 26px; height: 26px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.14); color: #fff; font: 700 15px/1 var(--font-sans, Inter, system-ui, sans-serif); cursor: pointer; }
+.hide:hover { background: rgba(255, 255, 255, 0.28); }
+.small { padding: 5px 14px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #7ee2a0; cursor: pointer; }
+.pill :focus-visible, .small:focus-visible { outline: 3px solid #7ee2a0; outline-offset: 2px; }
+@media (max-width: 640px) {
+  .pill { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); padding: 6px 8px 6px 12px; font-size: 11.5px; flex-wrap: nowrap; white-space: nowrap; }
+  /* On a phone the mark is one short line: what it is, the way back, the way out. */
+  .more { display: none; }
+}
+@media print { .pill { display: none; } }

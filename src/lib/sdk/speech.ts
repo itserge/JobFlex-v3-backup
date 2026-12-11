@@ -13,6 +13,7 @@ import "server-only";
 // What came back written is compared with what was asked (readAsWritten); a voice that said something else is logged
 // — "[speech] off-script" — so its first real days show whether the new way can be trusted with figures and names.
 import WebSocket from "ws";
+import { refuseInDemo } from "@/lib/demoLock";
 import { db } from "@/lib/db";
 import { getOpenAI } from "@/lib/sdk/openai";
 import {
@@ -214,6 +215,8 @@ async function oneWay(way: SpeechWay, ask: SpeechAsk): Promise<Speech> {
 /** The whole sound of one text: each way in turn until one gives it. Throws when none does (the page then reads it
  *  in the browser's own voice). `ways`: only these, in this order (the admin page's "hear the new voice"). */
 export async function makeSpeech(ask: SpeechAsk, opts: { ways?: SpeechWay[]; now?: Date } = {}): Promise<Speech> {
+  // A guest of the demo company (lib/demoLock) spends nothing: no voice is made.
+  await refuseInDemo();
   const ways = opts.ways ?? (await waysFor(ask.admin, opts.now));
   let last: unknown = null;
   for (const way of ways) {
@@ -233,6 +236,7 @@ export async function makeSpeech(ask: SpeechAsk, opts: { ways?: SpeechWay[]; now
  *  realtime model streams under a WAV header; the old voice streams its mp3 as before; anything else, or a way that
  *  fails before its first sound, is the next way's whole file. */
 export async function streamSpeech(ask: SpeechAsk, now = new Date()): Promise<{ body: ReadableStream<Uint8Array> | Uint8Array; type: "audio/wav" | "audio/mpeg"; way: SpeechWay }> {
+  await refuseInDemo();
   const ways = await waysFor(ask.admin, now);
   const first = ways[0];
   if (first === "realtime") {

@@ -98,6 +98,9 @@ export async function externalFetch(
   init: RequestInit,
   policy: CallPolicy,
 ): Promise<Response> {
+  // A guest of the demo company (lib/demoLock) orders and sends nothing: a request that is not a plain read (an
+  // order, a report, a post) does not leave. Look-ups a page needs to show what is already there still answer.
+  if ((init.method ?? "GET").toUpperCase() !== "GET") await (await import("@/lib/demoLock")).refuseInDemo();
   const attempts = policy.attempts ?? 3;
   const backoffMs = policy.backoffMs ?? 1_000;
   const retryOn = policy.retryOn ?? defaultRetryOn;

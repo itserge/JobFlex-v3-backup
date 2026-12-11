@@ -16,6 +16,7 @@ import { planLapsed } from "@/lib/planStatus";
 import { readAccessSubscription } from "@/lib/subscriptionAccess";
 import { hasFullAccess } from "@/lib/fullAccess";
 import { companyHasPlatformAdmin } from "@/lib/platformAdminSeat";
+import { DEMO_MESSAGE, demoRequest } from "@/lib/demoLock";
 
 export type PaidRefusal = { ok: false; error: string; capped: true };
 
@@ -62,6 +63,8 @@ export type PaidCapKind = keyof typeof PAID_CAPS;
 
 /** Count one paid call for this company; a refusal says when it opens again. */
 export async function takePaidCap(kind: PaidCapKind, organizationId: string): Promise<{ ok: true } | PaidRefusal> {
+  // A guest of the demo company (lib/demoLock) spends nothing: a paid call is refused before it is counted.
+  if (await demoRequest()) return { ok: false, capped: true, error: DEMO_MESSAGE };
   const cap: PaidCap = PAID_CAPS[kind];
   try {
     await enforceRateLimit(`${cap.key}:${organizationId}`, cap.max, cap.windowMs);

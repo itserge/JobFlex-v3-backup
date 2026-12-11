@@ -73,6 +73,7 @@ import { CUSTOM_PLAN_LIMITS_SLUG, CUSTOM_PLAN_SLUG } from "@/lib/customPlan";
 import { isToolsSlug, parseToolsRecord, toolPlanBySlug } from "@/lib/toolPlans/shared";
 import { readCompRecord } from "@/lib/compPlan/server";
 import { COMP_LIMITS, compLive } from "@/lib/compPlan/shared";
+import { refuseInDemo } from "@/lib/demoLock";
 
 /** lib/eagleview PD_PACK.ROOF_AREA — spelled here so the engine does not load the EagleView client. */
 const ROOF_AREA_PACK = "property_data_id_001";
@@ -624,6 +625,9 @@ export async function enforcePlanLimit(
   needed = 1,
   actor?: LimitActor,
 ): Promise<LimitStatus> {
+  // A guest of the demo company (lib/demoLock) makes nothing: every counted thing — an estimator's run, a roof
+  // measurement, a report, a call — is asked for here before it is made or paid for, and a guest's is refused.
+  await refuseInDemo();
   const status = await checkPlanLimit(organizationId, resource, needed, actor);
   if (!status.allowed) {
     // Stable message so the client can detect this and raise the upgrade dialog.

@@ -51,6 +51,7 @@ import { smsAllowanceFor } from "@/lib/entitlements";
 import { getOrgPlanById } from "@/lib/orgPlan";
 import { toolsSmsAllowance, toolsTextingClosed } from "@/lib/toolPlans/allowances";
 import { activeCapture } from "@/lib/leadCenter/outboxContext";
+import { demoRequest } from "@/lib/demoLock";
 
 const CAP_PER_NUMBER_PER_DAY = 25;
 const CAP_PER_ORG_PER_DAY = 500;
@@ -86,6 +87,8 @@ export const PLAN_ENDED_TEXT_MESSAGE = "Your plan has ended, so texts from your 
 export async function sendText(input: SendTextInput): Promise<SendTextResult> {
   const to = toE164(input.to);
   if (!to) return { ok: false, reason: "invalid-number" };
+  // A guest of the demo company (lib/demoLock): a reader of the investor link looks, and no text leaves.
+  if (await demoRequest()) return { ok: true, id: "demo:skipped", status: "SKIPPED", why: "demo" };
   const body = clip(input.body, SMS_MAX);
   // THE LEAD CENTER TEST ENVIRONMENT (lib/leadCenter/sandbox, 2026-10-29): recorded on the Lead Center, never sent,
   // no SmsMessage row (it would count against the company's allowance).
