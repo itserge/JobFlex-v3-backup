@@ -1507,6 +1507,9 @@ export interface AccountData {
   name: string;
   email: string;
   phone: string;
+  /** The mobile confirmed by a code (lib/phoneConfirm, owner 2026-12-10), E.164; null when none. Read-only — "Change
+   *  phone" sends a code to a new one. */
+  confirmedPhone?: string | null;
   role: string;
   /** Membership role, title-cased, shown as the Profile card's `.badge2`. */
   roleBadge: string;

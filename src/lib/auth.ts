@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { accessRole, fullAccessFor } from "@/lib/fullAccessRule";
 import { clientIp, rateLimitShared, MINUTE } from "@/lib/rateLimit";
 import { DEMO_ADMIN_BACK, DEMO_GUEST_EMAIL, DEMO_PROVIDER, DEMO_VISIT_MS } from "@/lib/investorDemoShared";
+import { registerPhoneGateSession } from "@/lib/phoneGate";
 
 /** The database did not answer during sign-in. Reaches the browser as
  *  `error=CredentialsSignin&code=db` — a retry, not a wrong password. */
@@ -439,3 +440,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     },
   },
 });
+
+// "Confirm your phone first" (owner, 2026-12-10): loading lib/phoneGate here puts its write check where the database
+// client finds it, and hands it the session reader — every request with a session has both.
+registerPhoneGateSession(auth);

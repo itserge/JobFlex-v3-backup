@@ -95,6 +95,7 @@ scripts:
   - { file: admin-mail.check.ts, suite: logic, kind: check, status: live }
   - { file: ad-spend-today.check.ts, suite: logic, kind: check, status: live, note: "added upstream 2026-10-15 (64ef854c) in scripts/qa, moved in the merge; forwarder left in scripts/qa" }
   - { file: admin-tasks.check.ts, suite: logic, kind: check, status: live }
+  - { file: phone-confirm.check.ts, suite: logic, kind: check, status: live, note: "the owner's mobile confirmed before work (owner 2026-12-10, lib/phoneConfirm + lib/phoneGate): the date boundary (before / at / after PHONE_CONFIRM_SINCE), not a team member, a platform admin or a sign-up by text; the window's step; a server action called directly — createClient, saveProposal — refused with \"Confirm your phone first\" and nothing made, a paid look-up, a client's letter and a text stopped, reads and the window's own writes still go; the code by text and by call, a landline, 30 s, a wrong code; after the right one everything goes" }
   - { file: admin-tasks-team.check.ts, suite: logic, kind: check, status: live, note: "added upstream 2026-10-15 (e7a1580a) in scripts/qa, moved in the merge; forwarder left in scripts/qa" }
   - { file: ai-desk-forwarding.check.ts, suite: logic, kind: check, status: live }
   - { file: ai-desk-minutes.check.ts, suite: logic, kind: check, status: live, note: "its cleanup (slug qa-aidesk*) also removes ai-desk-route's orgs — never run the two at once" }

@@ -27,6 +27,7 @@
 // lib/rateLimit's shared windows): two presses at once cannot both take the
 // last use, and no schema change was needed. It is never deleted, so a used
 // trial stays used.
+import { phoneRefuse } from "@/lib/phoneGateHook";
 import { db } from "@/lib/db";
 import { cardlessTrialState } from "@/lib/trialState";
 import { TRIAL_CAPS, TRIAL_CAP_KEYS, trialCapHref, trialCapMessage, type TrialCapKey } from "@/lib/trialCaps";
@@ -164,6 +165,8 @@ export async function takeTrialCap(
     coveredBy?: TrialCapKey[];
   } = {},
 ): Promise<TrialGate> {
+  // An owner who still owes a confirmed phone spends nothing (lib/phoneGate: thrown, "Confirm your phone first").
+  await phoneRefuse();
   const scope = await trialCapScope(orgId);
   if (scope === "none") return { ok: true, counted: false, refund: NOTHING };
   if (scope === "ended") return { ok: false, failure: trialCapFailure(key, true), ended: true };

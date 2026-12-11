@@ -43,11 +43,12 @@ function words(err: unknown): string {
 /** `code`: Twilio's error number when it gave one (60205 a landline, 60203 too many sends, 60410 fraud-blocked …). */
 export type VerifySend = { ok: true } | { ok: false; notConfigured: boolean; error: string; code?: number };
 
-/** Text a code to this number (E.164). `notConfigured` when the platform has no Twilio. */
-export async function sendVerifyCode(phone: string): Promise<VerifySend> {
+/** Text a code to this number (E.164) — or, with `channel: "call"`, have Twilio ring it and read the code out (a number
+ *  that takes no texts: the owner's phone step, 2026-12-10). `notConfigured` when the platform has no Twilio. */
+export async function sendVerifyCode(phone: string, channel: "sms" | "call" = "sms"): Promise<VerifySend> {
   if (qaCapturesPhone(phone)) {
     await keepQaSmsCode(phone, String(randomInt(0, 1_000_000)).padStart(6, "0"));
-    console.info(`[sms] QA Lab number …${phone.slice(-4)}: code kept, nothing texted`);
+    console.info(`[sms] QA Lab number …${phone.slice(-4)}: code kept, nothing ${channel === "call" ? "called" : "texted"}`);
     return { ok: true };
   }
   const settings = await twilioSettings();
@@ -55,7 +56,7 @@ export async function sendVerifyCode(phone: string): Promise<VerifySend> {
   try {
     const client = await twilioClient(settings);
     const sid = await serviceSid(client);
-    await client.verify.v2.services(sid).verifications.create({ to: phone, channel: "sms" });
+    await client.verify.v2.services(sid).verifications.create({ to: phone, channel });
     return { ok: true };
   } catch (err) {
     return { ok: false, notConfigured: false, error: words(err), code: (err as { code?: number }).code };

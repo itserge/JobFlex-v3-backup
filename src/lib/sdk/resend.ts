@@ -1,3 +1,4 @@
+import { phoneRefuse } from "@/lib/phoneGateHook";
 import { Resend } from "resend";
 import { IntegrationDisabledError } from "./base";
 import { isSmtpEnabled, sendViaSmtp } from "./smtp";
@@ -142,6 +143,9 @@ export async function heldAmong(recipients: readonly string[], kind?: EmailKind 
   return out;
 }
 
+/** The letters a person sends to their own clients and team — stopped while the phone is owed (lib/phoneGate). */
+const PHONE_GATED_KINDS = new Set<EmailKind>(["proposal", "invoice", "follow-up", "inbox", "inbox-forward", "campaign", "invite"]);
+
 export async function sendEmail(opts: {
   to: string | string[];
   subject: string;
@@ -161,6 +165,9 @@ export async function sendEmail(opts: {
    *  (a cron). Otherwise the request's organization (requireOrg). */
   organizationId?: string | null;
 }) {
+  // "Confirm your phone first" (lib/phoneGate, owner 2026-12-10): a client's letter does not leave a request of an owner
+  // who still owes a confirmed phone. Codes, resets, receipts, the welcome and support letters are not a client's.
+  if (opts.kind && PHONE_GATED_KINDS.has(opts.kind)) await phoneRefuse();
   const started = Date.now();
   const log = (to: string | string[], rest: Pick<EmailLogEntry, "transport" | "status" | "providerId" | "error">) =>
     logEmail({ to, subject: opts.subject, kind: opts.kind, organizationId: opts.organizationId, ...rest }, started);

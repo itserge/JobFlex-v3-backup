@@ -14,6 +14,7 @@
 // the admin page clears the cache in its own process, and every other
 // lambda picks the row up within the minute.
 
+import { phoneRefuse } from "@/lib/phoneGateHook";
 import { IntegrationDisabledError } from "./base";
 import { demoRequest, refuseInDemo } from "@/lib/demoLock";
 
@@ -92,6 +93,9 @@ export async function sendSMS(
   } = {},
 ) {
   if (await demoRequest()) return { sid: "demo", skipped: true as const };
+  // "Confirm your phone first" (lib/phoneGate, owner 2026-12-10): no text leaves a request of an owner who still owes a
+  // confirmed phone (the code to that phone goes through Twilio Verify, lib/sms/verify, not here).
+  await phoneRefuse();
   const s = await twilioSettings();
   if (!s) {
     // Never log the body: SMS bodies carry worker magic links and quote links,

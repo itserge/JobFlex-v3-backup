@@ -4,10 +4,14 @@ import { readAdminCookie } from "@/lib/adminAuth";
 import { isServerActionRequest, noteTrialLock } from "@/lib/trialLock";
 import { noteDemoRequest } from "@/lib/demoLock";
 import { DEMO_GUEST_EMAIL } from "@/lib/investorDemoShared";
+import { registerPhoneGateSession } from "@/lib/phoneGate";
 import { isTrialWriteLocked } from "@/lib/trialState";
 import { noteRequestOrg } from "@/lib/trialMeter";
 import { ROLE_ROUTE_GATES, isPathAllowed } from "@/lib/roleRoutes";
 import { accessRole, hasFullAccess } from "@/lib/fullAccess";
+
+// "Confirm your phone first" (lib/phoneGate) asks who is signed in through this module's own session reader.
+registerPhoneGateSession(auth);
 
 export class UnauthorizedError extends Error {
   constructor(message = "Unauthorized") {

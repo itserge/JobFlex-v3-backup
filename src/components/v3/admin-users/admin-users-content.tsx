@@ -72,6 +72,8 @@ export interface AdminUserDTO {
   email: string;
   name: string | null;
   isPlatformAdmin: boolean;
+  /** The owner's mobile, confirmed by a code (lib/phoneConfirm, owner 2026-12-10); null when it is not asked of them. */
+  phoneCheck?: { state: "confirmed" | "waiting"; shown: string | null } | null;
   orgId: string | null;
   orgName: string | null;
   roles: string[];
@@ -619,7 +621,12 @@ function UserForm({
       <div className={cx("sec")}>
         <div className={cx("sec-h")}>
           <span className={cx("sec-t")}>Account</span>
-          <span className={cx("sec-m")}>Since {longDate(user.createdAt)}</span>
+          <span className={cx("sec-m")}>
+            Since {longDate(user.createdAt)}
+            {user.phoneCheck ? (
+              <span data-phone-check={user.phoneCheck.state}>{` · Phone: ${user.phoneCheck.state === "confirmed" ? `confirmed${user.phoneCheck.shown ? ` ${user.phoneCheck.shown}` : ""}` : "not yet"}`}</span>
+            ) : null}
+          </span>
         </div>
         <div className={cx("row")}>
           <Field label="Name" htmlFor="au-name">

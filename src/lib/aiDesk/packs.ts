@@ -4,6 +4,7 @@
 // the return page or the webhook lands it on the balance (lib/aiDesk/minutes
 // addPackSeconds — once per payment), with an expense in the company's books and a line
 // on the trail. Auto top-up charges the card off-session when the balance runs out.
+import { phoneRefuse } from "@/lib/phoneGateHook";
 import { createHash } from "crypto";
 import type Stripe from "stripe";
 import { db } from "@/lib/db";
@@ -50,6 +51,7 @@ async function withIdempotencyRetry<T>(fn: () => Promise<T>): Promise<T> {
 
 /** "Add 300 minutes": a card to confirm, or Checkout. */
 export async function startPackPurchase(buyer: PackBuyer, baseUrl: string): Promise<PackStep> {
+  await phoneRefuse(); // owner 2026-12-10: no purchase before the phone is confirmed
   const { stripe } = await getStripeClient();
   const card = await cardOnFile(stripe, buyer.organizationId);
   if (card) return { kind: "confirm", amountCents: DESK_PACK.cents, brand: brandLabel(card.brand), last4: card.last4 };
@@ -88,6 +90,7 @@ async function checkoutUrl(stripe: Stripe, buyer: PackBuyer, customerId: string 
 
 /** "Charge $29 to Visa •4242" confirmed — or auto top-up (`via: "auto"`, which never sends anyone to Checkout). */
 export async function chargePackOnFile(buyer: PackBuyer, baseUrl: string, via: "card-on-file" | "auto" = "card-on-file"): Promise<PackStep> {
+  await phoneRefuse(); // owner 2026-12-10: no purchase before the phone is confirmed
   const { stripe } = await getStripeClient();
   const [card, packsBefore] = await Promise.all([cardOnFile(stripe, buyer.organizationId), readDeskPacks(buyer.organizationId)]);
   if (!card) return via === "auto" ? { kind: "no-billing", reason: "There is no card on file." } : { kind: "checkout", url: await checkoutUrl(stripe, buyer, null, baseUrl) };

@@ -8,6 +8,8 @@
 // describe the same set: subscription state merged from live Stripe when
 // Stripe answers, from the platform's own rows otherwise.
 
+import { confirmedPhonesAmong, phoneAsked } from "@/lib/phoneConfirm";
+import { showPhone } from "@/lib/phoneConfirmShared";
 import type { Metadata } from "next";
 import { requirePlatformAdmin } from "@/lib/orgContext";
 import { db } from "@/lib/db";
@@ -38,6 +40,10 @@ export default async function AdminUsersPage() {
       .catch(() => [] as { organizationId: string; reasons: string; otherText: string | null; path: string | null; answersJson: string | null; createdAt: Date }[]),
   ]);
   const internal = new Set(internalOrgs.map((o) => o.id));
+  // The owner's mobile (lib/phoneConfirm, owner 2026-12-10): asked only of owners who signed up after the boundary.
+  const phoneAskedOf = data.rows.filter((u) => phoneAsked(u.createdAt) && !u.isPlatformAdmin && u.roles.includes("OWNER")).map((u) => u.id);
+  const phonesConfirmed = await confirmedPhonesAmong(phoneAskedOf).catch(() => new Map<string, { phone: string }>());
+  const phoneAskedSet = new Set(phoneAskedOf);
   const lastCancel = new Map(lastCancels.map((c) => [c.organizationId, c]));
 
   const rows: AdminUserDTO[] = data.rows.map((u) => ({
@@ -47,6 +53,11 @@ export default async function AdminUsersPage() {
     canceledAt: u.canceledAt?.toISOString() ?? null,
     createdAt: u.createdAt.toISOString(),
     orgInternal: u.orgId ? internal.has(u.orgId) : false,
+    phoneCheck: phoneAskedSet.has(u.id)
+      ? phonesConfirmed.has(u.id)
+        ? { state: "confirmed" as const, shown: showPhone(phonesConfirmed.get(u.id)!.phone) }
+        : { state: "waiting" as const, shown: null }
+      : null,
     lastCancel: (() => {
       const c = u.orgId ? lastCancel.get(u.orgId) : undefined;
       if (!c) return null;
