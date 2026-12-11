@@ -13,8 +13,8 @@ export const q2 = (n: number) => Math.round((Number.isFinite(n) ? n : 0) * 100) 
 export const amountWords = (n: number, unit: string) => (unit === "each" || !unit ? `${q2(n)}` : `${q2(n)} ${unit}`);
 const many = amountWords;
 
-/** One item on one truck, with the shop's count beside it. */
-export type TruckPart = { itemId: string; name: string; unit: string; onTruck: number; inShop: number; lastCost: number | null };
+/** One item on one truck, with the shop's count beside it. `target` = what the truck should carry of it; null = none set. */
+export type TruckPart = { itemId: string; name: string; unit: string; onTruck: number; inShop: number; lastCost: number | null; target: number | null };
 export type Truck = { id: string; name: string; parts: TruckPart[] };
 /** An item of the stock list as the truck forms offer it. */
 export type TruckItem = { id: string; name: string; unit: string; inShop: number; lastCost: number | null };
@@ -57,6 +57,31 @@ export function countCheck(raw: number): { ok: true; onTruck: number } | { ok: f
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 0) return { ok: false, error: "Type how many are on the truck now." };
   return { ok: true, onTruck: q2(n) };
+}
+
+/** A target typed for a part on a truck: a number above zero, or nothing (empty, zero) to take the target off. */
+export function targetCheck(raw: number | null | undefined): { ok: true; target: number | null } | { ok: false; error: string } {
+  if (raw === null || raw === undefined) return { ok: true, target: null };
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return { ok: false, error: "Type how many the truck should carry, or leave it empty." };
+  return { ok: true, target: q2(n) > 0 ? q2(n) : null };
+}
+
+export type RefillLine = { itemId: string; name: string; unit: string; /** Under its target by this many. */ need: number; /** What the shop can give of that now. */ give: number; /** What the shop cannot: still to buy. */ short: number };
+
+/**
+ * The refill of one truck: every part under its target, with what the shop's shelf can give now and what it
+ * cannot. A part with no target, or at its target or over it, is not on the list — a refill never takes anything
+ * off a truck. `give` counts the lines the shop can load something of, `short` the lines it cannot fill whole.
+ */
+export function refillPlan(parts: readonly TruckPart[]): { lines: RefillLine[]; give: number; short: number } {
+  const lines = parts.flatMap((p) => {
+    const need = p.target == null ? 0 : q2(Math.max(0, p.target - Math.max(0, p.onTruck)));
+    if (!(need > 0)) return [];
+    const give = q2(Math.min(need, Math.max(0, p.inShop)));
+    return [{ itemId: p.itemId, name: p.name, unit: p.unit, need, give, short: q2(need - give) }];
+  });
+  return { lines, give: lines.filter((l) => l.give > 0).length, short: lines.filter((l) => l.short > 0).length };
 }
 
 /** One job line taken: from the chosen truck first, the shop for the rest, and what neither has. */
@@ -130,14 +155,19 @@ export function whereWords(inShop: number, trucks: ReadonlyArray<{ name: string;
   return said.join(" · ");
 }
 
-/** A truck's one line: "6 parts of 3 kinds · $184". Costs count only where the item has one. */
+/**
+ * A truck's one line: "6 parts of 3 kinds · $184", and "· 2 to refill" when parts are under their target. Costs
+ * count only where the item has one.
+ */
 export function truckWords(parts: readonly TruckPart[]): string {
   const carried = parts.filter((p) => p.onTruck > 0);
-  if (!carried.length) return "Nothing on it yet.";
+  const under = refillPlan(parts).lines.length;
+  const refill = under ? `${under} to refill` : "";
+  if (!carried.length) return under ? `Nothing on it yet · ${refill}.` : "Nothing on it yet.";
   const units = q2(carried.reduce((n, p) => n + p.onTruck, 0));
   const value = carried.reduce((n, p) => n + (p.lastCost ?? 0) * p.onTruck, 0);
   const kinds = `${units} ${units === 1 ? "part" : "parts"} of ${carried.length} ${carried.length === 1 ? "kind" : "kinds"}`;
-  return value > 0 ? `${kinds} · $${Math.round(value).toLocaleString("en-US")}` : kinds;
+  return [kinds, value > 0 ? `$${Math.round(value).toLocaleString("en-US")}` : null, refill || null].filter(Boolean).join(" · ");
 }
 
 /** What the company's trucks carry of each item, summed: the arithmetic's "elsewhere" (lib/inventory stockRows). */

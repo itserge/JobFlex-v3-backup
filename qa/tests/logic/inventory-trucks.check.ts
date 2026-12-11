@@ -3,7 +3,7 @@
 // arithmetic counting a truck's parts as the company's (lib/inventory stockRows `elsewhere`). Pure.
 //   npx tsx --tsconfig tsconfig.json qa/tests/logic/inventory-trucks.check.ts
 import { issueFromShelf, pickList, stockKey, stockRows, type StockItem } from "../../../src/lib/inventory";
-import { amountWords, countCheck, issueFromPlaces, moveCheck, onTrucksByItem, outByTruck, returnSplit, takeSplit, truckName, truckNameCheck, truckWords, whereWords, type TruckPart } from "../../../src/lib/inventoryTrucks";
+import { amountWords, countCheck, issueFromPlaces, moveCheck, onTrucksByItem, outByTruck, refillPlan, returnSplit, takeSplit, targetCheck, truckName, truckNameCheck, truckWords, whereWords, type TruckPart } from "../../../src/lib/inventoryTrucks";
 
 let passes = 0;
 let failures = 0;
@@ -106,14 +106,45 @@ const item = (id: string, name: string, onHand: number, over: Partial<StockItem>
 {
   ok("where a part is", whereWords(3, [{ name: "Truck 1", onHand: 2 }, { name: "Truck 2", onHand: 0 }]) === "3 in the shop · 2 on Truck 1" && whereWords(0, [{ name: "Truck 1", onHand: 2 }]) === "2 on Truck 1" && whereWords(0, []) === "");
   const parts: TruckPart[] = [
-    { itemId: "cap", name: "Dual run capacitor", unit: "each", onTruck: 4, inShop: 3, lastCost: 18.5 },
-    { itemId: "con", name: "Contactor, 2-pole", unit: "each", onTruck: 2, inShop: 0, lastCost: null },
-    { itemId: "mot", name: "Condenser fan motor", unit: "each", onTruck: 0, inShop: 1, lastCost: 120 },
+    { itemId: "cap", name: "Dual run capacitor", unit: "each", onTruck: 4, inShop: 3, lastCost: 18.5, target: null },
+    { itemId: "con", name: "Contactor, 2-pole", unit: "each", onTruck: 2, inShop: 0, lastCost: null, target: null },
+    { itemId: "mot", name: "Condenser fan motor", unit: "each", onTruck: 0, inShop: 1, lastCost: 120, target: null },
   ];
   ok("a truck's one line: how many, of how many kinds, and what they cost", truckWords(parts) === "6 parts of 2 kinds · $74", truckWords(parts));
   ok("…one part of one kind, no cost known", truckWords([{ ...parts[1], onTruck: 1 }]) === "1 part of 1 kind");
   ok("…an empty truck", truckWords([]) === "Nothing on it yet." && truckWords([parts[2]]) === "Nothing on it yet.");
   ok("what the trucks carry of each part, summed", JSON.stringify([...onTrucksByItem([{ parts }, { parts: [{ itemId: "cap", onTruck: 1 }] }])]) === JSON.stringify([["cap", 5], ["con", 2]]));
+}
+
+// ── targets, and the refill that brings a truck back to them ──
+{
+  ok("a target is a number above zero", JSON.stringify(targetCheck(4)) === JSON.stringify({ ok: true, target: 4 }) && JSON.stringify(targetCheck(2.5)) === JSON.stringify({ ok: true, target: 2.5 }));
+  ok("nothing typed, or zero, takes the target off", JSON.stringify(targetCheck(null)) === JSON.stringify({ ok: true, target: null }) && JSON.stringify(targetCheck(undefined)) === JSON.stringify({ ok: true, target: null }) && JSON.stringify(targetCheck(0)) === JSON.stringify({ ok: true, target: null }));
+  const bad = targetCheck(-1);
+  ok("a minus or not a number is refused", !bad.ok && bad.error === "Type how many the truck should carry, or leave it empty." && targetCheck(Number.NaN).ok === false, bad);
+
+  const part = (itemId: string, name: string, onTruck: number, inShop: number, target: number | null, unit = "each"): TruckPart => ({ itemId, name, unit, onTruck, inShop, lastCost: 10, target });
+  const truck = [
+    part("cap", "Dual run capacitor", 1, 10, 4), // three under, the shop has them
+    part("con", "Contactor, 2-pole", 0, 1, 3), // three under, the shop has one
+    part("ign", "Hot-surface igniter", 2, 0, 4), // two under, the shop has none
+    part("mot", "Condenser fan motor", 2, 5, 2), // at its target
+    part("pad", "Condenser pad", 5, 5, 2), // over it
+    part("fil", "Filter", 3, 9, null), // no target
+  ];
+  const plan = refillPlan(truck);
+  ok("only the parts under their target are on the refill", plan.lines.map((l) => l.itemId).join(",") === "cap,con,ign", plan.lines.map((l) => l.itemId));
+  ok("the shop gives what it has, never more than is missing", JSON.stringify(plan.lines.map((l) => [l.need, l.give, l.short])) === JSON.stringify([[3, 3, 0], [3, 1, 2], [2, 0, 2]]), plan.lines);
+  ok("…two lines can be loaded, two cannot be filled whole", plan.give === 2 && plan.short === 2, plan);
+  ok("a part at its target, over it, or with none is never touched", !plan.lines.some((l) => ["mot", "pad", "fil"].includes(l.itemId)));
+  ok("a truck at its targets has nothing to refill", refillPlan([truck[3], truck[4], truck[5]]).lines.length === 0 && refillPlan([]).lines.length === 0);
+  ok("a part with a target and none on the truck is under by the whole target", JSON.stringify(refillPlan([part("x", "X", 0, 9, 2)]).lines.map((l) => [l.need, l.give])) === JSON.stringify([[2, 2]]));
+  ok("a length is refilled to cents", JSON.stringify(refillPlan([part("ls", "Line set", 12.5, 100, 50, "ft")]).lines.map((l) => [l.need, l.give, l.unit])) === JSON.stringify([[37.5, 37.5, "ft"]]));
+  ok("the truck's line counts what is under target", truckWords(truck) === "13 parts of 5 kinds · $130 · 3 to refill", truckWords(truck));
+  ok("…also on a truck that carries nothing yet", truckWords([part("x", "X", 0, 9, 2)]) === "Nothing on it yet · 1 to refill.", truckWords([part("x", "X", 0, 9, 2)]));
+  // after the refill the plan is what the shop could not give
+  const after = truck.map((p) => { const l = plan.lines.find((x) => x.itemId === p.itemId); return l ? { ...p, onTruck: p.onTruck + l.give, inShop: p.inShop - l.give } : p; });
+  ok("after it, only what the shop could not give is still under — and the shop gave nothing it did not have", JSON.stringify(refillPlan(after).lines.map((l) => [l.itemId, l.need, l.give])) === JSON.stringify([["con", 2, 0], ["ign", 2, 0]]) && after.every((p) => p.inShop >= 0), refillPlan(after).lines);
 }
 
 // ── the shared arithmetic: a part on a truck is the company's to use ──
